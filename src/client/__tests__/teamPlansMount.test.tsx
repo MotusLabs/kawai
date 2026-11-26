@@ -76,7 +76,7 @@ test('the Team page Plans tab mounts the view: it subscribes, follows the URL pl
   expect(sent).toContainEqual({ type: 'team-plan-close', teamPath: '/repo', planId: 'p1' })
 
   // Another tab unmounts the view and ends its subscription.
-  act(() => renderer.root.findByProps({ 'data-testid': 'team-tab-tasks' }).props.onClick())
+  act(() => renderer.root.findByProps({ 'data-testid': 'team-area-tasks' }).props.onClick())
   update()
   expect(has('team-plans')).toBe(false)
   expect(sent).toContainEqual({ type: 'team-plans-close', teamPath: '/repo' })

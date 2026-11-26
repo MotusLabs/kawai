@@ -133,7 +133,7 @@ test('command keys are reused for one payload, re-minted after a change, retired
 })
 
 test('the overview shows freshness, the reports, what needs a link, and unproposed changes; a report opens by URL', () => {
-  const page = mountPage({ teamKey: '/repo', tab: 'metrics', window: '7d' })
+  const page = mountPage({ teamKey: '/repo', tab: 'insights', window: '7d' })
   push()
   expect(textOf(find(page, 'report-freshness')[0]!)).toBe('Latest reports: 1d 30 h ago · 3d none yet · 7d 0 h ago')
   const [row] = find(page, 'report-row')
@@ -149,11 +149,11 @@ test('the overview shows freshness, the reports, what needs a link, and unpropos
   expect(useTeamWorkspaceStore.getState().views['/repo']!.tabs.metrics.collapsedSections).toContain('unproposed')
   expect(find(page, 'unproposed-change')).toHaveLength(0)
   act(() => { button(row!, textOf(row!.findByType('button'))).props.onClick() })
-  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'metrics', window: '7d', id: 'r-1' })
+  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'insights', window: '7d', id: 'r-1' })
 })
 
 test('a report\'s detail decides with a reason under one key; a refusal shows and a resend replays the key', () => {
-  const page = mountPage({ teamKey: '/repo', tab: 'metrics', window: '7d', id: 'r-1' })
+  const page = mountPage({ teamKey: '/repo', tab: 'insights', window: '7d', id: 'r-1' })
   push()
   expect(textOf(find(page, 'report-summary')[0]!)).toBe(report.summary)
   expect(find(page, 'metric-family')).toHaveLength(0)
@@ -170,7 +170,7 @@ test('a report\'s detail decides with a reason under one key; a refusal shows an
 })
 
 test('an accepted proposal links through its candidates; a linked one shows linker, sharing, history, and outcome', () => {
-  const page = mountPage({ teamKey: '/repo', tab: 'metrics', window: '7d', id: 'r-1' })
+  const page = mountPage({ teamKey: '/repo', tab: 'insights', window: '7d', id: 'r-1' })
   push()
   const open = card(page, 'p-open')
   expect(button(open, 'Link').props.disabled).toBe(true)
@@ -195,7 +195,7 @@ test('an accepted proposal links through its candidates; a linked one shows link
 })
 
 test('every proposal control disables while disconnected; a report outside the snapshot waits for a connection', () => {
-  const page = mountPage({ teamKey: '/repo', tab: 'metrics', window: '7d', id: 'r-1' }, false)
+  const page = mountPage({ teamKey: '/repo', tab: 'insights', window: '7d', id: 'r-1' }, false)
   act(() => { useMetricsStore.getState().request('/repo', { window: '7d', slice: null }) })
   push()
   for (const id of ['p-new', 'p-open', 'p-done']) {
@@ -203,8 +203,8 @@ test('every proposal control disables while disconnected; a report outside the s
       expect(control.props.disabled).toBe(true)
     }
   }
-  act(() => { useTeamLocationStore.setState({ location: { teamKey: '/repo', tab: 'metrics', window: '7d', id: 'r-gone' } }) })
-  act(() => { page.update(<TeamWorkspaceView teamKey="/repo" location={{ teamKey: '/repo', tab: 'metrics', window: '7d', id: 'r-gone' }}
+  act(() => { useTeamLocationStore.setState({ location: { teamKey: '/repo', tab: 'insights', window: '7d', id: 'r-gone' } }) })
+  act(() => { page.update(<TeamWorkspaceView teamKey="/repo" location={{ teamKey: '/repo', tab: 'insights', window: '7d', id: 'r-gone' }}
     sendMessage={sendMessage} connected={false} connectionEpoch={0} />) })
   expect(textOf(find(page, 'report-loading')[0]!)).toBe('Disconnected — reconnect to load report r-gone.')
   expect(sent.filter(message => message.type === 'process-report-open')).toEqual([])
@@ -212,7 +212,7 @@ test('every proposal control disables while disconnected; a report outside the s
 
 test('a report outside the snapshot opens by id, stays actionable, and closes when the view leaves; an unknown id says so', () => {
   const older: ProcessReport = { ...report, id: 'r-old', proposals: [proposal('p-old', { reportId: 'r-old' })] }
-  const page = mountPage({ teamKey: '/repo', tab: 'metrics', window: '7d', id: 'r-old' })
+  const page = mountPage({ teamKey: '/repo', tab: 'insights', window: '7d', id: 'r-old' })
   push([])
   expect(sent.filter(message => message.type.startsWith('process-report-'))).toEqual([{ type: 'process-report-open', teamPath: '/repo', reportId: 'r-old' }])
   expect(textOf(find(page, 'report-loading')[0]!)).toBe('Loading report r-old…')
@@ -226,8 +226,8 @@ test('a report outside the snapshot opens by id, stays actionable, and closes wh
   expect(sent.filter(message => message.type === 'process-report-close')).toEqual([{ type: 'process-report-close', teamPath: '/repo', reportId: 'r-old' }])
   expect(useMetricsStore.getState().views['/repo']!.opened).toEqual({})
 
-  act(() => { useTeamLocationStore.setState({ location: { teamKey: '/repo', tab: 'metrics', window: '7d', id: 'r-none' } }) })
-  act(() => { page.update(<TeamWorkspaceView teamKey="/repo" location={{ teamKey: '/repo', tab: 'metrics', window: '7d', id: 'r-none' }}
+  act(() => { useTeamLocationStore.setState({ location: { teamKey: '/repo', tab: 'insights', window: '7d', id: 'r-none' } }) })
+  act(() => { page.update(<TeamWorkspaceView teamKey="/repo" location={{ teamKey: '/repo', tab: 'insights', window: '7d', id: 'r-none' }}
     sendMessage={sendMessage} connected connectionEpoch={0} />) })
   act(() => { handleMetricsMessage({ type: 'process-report-detail', teamPath: '/repo', teamId: '/repo/.git', reportId: 'r-none', report: null }) })
   expect(textOf(find(page, 'report-missing')[0]!)).toContain('This team has no report r-none.')

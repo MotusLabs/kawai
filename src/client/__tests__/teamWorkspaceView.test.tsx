@@ -1,7 +1,7 @@
-// The Team page shell (team-workspace-pages §5): the tab strip's order
-// (Strategy, Plans, Tasks, Messages, Mailbox, Members), the header's
-// one-line strategy status for approved, in-review, and no-record cases and
-// where it opens, the strategy subscription for the status line, and the
+// Team mode's area router (team-workspace-redesign D2, after
+// team-workspace-pages §5): the rail's groups and order (RL1, RL2), the
+// Strategy entry's review marker for in-review and no-record cases, the
+// strategy subscription behind it, the workspace subscription, and the
 // unknown-repository notice (D3).
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
@@ -98,19 +98,32 @@ afterEach(() => {
   }
   useStrategyStore.setState({ views: {} })
   useTeamWorkspaceStore.setState({ views: {} })
+  // RL1 visits every area, opening each area's store view; none may leak into the next test.
+  useTeamTaskStore.setState({ views: {} })
   useSessionStore.setState({ sessions: [], hasLoaded: false })
   useWorkspaceStore.setState({ snapshot: null, lastError: null, operationResults: [], collapsedSectionIds: [] })
   resetTeamLocationForTests()
 })
 
-test('the tab strip renders Strategy, Plans, Tasks, Messages, Mailbox, Members, Metrics, Audit in order', () => {
-  const { renderer } = mountPage({ teamKey: '/repo', tab: 'tasks' })
-  const strip = renderer.root.findByProps({ 'data-testid': 'team-tab-strip' })
-  const tabs = strip.findAll(node => node.props.role === 'tab')
-  expect(tabs.map(tab => tab.props['data-testid'])).toEqual([
-    'team-tab-strategy', 'team-tab-plans', 'team-tab-tasks', 'team-tab-messages', 'team-tab-mailbox', 'team-tab-members', 'team-tab-metrics', 'team-tab-audit',
+// @covers: team-workspace › Team mode has its own shell › Areas are grouped by work
+test('RL1–RL2: the rail groups Today; Work: Plans, Tasks, Conversations; Direction: Strategy; Team: Agents, Insights, Outbound audit, and marks the current area', () => {
+  const { renderer, update } = mountPage({ teamKey: '/repo', tab: 'tasks' })
+  const rail = renderer.root.findByProps({ 'data-testid': 'team-rail' })
+  const groups = rail.findAll(node => node.props.role === 'group' && typeof node.type === 'string')
+  expect(groups.map(group => group.props['aria-label'])).toEqual(['Home', 'Work', 'Direction', 'Team'])
+  const links = rail.findAll(node => typeof node.props['data-testid'] === 'string' && /^team-area-[a-z]+$/.test(node.props['data-testid']) && node.type === 'button')
+  expect(links.map(link => link.props['data-testid'])).toEqual([
+    'team-area-today', 'team-area-plans', 'team-area-tasks', 'team-area-conversations', 'team-area-strategy',
+    'team-area-agents', 'team-area-insights', 'team-area-audit',
   ])
-  expect(tabs.map(tab => textOf(tab))).toEqual(['Strategy', 'Plans', 'Tasks', 'Messages', 'Mailbox', 'Members', 'Metrics', 'Audit'])
+  expect(links.map(link => textOf(link))).toEqual(['Today', 'Plans', 'Tasks', 'Conversations', 'Strategy', 'Agents', 'Insights', 'Outbound audit'])
+  // RL1: exactly the current area's link carries aria-current="page", on every area.
+  for (const area of ['today', 'plans', 'tasks', 'conversations', 'strategy', 'agents', 'insights', 'audit'] as const) {
+    act(() => { useTeamLocationStore.getState().navigate(area === 'conversations' ? { teamKey: '/repo', tab: area, sub: 'threads' } : { teamKey: '/repo', tab: area }) })
+    update()
+    const current = renderer.root.findAll(node => node.type === 'button' && node.props['aria-current'] === 'page')
+    expect([area, current.map(node => node.props['data-testid'])]).toEqual([area, [`team-area-${area}`]])
+  }
 })
 
 test('mounting opens the workspace read model; unmount closes it; a reconnect re-opens for a fresh snapshot', () => {
@@ -126,7 +139,7 @@ test('an unknown repository key opens no workspace subscription', () => {
 })
 
 test('a pushed approval appears in the attention queue on every tab without a refresh', () => {
-  const page = mountPage({ teamKey: '/repo', tab: 'mailbox' })
+  const page = mountPage({ teamKey: '/repo', tab: 'today' })
   expect(textOf(find(page.renderer, 'attention-summary')[0]!)).toContain('loading')
   const empty = { items: [] }
   const push = (attention: TeamWorkspaceSnapshot['attention']) => act(() => {
@@ -142,24 +155,25 @@ test('a pushed approval appears in the attention queue on every tab without a re
   push([{ id: 'approval:a', kind: 'approval', cause: 'Approval requested: Bash', owner: { kind: 'session', id: 's', label: 'dev' },
     impact: {}, nextAction: 'Answer approval', link: { kind: 'chat', id: 's' }, requiresHuman: true }])
   expect(find(page.renderer, 'attention-item')).toHaveLength(1)
-  // The queue sits above the tab strip, so it shows on Members too.
-  act(() => { useTeamLocationStore.getState().navigate({ teamKey: '/repo', tab: 'members' }) })
+  // The queue lives on Today; on Agents the rail's Today count still says one item needs the human.
+  act(() => { useTeamLocationStore.getState().navigate({ teamKey: '/repo', tab: 'agents' }) })
   page.update()
-  expect(find(page.renderer, 'attention-item')).toHaveLength(1)
   expect(find(page.renderer, 'team-members')).toHaveLength(1)
+  expect(find(page.renderer, 'team-area-count-today').map(node => node.props['aria-label'])).toEqual(['1 need you'])
 })
 
 test('a tab click navigates the location and records the last-used tab', () => {
   const page = mountPage({ teamKey: '/repo', tab: 'tasks' })
-  act(() => { page.renderer.root.findByProps({ 'data-testid': 'team-tab-mailbox' }).props.onClick() })
-  expect(locationNow()).toEqual({ teamKey: '/repo', tab: 'mailbox' })
+  act(() => { page.renderer.root.findByProps({ 'data-testid': 'team-area-conversations' }).props.onClick() })
+  expect(locationNow()).toEqual({ teamKey: '/repo', tab: 'conversations', sub: 'threads' })
   // The app re-renders the page from the store's location; mirror that here.
   page.update()
-  expect(useTeamWorkspaceStore.getState().views['/repo']?.tab).toBe('mailbox')
+  expect(useTeamWorkspaceStore.getState().views['/repo']?.tab).toBe('conversations')
   expect(useTeamWorkspaceStore.getState().views['/repo']?.open).toBe(true)
 })
 
-test('the status line shows the approved revision and in-review count, and opens that review', () => {
+// @covers: team-workspace › The strategy status is shown in the rail and on Strategy › A revision awaits review
+test('the rail marks Strategy while a revision is in review, on any area', () => {
   useStrategyStore.getState().open('/repo')
   useStrategyStore.getState().applySnapshot({ type: 'strategy-snapshot', teamPath: '/repo', teamId: 't', strategy: strategy() })
   useStrategyStore.getState().applyDetail({
@@ -167,34 +181,27 @@ test('the status line shows the approved revision and in-review count, and opens
     detail: detail({ revisions: [revision(1, 'superseded'), revision(2, 'approved'), revision(3, 'in_review')] }),
   })
   const { renderer } = mountPage({ teamKey: '/repo', tab: 'tasks' })
-  const status = renderer.root.findByProps({ 'data-testid': 'team-strategy-status' })
-  expect(textOf(status)).toBe('Strategy: revision 2 approved · 1 in review')
-  act(() => { status.props.onClick() })
-  expect(locationNow()).toEqual({ teamKey: '/repo', tab: 'strategy', sub: 'review', id: '3' })
+  const marker = renderer.root.findByProps({ 'data-testid': 'team-area-strategy-review' })
+  expect(textOf(marker)).toBe('In review: revision 3')
 })
 
-test('the status line with no review in flight opens the overview', () => {
+test('with no revision in review the rail shows no Strategy marker', () => {
   useStrategyStore.getState().open('/repo')
   useStrategyStore.getState().applySnapshot({ type: 'strategy-snapshot', teamPath: '/repo', teamId: 't', strategy: strategy() })
   useStrategyStore.getState().applyDetail({ type: 'strategy-detail', teamPath: '/repo', teamId: 't', detail: detail() })
-  const { renderer } = mountPage({ teamKey: '/repo', tab: 'mailbox' })
-  const status = renderer.root.findByProps({ 'data-testid': 'team-strategy-status' })
-  expect(textOf(status)).toBe('Strategy: revision 2 approved')
-  act(() => { status.props.onClick() })
-  expect(locationNow()).toEqual({ teamKey: '/repo', tab: 'strategy', sub: 'overview' })
+  const { renderer } = mountPage({ teamKey: '/repo', tab: 'conversations', sub: 'delivery' })
+  expect(find(renderer, 'team-area-strategy-review')).toHaveLength(0)
 })
 
-test('a team with no strategy record says so and the status opens the overview', () => {
+// @covers: team-workspace › The strategy status is shown in the rail and on Strategy › No strategy
+test('a team with no strategy record shows no rail marker', () => {
   useStrategyStore.getState().open('/repo')
   useStrategyStore.getState().applySnapshot({ type: 'strategy-snapshot', teamPath: '/repo', teamId: 't', strategy: null })
   const { renderer } = mountPage({ teamKey: '/repo', tab: 'tasks' })
-  const status = renderer.root.findByProps({ 'data-testid': 'team-strategy-status' })
-  expect(textOf(status)).toBe('No strategy captured')
-  act(() => { status.props.onClick() })
-  expect(locationNow()).toEqual({ teamKey: '/repo', tab: 'strategy', sub: 'overview' })
+  expect(find(renderer, 'team-area-strategy-review')).toHaveLength(0)
 })
 
-test('mounting subscribes to the strategy for the status line; unmount closes it', () => {
+test('mounting subscribes to the strategy for the rail marker; unmount closes it', () => {
   const { renderer } = mountPage({ teamKey: '/repo', tab: 'tasks' })
   expect(sent).toContainEqual({ type: 'strategy-open', teamPath: '/repo' })
   act(() => { renderer.unmount() })
@@ -210,7 +217,7 @@ test('an unknown repository key opens with a notice and no subscription', () => 
 test('disconnected shows a status line but sends nothing', () => {
   const { renderer } = mountPage({ teamKey: '/repo', tab: 'tasks' }, false)
   expect(sent).toHaveLength(0)
-  expect(find(renderer, 'team-strategy-status')).toHaveLength(1)
+  expect(renderer.root.findAll(node => node.props.role === 'status' && textOf(node).startsWith('Disconnected'))).toHaveLength(1)
 })
 
 test('the Strategy tab mounts the strategy view and routes its sub-views through the location', () => {
@@ -265,7 +272,7 @@ test('the selected task survives a visit to another tab; the browser Back to a l
   act(() => { useTeamTaskStore.setState({ views: { '/repo': view as never } }) })
   act(() => { useTeamLocationStore.getState().navigate({ teamKey: '/repo', tab: 'tasks', id: 't-1' }) })
   const page = mountPage({ teamKey: '/repo', tab: 'tasks', id: 't-1' })
-  act(() => { useTeamLocationStore.getState().navigate({ teamKey: '/repo', tab: 'messages' }) })
+  act(() => { useTeamLocationStore.getState().navigate({ teamKey: '/repo', tab: 'conversations', sub: 'threads' }) })
   page.update()
   act(() => { useTeamLocationStore.getState().navigate({ teamKey: '/repo', tab: 'tasks' }) })
   page.update()

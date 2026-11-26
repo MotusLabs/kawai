@@ -9,6 +9,8 @@
 // creator, participants, the assignment target and state, and the result
 // badge (task-results-handoffs). Rows come from authoritative server
 // snapshots; actions disable while disconnected and refusals show inline.
+// The task flow strip (team-workspace-redesign D4) sits under the filters:
+// each stage toggles the stage filter, and a plan picker narrows to a plan.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import { filterTeamTaskRows, type TeamTaskRow } from '@shared/teamWorkspace'
@@ -22,6 +24,8 @@ import { TaskWorkerPicker } from './TaskWorkerPicker'
 import { useTeamGroups } from '../chat/useTeamGroups'
 import { openParticipantChat } from '../chat/openParticipant'
 import TaskListFilters, { queryFromFilters } from './TaskListFilters'
+import TasksFlowStrip from './flow/TasksFlowStrip'
+import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import { TaskRow, buildTaskTree, filterTree } from './TaskTree'
 import { usePlanTargetsRefresh } from './usePlanTargetsRefresh'
 import { parseContract } from '@shared/implementationContract'
@@ -48,6 +52,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   onOpenSession?: (sessionId: string) => void
 }) {
   const sessions = useReferencedSessions(view)
+  const plans = useTeamPlanStore(state => state.views[teamPath]?.plans)
   const { groups } = useTeamGroups(connected, projectPath)
   const draft = view.draft
   const flow = view.flow
@@ -214,8 +219,11 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
       <div className="border-b border-border p-3">
         <input className="input" type="search" aria-label="Search tasks" placeholder="Search title and direction"
           value={search} onChange={event => useTeamWorkspaceStore.getState().setSearch(teamPath, 'tasks', event.target.value)} />
-        {rows && <TaskListFilters teamPath={teamPath} rows={rows} filters={filters} />}
+        {rows && <TaskListFilters teamPath={teamPath} rows={rows} filters={filters} plans={plans ?? []} />}
       </div>
+      {rows && <div className="border-b border-border p-3">
+        <TasksFlowStrip teamPath={teamPath} rows={rows} mode="tasks" connected={connected} sendMessage={sendMessage} onOpenTask={select} />
+      </div>}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <details className="mb-4 border border-border p-2" data-testid="task-create"
           onToggle={event => setFormOpen(event.currentTarget.open)}>

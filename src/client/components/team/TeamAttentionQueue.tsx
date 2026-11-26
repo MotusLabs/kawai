@@ -2,9 +2,14 @@
 // what agents are waiting on, from the workspace snapshot. Items render from
 // one shape — an unrecognized kind shows its raw kind with the same cause,
 // owner, impact, and next action, never dropped. The next action is a link to
-// where the existing action lives; this view writes nothing. State words are
-// text, not color: the section titles and the owner's kind carry them.
-import { useEffect, useRef } from 'react'
+// where the existing action lives; the queue itself writes nothing. State
+// words are text, not color: the section titles and the owner's kind carry
+// them. On Today (team-workspace-redesign D3) a host passes `renderControl`:
+// each item then expands in place to the control that owns its action, one
+// at a time, and when the expanded item resolves the expanded slot moves to
+// the item now in its place, as focus does; `foldAgentWaits` folds Waiting
+// on agents behind a toggle.
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AttentionItem } from '@shared/teamWorkspace'
 import { attentionCounts } from '../../stores/teamWorkspaceDataStore'
 import { attentionLinkLabel } from './attentionLinks'
@@ -54,8 +59,16 @@ export function focusAfterRemoval(previous: readonly string[], current: readonly
   return current[Math.min(index, current.length - 1)] ?? null
 }
 
-function Item({ item, onOpen }: { item: AttentionItem; onOpen: (item: AttentionItem) => void }) {
+function Item({ item, onOpen, control, expanded, onToggle }: {
+  item: AttentionItem
+  onOpen: (item: AttentionItem) => void
+  /** The item's inline control while expanded; undefined = not expandable. */
+  control?: ReactNode
+  expanded?: boolean
+  onToggle?: () => void
+}) {
   const impact = impactLabel(item)
+  const controlId = `attention-control-${item.id}`
   return <li className="border border-border p-2" data-testid="attention-item" data-item-id={item.id} data-kind={item.kind}>
     <p className="text-chat-meta text-secondary">
       <span data-testid="attention-kind">{attentionKindLabel(item.kind)}</span> · owner: {item.owner.label}
@@ -67,15 +80,27 @@ function Item({ item, onOpen }: { item: AttentionItem; onOpen: (item: AttentionI
       onClick={() => onOpen(item)}>
       {item.nextAction}<span className="text-secondary"> · {attentionLinkLabel(item.link)}</span>
     </button>
+    {onToggle && <button type="button" className="btn ml-1 mt-1 text-chat-meta" data-testid="attention-expand"
+      aria-expanded={expanded === true} aria-controls={controlId} onClick={onToggle}
+      aria-label={`${expanded ? 'Hide' : 'Act here'}: ${item.cause}`}>
+      {expanded ? 'Hide' : 'Act here'}
+    </button>}
+    {expanded && control !== undefined && <div id={controlId} className="mt-2 border-t border-border pt-2" data-testid="attention-control">{control}</div>}
   </li>
 }
 
-export default function TeamAttentionQueue({ items, loaded, onOpen }: {
+export default function TeamAttentionQueue({ items, loaded, onOpen, renderControl, foldAgentWaits = false }: {
   items: readonly AttentionItem[]
   /** False until the first snapshot arrives, so loading is not read as empty. */
   loaded: boolean
   onOpen: (item: AttentionItem) => void
+  /** Today's inline control of a human-required item (D3); absent = links only. */
+  renderControl?: (item: AttentionItem) => ReactNode
+  /** Fold Waiting on agents behind a toggle (Today). */
+  foldAgentWaits?: boolean
 }) {
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [agentsOpen, setAgentsOpen] = useState(false)
   const counts = attentionCounts(items)
   const heading = useRef<HTMLHeadingElement>(null)
   const root = useRef<HTMLElement>(null)
@@ -93,6 +118,9 @@ export default function TeamAttentionQueue({ items, loaded, onOpen }: {
       target?.focus()
       focused.current = next
     }
+    // The expanded slot moves with focus: to the item now in the resolved one's place.
+    const previous = order.current
+    setExpanded(current => current === null || ids.includes(current) ? current : focusAfterRemoval(previous, ids, current))
     order.current = ids
   }, [items])
   const human = items.filter(item => item.requiresHuman)
@@ -105,11 +133,21 @@ export default function TeamAttentionQueue({ items, loaded, onOpen }: {
     {loaded && items.length === 0 && <p className="text-chat-meta text-secondary" data-testid="attention-empty">Nothing needs attention.</p>}
     {human.length > 0 && <div data-testid="attention-human">
       <h4 className="mt-1 text-chat-meta font-medium">Needs you ({human.length})</h4>
-      <ul className="mt-1 space-y-1">{human.map(item => <Item key={item.id} item={item} onOpen={onOpen} />)}</ul>
+      <ul className="mt-1 space-y-1">{human.map(item => <Item key={item.id} item={item} onOpen={onOpen}
+        {...(renderControl ? {
+          control: expanded === item.id ? renderControl(item) : null, expanded: expanded === item.id,
+          onToggle: () => setExpanded(current => current === item.id ? null : item.id),
+        } : {})} />)}</ul>
     </div>}
     {agent.length > 0 && <div data-testid="attention-agent">
-      <h4 className="mt-1 text-chat-meta font-medium">Waiting on agents ({agent.length})</h4>
-      <ul className="mt-1 space-y-1">{agent.map(item => <Item key={item.id} item={item} onOpen={onOpen} />)}</ul>
+      {foldAgentWaits
+        ? <button type="button" className="mt-1 text-chat-meta font-medium hover:underline" data-testid="attention-agent-toggle"
+          aria-expanded={agentsOpen} aria-controls="attention-agent-list" onClick={() => setAgentsOpen(open => !open)}>
+          {agentsOpen ? 'Hide' : 'Show'} waiting on agents ({agent.length})
+        </button>
+        : <h4 className="mt-1 text-chat-meta font-medium">Waiting on agents ({agent.length})</h4>}
+      {(!foldAgentWaits || agentsOpen) && <ul id="attention-agent-list" className="mt-1 space-y-1">
+        {agent.map(item => <Item key={item.id} item={item} onOpen={onOpen} />)}</ul>}
     </div>}
   </section>
 }

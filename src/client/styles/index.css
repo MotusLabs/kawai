@@ -103,6 +103,25 @@
   --search-match-fg: #fef3c7;
 }
 
+/* Team mode tokens (team-workspace-redesign D8): declared on the TeamShell
+   root, so Team mode keeps its own dark look whatever the Sessions theme is.
+   Amber needs a human, blue is agents working, green done, red stopped or
+   failed — always beside a text label. Every text token meets 4.5:1 on both
+   surfaces (teamTokens.test.ts reads this block). */
+.team-shell {
+  color-scheme: dark;
+  --team-bg: #0d1117;
+  --team-panel: #161b22;
+  --team-border: #30363d;
+  --team-text: #e6edf3;
+  --team-text-2: #9da7b3;
+  --team-attention: #f5a524;
+  --team-agent: #58a6ff;
+  --team-done: #3fb950;
+  --team-stopped: #ff6b61;
+  --team-focus: #7aa2ff;
+}
+
 /* Light theme */
 [data-theme="light"] {
   color-scheme: light;

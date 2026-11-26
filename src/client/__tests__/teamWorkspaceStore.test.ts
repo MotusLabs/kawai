@@ -17,7 +17,7 @@ test('view state survives tab switches within a team', () => {
   store.toggleExpanded('/repo', 'mailbox', 'm-1')
   store.toggleSectionCollapsed('/repo', 'mailbox', 'Receiving')
   store.setTab('/repo', 'tasks')
-  store.setTab('/repo', 'mailbox')
+  store.setTab('/repo', 'conversations')
   const view = useTeamWorkspaceStore.getState().views['/repo']!
   expect(view.tabs.mailbox).toEqual({
     ...emptyTabViewState(),
@@ -33,7 +33,7 @@ test('view state survives tab switches within a team', () => {
 test('a chat visit keeps state: close marks closed and reopen keeps everything', () => {
   const store = useTeamWorkspaceStore.getState()
   store.open('/repo')
-  store.setTab('/repo', 'mailbox')
+  store.setTab('/repo', 'conversations')
   store.setSearch('/repo', 'mailbox', 'held')
   store.setExpanded('/repo', 'mailbox', ['m-1', 'm-2'])
   store.close('/repo')
@@ -41,7 +41,7 @@ test('a chat visit keeps state: close marks closed and reopen keeps everything',
   useTeamWorkspaceStore.getState().open('/repo')
   const view = useTeamWorkspaceStore.getState().views['/repo']!
   expect(view.open).toBe(true)
-  expect(view.tab).toBe('mailbox')
+  expect(view.tab).toBe('conversations')
   expect(view.tabs.mailbox.search).toBe('held')
   expect(view.tabs.mailbox.expanded).toEqual(['m-1', 'm-2'])
 })

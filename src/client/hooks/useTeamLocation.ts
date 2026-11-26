@@ -6,14 +6,16 @@
 // Forward move between locations; search and expansion never touch the URL.
 // `hashchange` (a typed or edited hash) and `popstate` (Back/Forward) sync
 // the store from the URL, and `leave()` — selecting a session — pushes the
-// hashless URL so Back returns to the page.
+// hashless URL so Back returns to the page. A hash naming a former tab
+// (team-workspace-redesign D2) is replaced once by its canonical area — no
+// history entry — and the canonical hash never redirects again (I3).
 import { useCallback, useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { useSessionStore } from '../stores/sessionStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import {
-  DEFAULT_WORKSPACE_TAB,
-  RENDERED_WORKSPACE_TABS,
+  DEFAULT_TEAM_AREA,
+  TEAM_AREAS,
   parseTeamHash,
   teamHashOf,
   type TeamLocation,
@@ -60,9 +62,17 @@ export function useTeamLocation(): TeamLocation | null {
   const location = useTeamLocationStore((state) => state.location)
   useEffect(() => {
     const sync = () => {
-      const parsed = typeof window === 'undefined' || !window.location
+      const read = typeof window === 'undefined' || !window.location
         ? null
         : parseTeamHash(window.location.hash)
+      let parsed: TeamLocation | null = read
+      if (read?.legacy) {
+        // A former tab's link: replace it with the area's canonical hash, so
+        // Back leaves the page instead of returning to the old link (H1, H3).
+        const { legacy: _legacy, ...canonical } = read
+        parsed = canonical
+        historyApi()?.replaceState(null, '', teamHashOf(canonical))
+      }
       if (!sameLocation(useTeamLocationStore.getState().location, parsed)) {
         useTeamLocationStore.setState({ location: parsed })
       }
@@ -84,12 +94,15 @@ export function resetTeamLocationForTests(): void {
 }
 
 /**
- * The Team page route as App uses it (team-workspace-pages D3, team-workspace
- * D10): the current location, the entry points' shared opener — a team's
- * page opens on the tab last used for that team, Tasks the first time — and
- * the leave-on-selection rule. A selection *act* after mount (selectionEpoch,
- * never persisted) leaves the route so Back returns to the same tab and item,
- * while a reload's restored selection must not.
+ * The Team mode route as App uses it (team-workspace-pages D3,
+ * team-workspace-redesign D1): the current location, the entry points'
+ * shared opener — a team opens on its last location in this browser tab, else
+ * the area last used for it, else Today — and the leave-on-selection rule. A
+ * selection *act* after mount (selectionEpoch, never persisted) leaves the
+ * route so Back returns to the same area and item, while a reload's restored
+ * selection must not. Team mode mounts no navigator, so a selection act while
+ * a team route shows opened a chat from Team: it records `returnTo` for Back
+ * to Team. A selection act in Sessions clears it.
  */
 export function useTeamPageRoute(): { teamLocation: TeamLocation | null; openTeamPage: (teamKey: string) => void } {
   const teamLocation = useTeamLocation()
@@ -97,13 +110,48 @@ export function useTeamPageRoute(): { teamLocation: TeamLocation | null; openTea
   const selectionEpochAtMount = useRef(selectionEpoch)
   useEffect(() => {
     if (selectionEpoch > selectionEpochAtMount.current) {
-      useTeamLocationStore.getState().leave()
+      const shown = useTeamLocationStore.getState().location
+      useTeamWorkspaceStore.getState().setReturnTo(shown)
+      if (shown) useTeamLocationStore.getState().leave()
     }
   }, [selectionEpoch])
   const openTeamPage = useCallback((teamKey: string) => {
-    const last = useTeamWorkspaceStore.getState().views[teamKey]?.tab
-    const tab = last !== undefined && RENDERED_WORKSPACE_TABS.includes(last) ? last : DEFAULT_WORKSPACE_TAB
-    useTeamLocationStore.getState().navigate({ teamKey, tab })
+    useTeamLocationStore.getState().navigate(teamEntryLocation(teamKey))
   }, [])
   return { teamLocation, openTeamPage }
+}
+
+/** Where a team's entry points open it (E1, E2): its last location, else its last area, else Today. */
+export function teamEntryLocation(teamKey: string): TeamLocation {
+  const workspace = useTeamWorkspaceStore.getState()
+  const last = workspace.lastLocation
+  if (last?.teamKey === teamKey) return last
+  const area = workspace.views[teamKey]?.tab
+  return { teamKey, tab: area !== undefined && TEAM_AREAS.includes(area) ? area : DEFAULT_TEAM_AREA }
+}
+
+/**
+ * The mode switch's Team side (D1, M1/M2): the last Team location of this
+ * browser tab, else Today of `fallbackTeamKey` (the selected chat's team,
+ * else the first discovered repository). Null when there is no team at all.
+ */
+export function openTeamMode(fallbackTeamKey: string | null): boolean {
+  const last = useTeamWorkspaceStore.getState().lastLocation
+  const target = last ?? (fallbackTeamKey ? teamEntryLocation(fallbackTeamKey) : null)
+  if (!target) return false
+  useTeamLocationStore.getState().navigate(target)
+  return true
+}
+
+/** The mode switch's Sessions side (M3): leave the team route; the selection was never changed. */
+export function openSessionsMode(): void {
+  useTeamLocationStore.getState().leave()
+}
+
+/** Back to Team (M5): reopen the location the chat was opened from, then forget it. */
+export function backToTeam(): void {
+  const target = useTeamWorkspaceStore.getState().returnTo
+  if (!target) return
+  useTeamWorkspaceStore.getState().setReturnTo(null)
+  useTeamLocationStore.getState().navigate(target)
 }

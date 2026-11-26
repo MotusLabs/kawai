@@ -47,6 +47,7 @@ import { CREATE_TEAM_APPROVAL_DEFAULTS_SQL } from '../team/teamApprovalDefaults'
 import { resultAuthorMigration } from '../team/resultAuthorMigration'
 import { taskHandoffMigration } from '../team/taskHandoffSchema'
 import { decisionPublicationMigration } from '../plans/decisions/decisionPublicationSchema'
+import { reworkSettingsMigration } from '../team/reworkStore'
 import type { BackupFile } from './backupFiles'
 import type { BackupOutcome } from './backups'
 
@@ -144,6 +145,10 @@ export const MIGRATIONS: readonly Migration[] = [
   // association. Additive, nullable, no backfill.
   taskHandoffMigration,
   decisionPublicationMigration,
+  // team-workspace-redesign D5: the team's rework alert threshold and the
+  // human's rework acknowledgement ledger. Additive, no backfill: absent
+  // rows read as the defaults.
+  reworkSettingsMigration,
 ]
 
 export const RESTORE_DOC = 'docs/operations/database-backups.md'

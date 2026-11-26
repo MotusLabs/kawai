@@ -60,8 +60,9 @@ function mountView(view: Record<string, unknown>, props: { sent?: ClientMessage[
   act(() => {
     useTeamWorkspaceStore.setState({
       views: { dev: {
-        open: true, tab: 'mailbox',
+        open: true, tab: 'conversations',
         tabs: {
+          today: { search: '', filters: {}, expanded: [], collapsedSections: [] },
           strategy: { search: '', filters: {}, expanded: [], collapsedSections: [] },
           tasks: { search: '', filters: {}, expanded: [], collapsedSections: [] },
           messages: { search: '', filters: {}, expanded: [], collapsedSections: [] },

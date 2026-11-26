@@ -2642,13 +2642,13 @@ describe('App team route (team-workspace-pages D3, team-workspace D10)', () => {
     }
     seedWorkspaceSnapshot(subscribeListener)
 
-    // One Team entry per repository; clicking it opens the Team page on the
-    // default tab and leaves the session selection alone (D10).
+    // One Team entry per repository; clicking it opens Team mode on the
+    // default area (Today) and leaves the session selection alone (D10).
     const entry = renderer.root.findByProps({ 'data-testid': 'team-entry' })
     expect(entry.props['data-team-key']).toBe('/proj/main')
     act(() => { entry.props.onClick() })
     expect(renderer.root.findAllByProps({ 'data-testid': 'team-workspace' })).toHaveLength(1)
-    expect(renderer.root.findAllByProps({ 'data-testid': 'team-tab-body-tasks' })).toHaveLength(1)
+    expect(renderer.root.findAllByProps({ 'data-testid': 'team-area-body-today' })).toHaveLength(1)
     expect(useSessionStore.getState().selectedSessionId).toBeNull()
 
     // Moving within the page (a task opened) is a pushed location.
@@ -2690,7 +2690,8 @@ describe('App team route (team-workspace-pages D3, team-workspace D10)', () => {
 
     // The persisted selection survives too (D10); the page owns the pane.
     const { useTeamLocationStore } = await import('../hooks/useTeamLocation')
-    expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/proj/main', tab: 'mailbox' })
+    // The former Mailbox tab's link opens Conversations › Delivery (team-workspace-redesign L6).
+    expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/proj/main', tab: 'conversations', sub: 'delivery' })
     expect(renderer.root.findAllByProps({ 'data-testid': 'team-workspace' })).toHaveLength(1)
     expect(useSessionStore.getState().selectedSessionId).toBe('chat-1')
   })

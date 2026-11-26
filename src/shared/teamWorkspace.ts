@@ -4,6 +4,7 @@
 // facts other stores own, so nothing in this file is persisted or sequenced.
 import type { SessionDirectoryEntry, WaitingReason } from './team'
 import type { TaskStatus } from './teamTasks'
+import type { ChatQuestion } from './chat'
 
 /**
  * What an attention item is about (D5). The Phase 1 registry produces
@@ -39,6 +40,9 @@ export type AttentionKind =
   // whose holder has not acknowledged it (owner-publication-handoff D8).
   | 'publication-handoff'
   | 'publication-follow-up'
+  // A task going around the review loop past the team's threshold
+  // (team-workspace-redesign D5): only the human makes the call.
+  | 'rework-stuck'
   | (string & {})
 
 /** Who an attention item is waiting on: the human, one session, a group, or Kawai (owner-publication-handoff D8). */
@@ -95,7 +99,26 @@ export interface AttentionItem {
   link: AttentionLink
   /** True when only the human can move it; false for agent-owned waits. */
   requiresHuman: boolean
+  /**
+   * What Today's inline control needs (team-workspace-redesign D3), filled
+   * only by the sources that raise approvals and questions. Optional: a
+   * client that ignores it, or an item without it, renders the link (AD3).
+   */
+  detail?: AttentionDetail
 }
+
+/** The request an approval or question item answers (D3, AD1–AD2). */
+export type AttentionDetail =
+  | {
+      kind: 'approval'
+      sessionId: string
+      requestId: string
+      tool: string
+      /** The tool's command (or its input as JSON), redacted and cut. */
+      command: string
+      truncated: boolean
+    }
+  | { kind: 'question'; sessionId: string; requestId: string; questions: ChatQuestion[] }
 
 /** The item identity D5 defines: kind-prefixed, stable across reconnects. */
 export const attentionItemId = (kind: AttentionKind, sourceId: string): string => `${kind}:${sourceId}`
@@ -158,6 +181,21 @@ export interface TeamTaskRow {
   nextAction: string | null
   /** Whether some human-required attention item blocks this task. */
   requiresHuman: boolean
+  // The flow projection (team-workspace-redesign D4, D5). The workspace read
+  // always fills these four; they are optional on the type so rows built
+  // without the projection (fixtures, embeds) still type, and every reader
+  // takes an absent field as its neutral value (`flowRowOf`).
+  /**
+   * When the row entered its current stage: the start of the stage's current
+   * contiguous run; closed rows carry their closing time.
+   */
+  stageSince?: string
+  /** Results whose newest stored findings record (review or QA) is fail (D5). */
+  reworkRounds?: number
+  /** The plan the task serves; null when unlinked. */
+  planId?: string | null
+  /** A rework-stuck attention item is raised for the task (D5). */
+  reworkStuck?: boolean
 }
 
 /**
@@ -177,6 +215,10 @@ export interface TeamTaskRowQuery {
   groupId?: string
   /** Only rows targeting this worktree root; null = only rows without one. */
   worktree?: string | null
+  /** Only rows at one of these stages (a flow strip stage, team-workspace-redesign D4). */
+  stages?: readonly TeamTaskStage[]
+  /** Only rows serving this plan (the plan picker, D4). */
+  planId?: string
   /** Case-insensitive substring over the title. */
   search?: string
   /**
@@ -201,6 +243,8 @@ export function filterTeamTaskRows(rows: TeamTaskRow[], query: TeamTaskRowQuery 
     if (query.awaitingAcceptance && row.stage !== 'awaiting-acceptance') return false
     if (query.groupId && row.groupId !== query.groupId) return false
     if (query.worktree !== undefined && (row.worktree ?? null) !== query.worktree) return false
+    if (query.stages && (row.stage === null || !query.stages.includes(row.stage))) return false
+    if (query.planId !== undefined && row.planId !== query.planId) return false
     return true
   })
 }
@@ -343,4 +387,6 @@ export interface TeamWorkspaceSnapshot {
   summary: MorningSummary
   /** Last known identity of killed sessions named by rows and items. */
   directory: SessionDirectoryEntry[]
+  /** The team's rework alert threshold, 2–10 (team-workspace-redesign D5); absent reads as the default 3. */
+  reworkAlertRounds?: number
 }
