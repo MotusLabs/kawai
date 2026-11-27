@@ -13,6 +13,7 @@ import PhoneToday, { pausedPlans, phoneSections } from '../components/team/today
 import PendingAnswerBar from '../components/team/today/PendingAnswerBar'
 import { useSessionStore } from '../stores/sessionStore'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
+import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { UNDO_WINDOW_MS, resetPendingAnswerForTests, useTeamPendingAnswerStore } from '../stores/teamPendingAnswerStore'
 import { planDetail, planSummary } from './planViewFixtures'
 
@@ -77,6 +78,7 @@ afterEach(() => {
   resetPendingAnswerForTests()
   jest.useRealTimers()
   useTeamPlanStore.setState({ views: {}, reveal: null })
+  useTeamWorkspaceDataStore.setState({ views: {}, seen: new Set() })
   useSessionStore.setState({ connectionStatus: 'connecting' })
 })
 
@@ -193,6 +195,30 @@ test('N5: another client answering the card before the deadline cancels the send
   expect(useTeamPendingAnswerStore.getState()).toMatchObject({ pending: null, kept: { cardId: 'card-1', optionIndex: 1 } })
   expect(textOf(byId(renderer, 'phone-decision-notice')[0]!)).toContain('answered elsewhere')
   expect(byId(renderer, 'phone-decision-closed')).toHaveLength(1)
+})
+
+test('N5: after the answer view is left, the card leaving the team snapshot cancels the send with a notice', () => {
+  const workspace = useTeamWorkspaceDataStore.getState()
+  workspace.open('/repo')
+  const frame = (attention: AttentionItem[]) => ({ teamPath: '/repo', teamId: 't', tasks: [], attention, members: [],
+    approvalDefault: null, autoRequestedBy: [], directory: [], summary: null as never })
+  act(() => { workspace.apply(frame(items)) })
+  const renderer = mountToday()
+  openDecision(renderer, 'card-1')
+  pick(renderer, 0)
+  send(renderer)
+  // Leave for another area: the plan detail is no longer held, so only the snapshot can tell.
+  act(() => renderer.unmount())
+  mounted.splice(mounted.indexOf(renderer), 1)
+  act(() => { useTeamPlanStore.setState({ views: {}, reveal: null }) })
+  advance(2_000)
+  expect(useTeamPendingAnswerStore.getState().pending).not.toBeNull()
+  // Another client answers it: the next snapshot no longer lists the card's item.
+  act(() => { workspace.apply(frame(items.filter(entry => entry.link.id !== 'card-1'))) })
+  advance(UNDO_WINDOW_MS * 2)
+  expect(decides()).toHaveLength(0)
+  expect(useTeamPendingAnswerStore.getState()).toMatchObject({ pending: null, kept: { cardId: 'card-1', optionIndex: 1 } })
+  expect(useTeamPendingAnswerStore.getState().notice).toContain('answered elsewhere')
 })
 
 test('N6: the pending view states that closing or reloading the tab cancels the answer, and nothing is persisted', () => {
