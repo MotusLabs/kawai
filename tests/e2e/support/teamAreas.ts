@@ -60,3 +60,11 @@ export async function openSession(page: Page, sessionId: string) {
   await ensureSessions(page)
   await page.locator(`[data-session-id="${sessionId}"]`).first().click()
 }
+
+/** Return to Team mode from Sessions; it reopens where it was (D1). */
+export async function ensureTeam(page: Page) {
+  if (await page.getByTestId('sessions-shell').isVisible().catch(() => false)) {
+    await page.getByTestId('mode-team').click()
+    await expect(page.getByTestId('team-shell')).toBeVisible()
+  }
+}

@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
-import { clickTeamTab, ensureSessions, openSession } from './support/teamAreas'
+import { clickTeamTab, ensureSessions, ensureTeam, openSession } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -112,6 +112,7 @@ test('E01/E02: create and assign reaches one member; a refusal keeps the form; a
     // outstanding line names, then check the Human-sent peer row there.
     const outstandingText = (await outstanding.textContent()) ?? ''
     const taker = /claimed by (.+?) ·/.exec(outstandingText)?.[1] ?? 'Browser developer'
+    await ensureSessions(page)
     await page.locator('[data-session-id^="chat-"]').filter({ hasText: taker }).first().click()
     const peer = page.locator('[data-chat-role="peer"]').filter({ hasText: 'Please build it' }).first()
     await expect(peer).toBeVisible({ timeout: 20_000 })
@@ -231,11 +232,14 @@ test('E03: worktree-targeted subtasks reach only matching members and create no 
 
     // Each instruction spawns one member in its own worktree; the idle
     // main-checkout developer takes neither. No worktree is created.
-    await expect.poll(async () => page.getByTestId('session-spawned-badge').count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(2)
     await expect(page.getByTestId('task-outstanding-assignment')).toContainText(/claimed|delivered|uncertain/, { timeout: 30_000 })
+    // Spawn badges are navigator rows: Sessions mode shows them, then Team mode reopens on the subtask.
+    await ensureSessions(page)
+    await expect.poll(async () => page.getByTestId('session-spawned-badge').count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(2)
     const devPeers = page.locator('[data-chat-role="peer"]').filter({ hasText: /Build (API endpoints|Report UI) here/ })
     await expect(devPeers).toHaveCount(0)
     expect(git(['worktree', 'list', '--porcelain'], root)).toBe(worktreesBefore)
+    await ensureTeam(page)
 
     // The parent lists both children with their assignments.
     await panel.getByRole('button', { name: 'All tasks' }).click()

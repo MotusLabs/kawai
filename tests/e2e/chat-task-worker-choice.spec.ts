@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
 import { createChat, openTeamView, say, spawnedSession } from './support/taskResults'
-import { clickTeamTab, openSession } from './support/teamAreas'
+import { clickTeamTab, ensureSessions, openSession } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -138,6 +138,7 @@ test('a worker chosen in the New task form spawns on that provider; a cooling ch
     // Never routed elsewhere: this team's only spawned session is still the Z.AI
     // member — scoped to the team's checkouts, since earlier specs on the same
     // server leave spawned sessions of their own teams in the navigator.
+    await ensureSessions(page)
     const ours = page.locator('[data-session-id^="chat-"]').filter({ has: page.getByTestId('session-spawned-badge') })
       .filter({ has: page.locator([root, exportRoot, importRoot].map(path => `[title="${path}"]`).join(', ')) })
     await expect(ours).toHaveCount(1)
