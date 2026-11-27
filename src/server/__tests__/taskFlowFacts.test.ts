@@ -212,7 +212,8 @@ describe('S — rework-stuck items', () => {
     ['S2', true, 'in-review', 2, 3, null, false],
     ['S3', true, 'fixes-requested', 4, 3, null, true],
     ['S4', true, 'awaiting-acceptance', 5, 3, null, false],
-    ['S5', false, null, 5, 3, null, false],
+    // A closed task in any stage (the row's `*`): a rework stage and rounds past the threshold still raise nothing.
+    ['S5', false, 'in-review', 5, 3, null, false],
     ['S6', true, 'implementing', 3, 3, 3, false],
     ['S7', true, 'implementing', 4, 3, 3, true],
     ['S8', true, 'unstarted', 3, 3, null, false],

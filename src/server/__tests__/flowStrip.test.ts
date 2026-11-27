@@ -46,6 +46,10 @@ describe('F — flow strip', () => {
   // @covers: team-workspace › The task flow strip shows where work piles up › Writing is the bottleneck
   test('F3: three implementing rows and one in review: Writing is the bottleneck', () => check('F3'))
   test('F4: Planning and Writing tie on count: the older Planning is the bottleneck', () => check('F4'))
+  test('F4: on a count tie age decides before stage order: an older Writing beats the earlier Planning', () => {
+    const model = strip([...rows('unstarted', 2, 6), ...rows('implementing', 2, 24)])
+    expect(model.bottleneck).toBe('writing')
+  })
   test('F5: Review and QA tie on count and age: the earlier stage, Review, is the bottleneck', () => check('F5'))
   // @covers: team-workspace › The task flow strip shows where work piles up › Acceptance waits are the human's, not a bottleneck
   test('F6: four rows awaiting acceptance, two requiring the human: no bottleneck, You 2', () => check('F6'))
