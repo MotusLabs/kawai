@@ -24,7 +24,8 @@ async function checkO1(page: Page) {
   await expectViewport(page)
   // Team mode mounts no navigator (team-workspace-redesign D1): its labels are checked back in Sessions.
   await ensureSessions(page)
-  await expect(page.getByTestId('section-header').last().locator('.sr-only')).toContainText('dirty')
+  // The navigator remounts in Sessions, so read the fixture's own dirty worktree headers.
+  await expect(page.getByTestId('section-header').filter({ hasText: /scroll-\d+/ }).last().locator('.sr-only')).toContainText('dirty')
   facts = await viewportFacts(page)
   expect(facts.extent).toBeLessThanOrEqual(facts.height + 1)
   await expectViewport(page)
