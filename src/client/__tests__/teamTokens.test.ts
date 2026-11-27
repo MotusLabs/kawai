@@ -65,3 +65,13 @@ describe('K — Team mode tokens', () => {
     }
   })
 })
+
+// AX1's visible-focus half as a unit oracle: every focusable element inside
+// Team mode draws a 2 px outline in the focus token on keyboard focus (the
+// browser walk in tests/e2e/team-mode.spec.ts measures it on real controls).
+test('AX1: Team mode draws a 2 px focus-visible outline in --team-focus on every focusable element', () => {
+  const rule = /\.team-shell\s+:focus-visible\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+  expect(rule).toMatch(/outline:\s*2px solid var\(--team-focus\)\s*;/)
+  expect(rule).toMatch(/outline-offset:\s*2px\s*;/)
+  expect(teamTokens()['team-focus']).toMatch(/^#[0-9a-f]{6}$/)
+})
