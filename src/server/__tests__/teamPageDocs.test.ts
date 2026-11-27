@@ -1,4 +1,4 @@
-// @reads: docs/architecture/*.md, AGENTS.md
+// @reads: docs/architecture/**, AGENTS.md
 // The Team page docs (team-workspace-redesign 4.7, DC1): the architecture
 // reference's Team page bullet names the Team mode shell and its areas, and
 // no doc describes the retired attention bands or the eight-tab strip as the
