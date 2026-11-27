@@ -299,4 +299,13 @@ describe('AD3 and TY — Today composition', () => {
     expect(store.apply(frame([approval])).map(entry => entry.id)).toEqual([])
     expect(store.apply(frame([approval, question])).map(entry => entry.id)).toEqual([question.id])
   })
+
+  // @covers: team-workspace › The morning summary groups the interval's outcomes › Capacity waits state their runtime bound (E13)
+  test('the last 24 hours: only the runtime-only capacity bucket states its bound', () => {
+    mount([])
+    const notes = all('summary-runtime-only')
+    expect(notes).toHaveLength(1)
+    expect(notes[0]!.parent!.props['data-bucket']).toBe('capacityWaits')
+    expect(notes[0]!.children.join('')).toContain('Runtime only')
+  })
 })

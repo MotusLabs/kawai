@@ -4,8 +4,9 @@
 // TD1–TD10) — and Waiting on agents, folded; then the task flow strip, plans
 // in flight (the plan list store), agents now (the snapshot's members), and
 // the last 24 hours (the morning summary's buckets as counts that open their
-// items). The queue keeps its identity, focus, and toast rules (the toasts
-// live in the workspace data store); Today adds no command of its own.
+// items; a runtime-only bucket states its bound). The queue keeps its
+// identity, focus, and toast rules (the toasts live in the workspace data
+// store); Today adds no command of its own.
 // Below 768 px (`narrow`, D9) Today renders as the phone inbox (PhoneToday)
 // with the same controls.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -39,6 +40,9 @@ const BUCKETS: Array<{ key: keyof Omit<MorningSummary, 'since'>; title: string }
   { key: 'overrides', title: 'Overridden decisions' },
 ]
 
+/** The capacity bucket's bound (team-workspace E13): it lists only what the running server observed. */
+export const RUNTIME_ONLY_NOTE = 'Runtime only — lists only waits the running server has observed.'
+
 function Section({ title, testId, children }: { title: string; testId: string; children: ReactNode }) {
   return <section aria-label={title} data-testid={testId} className="rounded border border-team-border bg-team-panel p-3">
     <h3 className="text-sm font-semibold">{title}</h3>
@@ -56,6 +60,7 @@ function LastDay({ summary, onOpen }: { summary: MorningSummary; onOpen: (item: 
           aria-expanded={open === key} data-testid="today-bucket" onClick={() => setOpen(current => current === key ? null : key)}>
           {title}: <span className="font-semibold">{items.length}</span>
         </button>
+        {summary[key].runtimeOnly && <span className="ml-1 text-xs text-team-text-2" data-testid="summary-runtime-only">{RUNTIME_ONLY_NOTE}</span>}
         {open === key && <ul className="ml-3 mt-1 space-y-0.5">{items.map(item => <li key={item.id}>
           <button type="button" className="text-left text-xs hover:underline" data-testid="today-bucket-item" onClick={() => onOpen(item)}>{item.label}</button>
         </li>)}</ul>}
