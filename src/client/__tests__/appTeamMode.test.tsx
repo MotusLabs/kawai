@@ -428,3 +428,24 @@ describe('RL3', () => {
     expect(one('conversations-sub-delivery').props['aria-pressed']).toBe(true)
   })
 })
+
+describe('N — narrow viewport shell', () => {
+  test('below 768 px the real TeamShell renders the compact header, the bottom bar, and the phone inbox', () => {
+    (globalAny.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) =>
+      ({ matches: query === '(max-width: 767px)', addEventListener: () => {}, removeEventListener: () => {} })
+    fakeLocation.hash = '#/team/%2Fproj%2Fmain/today'
+    mountApp()
+    expect(byTestId('team-compact-header')).toHaveLength(1)
+    expect(byTestId('team-bottom-bar')).toHaveLength(1)
+    expect(byTestId('team-rail')).toHaveLength(0)
+    expect(byTestId('phone-today')).toHaveLength(1)
+    act(() => { one('team-bottom-plans').props.onClick() })
+    expect(location()).toEqual({ teamKey: '/proj/main', tab: 'plans' })
+    act(() => { one('team-compact-menu').props.onClick() })
+    act(() => { one('team-menu-agents').props.onClick() })
+    expect(location()).toEqual({ teamKey: '/proj/main', tab: 'agents' })
+    act(() => { one('team-compact-menu').props.onClick() })
+    act(() => { one('team-menu-sessions').props.onClick() })
+    expect(byTestId('sessions-shell')).toHaveLength(1)
+  })
+})

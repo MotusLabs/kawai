@@ -6,6 +6,8 @@
 // the last 24 hours (the morning summary's buckets as counts that open their
 // items). The queue keeps its identity, focus, and toast rules (the toasts
 // live in the workspace data store); Today adds no command of its own.
+// Below 768 px (`narrow`, D9) Today renders as the phone inbox (PhoneToday)
+// with the same controls.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { AttentionItem, MorningSummary, SummaryItem, TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import type { SendClientMessage, ServerMessage, Session } from '@shared/types'
@@ -17,6 +19,7 @@ import TeamAttentionQueue, { attentionKindLabel } from '../TeamAttentionQueue'
 import { AcceptanceControl, DecisionControl, PlanExecutionControl } from './TodayDetailControls'
 import { ApprovalControl, DeliveryControl, QuestionControl } from './TodayInlineControls'
 import ReworkControl from './ReworkControl'
+import PhoneToday from './PhoneToday'
 import TasksFlowStrip from '../flow/TasksFlowStrip'
 import { planIdOf, todayControlOf } from './todayControlKind'
 
@@ -61,7 +64,7 @@ function LastDay({ summary, onOpen }: { summary: MorningSummary; onOpen: (item: 
   </ul>
 }
 
-export default function TodayView({ teamKey, snapshot, navigate, sendMessage, subscribe, connected, connectionEpoch, sessions, groups }: {
+export default function TodayView({ teamKey, snapshot, navigate, sendMessage, subscribe, connected, connectionEpoch, sessions, groups, narrow = false }: {
   teamKey: string
   /** Null until the first snapshot arrives. */
   snapshot: TeamWorkspaceSnapshot | null
@@ -73,6 +76,8 @@ export default function TodayView({ teamKey, snapshot, navigate, sendMessage, su
   sessions: Session[]
   /** The team's group ids (the delivery control's hand-off suggestions). */
   groups: string[]
+  /** Below 768 px: the phone inbox (D9). */
+  narrow?: boolean
 }) {
   // Plans in flight read the plan list: Today holds its subscription while shown.
   useEffect(() => { useTeamPlanStore.getState().open(teamKey) }, [teamKey])
@@ -124,6 +129,8 @@ export default function TodayView({ teamKey, snapshot, navigate, sendMessage, su
     }
   }
 
+  if (narrow) return <PhoneToday teamKey={teamKey} items={items} loaded={snapshot !== null} plans={plans} renderControl={renderControl}
+    connected={connected} connectionEpoch={connectionEpoch} sendMessage={sendMessage} />
   const inFlight = (plans ?? []).filter(plan => plan.state === 'in-progress')
   const agents = (snapshot?.members ?? []).flatMap(group => group.members.map(member => ({ group, member })))
   return <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3" data-testid="today-view">

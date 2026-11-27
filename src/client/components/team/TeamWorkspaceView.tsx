@@ -38,6 +38,7 @@ import TeamAuditView from './TeamAuditView'
 import TeamTasksView from './TeamTasksView'
 import TodayView from './today/TodayView'
 import TeamRail from './shell/TeamRail'
+import BottomBar from './shell/BottomBar'
 import MetricsView, { resolveMetricsWindow } from './metrics/MetricsView'
 import { useMetricsStore } from '../../stores/metricsStore'
 import {
@@ -48,7 +49,7 @@ import {
   type TeamLocation,
 } from '../../utils/teamLocation'
 
-export default function TeamWorkspaceView({ teamKey, location, sendMessage, subscribe, onOpenNewSession, connected, connectionEpoch, onCreateWorktree }: {
+export default function TeamWorkspaceView({ teamKey, location, sendMessage, subscribe, onOpenNewSession, connected, connectionEpoch, onCreateWorktree, narrow = false }: {
   teamKey: string
   location: TeamLocation
   sendMessage: SendClientMessage
@@ -61,6 +62,8 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
   connectionEpoch: number
   /** Opens the repository branch browser (the task pickers' worktree creation). */
   onCreateWorktree?: (projectPath: string) => void
+  /** Below 768 px (D9): the bottom bar replaces the rail, and Today renders as the phone inbox. */
+  narrow?: boolean
 }) {
   // The page follows the location store directly, so a navigation re-renders
   // it even when a host's prop has not caught up; the prop seeds the first
@@ -207,7 +210,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
   const plansList = plans?.plans ?? null
 
   return <main data-testid="team-workspace" data-team-key={teamKey} className="flex min-h-0 min-w-0 flex-1 bg-team-bg text-team-text">
-    <TeamRail area={area} onOpen={openArea} snapshot={workspaceData?.snapshot ?? null} plans={plansList} strategy={strategy} />
+    {!narrow && <TeamRail area={area} onOpen={openArea} snapshot={workspaceData?.snapshot ?? null} plans={plansList} strategy={strategy} />}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <header className="border-b border-team-border px-3 py-2">
       <h2 className="truncate font-medium" data-testid="team-workspace-title" title={teamKey}>{AREA_LABELS[area]}</h2>
@@ -218,7 +221,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
     <div className="flex min-h-0 flex-1 flex-col" data-testid={`team-area-body-${area}`}>
       {area === 'today' && <TodayView teamKey={teamKey} snapshot={workspaceData?.snapshot ?? null} navigate={navigate}
         sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected && !unknown} connectionEpoch={connectionEpoch}
-        sessions={liveRows} groups={groups.groups.map(group => group.id)} />}
+        sessions={liveRows} groups={groups.groups.map(group => group.id)} narrow={narrow} />}
       {area === 'conversations' && !unknown && <ConversationsView teamKey={teamKey} sub={conversationSub} selectedId={currentLocation.id}
         sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected} connectionEpoch={connectionEpoch}
         sessions={liveSessions} groups={groups.groups.map(group => ({ id: group.id, label: group.label }))} navigate={navigate} />}
@@ -275,6 +278,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
         onOpenThread={threadId => navigate({ teamKey, tab: 'conversations', sub: 'threads', id: threadId })}
       /></AreaLayout>}
     </div>
+    {narrow && <BottomBar area={area} onOpen={openArea} snapshot={workspaceData?.snapshot ?? null} plans={plansList} />}
     </div>
   </main>
 }

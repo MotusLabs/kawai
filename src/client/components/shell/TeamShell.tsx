@@ -7,6 +7,8 @@
 // tokens are declared on this root (`.team-shell`), so Team mode keeps its
 // own dark look whatever the Sessions theme is. The shell records every
 // location it shows as `lastLocation`, which the mode switch reopens (M1).
+// Below 768 px (D9) a compact header replaces the top bar and the router
+// renders the bottom bar and the phone Today.
 import { useEffect, useMemo, useRef } from 'react'
 import type { SendClientMessage, ServerMessage } from '@shared/types'
 import type { WorkspaceRepository } from '@shared/workspace'
@@ -22,6 +24,8 @@ import TeamWorkspaceView from '../team/TeamWorkspaceView'
 import CommandPalette, { paletteEntries } from '../team/shell/CommandPalette'
 import TeamSwitcher from '../team/shell/TeamSwitcher'
 import TopBar from '../team/shell/TopBar'
+import CompactHeader from '../team/shell/CompactHeader'
+import { useIsMobileLayout } from '../../hooks/useMobileLayout'
 
 const EMPTY_MESSAGES: never[] = []
 
@@ -44,6 +48,7 @@ export default function TeamShell({
   onCreateWorktree?: (projectPath: string) => void
 }) {
   const navigate = useTeamLocationStore(state => state.navigate)
+  const narrow = useIsMobileLayout()
   const teamKey = location.teamKey
   const paletteOpen = useTeamWorkspaceStore(state => state.paletteOpen)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -66,7 +71,10 @@ export default function TeamShell({
   }
   return <div data-testid="team-shell" data-team-key={teamKey}
     className="team-shell flex min-h-0 min-w-0 flex-1 flex-col bg-team-bg text-team-text">
-    <TopBar mode="team" markers={markers} onSessions={onSessions} onTeam={onTeam} teamAvailable
+    {narrow ? <CompactHeader heading={heading} area={location.tab} onSessions={onSessions}
+      onOpen={area => navigate({ teamKey, tab: area })}
+      switcher={<TeamSwitcher location={location} repositories={repositories} onSwitch={next => navigate(next)} />} />
+    : <TopBar mode="team" markers={markers} onSessions={onSessions} onTeam={onTeam} teamAvailable
       connectionStatus={connectionStatus}
       start={<>
         <h1 className="min-w-0 truncate text-sm font-semibold" data-testid="context-heading">{heading}</h1>
@@ -77,10 +85,10 @@ export default function TeamShell({
         className="inline-flex min-h-[32px] items-center rounded border border-border px-2 text-xs text-secondary hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-team-focus"
         onClick={() => useTeamWorkspaceStore.getState().setPaletteOpen(true)}>
         ⌘K
-      </button>} />
+      </button>} />}
     <TeamWorkspaceView teamKey={teamKey} location={location} sendMessage={sendMessage} subscribe={subscribe}
       onOpenNewSession={onOpenNewSession} connected={connectionStatus === 'connected'} connectionEpoch={connectionEpoch}
-      onCreateWorktree={onCreateWorktree} />
+      onCreateWorktree={onCreateWorktree} narrow={narrow} />
     {paletteOpen && <CommandPalette entries={entries} onClose={closePalette} />}
   </div>
 }

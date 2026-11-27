@@ -17,7 +17,7 @@ import PlanDecisionCard from '../PlanDecisionCard'
 import PlanExecutionSection from '../PlanExecutionSection'
 import TaskResultsSection from '../TaskResultsSection'
 
-function usePlanDetail(teamPath: string, planId: string, connected: boolean, connectionEpoch: number, sendMessage: SendClientMessage) {
+export function usePlanDetail(teamPath: string, planId: string, connected: boolean, connectionEpoch: number, sendMessage: SendClientMessage) {
   useEffect(() => { useTeamPlanStore.getState().open(teamPath, planId) }, [teamPath, planId])
   useEffect(() => {
     if (!connected) return

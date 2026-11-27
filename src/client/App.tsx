@@ -1,6 +1,7 @@
 // Root component: the shell for the route (team-workspace-redesign D1) —
 // Team mode's `TeamShell` exactly when the URL names a team location, else
-// the `SessionsShell` — plus the dialogs and the WebSocket subscription that
+// the `SessionsShell` — plus the dialogs, the pending decision answer's undo
+// bar (D9), and the WebSocket subscription that
 // routes every server message into stores and local state. The navigator
 // model, selection fallbacks, shortcuts, and worktree flows live in
 // `components/shell/`; Team mode never changes `selectedSessionId` (I1).
@@ -32,6 +33,7 @@ import { startTeamViewMigration } from './stores/teamViewMigration'
 import { openSessionsMode, openTeamMode, useTeamPageRoute } from './hooks/useTeamLocation'
 import SessionsShell from './components/shell/SessionsShell'
 import TeamShell from './components/shell/TeamShell'
+import PendingAnswerBar from './components/team/today/PendingAnswerBar'
 import TopBar from './components/team/shell/TopBar'
 import { useModeMarkers } from './components/team/shell/ModeSwitch'
 import { useNavigationModel } from './components/shell/useNavigationModel'
@@ -410,6 +412,7 @@ export default function App() {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {shell}
+      <PendingAnswerBar />
 
       <NewSessionModal
         isOpen={isModalOpen}
