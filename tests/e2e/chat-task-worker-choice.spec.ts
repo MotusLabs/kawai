@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
 import { createChat, openTeamView, say, spawnedSession } from './support/taskResults'
+import { clickTeamTab, openSession } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -75,7 +76,7 @@ test('a worker chosen in the New task form spawns on that provider; a cooling ch
     })
     // Under that adverse order the helper must return this team's session.
     expect(lead).not.toBe(dupLead)
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await openTeamView(page, 'tasks')
     const panel = page.getByTestId('team-tasks')
 
@@ -106,7 +107,7 @@ test('a worker chosen in the New task form spawns on that provider; a cooling ch
 
     // The member spawns on Z.AI's model in the task's worktree.
     const member = await spawnedSession(page, exportRoot)
-    await page.locator(`[data-session-id="${member}"]`).click()
+    await openSession(page, member)
     await expect(page.getByTestId('chat-view')).toContainText('GLM Flash', { timeout: 15_000 })
     await expect(page.locator('[data-chat-role="peer"]').filter({ hasText: 'Build the export' }).first()).toBeVisible({ timeout: 20_000 })
     await page.screenshot({ path: info.outputPath('02-member-spawned-on-zai.png') })
@@ -116,7 +117,7 @@ test('a worker chosen in the New task form spawns on that provider; a cooling ch
     await expect(page.getByTestId('chat-view')).toContainText('API Error: 429', { timeout: 15_000 })
 
     // The picker now reads the provider's cooldown; the next task chooses it anyway.
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await openTeamView(page, 'tasks')
     await newTask('Import CSV', importRoot, 'Build the import')
     await expect(picker.getByTestId('task-assign-worker-provider-zai')).toContainText('cooling until', { timeout: 15_000 })
@@ -126,7 +127,7 @@ test('a worker chosen in the New task form spawns on that provider; a cooling ch
     await expect(page.getByTestId('task-outstanding-assignment')).toContainText('group devs', { timeout: 20_000 })
 
     // The Mailbox row waits on the choice with its retry time.
-    await page.getByTestId('team-tab-mailbox').click()
+    await clickTeamTab(page, 'mailbox')
     const mailbox = page.getByTestId('team-mailbox')
     await mailbox.getByTestId('mailbox-section-toggle-Queued').click()
     const row = mailbox.locator('[data-message-id]').filter({ hasText: 'Build the import' }).first()

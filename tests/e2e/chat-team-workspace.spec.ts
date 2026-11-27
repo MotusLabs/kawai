@@ -12,6 +12,7 @@ import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createChat, createTask, openTaskId, resultsTeam, say, seedResult, spawnedSession } from './support/taskResults'
 import { discardMail, seedMail } from './support/workspaceSeed'
+import { openSession, openToday } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 test.describe.configure({ mode: 'serial' })
@@ -48,7 +49,7 @@ test('E05: an approval is a human-required item linking to its card; urgent mail
   try {
     await say(page, team.dev, 'approval')
     await expect(allow(page)).toBeVisible()
-    await openTab(page, team.root, 'tasks')
+    await openToday(page, team.root)
     const item = queue(page).getByTestId('attention-human').locator('[data-kind="approval"]')
     await expect(item).toHaveCount(1)
     await expect(item).toContainText('Approval requested: Bash')
@@ -65,7 +66,7 @@ test('E05: an approval is a human-required item linking to its card; urgent mail
     await page.getByTestId('mailbox-section-toggle-Queued').click()
     await expect(page.getByTestId('team-mailbox')).toContainText('awaiting an approval or answer')
     // …and is delivered only after the approval resolves.
-    await page.locator(`[data-session-id="${team.dev}"]`).click()
+    await openSession(page, team.dev)
     await expect(peers(page).filter({ hasText: 'Urgent direct note' })).toHaveCount(0)
     await allow(page).click()
     await expect(peers(page).filter({ hasText: 'Urgent direct note' })).toHaveCount(1, { timeout: 30_000 })
@@ -101,23 +102,29 @@ test('E13 + Phase 2: the morning summary fills each bucket, an accepted result i
     const resultId = seedResult(taskId, lead, team.worktree)
     await say(page, lead, 'hello')
     await expect(page.getByTestId('chat-transcript')).toContainText('Fixture response')
-    await openTab(page, team.root, 'tasks')
-    await toTaskList(page)
-    await page.getByTestId('band-toggle-summary').click()
-    const bucket = (name: string) => page.locator(`[data-testid="summary-bucket"][data-bucket="${name}"]`)
-    await expect(bucket('Completed results')).toContainText('awaiting acceptance')
-    await expect(bucket('Capacity waits')).toContainText('at capacity')
-    await expect(bucket('Capacity waits').getByTestId('summary-runtime-only')).toContainText('Runtime only')
-    await expect(bucket('Approvals').getByTestId('summary-item')).toHaveCount(1)
+    // Today's Last 24 hours lists each bucket as a count that opens its items.
+    await openToday(page, team.root)
+    const bucket = (key: string) => page.getByTestId('today-last-day').locator(`[data-bucket="${key}"]`)
+    const items = async (key: string) => {
+      const toggle = bucket(key).getByTestId('today-bucket')
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+      return bucket(key).getByTestId('today-bucket-item')
+    }
+    await expect(await items('completedResults')).toContainText(['awaiting acceptance'])
+    await expect(await items('capacityWaits')).toContainText(['at capacity'])
+    await expect(bucket('capacityWaits').getByTestId('summary-runtime-only')).toContainText('Runtime only')
+    await expect(await items('approvals')).toHaveCount(1)
     // The fixture writes no CLI transcript, so its own delivered mail also lands uncertain.
-    await expect(bucket('Uncertain deliveries').getByTestId('summary-item').first()).toContainText('Delivery uncertain')
-    await expect(bucket('Finished turns without a result')).toContainText('finished with no result')
+    await expect((await items('uncertainDeliveries')).first()).toContainText('Delivery uncertain')
+    await expect(await items('finishedTurnsWithoutResult')).toContainText(['finished with no result'])
     // A finished turn is never a completion: the result belongs to the other bucket.
-    await expect(bucket('Completed results').getByTestId('summary-item')).toHaveCount(1)
+    await expect(await items('completedResults')).toHaveCount(1)
     await page.screenshot({ path: info.outputPath('workspace-summary.png') })
     // Phase 2: the unaccepted result is a stage and a human-required item.
-    const row = page.locator(`[data-task-id="${taskId}"]`)
-    await expect(row.getByTestId('task-stage')).toHaveText('Awaiting acceptance')
+    await openTab(page, team.root, 'tasks')
+    await toTaskList(page)
+    await expect(page.locator(`[data-task-id="${taskId}"]`).getByTestId('task-stage')).toHaveText('Awaiting acceptance')
+    await openToday(page, team.root)
     const pending = queue(page).locator(`[data-item-id="pending-acceptance:${resultId}"]`)
     await expect(pending).toBeVisible()
     await pending.getByTestId('attention-action').click()
@@ -125,13 +132,13 @@ test('E13 + Phase 2: the morning summary fills each bucket, an accepted result i
     await page.getByTestId('task-accept').click()
     await page.getByTestId('task-accept-confirm-button').click()
     await expect(page.getByTestId('task-detail')).toContainText(/accepted/i)
-    await openTab(page, team.root, 'mailbox')
+    await openToday(page, team.root)
     await expect(queue(page).locator(`[data-item-id="pending-acceptance:${resultId}"]`)).toHaveCount(0)
-    await expect(bucket('Completed results')).toContainText('— accepted')
+    await expect(await items('completedResults')).toContainText(['— accepted'])
     // Resolve the approval, drop the connection with a reload: counts converge, no toast.
-    await page.locator(`[data-session-id="${dev}"]`).click()
+    await openSession(page, dev)
     await allow(page).click()
-    await openTab(page, team.root, 'tasks')
+    await openToday(page, team.root)
     await page.reload()
     await expect(page.getByTestId('attention-summary')).not.toContainText('loading')
     await expect(queue(page).locator('[data-kind="approval"]')).toHaveCount(0)
@@ -147,7 +154,7 @@ test('E14: narrow list/detail/Back keeps filters and drafts; keyboard handling r
     await page.goto('/')
     const lead = await createChat(page, team.root, 'WS lead narrow', 'leads')
     await createChat(page, other.root, 'WS lead other', 'leads')
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await openTab(page, team.root, 'tasks')
     await createTask(page, { title: 'WS narrow in worktree', direction: 'Has a worktree', worktree: team.worktree })
     const worktreeTask = await openTaskId(page)
@@ -165,10 +172,10 @@ test('E14: narrow list/detail/Back keeps filters and drafts; keyboard handling r
     await page.screenshot({ path: info.outputPath('workspace-narrow-list.png') })
     // A composer draft survives a visit to the Team page and back.
     await page.setViewportSize({ width: 1280, height: 900 })
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await page.getByLabel('Message Claude').fill('unsent draft')
     await openTab(page, team.root, 'tasks')
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await expect(page.getByLabel('Message Claude')).toHaveValue('unsent draft')
     await page.getByLabel('Message Claude').fill('')
 
@@ -176,10 +183,10 @@ test('E14: narrow list/detail/Back keeps filters and drafts; keyboard handling r
     const first = seedMail({ root: team.root, fromSession: lead, fromGroup: 'leads', body: 'Held one', toKind: 'session', toId: lead, uncertainFor: lead })
     const next = seedMail({ root: team.root, fromSession: lead, fromGroup: 'leads', body: 'Held two', toKind: 'session', toId: lead, uncertainFor: lead })
     await second.goto(page.url().split('#')[0]!)
-    await openTab(page, team.root, 'tasks')
+    await openToday(page, team.root)
     const action = (id: string) => queue(page).locator(`[data-item-id="uncertain-delivery:${id}"] [data-testid="attention-action"]`)
     // A change in the team (a turn in the second tab) refreshes the snapshot with the seeded rows.
-    await second.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(second, lead)
     await second.getByLabel('Message Claude').fill('hello')
     await second.getByRole('button', { name: 'Send', exact: true }).click()
     await expect(action(first)).toBeVisible()

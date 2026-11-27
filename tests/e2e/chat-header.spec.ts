@@ -5,6 +5,7 @@
 // and the kill confirmation (Cancel, Escape, confirm).
 import { expect, test, type Page } from '@playwright/test'
 import { killChat, openSessionMenu } from './support/chatHeader'
+import { ensureSessions } from './support/teamAreas'
 
 // Serial: every client selects each newly created session (App.tsx
 // session-created), so parallel creations would yank each other's view.
@@ -14,6 +15,7 @@ test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development
 
 async function createChat(page: Page, name: string) {
   await page.goto('/')
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Session kind').selectOption('chat')

@@ -1,6 +1,7 @@
 // Real app, isolated server/DB and deterministic wire projections; no model calls.
 import { expect, test, type Page } from '@playwright/test'
 import { documentScrollFixture, expectViewport, scrollOracles, viewportFacts } from './fixtures/teamDocumentScroll'
+import { ensureSessions, openToday } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 test.describe.configure({ mode: 'serial' })
@@ -18,8 +19,13 @@ async function checkO1(page: Page) {
   await fixture.openChat(page)
   await page.getByTestId('workspace-flow-region').evaluate(el => { el.scrollTop = 900 })
   await fixture.team(page)
+  let facts = await viewportFacts(page)
+  expect(facts.extent).toBeLessThanOrEqual(facts.height + 1)
+  await expectViewport(page)
+  // Team mode mounts no navigator (team-workspace-redesign D1): its labels are checked back in Sessions.
+  await ensureSessions(page)
   await expect(page.getByTestId('section-header').last().locator('.sr-only')).toContainText('dirty')
-  const facts = await viewportFacts(page)
+  facts = await viewportFacts(page)
   expect(facts.extent).toBeLessThanOrEqual(facts.height + 1)
   await expectViewport(page)
 }
@@ -71,7 +77,11 @@ const otherScrolls = (page: Page) => page.evaluate(() => [
   document.querySelector('[data-testid="workspace-flow-region"]'), document.querySelector('#attention'),
 ].map(el => el?.scrollTop ?? 0))
 
+/** The attention queue lives on Today (team-workspace-redesign D3); its links open the plan and reveal. */
+const toToday = (page: Page) => openToday(page, fixture.root)
+
 async function reveal(page: Page, kind: 'card' | 'change', keyboard = false, hostile = false) {
+  await toToday(page)
   const button = action(page, kind)
   await button.scrollIntoViewIfNeeded()
   if (keyboard) await button.focus()
@@ -97,6 +107,7 @@ const checks: Record<typeof scrollOracles[number][0], (page: Page) => Promise<vo
     await prepare(page)
     fixture.update({ tall: true })
     await expect(card(page)).toContainText('Tall card')
+    await toToday(page)
     await action(page, 'card').click()
     await expect(card(page)).toBeFocused()
     const outer = (await pane(page).boundingBox())!
@@ -112,6 +123,7 @@ const checks: Record<typeof scrollOracles[number][0], (page: Page) => Promise<vo
     await prepare(page)
     fixture.update({ missing: true })
     await expect(card(page)).toHaveCount(0)
+    await toToday(page)
     await action(page, 'card').click()
     await expect(page.locator('#plan-title')).toBeFocused()
     expect(await pane(page).evaluate(el => el.scrollTop)).toBeLessThan(60)
@@ -201,6 +213,7 @@ test('O3/O4/O8 boundary: hostile document cannot mask unrestricted reveal mutant
       Object.assign(window, { restoreScrollMutant: () => { Element.prototype.scrollTo = original; window.scrollTo(0, 0) } })
     }, id)
     try {
+      await toToday(page)
       await action(page, kind).click()
       await expect.poll(async () => (await viewportFacts(page)).documentScroll).toBeGreaterThan(1)
     } finally {

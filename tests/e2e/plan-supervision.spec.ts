@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as pollDelay } from 'node:timers/promises'
 import { createChat, git, initOrigin, initPlanRepository, seedPlan, submitRound, validateUntilReady } from './fixtures/planWalkthrough'
+import { openToday } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -212,8 +213,11 @@ test('supervision walkthrough: a Lead-answered card, the owner override, and a c
     // The override's fix task exists: the card lists it and the attention
     // queue carries the plan-fix item.
     await expect(panel.getByTestId('plan-decision-fixes')).toBeVisible({ timeout: 20_000 })
+    // The queue lives on Today; Back returns to the plan as it was left.
     const queue = page.getByTestId('team-attention-queue')
+    await openToday(page, root)
     await expect(queue.locator('[data-kind="plan-fix"]')).toBeVisible({ timeout: 30_000 })
+    await page.goBack()
     await expect(panel.getByTestId('plan-decision-history')).toContainText('superseded')
 
     // Rounds 2 and 3 fail their reviews the same way, keeping F1 open: two
@@ -241,6 +245,7 @@ test('supervision walkthrough: a Lead-answered card, the owner override, and a c
     await expect(panel.getByTestId('plan-execution-convergence')).toContainText('Open P0/P1 by review: 1 → 1 → 1')
     await expect(panel.getByTestId('plan-execution-convergence-signals')).toContainText('S4 stagnation')
     // The card is the stall's one attention item, owned by the Lead role.
+    await openToday(page, root)
     await expect(queue.locator('[data-kind="decision-question"]').filter({ hasText: 'needs a diagnosis' })).toBeVisible({ timeout: 30_000 })
     await expect(queue.locator('[data-kind="plan-stall"]')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('supervision-stall.png') })

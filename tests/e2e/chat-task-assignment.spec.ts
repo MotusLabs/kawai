@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
+import { clickTeamTab, ensureSessions, openSession } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -36,6 +37,7 @@ function teamRoot(worktrees: string[] = []) {
 }
 
 async function createChat(page: Page, root: string, name: string, group: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)
@@ -49,7 +51,7 @@ async function createChat(page: Page, root: string, name: string, group: string)
 
 /** A fixture turn leaves the session demonstrably idle for dispatch. */
 async function makeIdle(page: Page, session: string) {
-  await page.locator(`[data-session-id="${session}"]`).click()
+  await openSession(page, session)
   await page.getByLabel('Message Claude').fill('hello')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByTestId('chat-status')).toHaveText('waiting', { timeout: 15_000 })
@@ -59,7 +61,7 @@ async function makeIdle(page: Page, session: string) {
 async function openTasks(page: Page) {
   // From a chat, the Team button (it waits for the header to lay out); on the Team page there is none.
   if (!(await page.getByTestId('team-workspace').isVisible().catch(() => false))) await page.getByTestId('chat-team-button').click()
-  await page.getByTestId('team-tab-tasks').click()
+  await clickTeamTab(page, 'tasks')
   await expect(page.getByTestId('team-tasks')).toBeVisible()
 }
 
@@ -72,7 +74,7 @@ test('E01/E02: create and assign reaches one member; a refusal keeps the form; a
     const devA = await createChat(page, root, 'Browser developer A', 'devs')
     await createChat(page, root, 'Browser developer B', 'devs')
     await makeIdle(page, devA)
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await openTasks(page)
     const panel = page.getByTestId('team-tasks')
 
@@ -114,7 +116,7 @@ test('E01/E02: create and assign reaches one member; a refusal keeps the form; a
     const peer = page.locator('[data-chat-role="peer"]').filter({ hasText: 'Please build it' }).first()
     await expect(peer).toBeVisible({ timeout: 20_000 })
     await expect(peer).toContainText('Human')
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     // Back on the Team page's list (the button's URL carries no selection,
     // so the list is showing), the row shows the assignment too.
     await openTasks(page)
@@ -123,7 +125,7 @@ test('E01/E02: create and assign reaches one member; a refusal keeps the form; a
     // E01's replay: after a reload (the reconnect stand-in) the task still
     // has exactly one instruction under it.
     await page.reload()
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await openTasks(page)
     await panel.locator('[data-task-id]').first().locator('button').first().click()
     await expect(page.getByTestId('task-outstanding-assignment')).toContainText('group devs')
@@ -140,7 +142,7 @@ test('reassignment requires an explicit choice; stop supersedes and keeps histor
     const lead = await createChat(page, root, 'Browser team lead', 'leads')
     const dev = await createChat(page, root, 'Browser developer', 'devs')
     await makeIdle(page, dev)
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await openTasks(page)
     const panel = page.getByTestId('team-tasks')
     await panel.locator('summary', { hasText: 'New task' }).click()
@@ -187,7 +189,7 @@ test('E03: worktree-targeted subtasks reach only matching members and create no 
     const lead = await createChat(page, root, 'Browser team lead', 'leads')
     const dev = await createChat(page, root, 'Browser main developer', 'devs')
     await makeIdle(page, dev)
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await openTasks(page)
     const panel = page.getByTestId('team-tasks')
 
