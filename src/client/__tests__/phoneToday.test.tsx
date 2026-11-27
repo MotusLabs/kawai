@@ -232,3 +232,22 @@ test('N6: the pending view states that closing or reloading the tab cancels the 
   expect(stored.filter(key => key.toLowerCase().includes('answer'))).toEqual([])
   expect('persist' in useTeamPendingAnswerStore).toBe(false)
 })
+
+// N1 (≥ 44×44 px action targets): every button phone Today and the decision
+// view render carries the 44 px minimum; full-width rows need only the height.
+test('N1: every phone Today and decision-view action target is at least 44 px tall, and the decision view\'s at least 44 px wide', () => {
+  const classes = (node: TestRenderer.ReactTestInstance) => String(node.props.className ?? '').split(/\s+/)
+  const renderer = mountToday()
+  const rows = renderer.root.findAll(node => node.type === 'button')
+  expect(rows.length).toBeGreaterThan(0)
+  for (const button of rows) expect([textOf(button), classes(button).includes('min-h-[44px]')]).toEqual([textOf(button), true])
+  openDecision(renderer, 'card-1')
+  pick(renderer, 1)
+  const decisionTargets = () => byId(renderer, 'phone-decision')[0]!.findAll(node => node.type === 'button')
+  const sized = (button: TestRenderer.ReactTestInstance) => classes(button).includes('min-h-[44px]') && classes(button).includes('min-w-[44px]')
+  expect(decisionTargets().map(button => button.props['data-testid'])).toEqual(expect.arrayContaining(['phone-decision-close', 'phone-decision-option', 'phone-decision-send']))
+  for (const button of decisionTargets()) expect([button.props['data-testid'], sized(button)]).toEqual([button.props['data-testid'], true])
+  send(renderer)
+  expect(byId(renderer, 'phone-decision-undo')).toHaveLength(1)
+  for (const button of decisionTargets()) expect([button.props['data-testid'], sized(button)]).toEqual([button.props['data-testid'], true])
+})
