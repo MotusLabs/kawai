@@ -94,3 +94,19 @@ test('every former tab replaces into its area: mailbox, members, and metrics wit
     act(() => { renderer.unmount() })
   }
 })
+
+// @covers: team-workspace › The Team page location is in the URL › Back returns to the previous tab
+test('switching Tasks to Conversations pushes one entry, and Back restores the Tasks location', () => {
+  fakeLocation.hash = '#/team/k/tasks'
+  const renderer = mount()
+  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: 'k', tab: 'tasks' })
+  act(() => { useTeamLocationStore.getState().navigate({ teamKey: 'k', tab: 'conversations', sub: 'threads' }) })
+  expect(pushes).toEqual(['#/team/k/conversations/threads'])
+  expect(useTeamLocationStore.getState().location?.tab).toBe('conversations')
+  // The browser's Back: the previous entry's hash, then popstate.
+  fakeLocation.hash = '#/team/k/tasks'
+  fire('popstate')
+  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: 'k', tab: 'tasks' })
+  expect([pushes.length, replaces.length]).toEqual([1, 0])
+  act(() => { renderer.unmount() })
+})

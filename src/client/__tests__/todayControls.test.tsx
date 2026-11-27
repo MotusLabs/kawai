@@ -308,4 +308,40 @@ describe('AD3 and TY — Today composition', () => {
     expect(notes[0]!.parent!.props['data-bucket']).toBe('capacityWaits')
     expect(notes[0]!.children.join('')).toContain('Runtime only')
   })
+
+  // @covers: team-workspace › Today lists what needs the human and acts in place › Today shows the work overview
+  test('Today shows the task flow, plans in flight, live agents, and the last 24 hours beside the inbox', () => {
+    useTeamPlanStore.getState().open(TEAM)
+    act(() => {
+      useTeamPlanStore.getState().applySnapshot({ type: 'team-plans-snapshot', teamPath: TEAM, teamId: 't', plans: [
+        planSummary('p-live', { title: 'Ship v2', state: 'in-progress' }), planSummary('p-draft', { title: 'Later', state: 'draft' })] })
+    })
+    const task = { id: 't-1', title: 'Export', status: 'open', stage: 'implementing', accountable: null, groupId: null, worktree: null,
+      waitingReason: null, needsReevaluation: false, acknowledgement: null, nextAction: null, requiresHuman: false,
+      stageSince: '2026-10-14T00:00:00.000Z', reworkRounds: 0, planId: null, reworkStuck: false } as never
+    const group = { id: 'devs', label: 'Developers', members: [{ sessionId: 'dev-1', name: 'Dev one', spawned: true, profile: 'opus',
+      status: 'working', taskId: 't-1' }] } as never
+    act(() => {
+      renderer = TestRenderer.create(<TodayView teamKey={TEAM} snapshot={{ ...snapshotOf([approval]), tasks: [task], members: [group] }}
+        navigate={() => {}} sendMessage={message => { sent.push(message) }} subscribe={subscribe} connected connectionEpoch={0}
+        sessions={[]} groups={['devs']} />)
+    })
+    expect(all('team-attention-queue')).toHaveLength(1)
+    expect(textOf(one('flow-strip'))).toContain('Task flow')
+    expect(all('today-plan').map(node => textOf(node))).toEqual(['Ship v2'])
+    expect(all('today-agent').map(node => textOf(node))).toEqual(['Dev one'])
+    expect(all('today-bucket').length).toBeGreaterThanOrEqual(5)
+  })
+
+  // @covers: team-workspace › Today lists what needs the human and acts in place › A second answer is refused
+  test('an approval answered elsewhere: the stale Approve is refused inline, and the item leaves on the next update', () => {
+    const { update } = mount([approval])
+    expand(approval.id)
+    act(() => { one('today-approve').props.onClick() })
+    push({ type: 'error', message: 'No pending approval with id req-1; it may already be answered or cancelled' })
+    expect(textOf(one('today-refusal'))).toContain('No pending approval with id req-1')
+    update([])
+    expect(renderer!.root.findAll(node => node.props['data-item-id'] === approval.id)).toHaveLength(0)
+    expect(all('today-refusal')).toHaveLength(0)
+  })
 })

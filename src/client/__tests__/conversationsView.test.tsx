@@ -184,3 +184,28 @@ test('the sub-view switch navigates to the other sub-view', () => {
   expect(navigated).toEqual([{ teamKey: 'dev', tab: 'conversations', sub: 'delivery' }])
   act(() => renderer.unmount())
 })
+
+// @covers: team-workspace › Conversations holds threads and delivery operations › Delivery sections lead with actions
+test('Delivery leads with Held for review, expanded, while Queued (2) and Scheduled (3) start collapsed', () => {
+  const sent: ClientMessage[] = []
+  const renderer = mount('delivery', sent)
+  const later = new Date(Date.now() + 3_600_000).toISOString()
+  act(() => {
+    useTeamMailboxStore.getState().apply({ type: 'team-mailbox-snapshot', teamPath: 'dev', teamId: 'team', messages: [
+      message('held', 'uncertain'), message('q1', 'queued'), message('q2', 'queued'),
+      message('s1', 'queued', { deliverAt: later }), message('s2', 'queued', { deliverAt: later }), message('s3', 'queued', { deliverAt: later }),
+    ] })
+  })
+  const sections = renderer.root.findAll(node => typeof node.type === 'string' && node.props['data-mailbox-section'] !== undefined)
+    .map(node => node.props['data-mailbox-section'] as string)
+  expect(sections[0]).toBe('Held for review')
+  const toggle = (key: string) => renderer.root.findByProps({ 'data-testid': `mailbox-section-toggle-${key}` })
+  const count = (key: string) => textOf(renderer.root.findByProps({ 'data-testid': `mailbox-section-count-${key}` }))
+  expect(toggle('Held for review').props['aria-expanded']).toBe(true)
+  expect([toggle('Queued').props['aria-expanded'], toggle('Scheduled').props['aria-expanded']]).toEqual([false, false])
+  expect([count('Queued'), count('Scheduled')]).toEqual(['2 messages', '3 messages'])
+  expect(withButtons(renderer)).toEqual(['held'])
+  const actions = renderer.root.findByProps({ 'data-testid': 'mailbox-actions' })
+  expect(actions.findAll(node => typeof node.type === 'string' && node.type === 'button').map(node => textOf(node))).toEqual(['Retry', 'Discard'])
+  act(() => renderer.unmount())
+})

@@ -608,6 +608,7 @@ describe('buildWorkspaceView chat worktree placement', () => {
 })
 
 describe('buildWorkspaceView team entries (team-workspace D10)', () => {
+  // @covers: workspace-navigation › A Team entry opens the team workspace at repository level › One entry per repository
   test('one entry per repository across several worktrees, keyed by the main checkout', () => {
     const view = buildWorkspaceView(snapshot, [], [], [])
     // The fixture repository has four worktrees; still exactly one entry.
@@ -654,6 +655,7 @@ describe('buildWorkspaceView team entries (team-workspace D10)', () => {
     expect(view.teams.map((team) => team.teamKey)).toEqual(['/repo', '/other'])
   })
 
+  // @covers: workspace-navigation › A Team entry opens the team workspace at repository level › Session filters do not hide the entry (E14)
   test('the entry survives a filter that hides every session', () => {
     const view = buildWorkspaceView(
       snapshot,

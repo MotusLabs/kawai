@@ -236,6 +236,7 @@ describe('text search (team-workspace-pages D7)', () => {
   const bodies = (filters: MessageQueryFilters, cursor: MessageCursor | null = null, limit?: number) =>
     query.list(TEAM, filters, cursor, limit).messages.map(message => message.body)
 
+  // @covers: team-workspace › Messages search covers the whole history › Search finds an old message
   test('finds a message older than every first page', () => {
     send({ body: 'The needle is here' }, T(1))
     for (let n = 2; n < 60; n++) send({ body: `Filler ${n}` }, T(n % 60))
@@ -260,6 +261,7 @@ describe('text search (team-workspace-pages D7)', () => {
     expect(bodies({ text: '   ' })).toEqual(['Two', 'One'])
   })
 
+  // @covers: team-workspace › Messages search covers the whole history › Search combines with filters
   test('combines with the other filters and pages within its results', () => {
     send({ body: 'review A', priority: 'urgent' }, T(1))
     send({ body: 'review B' }, T(2))

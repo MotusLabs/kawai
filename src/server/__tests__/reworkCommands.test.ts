@@ -259,7 +259,7 @@ function serverSources(): string[] {
 
 describe('RC7: only the human reaches the rework writes', () => {
   // @covers: team-workspace › A task stuck in rework needs the human › Only the human acknowledges rework
-  test('the writes are reached only from the human workspace commands', () => {
+  test('RC7: the writes are reached only from the human workspace commands', () => {
     const writers = serverSources().filter(file => {
       const text = fs.readFileSync(path.resolve(import.meta.dir, '..', '..', '..', file), 'utf8')
       return /setThreshold\(|\.record\(\{ teamId|INSERT INTO team_settings|INSERT INTO rework_acks|acknowledgeRework\(|setReworkThreshold\(/.test(text)
@@ -267,7 +267,7 @@ describe('RC7: only the human reaches the rework writes', () => {
     expect(writers).toEqual(['src/server/team/reworkCommands.ts', 'src/server/team/reworkStore.ts', 'src/server/team/workspaceConnections.ts'])
   })
 
-  test('no registered kawai-team tool is named for rework, and an agent tool call cannot reach the commands', async () => {
+  test('RC7: no registered kawai-team tool is named for rework, and an agent tool call cannot reach the commands', async () => {
     const mailbox = new TeamMailbox(new MailboxStore(db.db), { getSession: () => undefined, homeDir: dir })
     const server = await createMailboxServer(mailbox, 'dev', {})
     const registered = Object.keys((server.instance as unknown as { _registeredTools: Record<string, unknown> })._registeredTools)
@@ -279,7 +279,7 @@ describe('RC7: only the human reaches the rework writes', () => {
   // Lead decision-7adee621: the managed agent tool surface both runtimes bind
   // (the shared team tool table through the package's tool set) refuses a
   // call by either command's name, and storage is unchanged.
-  test('a Claude or Codex agent calling either command by name through the bound team tool set is refused and nothing is stored', async () => {
+  test('RC7: a Claude or Codex agent calling either command by name through the bound team tool set is refused and nothing is stored', async () => {
     const task = await stuckTask(3)
     const mailbox = new TeamMailbox(new MailboxStore(db.db), { getSession: () => undefined, homeDir: dir })
     const bound = bindToolSet(teamToolSet(teamToolTable(mailbox, 'dev', {})))!

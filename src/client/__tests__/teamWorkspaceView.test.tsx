@@ -133,6 +133,28 @@ test('mounting opens the workspace read model; unmount closes it; a reconnect re
   expect(sent).toContainEqual({ type: 'team-workspace-close', teamPath: '/repo' })
 })
 
+// @covers: team-workspace › A Team workspace opens at repository level, independent of the selected chat › The workspace survives its transport chat being killed
+test('killing the only chat in the team keeps the workspace open, connected, and subscribed', () => {
+  // The team is the repository's main checkout, known without any chat.
+  useWorkspaceStore.setState({ snapshot: { generatedAt: '2026-01-01T00:00:00.000Z', repositories: [{
+    id: '/repo/.git', name: 'repo', commonDir: '/repo/.git', stale: false, branches: [],
+    worktrees: [{ id: '/repo/.git::/repo', repositoryId: '/repo/.git', path: '/repo', branch: 'main', headRevision: 'aaaaaaa',
+      detached: false, isMain: true, dirty: false, openspec: { changes: [], stale: false } }],
+  }] } as never })
+  const page = mountPage({ teamKey: '/repo', tab: 'tasks' })
+  const opened = () => sent.filter(message => message.type === 'team-workspace-open').length
+  expect(opened()).toBe(1)
+  // The chat that opened the team is killed: it leaves the session list.
+  act(() => { useSessionStore.setState({ sessions: [], selectedSessionId: null }) })
+  page.update()
+  expect(find(page.renderer, 'team-workspace')).toHaveLength(1)
+  expect(page.renderer.root.findAll(node => node.props.role === 'status' && textOf(node).startsWith('Disconnected'))).toHaveLength(0)
+  expect(sent.filter(message => message.type === 'team-workspace-close')).toHaveLength(0)
+  expect(opened()).toBe(1)
+  expect(find(page.renderer, 'team-workspace')[0]!.props['data-team-key']).toBe('/repo')
+  expect(find(page.renderer, 'team-workspace-notice')).toHaveLength(0)
+})
+
 test('an unknown repository key opens no workspace subscription', () => {
   mountPage({ teamKey: '/not-a-repo', tab: 'tasks' })
   expect(sent.filter(message => message.type === 'team-workspace-open')).toHaveLength(0)
@@ -244,6 +266,7 @@ test('the Strategy tab mounts the strategy view and routes its sub-views through
   expect(locationNow()).toEqual({ teamKey: '/repo', tab: 'strategy', sub: 'review', id: '3' })
 })
 
+// @covers: team-workspace › The Team page location is in the URL › A missing task
 test('the Tasks tab mounts the view, follows the URL selection, and notices a missing task', () => {
   useSessionStore.setState({ sessions: [chatAt('/repo'), chatAt('/repo')], hasLoaded: true })
   const workspace = { open: true, loading: false, tasks: [], selectedTaskId: null, detail: null, directory: [],

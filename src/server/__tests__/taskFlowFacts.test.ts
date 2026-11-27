@@ -54,20 +54,27 @@ describe('R — reworkRounds over the real stores', () => {
     ['R6', [['result'], ['findings', 0, 'fail', 'review'], ['findings', 0, 'pass', 'qa']], 0],
     ['R7', [['result'], ['findings', 0, 'fail'], ['findings', 0, 'fail']], 1],
   ]
-  for (const [id, steps, rounds] of ROWS) {
-    // @covers: team-workspace › Task rows report time in stage and rework rounds › Two failed results and a passing one
-    // @covers: team-workspace › Task rows report time in stage and rework rounds › Re-review that passes does not count
-    test(`${id}: ${rounds} rework round(s)`, () => {
-      const task = createTask()
-      const results: string[] = []
-      steps.forEach((step, index) => {
-        const at = new Date(Date.UTC(2026, 9, 14, 1, index)).toISOString()
-        if (step[0] === 'result') results.push(submit(task.id, at).id)
-        else findings(task.id, results[step[1]]!, step[2], at, step[3])
-      })
-      expect([id, flowOf(task.id).reworkRounds]).toEqual([id, rounds])
+  const check = (id: string) => {
+    const [, steps, rounds] = ROWS.find(row => row[0] === id)!
+    const task = createTask()
+    const results: string[] = []
+    steps.forEach((step, index) => {
+      const at = new Date(Date.UTC(2026, 9, 14, 1, index)).toISOString()
+      if (step[0] === 'result') results.push(submit(task.id, at).id)
+      else findings(task.id, results[step[1]]!, step[2], at, step[3])
     })
+    expect([id, flowOf(task.id).reworkRounds]).toEqual([id, rounds])
   }
+  test('R1: a task with no results has 0 rework rounds', () => check('R1'))
+  test('R2: one failed result is 1 rework round', () => check('R2'))
+  // @covers: team-workspace › Task rows report time in stage and rework rounds › Two failed results and a passing one
+  test('R3: two failed results and a passing third are 2 rework rounds', () => check('R3'))
+  // @covers: team-workspace › Task rows report time in stage and rework rounds › Re-review that passes does not count
+  test('R4: a failed result re-reviewed to pass is 0 rework rounds', () => check('R4'))
+  test('R5: a result with no findings, then a failed one, is 1 rework round', () => check('R5'))
+  test('R6: a review fail then a QA pass on one result is 0 rework rounds', () => check('R6'))
+  test('R7: one result failed twice is 1 rework round', () => check('R7'))
+  test('every R row has its own test', () => { expect(ROWS.map(row => row[0])).toEqual(['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7']) })
 
   // Lead decision-d571d2ff: rounds read the newest stored record, not the
   // ledger-folded `reviewVerdict`, which skips an uncounted structured row.

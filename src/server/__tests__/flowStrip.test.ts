@@ -34,17 +34,31 @@ describe('F — flow strip', () => {
     ['F13', () => rows('in-review', 1, 1, { reworkRounds: 3 }), null, 0, 1, 0, 3, true],
     ['F14', () => rows('ready-for-qa', 1, 1, { reworkRounds: 3 }), null, 0, 1, 0],
   ]
-  for (const [id, input, bottleneck, you, rework, stuck, threshold = 3, acked = false] of TABLE) {
-    // @covers: team-workspace › The task flow strip shows where work piles up › Stages map to workflow
-    // @covers: team-workspace › The task flow strip shows where work piles up › Writing is the bottleneck
-    // @covers: team-workspace › The task flow strip shows where work piles up › Acceptance waits are the human's, not a bottleneck
-    test(`${id}: bottleneck ${bottleneck ?? 'none'}, You ${you}, rework ${rework} / stuck ${stuck}`, () => {
-      const given = input()
-      const acks = acked ? Object.fromEntries(given.map(row => [row.id, row.reworkRounds])) : {}
-      const model = strip(given, threshold, acks)
-      expect([model.bottleneck, model.waitingOnYou, model.rework.length, model.stuck.length]).toEqual([bottleneck, you, rework, stuck])
-    })
+  const check = (id: string) => {
+    const [, input, bottleneck, you, rework, stuck, threshold = 3, acked = false] = TABLE.find(row => row[0] === id)!
+    const given = input()
+    const acks = acked ? Object.fromEntries(given.map(row => [row.id, row.reworkRounds])) : {}
+    const model = strip(given, threshold, acks)
+    expect([id, model.bottleneck, model.waitingOnYou, model.rework.length, model.stuck.length]).toEqual([id, bottleneck, you, rework, stuck])
   }
+  test('F1: no rows: no bottleneck, You 0, rework 0 / stuck 0', () => check('F1'))
+  test('F2: one implementing row is no bottleneck (count below 2)', () => check('F2'))
+  // @covers: team-workspace › The task flow strip shows where work piles up › Writing is the bottleneck
+  test('F3: three implementing rows and one in review: Writing is the bottleneck', () => check('F3'))
+  test('F4: Planning and Writing tie on count: the older Planning is the bottleneck', () => check('F4'))
+  test('F5: Review and QA tie on count and age: the earlier stage, Review, is the bottleneck', () => check('F5'))
+  // @covers: team-workspace › The task flow strip shows where work piles up › Acceptance waits are the human's, not a bottleneck
+  test('F6: four rows awaiting acceptance, two requiring the human: no bottleneck, You 2', () => check('F6'))
+  // @covers: team-workspace › The task flow strip shows where work piles up › Stages map to workflow
+  test('F7: two fixes-requested rows count as Writing, the bottleneck, and both are in rework', () => check('F7'))
+  test('F8: two rounds under threshold 3: in rework, not stuck', () => check('F8'))
+  test('F9: three rounds at threshold 3: stuck', () => check('F9'))
+  test('F10: three rounds under threshold 4: in rework, not stuck', () => check('F10'))
+  test('F11: a closed row with four rounds counts nowhere', () => check('F11'))
+  test('F12: an acceptance wait with three rounds requiring the human: You 1, in rework, not stuck', () => check('F12'))
+  test('F13: three rounds acknowledged at 3: in rework, not stuck', () => check('F13'))
+  test('F14: a ready-for-QA row with three rounds: in rework, not stuck', () => check('F14'))
+  test('every F row has its own test', () => { expect(TABLE.map(row => row[0])).toEqual(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'F13', 'F14']) })
 
   test('stages map as D4 says, each with its count and oldest stageSince; closed rows count nowhere', () => {
     const model = strip([...rows('unstarted', 1, 5), ...rows('implementing', 1, 2), ...rows('fixes-requested', 1, 9), ...rows('in-review', 1),

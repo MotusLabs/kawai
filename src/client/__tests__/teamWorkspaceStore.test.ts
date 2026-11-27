@@ -30,6 +30,7 @@ test('view state survives tab switches within a team', () => {
   expect(view.tabs.tasks).toEqual(emptyTabViewState())
 })
 
+// @covers: team-workspace › Each tab keeps its view state while the page is open › State survives a chat visit
 test('a chat visit keeps state: close marks closed and reopen keeps everything', () => {
   const store = useTeamWorkspaceStore.getState()
   store.open('/repo')
@@ -54,6 +55,7 @@ test('reconnect changes nothing: state set before a re-open persists', () => {
   expect(useTeamWorkspaceStore.getState().views['/repo']?.tabs.tasks.collapsedSections).toEqual(['Revision history'])
 })
 
+// @covers: team-workspace › Each tab keeps its view state while the page is open › Teams keep separate state
 test('two teams never share view state', () => {
   const store = useTeamWorkspaceStore.getState()
   store.open('/a')

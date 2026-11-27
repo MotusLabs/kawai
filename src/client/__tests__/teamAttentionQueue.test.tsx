@@ -90,6 +90,7 @@ test('before the first snapshot the queue says loading, not empty', () => {
   expect(byId(renderer, 'attention-empty')).toHaveLength(0)
 })
 
+// @covers: team-workspace › The attention queue lists exhausted sessions › Item with a dropped message
 test('links go to their source: a task, a mailbox row, a chat', () => {
   const navigated: TeamLocation[] = []
   const navigate = (location: TeamLocation) => navigated.push(location)
@@ -179,6 +180,7 @@ test('the counts line is a polite status region and every action has a name', ()
   expect(String(byId(renderer, 'attention-action')[0]!.props['aria-label'])).toContain('Answer approval')
 })
 
+// @covers: team-workspace › The workspace supports one-handed list and detail navigation › Opening a chat preserves workspace state (E14)
 test('opening a chat from an item leaves the Tasks tab’s selection and filters in place', () => {
   const store = useTeamWorkspaceStore.getState()
   store.setFilters('/repo', 'tasks', { worktree: '/repo/.wt', awaitingHuman: true })
