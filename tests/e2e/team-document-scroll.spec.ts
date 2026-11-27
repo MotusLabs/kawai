@@ -207,7 +207,8 @@ test('O3/O4/O8 boundary: hostile document cannot mask unrestricted reveal mutant
     await page.evaluate(id => {
       const original = Element.prototype.scrollTo
       Element.prototype.scrollTo = function(options?: ScrollToOptions | number, y?: number) {
-        if (this.hasAttribute('data-plan-scroll-container')) document.getElementById(id)!.scrollIntoView({ block: 'center' })
+        // Native scrollIntoView aligned to the viewport top: with the pane below Team mode's top bar it must move the document too.
+        if (this.hasAttribute('data-plan-scroll-container')) document.getElementById(id)!.scrollIntoView({ block: 'start' })
         else if (typeof options === 'number') original.call(this, options, y ?? 0)
         else original.call(this, options)
       }
@@ -232,9 +233,9 @@ test('P-I1: 32 seeded production reveals preserve every non-owning scroll offset
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     await page.setViewportSize(i & 1 ? { width: 1024, height: 600 } : { width: 1200, height: 758 })
     fixture.update({ goalWords: 400 + seed % 1000 })
-    await page.getByTestId('workspace-flow-region').evaluate((el, top) => { el.scrollTop = top }, seed % 1300)
-    await page.locator('#attention').evaluate((el, top) => { el.scrollTop = top }, seed % 60)
-    await pane(page).evaluate(el => { el.scrollTop = 0 })
+    // Team mode mounts no navigator and the queue lives on Today, which the
+    // reveal leaves (team-workspace-redesign D1, D3): the non-owning scrollers
+    // left to preserve are the document, the app roots, and the workspace.
     await reveal(page, seed & 2 ? 'card' : 'change', !!(seed & 4))
   }
   await page.setViewportSize({ width: 1200, height: 758 })
