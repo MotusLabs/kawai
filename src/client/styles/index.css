@@ -122,6 +122,13 @@
   --team-focus: #7aa2ff;
 }
 
+/* Visible focus on every Team mode control (team-workspace-redesign AX1):
+   keyboard focus draws the focus token's ring, not the browser default. */
+.team-shell :focus-visible {
+  outline: 2px solid var(--team-focus);
+  outline-offset: 2px;
+}
+
 /* Light theme */
 [data-theme="light"] {
   color-scheme: light;
