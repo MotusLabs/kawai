@@ -9,7 +9,7 @@
 // hashless URL so Back returns to the page. A hash naming a former tab
 // (team-workspace-redesign D2) is replaced once by its canonical area — no
 // history entry — and the canonical hash never redirects again (I3).
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { useSessionStore } from '../stores/sessionStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
@@ -23,6 +23,12 @@ import {
 
 interface TeamLocationState {
   location: TeamLocation | null
+  /**
+   * The URL has been read once (SH1): until then the route is unknown, and
+   * App mounts neither shell — a cold load at a Team hash never commits the
+   * Sessions shell first.
+   */
+  synced: boolean
   /** Push (default) or replace the history entry for `location`. */
   navigate: (location: TeamLocation, options?: { replace?: boolean }) => void
   /** Leave the Team page: clears the hash; Back returns. No-op when off the page. */
@@ -39,6 +45,7 @@ export const useTeamLocationStore = create<TeamLocationState>(() => ({
   // the location), so the store starts null rather than touching window at
   // import time.
   location: null,
+  synced: false,
   navigate: (location, options) => {
     // Navigating to the location already shown (clicking the active tab, or
     // the status line while on that review) adds no history entry, so Back
@@ -47,7 +54,7 @@ export const useTeamLocationStore = create<TeamLocationState>(() => ({
     const hash = teamHashOf(location)
     if (options?.replace) historyApi()?.replaceState(null, '', hash)
     else historyApi()?.pushState(null, '', hash)
-    useTeamLocationStore.setState({ location })
+    useTeamLocationStore.setState({ location, synced: true })
   },
   leave: () => {
     if (useTeamLocationStore.getState().location === null) return
@@ -60,7 +67,9 @@ export const useTeamLocationStore = create<TeamLocationState>(() => ({
 /** The Team page location, synced from the URL on mount and every history event. */
 export function useTeamLocation(): TeamLocation | null {
   const location = useTeamLocationStore((state) => state.location)
-  useEffect(() => {
+  // A layout effect: the first read lands before the browser paints, so the
+  // unknown-route commit (no shell) is never shown.
+  useLayoutEffect(() => {
     const sync = () => {
       const read = typeof window === 'undefined' || !window.location
         ? null
@@ -73,8 +82,9 @@ export function useTeamLocation(): TeamLocation | null {
         parsed = canonical
         historyApi()?.replaceState(null, '', teamHashOf(canonical))
       }
-      if (!sameLocation(useTeamLocationStore.getState().location, parsed)) {
-        useTeamLocationStore.setState({ location: parsed })
+      const state = useTeamLocationStore.getState()
+      if (!state.synced || !sameLocation(state.location, parsed)) {
+        useTeamLocationStore.setState({ location: parsed, synced: true })
       }
     }
     sync()
@@ -90,7 +100,7 @@ export function useTeamLocation(): TeamLocation | null {
 
 /** Reset for tests: forget the location without touching history. */
 export function resetTeamLocationForTests(): void {
-  useTeamLocationStore.setState({ location: null })
+  useTeamLocationStore.setState({ location: null, synced: false })
 }
 
 /**

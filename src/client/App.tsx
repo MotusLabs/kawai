@@ -30,7 +30,7 @@ import { repositoryTeamKey, teamKeyOf } from './utils/teamKey'
 import { requestChatArchive } from './utils/chatArchive'
 import { flushSync } from 'react-dom'
 import { startTeamViewMigration } from './stores/teamViewMigration'
-import { openSessionsMode, openTeamMode, useTeamPageRoute } from './hooks/useTeamLocation'
+import { openSessionsMode, openTeamMode, useTeamLocationStore, useTeamPageRoute } from './hooks/useTeamLocation'
 import SessionsShell from './components/shell/SessionsShell'
 import TeamShell from './components/shell/TeamShell'
 import PendingAnswerBar from './components/team/today/PendingAnswerBar'
@@ -124,6 +124,7 @@ export default function App() {
   // alone (team-workspace D10). A reload restores the location; a selection
   // act after mount leaves it, so Back returns to the same area and item.
   const { teamLocation, openTeamPage: handleOpenTeamPage } = useTeamPageRoute()
+  const routeKnown = useTeamLocationStore(state => state.synced)
 
 
   // Team panel views follow workspace discovery to their team's key, for every
@@ -379,7 +380,8 @@ export default function App() {
     return hostStatuses.filter((hostStatus) => hostStatus.host !== hostLabel)
   }, [hostStatuses, hostLabel])
 
-  const shell = teamLocation ? <TeamShell
+  // SH1: until the URL is read the route is unknown, and neither shell mounts.
+  const shell = !routeKnown ? null : teamLocation ? <TeamShell
     location={teamLocation} sendMessage={sendMessage} subscribe={subscribe}
     connectionStatus={connectionStatus} connectionEpoch={connectionEpoch}
     markers={markers} onSessions={openSessionsMode} onTeam={openTeam}

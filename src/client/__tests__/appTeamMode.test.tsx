@@ -192,6 +192,21 @@ describe('SH — shell mount', () => {
     expect(renderer!.root.findAllByType(SessionList)).toHaveLength(1)
   })
 
+  // @covers: team-workspace › Team mode has its own shell › Team mode hides the session navigator
+  test('SH1: a cold load at a team hash never commits the Sessions shell, the header, or the navigator first', async () => {
+    fakeLocation.hash = '#/team/%2Fproj%2Fmain/today'
+    const commits: Array<{ team: number; sessions: number; lists: number; headers: number }> = []
+    const observe = () => commits.push({ team: byTestId('team-shell').length, sessions: byTestId('sessions-shell').length,
+      lists: renderer!.root.findAllByType(SessionList).length, headers: renderer!.root.findAllByType(Header).length })
+    // Outside act the first commit is observable before its effects run.
+    renderer = TestRenderer.create(<App />, { createNodeMock: () => ({ focus: () => {}, scrollIntoView: () => {} }) })
+    observe()
+    await act(async () => { await Promise.resolve() })
+    observe()
+    expect(commits[0]).toEqual({ team: 0, sessions: 0, lists: 0, headers: 0 })
+    expect(commits[1]).toEqual({ team: 1, sessions: 0, lists: 0, headers: 0 })
+  })
+
   test('SH3: a filtered-out selection is not corrected while Team mode shows; it is on return', () => {
     useSettingsStore.setState({ projectFilters: ['/other/main'] })
     useSessionStore.setState({ sessions: [c1, chat('o1', '/other/main')] })
