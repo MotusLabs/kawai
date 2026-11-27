@@ -29,7 +29,7 @@ import { useTeamGroups } from '../chat/useTeamGroups'
 import ProductStrategyView from './ProductStrategyView'
 import { runTasksEntrySelection } from './tasksEntrySelection'
 import ConversationsView from './ConversationsView'
-import TeamMembersPanel from './TeamMembersPanel'
+import AgentsView from './AgentsView'
 import TeamApprovalDefaultControl from './TeamApprovalDefaultControl'
 import TeamSetupControl from './TeamSetupControl'
 import TeamPlansView from './TeamPlansView'
@@ -229,10 +229,12 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
           ...(next.revision !== undefined ? { id: String(next.revision) } : {}),
         })}
       />}
-      {area === 'agents' && !unknown && <TeamMembersPanel
+      {area === 'agents' && !unknown && <AgentsView teamKey={teamKey}
         members={workspaceData?.snapshot?.members ?? []} loaded={workspaceData?.snapshot != null}
+        selectedGroup={currentLocation.id} reworkAlertRounds={workspaceData?.snapshot?.reworkAlertRounds}
+        connected={connected} sendMessage={sendMessage} navigate={navigate}
         onOpenSession={openParticipantChat}
-        teamControl={workspaceData?.snapshot != null && <TeamApprovalDefaultControl
+        approvalControl={workspaceData?.snapshot != null && <TeamApprovalDefaultControl
           teamPath={teamKey} value={workspaceData.snapshot.approvalDefault ?? null}
           autoRequestedBy={workspaceData.snapshot.autoRequestedBy ?? []} connected={connected} sendMessage={sendMessage} />}
         setupControl={workspaceData?.snapshot != null && <TeamSetupControl
