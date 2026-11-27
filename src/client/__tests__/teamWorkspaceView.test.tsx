@@ -183,6 +183,10 @@ test('the rail marks Strategy while a revision is in review, on any area', () =>
   const { renderer } = mountPage({ teamKey: '/repo', tab: 'tasks' })
   const marker = renderer.root.findByProps({ 'data-testid': 'team-area-strategy-review' })
   expect(textOf(marker)).toBe('In review: revision 3')
+  act(() => renderer.unmount())
+  // Strategy leads with the banner for revision 3 (team-workspace-redesign D7).
+  const strategyPage = mountPage({ teamKey: '/repo', tab: 'strategy', sub: 'overview' })
+  expect(strategyPage.renderer.root.findByProps({ 'data-testid': 'strategy-banner' }).props['data-revision']).toBe(3)
 })
 
 test('with no revision in review the rail shows no Strategy marker', () => {
@@ -199,6 +203,11 @@ test('a team with no strategy record shows no rail marker', () => {
   useStrategyStore.getState().applySnapshot({ type: 'strategy-snapshot', teamPath: '/repo', teamId: 't', strategy: null })
   const { renderer } = mountPage({ teamKey: '/repo', tab: 'tasks' })
   expect(find(renderer, 'team-area-strategy-review')).toHaveLength(0)
+  act(() => renderer.unmount())
+  // Strategy offers capture, and no banner.
+  const strategyPage = mountPage({ teamKey: '/repo', tab: 'strategy', sub: 'overview' })
+  expect(find(strategyPage.renderer, 'strategy-capture')).toHaveLength(1)
+  expect(find(strategyPage.renderer, 'strategy-banner')).toHaveLength(0)
 })
 
 test('mounting subscribes to the strategy for the rail marker; unmount closes it', () => {
