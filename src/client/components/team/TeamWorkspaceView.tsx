@@ -30,6 +30,7 @@ import ProductStrategyView from './ProductStrategyView'
 import { runTasksEntrySelection } from './tasksEntrySelection'
 import ConversationsView from './ConversationsView'
 import AgentsView from './AgentsView'
+import AreaLayout from './shell/AreaLayout'
 import TeamApprovalDefaultControl from './TeamApprovalDefaultControl'
 import TeamSetupControl from './TeamSetupControl'
 import TeamPlansView from './TeamPlansView'
@@ -260,19 +261,19 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
         onOpenImpactReview={revision => navigate({ teamKey, tab: 'strategy', sub: 'impact', id: String(revision) })}
         onCaptureStrategy={() => navigate({ teamKey, tab: 'strategy', sub: 'overview' })}
       />}
-      {auditOpen && audit && <TeamAuditView
+      {auditOpen && audit && <AreaLayout area="audit"><TeamAuditView
         teamPath={teamKey} view={audit} sendMessage={sendMessage} connected={connected}
         connectionEpoch={connectionEpoch}
         onSelectedCall={callId => navigate(callId ? { teamKey, tab: 'audit', id: callId } : { teamKey, tab: 'audit' })}
-      />}
-      {metricsOpen && <MetricsView
+      /></AreaLayout>}
+      {metricsOpen && <AreaLayout area="insights"><MetricsView
         teamPath={teamKey} view={metrics} locationWindow={currentLocation.window} reportId={currentLocation.id} sendMessage={sendMessage}
         connected={connected} connectionEpoch={connectionEpoch} nameOf={sessionName}
         onWindow={(window, options) => navigate({ teamKey, tab: 'insights', window }, options)}
         onOpenReport={reportId => navigate({ teamKey, tab: 'insights', window: currentLocation.window, ...(reportId ? { id: reportId } : {}) })}
         onOpenTask={taskId => navigate({ teamKey, tab: 'tasks', id: taskId })}
         onOpenThread={threadId => navigate({ teamKey, tab: 'conversations', sub: 'threads', id: threadId })}
-      />}
+      /></AreaLayout>}
     </div>
     </div>
   </main>
