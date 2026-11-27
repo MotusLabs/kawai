@@ -28,8 +28,7 @@ import { openParticipantChat } from '../chat/openParticipant'
 import { useTeamGroups } from '../chat/useTeamGroups'
 import ProductStrategyView from './ProductStrategyView'
 import { runTasksEntrySelection } from './tasksEntrySelection'
-import TeamMailboxView from './TeamMailboxView'
-import TeamMessagesView from './TeamMessagesView'
+import ConversationsView from './ConversationsView'
 import TeamMembersPanel from './TeamMembersPanel'
 import TeamApprovalDefaultControl from './TeamApprovalDefaultControl'
 import TeamSetupControl from './TeamSetupControl'
@@ -113,34 +112,14 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
     return () => sendMessage({ type: 'team-workspace-close', teamPath: teamKey })
   }, [teamKey, connected, connectionEpoch, unknown, sendMessage])
 
-  // Messages (5.4): the tab mounts the host-agnostic view, which owns its
-  // wire subscription; the store view stays open across tab switches so the
-  // selection and search survive. The URL names the selected thread (D3).
+  // Conversations (D6): its view owns the Threads and Delivery subscriptions;
+  // the URL names the sub-view and the selected thread (D3).
   const area = currentLocation.tab
   const conversationSub = conversationSubOf(currentLocation)
   const messagesOpen = area === 'conversations' && conversationSub === 'threads' && !unknown
-  const messages = useTeamMessageStore(state => state.views[teamKey])
-  useEffect(() => {
-    if (!messagesOpen) return
-    useTeamMessageStore.getState().open(teamKey)
-  }, [messagesOpen, teamKey])
-  useEffect(() => {
-    if (!messagesOpen) return
-    // URL → store: a reloaded or linked location selects its thread.
-    const store = useTeamMessageStore.getState()
-    if ((currentLocation.id ?? null) !== store.views[teamKey]?.selectedThreadId) {
-      store.select(teamKey, currentLocation.id ?? null)
-    }
-  }, [messagesOpen, teamKey, currentLocation.id])
-  // Mailbox (5.3): the tab's snapshot subscription, mirroring the chat host.
   const mailboxOpen = area === 'conversations' && conversationSub === 'delivery' && !unknown
+  const messages = useTeamMessageStore(state => state.views[teamKey])
   const mailbox = useTeamMailboxStore(state => state.views[teamKey])
-  useEffect(() => {
-    if (!connected || !mailboxOpen) return
-    useTeamMailboxStore.getState().open(teamKey)
-    sendMessage({ type: 'team-mailbox-open', teamPath: teamKey })
-    return () => sendMessage({ type: 'team-mailbox-close', teamPath: teamKey })
-  }, [teamKey, connected, connectionEpoch, mailboxOpen, sendMessage])
 
   // Tasks (5.5): the list subscription plus the selected task's detail, as
   // the chat host had them. The URL names the selection (D3): a reload or a
@@ -233,26 +212,15 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
       <h2 className="truncate font-medium" data-testid="team-workspace-title" title={teamKey}>{AREA_LABELS[area]}</h2>
       {!connected && <p role="status" className="mt-1 text-sm text-team-text-2">Disconnected — reconnect to update this team.</p>}
       {workspace?.notice && <p role="status" data-testid="team-workspace-notice" className="mt-1 text-sm text-team-text-2">{workspace.notice}</p>}
-      {area === 'conversations' && <nav aria-label="Conversations views" className="mt-2 flex gap-1" data-testid="conversations-subviews">
-        {(['threads', 'delivery'] as const).map(sub => <button key={sub} type="button" aria-pressed={conversationSub === sub}
-          data-testid={`conversations-sub-${sub}`} className={`btn text-sm ${conversationSub === sub ? 'btn-primary' : ''}`}
-          onClick={() => navigate({ teamKey, tab: 'conversations', sub })}>{sub === 'threads' ? 'Threads' : 'Delivery'}</button>)}
-      </nav>}
     </header>
     {/* The current area's view; an unknown area reads as Today, so the body always has a view. */}
     <div className="flex min-h-0 flex-1 flex-col" data-testid={`team-area-body-${area}`}>
       {area === 'today' && <TodayView teamKey={teamKey} snapshot={workspaceData?.snapshot ?? null} navigate={navigate}
         sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected && !unknown} connectionEpoch={connectionEpoch}
         sessions={liveRows} groups={groups.groups.map(group => group.id)} />}
-      {messagesOpen && messages && <TeamMessagesView
-        teamPath={teamKey} view={messages} sendMessage={sendMessage} connected={connected}
-        connectionEpoch={connectionEpoch} sessions={liveSessions}
-        groups={groups.groups.map(group => ({ id: group.id, label: group.label }))}
-        onOpenSession={openParticipantChat}
-        onThreadSelected={threadId => navigate(threadId
-          ? { teamKey, tab: 'conversations', sub: 'threads', id: threadId }
-          : { teamKey, tab: 'conversations', sub: 'threads' })}
-      />}
+      {area === 'conversations' && !unknown && <ConversationsView teamKey={teamKey} sub={conversationSub} selectedId={currentLocation.id}
+        sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected} connectionEpoch={connectionEpoch}
+        sessions={liveSessions} groups={groups.groups.map(group => ({ id: group.id, label: group.label }))} navigate={navigate} />}
       {area === 'strategy' && !unknown && strategy && <ProductStrategyView
         teamPath={teamKey} view={strategy} sendMessage={sendMessage} connected={connected}
         sub={strategySubOf(currentLocation) ?? 'overview'} revision={currentLocation.id}
@@ -260,11 +228,6 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
           teamKey, tab: 'strategy', sub: next.sub,
           ...(next.revision !== undefined ? { id: String(next.revision) } : {}),
         })}
-      />}
-      {mailboxOpen && mailbox && <TeamMailboxView
-        teamPath={teamKey} view={mailbox} sendMessage={sendMessage} connected={connected}
-        groups={groups.groups.map(group => group.id)} sessions={liveSessions}
-        onOpenSession={openParticipantChat}
       />}
       {area === 'agents' && !unknown && <TeamMembersPanel
         members={workspaceData?.snapshot?.members ?? []} loaded={workspaceData?.snapshot != null}
