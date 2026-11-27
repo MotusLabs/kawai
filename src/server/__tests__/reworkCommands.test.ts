@@ -300,7 +300,7 @@ describe('RC7: only the human reaches the rework writes', () => {
 })
 
 describe('MG — migration 31', () => {
-  test('MG1: from version 30 the migration creates team_settings and rework_acks', () => {
+  test('MG1, MG3: from version 30 the migration creates team_settings and rework_acks and leaves team_approval_defaults untouched', () => {
     const migration = MIGRATIONS.find(entry => entry.name === 'team-rework-settings')!
     expect([migration.version, MIGRATIONS.at(-1)!.name]).toEqual([31, 'team-rework-settings'])
     const target = path.join(dir, 'upgrade.sqlite')
