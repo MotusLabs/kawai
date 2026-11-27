@@ -6,16 +6,23 @@
 // structured rows against today's ledger and would erase earlier rounds
 // once a later pass resolves them). `stageSinceOf` replays the task's recorded boundaries — creation,
 // status events, assignments created, claimed and superseded, results
-// submitted and accepted, findings recorded — through `teamTaskStage`'s
-// precedence and returns the start of the current stage's contiguous run, so
-// an event that leaves the stage unchanged (a comment is not a boundary at
-// all; a same-stage claim or finding is) never resets the clock. When the
-// replay cannot reach the stage the live projection reports (a delivery the
-// rows do not time), the newest boundary stands in. A closed task carries
-// its closing event's time.
+// submitted and accepted, findings recorded, findings-ledger events —
+// through `teamTaskStage`'s precedence and returns the start of the current
+// stage's contiguous run, so an event that leaves the stage unchanged (a
+// comment is not a boundary at all; a same-stage claim or finding is) never
+// resets the clock. At each boundary the stage reads what the live store
+// would have read then: the newest result submitted by then, and its
+// effective verdict as of then (`effectiveVerdict` over the rows recorded by
+// then, a replacement counting from its replacing row, the ledger folded
+// from the submissions and events recorded by then) — so findings on a
+// superseded result or an uncounted structured row never move the clock.
+// When the replay cannot reach the stage the live projection reports (a
+// delivery the rows do not time), the newest boundary stands in. A closed
+// task carries its closing event's time.
 import type { TaskHandoffKind, TaskStatus } from '../../shared/teamTasks'
 import type { TeamTaskStage } from '../../shared/teamWorkspace'
 import { teamTaskStage } from '../../shared/teamTaskStage'
+import { effectiveVerdict, foldLedger, type LedgerEvent, type LedgerSubmission } from '../../shared/findingsLedger'
 
 export interface FlowAssignmentFact {
   createdAt: string
@@ -35,6 +42,14 @@ export interface FlowFindingFact {
   resultId: string
   createdAt: string
   verdict: 'pass' | 'fail'
+  /** The row's id, which a replacing row's `replacedBy` names. */
+  id?: string
+  /** A structured (ledger) row; absent reads as a text row. */
+  structured?: boolean
+  /** The ledger counts this structured row (its stored `counted`), replacement aside. */
+  counted?: boolean
+  /** The row that replaced it, if any; the replacement counts from that row's time. */
+  replacedBy?: string | null
 }
 
 export interface FlowFacts {
@@ -51,6 +66,12 @@ export interface FlowFacts {
    * dispute decision that produced it.
    */
   ledgerEvents?: string[]
+  /**
+   * The task's findings ledger: every counted structured submission (replaced
+   * ones included) and every event, each with its time, so the effective
+   * verdict is folded as of each boundary. Absent: no structured rows.
+   */
+  ledger?: { submissions: readonly LedgerSubmission[]; events: readonly LedgerEvent[] }
 }
 
 /** D5: one round per result whose newest stored findings record (ordered by the caller) is fail. */
@@ -68,10 +89,27 @@ export function stageAt(facts: FlowFacts, t: number): TeamTaskStage | null {
     handoffKind: live.handoffKind,
     state: live.claimedAt !== null && at(live.claimedAt) <= t ? 'claimed' as const : 'queued' as const,
   }
+  // Results are in submission order, oldest first: the newest by `t` stands, as in the live store.
   const result = facts.results.filter(row => at(row.createdAt) <= t).at(-1) ?? null
-  const verdict = result ? facts.findings.filter(row => row.resultId === result.id && at(row.createdAt) <= t).at(-1)?.verdict ?? null : null
+  const verdict = result ? verdictAt(facts, result.id, t) : null
   return teamTaskStage({ status }, assignment,
     result && { accepted: result.acceptedAt !== null && at(result.acceptedAt) <= t, reviewVerdict: verdict })
+}
+
+/** A result's effective verdict as of `t`: what `TaskResultStore.reviewVerdict` would have read then. */
+export function verdictAt(facts: FlowFacts, resultId: string, t: number): 'pass' | 'fail' | null {
+  const byId = new Map(facts.findings.filter(row => row.id !== undefined).map(row => [row.id!, row]))
+  const replacedBy = (row: FlowFindingFact | undefined): string | null => {
+    const by = row?.replacedBy ? byId.get(row.replacedBy) : undefined
+    return by && at(by.createdAt) <= t ? row!.replacedBy! : null
+  }
+  const rows = facts.findings.filter(row => row.resultId === resultId && at(row.createdAt) <= t).map(row => {
+    const replaced = replacedBy(row)
+    return { structured: row.structured ?? false, counted: (row.counted ?? false) && replaced === null, replacedBy: replaced, verdict: row.verdict }
+  })
+  return effectiveVerdict(rows, () => foldLedger(
+    (facts.ledger?.submissions ?? []).filter(row => at(row.createdAt) <= t && replacedBy(byId.get(row.id)) === null),
+    (facts.ledger?.events ?? []).filter(event => at(event.createdAt) <= t)))
 }
 
 /** Every boundary time of the facts, ascending and unique. */
@@ -83,6 +121,7 @@ function boundaries(facts: FlowFacts): number[] {
     ...facts.results.flatMap(row => [row.createdAt, row.acceptedAt]),
     ...facts.findings.map(row => row.createdAt),
     ...(facts.ledgerEvents ?? []),
+    ...(facts.ledger?.events ?? []).map(event => event.createdAt),
   ].filter((value): value is string => value !== null).map(at).filter(Number.isFinite)
   return [...new Set(times)].sort((a, b) => a - b)
 }

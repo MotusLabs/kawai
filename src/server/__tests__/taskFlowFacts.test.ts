@@ -16,6 +16,7 @@ import { stageSinceOf, type FlowFacts } from '../team/taskFlowFacts'
 import { reworkStuckItems, type ReworkStuckFact } from '../team/reworkStuck'
 import { ReworkStore } from '../team/reworkStore'
 import type { TeamTaskStage } from '../../shared/teamWorkspace'
+import type { LedgerItem } from '../../shared/findingsLedger'
 import { freshTestDatabase } from './helpers/testDatabase'
 
 let dir: string
@@ -145,6 +146,45 @@ describe('ST — the stage clock', () => {
     db.db.prepare('UPDATE team_task_assignments SET updated_at = ? WHERE task_id = ?').run(later, task.id)
     expect(store.list('team').find(row => row.id === task.id)!.assignment).toBeNull()
     expect(flowOf(task.id).stageSince).toBe(cancelledAt)
+  })
+
+  // The Sol advisory's G3 reproductions (note-b102f952): each boundary reads
+  // the newest result by then and its effective verdict as of then, as the
+  // live store does — findings on a superseded result, an uncounted
+  // structured row, and a row replaced later never move the clock.
+  test('ST4: a later failing finding on a superseded result leaves the successor\'s acceptance clock (real stores)', () => {
+    const task = createTask()
+    const first = submit(task.id, '2026-10-14T01:00:00.000Z')
+    findings(task.id, first.id, 'fail', '2026-10-14T02:00:00.000Z')
+    const second = submit(task.id, '2026-10-14T03:00:00.000Z')
+    findings(task.id, first.id, 'fail', '2026-10-14T04:00:00.000Z')
+    expect(store.list('team').find(row => row.id === task.id)!.outstandingResult).toMatchObject({ id: second.id, reviewVerdict: null })
+    expect(flowOf(task.id).stageSince).toBe('2026-10-14T03:00:00.000Z')
+  })
+
+  test('ST5: an uncounted structured fail leaves the acceptance clock unchanged (real stores)', () => {
+    const task = createTask()
+    const result = submit(task.id, '2026-10-14T01:00:00.000Z')
+    const row = findings(task.id, result.id, 'fail', '2026-10-14T02:00:00.000Z')
+    db.db.prepare('UPDATE team_task_findings SET structured = 1, counted = 0 WHERE id = ?').run(row.id)
+    expect(store.list('team').find(entry => entry.id === task.id)!.outstandingResult).toMatchObject({ id: result.id, reviewVerdict: null })
+    expect(flowOf(task.id).stageSince).toBe('2026-10-14T01:00:00.000Z')
+  })
+
+  test('ST6: a blocking structured row replaced later fails until its replacement, whose time starts the new run (real stores)', () => {
+    const task = createTask()
+    const result = submit(task.id, '2026-10-14T01:00:00.000Z')
+    const structured = (verdict: 'pass' | 'fail', ledgerSeq: number, items: LedgerItem[], at: string) => store.findings.insertSubmission({
+      teamId: 'team', taskId: task.id, resultId: result.id, handoffId: null, kind: 'review', verdict, notes: verdict,
+      author: { kind: 'agent', sessionId: 'reviewer' }, counted: true, contractIdentity: 'r1#c', ledgerSeq, items }, at)
+    const blocking: LedgerItem = { findingId: 'F1', itemKind: 'finding', level: 'P1', clause: null, clauseId: null, evidence: 'e',
+      impact: 'i', reproduction: 'r', locus: 'src/a.ts:1', class: 'accepted', reason: null, disposition: null, regressed: false }
+    const failing = structured('fail', 1, [blocking], '2026-10-14T02:00:00.000Z')
+    expect(flowOf(task.id).stageSince).toBe('2026-10-14T02:00:00.000Z')
+    const replacing = structured('pass', 2, [], '2026-10-14T03:00:00.000Z')
+    store.findings.markReplaced(failing, replacing)
+    expect(store.list('team').find(entry => entry.id === task.id)!.outstandingResult).toMatchObject({ reviewVerdict: 'pass' })
+    expect(flowOf(task.id).stageSince).toBe('2026-10-14T03:00:00.000Z')
   })
 
   test('a failing finding moves an awaiting result to fixes requested and the clock with it (real stores)', () => {

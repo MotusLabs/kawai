@@ -44,7 +44,10 @@ function failedAt(store: TaskStore, messageId: string | null, fallback: string):
 export function flowFactsOf(store: TaskStore, summary: TeamTaskSummary): FlowFacts {
   const assignments = store.assignmentsOf(summary.id)
   const createdOf = new Map(assignments.map(row => [row.id, row.createdAt]))
-  const results = store.results.listByTask(summary.id)
+  // The store lists newest first; the replay reads submission order.
+  const results = [...store.results.listByTask(summary.id)].reverse()
+  const counted = store.findings.countedSubmissionsEver(summary.id)
+  const countedIds = new Set(counted.map(row => row.id))
   return {
     createdAt: summary.createdAt,
     statusEvents: store.statusEvents(summary.id).map(event => ({ to: event.toStatus, at: event.at })),
@@ -56,9 +59,11 @@ export function flowFactsOf(store: TaskStore, summary: TeamTaskSummary): FlowFac
       handoffKind: row.handoffKind ?? null,
     })),
     results: results.map(row => ({ id: row.id, createdAt: row.createdAt, acceptedAt: row.acceptedAt })),
-    findings: results.flatMap(row => store.results.findingsFor(row.id)
-      .map(finding => ({ resultId: row.id, createdAt: finding.createdAt, verdict: finding.verdict }))),
-    ledgerEvents: store.findings.events(summary.id).map(event => event.createdAt),
+    findings: results.flatMap(row => store.results.findingsFor(row.id).map(finding => ({
+      resultId: row.id, createdAt: finding.createdAt, verdict: finding.verdict, id: finding.id,
+      structured: finding.structured, counted: countedIds.has(finding.id), replacedBy: finding.replacedBy,
+    }))),
+    ledger: { submissions: counted, events: store.findings.events(summary.id) },
   }
 }
 
