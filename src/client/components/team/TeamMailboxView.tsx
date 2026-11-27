@@ -19,7 +19,6 @@ import { constraintLabel, deadLetterLabel, elapsedLabel } from '../../utils/wait
 import { copyText } from '../../utils/copyText'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import MailboxActions from './MailboxActions'
-import ParkedHandOff from './ParkedHandOff'
 import TeamRoutingSection from './TeamRoutingSection'
 
 const basename = (worktree: string): string => worktree.split('/').filter(Boolean).at(-1) ?? worktree
@@ -234,11 +233,9 @@ function MailboxRow({ row, now, view, teamPath, sendMessage, connected, groups, 
       {row.handoff && <p className="text-sm text-secondary">
         Handed off from {row.handoff.fromSession} ({row.handoff.fromProfile}) after {row.handoff.progress.toolCalls} tool calls
       </p>}
-      {row.state === 'parked' && <ParkedHandOff teamPath={teamPath} messageId={row.id} groups={groups} sendMessage={sendMessage}
-        disabled={!connected || view.loading} {...(view.handOffResult ? { result: view.handOffResult } : {})} />}
     </>}
     <MailboxActions teamPath={teamPath} row={row} sendMessage={sendMessage} disabled={!connected || view.loading}
-      {...(subscribe ? { subscribe } : {})} />
+      {...(subscribe ? { subscribe } : {})} groups={groups} handOffResult={view.handOffResult} />
   </article>
 }
 

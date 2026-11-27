@@ -125,6 +125,19 @@ test('CV2: Delivery renders the same MailboxActions on its rows, through the rea
   expect(sent.at(-1)).toEqual({ type: 'team-mailbox-close', teamPath: 'dev' })
 })
 
+test('a parked message in a thread offers the Mailbox’s Hand off and Cancel', () => {
+  const sent: ClientMessage[] = []
+  const renderer = mount('threads', sent)
+  act(() => { useTeamMessageStore.getState().applySnapshot(snapshot([message('p', 'parked')])) })
+  const handOff = renderer.root.findByProps({ 'data-testid': 'parked-hand-off' })
+  act(() => { handOff.findByProps({ 'aria-label': 'Hand off target' }).props.onChange({ target: { value: 'devs' } }) })
+  act(() => { handOff.findByType('button').props.onClick() })
+  expect(sent.at(-1)).toEqual({ type: 'team-mailbox-hand-off', teamPath: 'dev', messageId: 'p', target: { kind: 'group', id: 'devs' } })
+  act(() => { renderer.root.findByProps({ 'data-testid': 'mailbox-cancel' }).props.onClick() })
+  expect(sent.at(-1)).toEqual({ type: 'team-mailbox-cancel', teamPath: 'dev', messageId: 'p' })
+  act(() => renderer.unmount())
+})
+
 test('the Mailbox commands follow the message state', () => {
   expect(mailboxCommandsFor('queued')).toEqual(['team-mailbox-cancel'])
   expect(mailboxCommandsFor('parked')).toEqual(['team-mailbox-cancel'])

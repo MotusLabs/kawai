@@ -4,12 +4,12 @@
 // Reload routing rules). Threads shows each message's delivery state in
 // words and, on an unsettled message, the Mailbox's own actions
 // (`MailboxActions`, the component the Delivery rows render), so a held or
-// dead-lettered message is retried or discarded where it is read. Its
+// dead-lettered message is retried, handed off, or discarded where it is read. Its
 // **Delivery issues** filter keeps the loaded threads holding a held,
 // dead-lettered, or uncertain message, and is kept with the team's view
 // state. Both stores stay as they are; the URL names the sub-view and the
 // selected thread.
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import type { TeamMessage } from '@shared/team'
 import type { LiveParticipant } from '@shared/participants'
 import type { SendClientMessage, ServerMessage } from '@shared/types'
@@ -59,8 +59,11 @@ export default function ConversationsView({ teamKey, sub, selectedId, sendMessag
   }, [teamKey, connected, connectionEpoch, deliveryOpen, sendMessage])
 
   const issuesOnly = useTeamWorkspaceStore(state => state.views[teamKey]?.tabs.messages.filters.deliveryIssues === true)
+  const handOffResult = useTeamMailboxStore(state => state.views[teamKey]?.handOffResult)
+  const groupIds = useMemo(() => groups.map(group => group.id), [groups])
   const renderActions = useCallback((row: TeamMessage) => <MailboxActions teamPath={teamKey} row={row} sendMessage={sendMessage}
-    disabled={!connected} {...(subscribe ? { subscribe } : {})} />, [teamKey, sendMessage, connected, subscribe])
+    disabled={!connected} {...(subscribe ? { subscribe } : {})} groups={groupIds} handOffResult={handOffResult} />,
+  [teamKey, sendMessage, connected, subscribe, groupIds, handOffResult])
 
   return <div className="flex min-h-0 flex-1 flex-col" data-testid="conversations">
     <nav aria-label="Conversations views" className="flex gap-1 px-3 pt-2" data-testid="conversations-subviews">
