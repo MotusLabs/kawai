@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanGitEnv } from '../../../src/server/git/gitCommand'
-import { clickTeamTab, ensureSessions, openSession } from './teamAreas'
+import { clickTeamTab, ensureSessions, ensureTeam, openSession } from './teamAreas'
 
 function git(args: string[], cwd?: string) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf-8', env: cleanGitEnv() })
@@ -190,9 +190,13 @@ export function seedResult(taskId: string, session: string, worktree: string | n
 
 /** The live spawned developer's session id in `worktree` (earlier tests' members stay live in the shared database). */
 export async function spawnedSession(page: Page, worktree: string) {
+  // Spawn badges are navigator rows (Sessions mode); a caller in Team mode gets it back where it was.
+  const fromTeam = await page.getByTestId('team-shell').isVisible().catch(() => false)
   await ensureSessions(page)
   const row = page.locator('[data-session-id^="chat-"]').filter({ has: page.getByTestId('session-spawned-badge') })
     .filter({ has: page.getByTitle(worktree, { exact: true }) }).filter({ hasText: 'Developers' }).first()
   await expect(row).toBeVisible({ timeout: 30_000 })
-  return (await row.getAttribute('data-session-id'))!
+  const id = (await row.getAttribute('data-session-id'))!
+  if (fromTeam) await ensureTeam(page)
+  return id
 }

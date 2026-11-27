@@ -12,7 +12,7 @@ import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createChat, createTask, openTaskId, resultsTeam, say, seedResult, spawnedSession } from './support/taskResults'
 import { discardMail, seedMail } from './support/workspaceSeed'
-import { openSession, openToday } from './support/teamAreas'
+import { ensureSessions, openSession, openToday } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 test.describe.configure({ mode: 'serial' })
@@ -41,6 +41,7 @@ async function teamWithSpawnedDev(page: Page, title: string) {
   await openTab(page, team.root, 'tasks')
   await createTask(page, { title, direction: 'Export rows', worktree: team.worktree, assign: 'devs' })
   const dev = await spawnedSession(page, team.worktree)
+  await ensureSessions(page)
   return { ...team, lead, dev }
 }
 
@@ -93,6 +94,7 @@ test('E13 + Phase 2: the morning summary fills each bucket, an accepted result i
     await createTask(page, { title: 'WS summary', direction: 'Export rows', worktree: team.worktree, assign: 'devs' })
     const taskId = await openTaskId(page)
     const dev = await spawnedSession(page, team.worktree)
+    await ensureSessions(page)
     await expect(page.locator(`[data-session-id="${dev}"]`)).toBeVisible()
     // An open approval, an uncertain delivery, and a submitted (unaccepted) result.
     await say(page, dev, 'approval')
