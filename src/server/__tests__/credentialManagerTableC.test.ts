@@ -143,6 +143,9 @@ async function claudeLaunch(seed: Record<string, string>, profile: string): Prom
 }
 
 /** The VAR and OTHER values the Codex child received (or absent). */
+/** One cross-process wait of a Codex launch: two per launch, so C1-C8 budget 8 × 2 of them. */
+const CODEX_WAIT_MS = 10_000
+
 async function codexLaunch(seed: Record<string, string>): Promise<{ VAR: Seen; OTHER: Seen }> {
   fs.rmSync(codexValuesFile(), { force: true })
   const rolloutPath = path.join(codexHome, 'sessions', `rollout-${THREAD_ID}.jsonl`)
@@ -173,8 +176,10 @@ async function codexLaunch(seed: Record<string, string>): Promise<{ VAR: Seen; O
   const id = created.session.id
   cleanups.push(() => manager.kill(id))
   await manager.start(id)
-  await until(() => fs.existsSync(codexValuesFile()))
-  await until(() => events.some(event => event.type === 'error' && event.message.startsWith('The Codex app-server exited')))
+  // A real fake-codex child under full-suite load can take longer than the
+  // harness's 4 s default; each test's budget covers CODEX_WAIT_MS per wait.
+  await until(() => fs.existsSync(codexValuesFile()), CODEX_WAIT_MS)
+  await until(() => events.some(event => event.type === 'error' && event.message.startsWith('The Codex app-server exited')), CODEX_WAIT_MS)
   const lines = Object.fromEntries(fs.readFileSync(codexValuesFile(), 'utf8').trim().split('\n').map(line => line.split('=', 2) as [string, string]))
   const read = (raw: string | undefined): Seen => (raw === undefined || raw === 'absent' ? undefined : raw.slice('set:'.length))
   return { VAR: read(lines.VAR), OTHER: read(lines.OTHER) }
@@ -240,7 +245,7 @@ describe('table C through the real ChatSessionManager', () => {
       }
     }
     expect(mismatches).toEqual([])
-  }, 180_000)
+  }, 240_000)
 
   // @covers: provider-credentials › Credential resolution composes per variable › A seed-only sibling key survives
   test('C9: the seed holds two variables, the store one — Claude composes per variable; Codex takes neither', async () => {
@@ -252,7 +257,7 @@ describe('table C through the real ChatSessionManager', () => {
     expect(await codexLaunch(seed)).toEqual({ VAR: undefined, OTHER: undefined })
     process.env[VAR] = 'zq-ambient-a'
     expect(await codexLaunch(seed)).toEqual({ VAR: 'zq-ambient-a', OTHER: undefined })
-  }, 30_000)
+  }, 60_000)
 
   test('C10: a malformed store composes process and seed at the Claude launch; Codex keeps the process value', async () => {
     // | C10 | * | * | store unreadable / unsafe / malformed | * | composes process env < seed, as if the store were absent; listing reports the fixed reason | same, minus registered names |
@@ -261,7 +266,7 @@ describe('table C through the real ChatSessionManager', () => {
     const claude = await claudeLaunch({ [VAR]: 'zq-seed' }, 'default')
     expect({ VAR: value(claude, VAR), OTHER: value(claude, OTHER) }).toEqual({ VAR: 'zq-seed', OTHER: 'zq-ambient-other' })
     expect(await codexLaunch({ [VAR]: 'zq-seed' })).toEqual({ VAR: undefined, OTHER: 'zq-ambient-other' })
-  }, 30_000)
+  }, 45_000)
 
   test('F1: the env Kawai hands the runtime (LaunchConfiguration.childEnv) carries __proto__, constructor, and prototype as own entries', () => {
     // decision-145e46be: the runtime's launch normalization and node:child_process
