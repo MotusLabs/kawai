@@ -11,7 +11,7 @@
 
 ## 3. Integration
 
-- [ ] 3.1 Run `bun run build`, then `bun run test:e2e` for the specs that drive the New Session dialog (for example `tests/e2e/chat-create.spec.ts` and `tests/e2e/change-seeding.spec.ts`). Fix any spec that relied on the option order or an empty Custom input. Verify: those specs pass.
+- [x] 3.1 Run `bun run build`, then `bun run test:e2e` for the specs that drive the New Session dialog (for example `tests/e2e/chat-create.spec.ts` and `tests/e2e/change-seeding.spec.ts`). Fix any spec that relied on the option order or an empty Custom input. Verify: those specs pass.
 - [ ] 3.2 Run `bun run check` on the clean committed tree and `openspec validate new-session-dialog-defaults --strict`. Verify: both pass, and the result maps C1–C8, K1, and K2 to test titles and their killed mutants.
 
 ## Workflow follow-up
