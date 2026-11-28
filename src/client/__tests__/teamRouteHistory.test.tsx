@@ -55,6 +55,7 @@ const mount = () => {
 }
 
 // @covers: team-workspace › The Team page location is in the URL › An old Mailbox link
+// @covers: team-workspace › The Team page location is in the URL › A former tab link is replaced
 test('H1–H3: a legacy hash is replaced once, a canonical one never, and Back after a redirect does not loop', () => {
   // H1: open a legacy hash.
   fakeLocation.hash = '#/team/k/messages'
@@ -78,6 +79,7 @@ test('H1–H3: a legacy hash is replaced once, a canonical one never, and Back a
   act(() => { second.unmount() })
 })
 
+// @covers: team-workspace › The Team page location is in the URL › A former tab link is replaced
 test('every former tab replaces into its area: mailbox, members, and metrics with a window and report', () => {
   for (const [legacy, canonical] of [
     ['#/team/k/mailbox', '#/team/k/conversations/delivery'],

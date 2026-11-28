@@ -445,6 +445,7 @@ describe('RL3', () => {
 })
 
 describe('N — narrow viewport shell', () => {
+  // @covers: team-workspace › The workspace supports one-handed list and detail navigation › A narrow viewport shows the phone layout
   test('below 768 px the real TeamShell renders the compact header, the bottom bar, and the phone inbox', () => {
     (globalAny.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) =>
       ({ matches: query === '(max-width: 767px)', addEventListener: () => {}, removeEventListener: () => {} })
