@@ -496,13 +496,18 @@ export class ChatSessionManager {
   /** Refresh timer per routed profile (provider usage pull design D5). */
   private readonly providerUsageTimers = new Map<string, ReturnType<typeof setInterval>>()
   /**
-   * The launch environment each session's agent was admitted with
-   * (provider-credential-store F7): live paths — usage pulls, usage reports,
-   * post-turn scheduling, account notices — read it and never re-resolve the
-   * launch, so a later store edit (a transport pin, say) refuses only the
-   * next admission or spawn, never a running chat's timers.
+   * The launch environment each session's running agent process was
+   * spawned with (provider-credential-store F7): live paths — usage pulls,
+   * usage reports, post-turn scheduling, account notices — read it and never
+   * re-resolve the launch, so a later store edit (a transport pin, say)
+   * refuses only the next admission or spawn, never a running chat's timers.
+   * Each successful spawn replaces it from the child environment it actually
+   * received (onSpawn), a respawn of the same driver included; a refused or
+   * failed attempt reports no spawn and promotes nothing.
    */
   private readonly admittedLaunchEnv = new Map<string, Record<string, string>>()
+  /** The driver generation that owns each session's admitted route (F7): a dropped driver's late spawn report is ignored. */
+  private readonly admittedRouteOwner = new Map<string, symbol>()
   /** Provider usage refresh cadence (provider usage pull design D5). */
   private readonly providerUsageRefreshMs: number
   /**
@@ -1697,6 +1702,21 @@ export class ChatSessionManager {
    * Agent-start provenance (team-process-metrics D2): hash what this spawn
    * launched with. Observational — a failure is logged, never thrown.
    */
+  /**
+   * Record the route of one successful spawn (F7): the child environment the
+   * new process received becomes the session's admitted route, replacing the
+   * previous process's — unless the driver that spawned was already dropped.
+   * A Codex chat has no Claude route (envOfLaunch's empty projection).
+   */
+  private admitSpawnedRoute(sessionId: string, owner: symbol, env: Record<string, string | undefined>): void {
+    if (this.admittedRouteOwner.get(sessionId) !== owner) return
+    this.admittedLaunchEnv.set(sessionId, Object.fromEntries(
+      Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)
+    ))
+    // A new process may use another config dir: re-check its account notice.
+    this.refreshAccountNotice(sessionId)
+  }
+
   private recordAgentStart(sessionId: string, info: ChatSpawnInfo): void {
     try {
       const record = this.records.get(sessionId)
@@ -2208,6 +2228,7 @@ export class ChatSessionManager {
     this.drivers.delete(sessionId)
     this.driverPromises.delete(sessionId)
     this.admittedLaunchEnv.delete(sessionId)
+    this.admittedRouteOwner.delete(sessionId)
     this.outboundObservers.delete(sessionId)
     // The transcript is final once the agent is stopped: release the title
     // tail with it (design D4 risk note).
@@ -2386,6 +2407,7 @@ export class ChatSessionManager {
     this.drivers.delete(sessionId)
     this.driverPromises.delete(sessionId)
     this.admittedLaunchEnv.delete(sessionId)
+    this.admittedRouteOwner.delete(sessionId)
     this.outboundObservers.delete(sessionId)
     this.releaseTitleWatch(sessionId)
     this.cancelCwdRefresh(sessionId)
@@ -2911,9 +2933,10 @@ export class ChatSessionManager {
       const authRefusal = this.authRefusal(record.claudeProfileId, record.projectPath, launch)
       if (authRefusal) throw new Error(authRefusal)
     }
-    // The gates passed on this launch: its environment is the session's
-    // admitted route until the next spawn (F7).
-    this.admittedLaunchEnv.set(record.sessionId, envOfLaunch(launch))
+    // The gates passed: the route itself is recorded only by the spawn that
+    // actually happens (onSpawn below, F7), never from this prospective launch.
+    const routeOwner = Symbol(record.sessionId)
+    this.admittedRouteOwner.set(record.sessionId, routeOwner)
     // Agent start is one of the account-notice check points (notification
     // strip design D3).
     this.refreshAccountNotice(record.sessionId)
@@ -2970,7 +2993,10 @@ export class ChatSessionManager {
           this.records.get(record.sessionId)?.groupId,
           this.records.get(record.sessionId)?.claudeProfileId ?? 'default'
         ),
-        onSpawn: info => this.recordAgentStart(record.sessionId, info),
+        onSpawn: info => {
+          this.admitSpawnedRoute(record.sessionId, routeOwner, record.runtime === 'codex' ? {} : info.env)
+          this.recordAgentStart(record.sessionId, info)
+        },
         // Read per request so a live policy switch reaches the next
         // canUseTool call without a respawn (design D2).
         getApprovalPolicy: () =>

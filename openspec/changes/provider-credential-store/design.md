@@ -105,8 +105,11 @@ resolution; Claude and Codex launches read delivery. The Default
 (non-credentialed) gate reads only the explicit launch environment the
 spawn receives — delivery, with no process-env merge — so a withheld or
 blanked key never admits a chat (F8). A live session's usage pulls, usage
-reports and post-turn scheduling read the launch environment admitted at
-its spawn; only admission and spawn or resume resolve afresh or refuse (F7). The registry's `secretSourceKeys`
+reports and post-turn scheduling read the launch environment its running
+process was spawned with; each successful spawn, a respawn of the same
+driver included, replaces it from the child environment it received, and a
+refused or failed attempt promotes nothing. Only admission and spawn or
+resume resolve afresh or refuse (F7). The registry's `secretSourceKeys`
 source is fed from the store listing at every observation.
 
 **S4 — "The listing" is the credential listing.** The store requirement's

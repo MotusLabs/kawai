@@ -6,7 +6,9 @@
 // admission and the next spawn (resume) still refuse, naming only the key.
 // Composed as bootstrap does (createServerCredentials + credentialManagerOptions)
 // over a real database and a disposable HOME, with a fake SDK and a mocked
-// OpenRouter usage endpoint; no request leaves the test.
+// OpenRouter usage endpoint; no request leaves the test. The route belongs
+// to the running process: a successful respawn of the same driver replaces
+// it with the new child's environment, and a refused respawn promotes nothing.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -118,5 +120,65 @@ describe('F7 — a live session keeps its admitted route', () => {
     await Bun.sleep(100)
     expect(calls.length).toBe(stopped)
     manager.shutdown()
+  }, 20_000)
+  // @covers: provider-credentials › Store changes apply at the next launch › Running session keeps its environment
+  test('usage refresh follows the new token after a dead driver respawns', async () => {
+    const credentials = createServerCredentials({ db, seed: {}, homeDir: tempDir })
+    await credentials.store.set('PCS_LR_TOKEN', 'zq-admitted-token', 'secret-source')
+    const calls: { path: string; auth: string | undefined }[] = []
+    const providerUsageFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      calls.push({ path: url.pathname, auth: (init?.headers as Record<string, string> | undefined)?.Authorization })
+      return Response.json({ data: { limit: null, limit_remaining: null, budgets: [], is_management_key: false } })
+    }) as unknown as typeof fetch
+    const handles: FakeHandle[] = []
+    const manager = await managedManager({
+      isDirectory: () => true, registry: new SessionRegistry(), db, onEvent: () => {},
+      queryFactory: fakeQueryFactory(handles), profileCatalogHome: tempDir, providerUsageFetch,
+      providerUsageRefreshMs: 25,
+      ...credentialManagerOptions(credentials.composition),
+    })
+    const created = manager.createSession({ projectPath: '/tmp/proj', claudeProfileId: 'openrouter-sonnet' })
+    if (!created.ok) throw new Error(created.error)
+    const id = created.session.id
+    expect((await manager.send(id, 'hello')).ok).toBe(true)
+    await spawned(handles, 0)
+    handles[0]!.push(initMessage('sdk-live'))
+    await waitForCondition(() => calls.length > 0, 3000)
+
+    // Rotated while the first child is live: its refreshes stay on the admitted token.
+    await credentials.store.set('PCS_LR_TOKEN', 'zq-rotated-token', 'secret-source')
+    const liveBefore = calls.length
+    await waitForCondition(() => calls.length >= liveBefore + 2, 3000)
+    expect(calls.slice(liveBefore).every(call => call.auth === 'Bearer zq-admitted-token')).toBe(true)
+    handles[0]!.query.close()
+    await flush()
+    writeTranscript('sdk-live', '')
+
+    // A refused respawn (a store transport pin) promotes no prospective route.
+    await credentials.store.set('HTTPS_PROXY', PROXY, 'launch-env')
+    await credentials.store.set('PCS_LR_TOKEN', 'zq-refused-token', 'secret-source')
+    const refused = await manager.send(id, 'refused respawn')
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      expect(refused.error).toContain('HTTPS_PROXY')
+      expect(refused.error).not.toContain(PROXY)
+    }
+    expect(handles.length).toBe(1)
+    await flush(5)
+
+    // The successful respawn of the same chat: the new child and every later refresh use the rotated token.
+    await credentials.store.clear('HTTPS_PROXY')
+    await credentials.store.set('PCS_LR_TOKEN', 'zq-rotated-token', 'secret-source')
+    expect((await manager.send(id, 'resume after token rotation')).ok).toBe(true)
+    await spawned(handles, 1)
+    expect(handles[1]!.options.env?.ANTHROPIC_AUTH_TOKEN).toBe('zq-rotated-token')
+    handles[1]!.push(initMessage('sdk-live'))
+    const resumedAt = calls.length
+    await waitForCondition(() => calls.length >= resumedAt + 3, 3000)
+    const afterRespawn = calls.slice(resumedAt)
+    expect(calls.some(call => call.auth === 'Bearer zq-refused-token')).toBe(false)
+    manager.shutdown()
+    expect(afterRespawn.map(call => call.auth)).toEqual(Array(afterRespawn.length).fill('Bearer zq-rotated-token'))
   }, 20_000)
 })
