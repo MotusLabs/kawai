@@ -1835,12 +1835,12 @@ describe('NewSessionModal radiogroup keyboard navigation', () => {
     press(group, 'ArrowRight', focusLog)
     expect(checked(group)).toEqual([false, true, false, false])
 
-    // Reaching Custom clears the command the way clicking it does.
+    // Reaching Custom sets the /bin/bash default the way clicking it does.
     press(group, 'ArrowRight', focusLog)
     press(group, 'ArrowRight', focusLog)
     expect(checked(group)).toEqual([false, false, false, true])
     expect(tabbable(group)).toEqual([-1, -1, -1, 0])
-    expect(renderer.root.findAllByType('input')[0]!.props.value).toBe('')
+    expect(renderer.root.findAllByType('input')[0]!.props.value).toBe('/bin/bash')
 
     // Wraps back to the first preset and restores its command.
     press(group, 'ArrowRight', focusLog)

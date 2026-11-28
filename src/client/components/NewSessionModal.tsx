@@ -35,6 +35,13 @@ function worktreeOptionLabel(worktree: NewSessionWorktreeOption): string {
   return `${worktree.repositoryName} · ${revision}${leaf ? ` (${leaf})` : ''}`
 }
 
+/**
+ * The command Custom mode starts from, so an untouched Custom choice opens a
+ * shell: an empty command would make the server start `claude` instead
+ * (new-session-dialog-defaults D1).
+ */
+const DEFAULT_CUSTOM_COMMAND = '/bin/bash'
+
 /** Values of the first-prompt ("Start with") selector. */
 type StartWithValue = AutoStartAgent | 'none'
 
@@ -284,7 +291,7 @@ export default function NewSessionModal({
           setCommand(getFullCommand(commandPresets[0]))
         } else {
           setSelectedPresetId(null)
-          setCommand('')
+          setCommand(DEFAULT_CUSTOM_COMMAND)
         }
       }
     }
@@ -469,7 +476,7 @@ export default function NewSessionModal({
 
   const handleCustomSelect = () => {
     setSelectedPresetId(null)
-    setCommand('')
+    setCommand(DEFAULT_CUSTOM_COMMAND)
   }
 
   const isCustomMode = selectedPresetId === null
