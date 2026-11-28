@@ -2,7 +2,7 @@
 
 ## 1. Session kind order
 
-- [ ] 1.1 In `src/client/components/NewSessionModal.tsx`, render `<option value="chat">AI agent</option>` before `<option value="terminal">Terminal</option>`. Change nothing else on the select. Update UI1 in `src/client/__tests__/newSessionAgentLabel.test.tsx` to expect `[{chat, AI agent}, {terminal, Terminal}]` (K1). Add a test for K2 (change-section open: same order, `terminal` selected) annotated `// @covers: claude-session-profiles › The New Session dialog names agent sessions independently of runtime › Order is independent of the preselection`. Verify: `bun run test src/client/__tests__/newSessionAgentLabel.test.tsx` passes. Mutant: restoring the old order fails K1 and K2.
+- [x] 1.1 In `src/client/components/NewSessionModal.tsx`, render `<option value="chat">AI agent</option>` before `<option value="terminal">Terminal</option>`. Change nothing else on the select. Update UI1 in `src/client/__tests__/newSessionAgentLabel.test.tsx` to expect `[{chat, AI agent}, {terminal, Terminal}]` (K1). Add a test for K2 (change-section open: same order, `terminal` selected) annotated `// @covers: claude-session-profiles › The New Session dialog names agent sessions independently of runtime › Order is independent of the preselection`. Verify: `bun run test src/client/__tests__/newSessionAgentLabel.test.tsx` passes. Mutant: restoring the old order fails K1 and K2.
 
 ## 2. Custom command default
 
