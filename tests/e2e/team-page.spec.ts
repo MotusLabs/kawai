@@ -4,7 +4,8 @@
 // narrows the sections and an expanded row survives opening a chat and coming
 // back through the browser's Back button (per-team view state, D8); a reload
 // reopens the same tab from the URL (D3). The selected-task assertion of the
-// full scenario, and row links into a task, join when the Tasks view lands.
+// full scenario, and row links into a task, join when the Tasks view lands;
+// the Tasks search then opens that task by its short id (team-task-id-search).
 // Runs its own isolated server (fresh DB, private tmux socket) so the
 // navigator holds only this spec's sessions; written for CI, and locally only
 // on a spare port — never run test:e2e against a live kawai.
@@ -222,6 +223,22 @@ test('a terminal-only repository opens its Team page; view state survives a chat
     await expect(page.getByTestId('team-workspace')).toBeVisible()
     await expect(page.getByTestId('task-detail')).toHaveAttribute('data-task-id', taskId)
     await page.screenshot({ path: info.outputPath('team-page-task-restored.png') })
+
+    // The detail shows the full id; back on the list, the row shows the short
+    // id, and its bare hex typed into the search with Enter opens the task
+    // and puts it in the URL (team-task-id-search A3/A5).
+    await expect(page.getByTestId('task-detail-id')).toHaveText(taskId)
+    await page.getByRole('button', { name: 'All tasks' }).click()
+    const shortId = taskId.slice(0, 13)
+    await expect(tasks.getByTestId('task-id')).toHaveText(shortId)
+    expect(page.url()).not.toContain(encodeURIComponent(taskId))
+    const searchBox = tasks.getByLabel('Search tasks')
+    await searchBox.fill(shortId.slice(5).toUpperCase())
+    await expect(tasks.getByTestId('task-id-match')).toHaveText(shortId)
+    await searchBox.press('Enter')
+    await expect(page.getByTestId('task-detail')).toHaveAttribute('data-task-id', taskId)
+    await expect.poll(() => page.url()).toContain(encodeURIComponent(taskId))
+    await page.screenshot({ path: info.outputPath('team-page-task-by-id.png') })
   } catch (error) {
     throw new Error(`${error instanceof Error ? error.message : String(error)}\n--- server ---\n${isolated.diagnostics()}`)
   } finally {

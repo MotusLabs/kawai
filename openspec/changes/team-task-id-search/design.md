@@ -197,14 +197,14 @@ Client-only; ships with the next build. Rollback is a revert.
 - `src/client/components/team/TeamTasksView.tsx`
 - `src/client/components/team/TeamTaskDetail.tsx`
 - `src/client/__tests__/taskIdQuery.test.ts`
-- `src/client/__tests__/teamTasks.test.tsx`
+- `src/client/__tests__/teamTaskIdSearch.test.tsx`
 - `tests/e2e/team-page.spec.ts`
 - `docs/architecture/tasks.md`
 
 ### Verification
 
-- V1: Table-driven tests in `taskIdQuery.test.ts` commit P1–P12 and M1–M7 verbatim; mutant "drop the 8-hex minimum" fails P4/P5, mutant "substring instead of prefix" fails M5.
-- V2: Component tests in `teamTasks.test.tsx` cover E2–E8, each with a `@covers` annotation for its delta scenario; mutant "id match respects filters" fails E2, mutant "Enter on first match" fails E6, mutant "replace text match with id match" fails E4.
+- V1: Table-driven tests in `taskIdQuery.test.ts` commit P1–P12 and M1–M7 verbatim; mutant "drop the 8-hex minimum" fails P4/P5, mutant "substring instead of prefix" fails M5, and mutant "match on the first 8 hex only" breaks Q2.
+- V2: Component tests in `teamTaskIdSearch.test.tsx` cover E2–E8, each with a `@covers` annotation for its delta scenario; mutant "id match respects filters" fails E2, mutant "Enter on first match" fails E6, mutant "replace text match with id match" fails E4.
 - V3: Properties Q1 and Q2 run through `propertyCases` with the stated seeds and counts; mutant "id match replaces text match" breaks Q1.
 - V4: The e2e test in `team-page.spec.ts` covers A5 against `dist/client` after `bun run build`.
 - V5: `openspec validate team-task-id-search --strict` and `bun run check` pass on the clean committed tree.
