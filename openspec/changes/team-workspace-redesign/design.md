@@ -625,7 +625,7 @@ refs stay exactly as they are (X1). The Plans area recomposes only the landed
 - V1: Each oracle family (L, H, SH, RL, K, MK, M, CP, E, AD, TY, TD, C, R, ST, F, S, MG, RC, CV, AH, DC, N, AX) and properties P1–P2 run as table-driven or seeded tests committed next to the code; at least one test per guarded seam runs through the real `App`/stores/connection composition, and its named mutant from `tasks.md` fails it.
 - V2: The preserved tests named in "Current inventory" pass on the final head; changed expectations change only area names or the documented default (L1).
 - V3: `tests/e2e/team-mode.spec.ts` is listed by `scripts/e2e-fixture-specs.ts` and passes in CI's fixture step (or a disposable checkout and database on a spare port with CI's fixture setup).
-- V4: Literal citation preflight reports zero unresolved citations; the clean committed tree passes pinned Bun 1.4.3 `bun run check --full-properties`; `bun scripts/verify-result.ts --commit <head>` exits 0; `openspec validate team-workspace-redesign --strict` passes.
+- V4: Literal citation preflight reports zero unresolved citations; the clean committed tree passes `bun run check --full-properties` using the Bun version declared by `.bun-version` at the submitted commit; `bun scripts/verify-result.ts --commit <head>` exits 0; `openspec validate team-workspace-redesign --strict` passes.
 
 ### Excluded
 - X1: plan-workspace 7.x (route selectors, sizing and narrow navigation, its e2e spec, scale check), its human pilot task-efdf3b9c, and the cancelled G refs stay held and unchanged; nothing here revives them.
