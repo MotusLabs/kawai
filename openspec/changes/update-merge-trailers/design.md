@@ -11,7 +11,7 @@ The endpoint takes no commit message. A team whose commits must carry a trailer 
 **Goals**
 
 - Let a team list trailers for its branch-update merges.
-- Keep the pin: never merge onto a head that isn't the reviewed one.
+- Check the pinned head before sending a trailer merge and protect the carried review if the head moves during the request.
 - Leave teams without trailers byte-for-byte unchanged.
 
 **Non-Goals**
@@ -30,21 +30,23 @@ The endpoint takes no commit message. A team whose commits must carry a trailer 
 
 ### D2. The command carries the trailers, read when the update is scheduled
 
-When Kawai inserts an update-branch effect, it reads the team's settings live and adds `{ branch, baseBranch, trailers }` to the command, but only when the list is non-empty. A team without trailers keeps the command it had before, so the effect's identity (A1) and every existing row are unchanged. A command inserted before an upgrade has no such fields, and it runs through update-branch. Changing `teams.json` affects the updates scheduled after the change, not effects that are already live. The message is `Merge branch '<baseBranch>' into <branch>`, a blank line, and the trailers joined by newlines.
+When Kawai inserts an update-branch effect, it reads the team's settings live through the same composition for direct landing and promotion. With a non-empty list, it adds `{ branch, baseBranch, trailers }` and records the pin in the existing `head` field. The direct pin is the commit of the exact passed round referenced by the effect, even if origin now reports a different head. The promotion pin is the promotion branch head read for that move. A team without trailers keeps its existing command and pin. Effects keep their existing keys and persisted commands. Changing `teams.json` affects future commands. The message is `Merge branch '<baseBranch>' into <branch>`, a blank line, and the trailers joined by newlines.
 
 *Alternative:* recording the list at Start, like the merge method. Rejected for now: that needs a migration for a value that never changes what lands.
 
 ### D3. The trailer path: check the pin, merge with the message, let the clean-merge check decide
 
-For a command with trailers, the adapter reads `gh pr view` first:
+A persisted command selects the trailer path when it has both nonempty branch names and a list of 1–8 entries that all satisfy D1. Missing or malformed trailer fields select update-branch and its existing proof. For a valid trailer command, the adapter reads `gh pr view` first:
 - If the pull request isn't open, or its head isn't the pinned head, the update settles as `{ requested: false, conflict: true }` and no merge is made. This is what update-branch's 422 produces, and the follow-on handles it the same way.
 - Otherwise the adapter calls `POST repos/<repo>/merges` with `base=<branch>`, `head=<baseBranch>` and the message. On 201 or 204 the update is requested. A 409 settles as a conflict. Any other error is the effect's error, and the runner retries or classifies it as before.
 
-If the head moves between the read and the merge, the clean-merge check catches it: the new head's first parent isn't H, so the update fails as an update attempt, exactly as a hand merge does today. The inspector needs no change: a moved head is done, and while the head hasn't moved the adapter runs again and re-reads the pin first.
+After the request, direct landing first checks that the persisted pin equals the commit of the effect's round. The direct and promotion proof then requires exactly two parents in order, `[H, B′]`, where `H` is the pin. It also requires that the current base contains `B′` and that the observed tree equals a conflict-free `merge-tree H B′`. A bad proof uses the existing direct update-attempt or promotion `effect-failed` path. The remote merge can already exist in this case.
+
+Recovery uses the same persisted fields and proof, regardless of current settings. The inspector still treats a moved head as done for settlement. While the head is unmoved, the adapter runs again and re-reads the pin first.
 
 ### Acceptance oracles
 
-**O — the update-branch adapter.** "Present" means the command has a valid, non-empty trailer list and both branch names. Anything else is "absent". No row is unreachable.
+**O — the update-branch adapter.** "Present" means the command has two nonempty branch names and 1–8 valid trailers. O1 covers a missing or empty list, a list with an invalid entry (including a mixed list), a nine-entry list, and either missing branch name. O5 also applies at eight valid entries. No row is unreachable.
 
 | id | trailer fields | `gh pr view` | state | head = pin | merges API | outcome | gh calls |
 |----|----|----|----|----|----|----|----|
@@ -75,23 +77,37 @@ If the head moves between the read and the merge, the clean-merge check catches 
 
 **C — the command:**
 - C1: direct, no trailers: exactly `{ repo, pr, head }`.
-- C2: direct, trailers: those fields plus `branch`, `baseBranch` and `trailers`.
-- C3: promotion, trailers: `branch` is the promotion branch and `baseBranch` the target.
+- C2: direct, trailers: those fields plus `branch`, `baseBranch` and `trailers`. `head` is the passed round's SHA even after an intervening push.
+- C3: promotion, trailers: `head` is the observed promotion branch SHA for this move. `branch` is the promotion branch and `baseBranch` the target.
 - C4: promotion, none: exactly `{ repo, pr, head }`.
 
 **M — the message:**
 - M1: `('main', 'feature', ['Model-Vendor: none'])` gives `Merge branch 'main' into feature`, a blank line, then `Model-Vendor: none`.
 - M2: with no trailers, the message is the subject alone.
 
-**E1 — end to end.** Over the landing matrix's real bare origin, a team with `["Model-Vendor: none"]` and a change behind its base:
+**E1 — end to end.** With private `teams.json` settings through `composePlanServices`, over a bare origin, a team with `["Model-Vendor: none"]` and a change behind its base:
 - the change lands;
 - GitHub's update-branch is never called;
 - the merges API is called once with the M1-shaped message;
 - the carried round's commit on origin has that message, and `git interpret-trailers --parse` reads `Model-Vendor: none` from it.
 
+**E2 — promotion.** Through the same composition and settings, a promotion behind its target persists C3, calls merges once with the promotion branch and target in the message, and completes after verifying the ordered parents and the existing ancestry and tree proof.
+
+**P — the reviewed pin and observed update.**
+
+| id | observation for a valid trailer command | direct | promotion |
+|----|----|----|----|
+| P1 | PR already at `H′` before preflight for pin `H` | O4 and update attempt | O4 and `promotion-conflict` |
+| P2 | observed `[H, B′]`, `B′` contained, predicted tree matches | carry the same result and attempt; run CI on the new head | advance to CI |
+| P3 | observed `[B′, H]`, `B′` contained, predicted tree matches | update attempt; no carry | `effect-failed` |
+| P4 | observed `[H, B′]`, `B′` contained, tree differs | update attempt; no carry | `effect-failed` |
+| P5 | observed `[H, B′]`, `B′` outside current base, predicted tree matches | update attempt; no carry | `effect-failed` |
+| P6 | a previously persisted direct pin differs from the referenced round, including on restart | update attempt; no carry | the promotion has no reviewed execution round |
+| P7 | inspection observes a moved head, settings have changed, and only the persisted command has trailers | apply the same pin and proof as P2–P6 | apply the same proof as P2–P5 |
+
 ## Risks / Trade-offs
 
-- The merges API has no head pin, so a head can move between the read and the merge. In that case the merge lands on the moved head, and the clean-merge check refuses it as an update attempt. That costs one extra attempt in a race window of one API round trip.
+- The merges API has no conditional head pin. If the head moves between preflight and the POST, GitHub may merge on the moved head. The ordered-parent proof rejects the result and sends direct landing to an update attempt or fails the promotion.
 - GitHub may change its own update subject. Kawai copies today's form, and a mismatch would only make the subject differ.
 
 ## Migration Plan
@@ -101,18 +117,19 @@ Nothing to migrate. The setting is opt-in, and a team without it sees the same c
 ## Implementation contract
 
 ### Acceptance
-- A1: With `updateMergeTrailers` set, every branch update Kawai schedules, whether direct or a promotion's, merges through `gh api -X POST repos/<repo>/merges`. The message is `Merge branch '<base>' into <branch>`, a blank line, and the trailers (O5, M1, C2, C3, E1).
-- A2: The trailer path refuses, without merging, a pull request that isn't open or whose head isn't the pinned head, as a settled `conflict: true` outcome. It settles GitHub's 409 the same way (O3, O4, O6).
-- A3: Without trailers, or for a command inserted before they existed, the update goes through update-branch with an unchanged command (O1, C1, C4).
+- A1: With `updateMergeTrailers` set, direct and promotion branch updates select `gh api -X POST repos/<repo>/merges`. On successful preflight the message is `Merge branch '<base>' into <branch>`, a blank line, and the trailers (O5, M1, C2, C3, E1, E2).
+- A2: The trailer path refuses a pull request that isn't open or whose head differs from the pin, as a settled `conflict: true` outcome with zero merges calls. It settles GitHub's 409 the same way. The direct command pins the exact passed round's commit (O3, O4, O6, C2, P1).
+- A3: A command without valid trailer fields goes through update-branch. Scheduling without trailers retains the existing command (O1, C1, C4).
 - A4: `teams.json` parsing follows tables S and T and logs every malformed value (S1–S8, T1–T9).
-- A5: After a trailer merge, the change lands through the existing clean-merge check (E1).
+- A5: An observed trailer merge advances only if its first parent is the persisted pin, the second parent is contained in the current base, and the tree matches the predicted merge. The direct pin must agree with the effect's round to carry the review, including after recovery (E1, E2, P2–P7).
 
 ### Invariants
-- I1: No migration, no new effect kind, and no change to the effect inspectors or the clean-merge check.
+- I1: The existing effect identities, inspectors, and schema still apply. The mode of the proof comes from the persisted command. Trailer commands add a first-parent requirement to the existing ancestry and tree proof.
 - I2: A team without `updateMergeTrailers` gets byte-identical update-branch commands and gh calls.
 
 ### Scope
 - src/server/plans/landing/updateMerge.ts
+- src/server/plans/landing/cleanMerge.ts
 - src/server/plans/landing/github.ts
 - src/server/plans/execution/executionLanding.ts
 - src/server/plans/execution/executor.ts
@@ -127,7 +144,7 @@ Nothing to migrate. The setting is opt-in, and a team without it sees the same c
 
 ### Verification
 - V1: `bun run check` passes on the clean committed tree.
-- V2: Tables O, S, T, C and M are committed verbatim as table-driven tests, and E1 runs over the landing matrix's real bare origin.
+- V2: Tables O, S, T, C, M and P have executable witnesses. E1 and E2 use production composition with disposable settings and a bare origin. Mutations to either settings edge or to the clean proof must fail the corresponding witness.
 
 ### Excluded
 - X1: Setting any team's trailers in a real `teams.json`; the human does that.

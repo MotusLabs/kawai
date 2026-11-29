@@ -7,9 +7,9 @@ SmartFactory, a team that Kawai runs, requires every commit to end with a `Model
 ## What Changes
 
 - A new optional setting, `planExecution.updateMergeTrailers` in `~/.kawai/teams.json`, at the top level and per team. It holds at most 8 one-line `Token: value` git trailers. A malformed list is logged and ignored.
-- With trailers set, the update-branch effect merges through `gh api -X POST repos/<repo>/merges`. The message is GitHub's own subject, `Merge branch '<base>' into <branch>`, then a blank line and the trailers. First, the effect checks that the pull request is open and that its head is the pinned one. A moved head, a closed pull request and a 409 conflict all settle the way update-branch's 422 does.
-- Without trailers nothing changes: the command and the gh call stay the same.
-- A promotion's branch update works the same way.
+- With trailers set, the update-branch effect merges through `gh api -X POST repos/<repo>/merges`. The message is GitHub's own subject, `Merge branch '<base>' into <branch>`, then a blank line and the trailers. Direct updates pin the exact passed round's commit. Promotion updates pin the promotion head recorded in the command. The effect checks that the pull request is open and at the pin. A preflight refusal or a 409 conflict settles the way update-branch's 422 does.
+- Direct landing can carry the review and promotion can advance only when the observed trailer merge has the pin as its first parent, its second parent is contained in the base, and its tree matches the predicted merge. If a persisted direct trailer command pins a different commit from its round, the update fails the carry check.
+- Commands without valid trailer fields use GitHub's update-branch and the existing proof. Both production paths read user-level settings when scheduling and use the persisted command when settling or recovering an update.
 
 ## Capabilities
 
@@ -25,4 +25,4 @@ SmartFactory, a team that Kawai runs, requires every commit to end with a `Model
 
 - Code: see the design's Scope.
 - Docs: `docs/architecture/plan-execution.md` and the header of `src/server/team/teamCaps.ts`.
-- Unchanged: the effect kinds, the effect inspectors, the clean-merge check, the migrations, and the landing merge itself (`mergeMethod`). The inspectors still treat a moved head as done and still run again when the head hasn't moved.
+- The existing effect kinds, inspectors, migrations, and landing merge (`mergeMethod`) still apply. A moved head settles the inspection so the same proof can check it. An unmoved head makes the adapter due again.
