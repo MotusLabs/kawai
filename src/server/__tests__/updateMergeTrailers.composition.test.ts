@@ -1,7 +1,7 @@
 // Run the branch-update stage through composePlanServices with a private
 // teams.json, real Git adapters, and a fake gh that can only write to a bare
 // test origin. Prepare a passed round or a promotion ready to take its slot.
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { composePlanServices } from '../plans/planComposition'
@@ -19,6 +19,9 @@ import {
 } from './executionMatrixHarness'
 
 const REPO = 'acme/app'
+// Each test boots a composed runtime over a bare origin; a loaded run needs more than the 20 s default.
+setDefaultTimeout(60_000)
+
 const REMOTE = `https://github.com/${REPO}.git`
 const TRAILERS = ['Model-Vendor: none']
 const CHANGE = 'trailer-update'
