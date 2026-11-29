@@ -19,8 +19,8 @@
 
 ## 3. Browser check and docs
 
-- [ ] 3.1 Add an e2e case to `tests/e2e/team-page.spec.ts`: seed a task, type its short id in the Tasks search, press Enter, and assert the detail opens and the URL names the task (A5); run it against `dist/client` after `bun run build`.
-- [ ] 3.2 Update the Task UI bullet in `docs/architecture/tasks.md`: search covers task ids (additive, past filters, Enter opens a single match), rows show the short id, and the detail shows the full id with Copy.
+- [x] 3.1 Add an e2e case to `tests/e2e/team-page.spec.ts`: seed a task, type its short id in the Tasks search, press Enter, and assert the detail opens and the URL names the task (A5); run it against `dist/client` after `bun run build`.
+- [x] 3.2 Update the Task UI bullet in `docs/architecture/tasks.md`: search covers task ids (additive, past filters, Enter opens a single match), rows show the short id, and the detail shows the full id with Copy.
 - [ ] 3.3 Run `openspec validate team-task-id-search --strict` and `bun run check` on the clean committed tree; map every oracle id (P1–P12, M1–M7, E2–E8, Q1–Q2) to its test title and killed mutant in the result.
 
 ## Workflow follow-up
