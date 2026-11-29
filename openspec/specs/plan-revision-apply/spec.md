@@ -1,10 +1,9 @@
-# Spec Delta
+# plan-revision-apply Specification
 
 ## Purpose
-
 Lets the plan's owner apply a newer approved plan revision to a running execution in place. Kawai classifies each change, publishes new direction to changed work through task revisions, schedules added changes, and cancels removed ones. It refuses anything that would contradict a change that has already landed.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Only the owner applies a revision to a running execution
 The human SHALL be able to apply the plan's current approved revision to its running execution, naming the execution's current revision, the target revision and content hash, a choice per changed change, and a rationale, under a command id. A replay SHALL return the prior result without publishing again; a different payload under the same id SHALL be refused naming the field. No agent tool SHALL apply a revision.
@@ -59,7 +58,7 @@ Apply SHALL refuse as `landed-unchanged` a revision that removes a landed change
 - **THEN** Apply succeeds and `api-fix` is scheduled in the running execution
 
 ### Requirement: Each choice publishes or dispatches as recorded
-On Apply, a changed change chosen continue SHALL keep its running attempt; adapt SHALL publish the task's next revision with notify through task revision publication, returning the change for re-evaluation; restart SHALL supersede its assignment and dispatch a new attempt under the new revision. Added changes SHALL be scheduled by their dependencies. Removed unlanded changes SHALL be cancelled with their tasks.
+On Apply, a changed change chosen continue SHALL keep its running attempt; adapt SHALL publish the task's next revision with notify and dispatch a fix attempt naming it, even while the developer still implements, unlike a revision published outside Apply; restart SHALL supersede its assignment and dispatch a new attempt under the new revision. Added changes SHALL be scheduled by their dependencies. Removed unlanded changes SHALL be cancelled with their tasks.
 
 #### Scenario: Adapt notifies the developer
 - **WHEN** the owner applies revision 4 choosing adapt for change `ui`, whose developer holds its attempt

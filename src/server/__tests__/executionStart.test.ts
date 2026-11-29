@@ -2,7 +2,8 @@
 // `origin` behind a github-shaped remote URL (url.insteadOf), a stub gh, and
 // a store-level plan bench: agent refusal, the lost-result replay, a payload
 // mismatch named per field, racing Starts leaving one execution, a cross-plan
-// owned change, landed changes starting landed, and Start writing no task
+// owned change, landed changes starting landed, the parallel limit edited
+// during an execution reaching only the next one, and Start writing no task
 // and no mail.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
@@ -20,6 +21,9 @@ import { ExecutionStore } from '../plans/execution/executionStore'
 import { ExecutionRevisionStore } from '../plans/revisionControl/executionRevisionStore'
 import { schemaDb } from './schemaDb'
 import { ExecutionService } from '../plans/execution/ExecutionService'
+import { advanceExecutionRevision } from '../plans/execution/executionApplyStore'
+import { executionSnapshot } from '../plans/execution/executionSnapshot'
+import { planSteps } from '../plans/execution/executionPlanner'
 
 const GITHUB_URL = 'https://github.com/acme/app.git'
 const FLOOR = { lint: ['ci'], typecheck: ['ci'], 'unit-tests': ['ci'], 'ci-e2e': ['e2e'] }
@@ -37,6 +41,8 @@ const commitAll = (cwd: string, message: string) => {
 let root: string
 /** The team's backstop setting for the next Start; undefined leaves it out (hand-built settings read the default). */
 let backstop: number | undefined
+/** The team's parallel limit, as the settings would read when the next Start runs. */
+let parallelLimit = 3
 let main: string
 let db: Database
 let plansStore: PlanStore
@@ -125,7 +131,7 @@ esac
       standing: () => ({ state: 'current', report: { id: 'rep-1', inputHash: 'ih-1', readiness: { carriedConditions: [] } } }) as never,
     },
     impact: { gate: () => null },
-    settings: { planExecution: async () => ({ floorChecks: FLOOR, maxParallelChanges: 3, mergeMethod: 'merge', ...(backstop !== undefined ? { maxFailedFixRounds: backstop } : {}) }) },
+    settings: { planExecution: async () => ({ floorChecks: FLOOR, maxParallelChanges: parallelLimit, mergeMethod: 'merge', ...(backstop !== undefined ? { maxFailedFixRounds: backstop } : {}) }) },
     getSession: () => null,
     landingModes: () => new Set(['direct']),
     promotions: { runningPromotion: () => null },
@@ -180,6 +186,44 @@ describe('ExecutionService.start', () => {
     expect(wakes).toEqual([team.teamId])
   })
 
+  // plan-revision-apply D4: the started-from record is the seq-1 row; an Apply moves only the current columns.
+  // @covers: plan-execution › An execution records what it started from › Start's record survives an Apply
+  test('a replayed Start after an Apply returns its execution, found through the seq-1 row', async () => {
+    const target = approvedPlan(['moved1', 'moved2'])
+    const first = await start(target.planId, target.hash, 'cmd-moved')
+    if (!first.ok) throw new Error(first.message)
+    // The writes Apply's transaction makes: the history row at seq 2 and the advanced columns.
+    const revisions = new ExecutionRevisionStore(db)
+    revisions.recordAt(2, { executionId: first.execution.id, revision: 2, contentHash: 'h-applied', reportId: 'rep-2', inputHash: 'ih-2', appliedAt: first.execution.startedAt, rationale: 'apply', commandId: 'apply-moved', payload: null }, [])
+    expect(advanceExecutionRevision(db, first.execution.id, 1, { revision: 2, contentHash: 'h-applied', reportId: 'rep-2', inputHash: 'ih-2' })).toBe(true)
+    const again = await start(target.planId, target.hash, 'cmd-moved')
+    expect(again).toMatchObject({ ok: true, replayed: true })
+    if (again.ok) expect(again.execution).toMatchObject({ id: first.execution.id, revision: 2, contentHash: 'h-applied' })
+    expect(revisions.history(first.execution.id)).toHaveLength(2)
+    // The history's first entry still names what Start recorded, and no other Start input moved.
+    expect(revisions.history(first.execution.id)[0]).toMatchObject({ seq: 1, revision: 1, contentHash: target.hash, reportId: first.execution.reportId, inputHash: first.execution.inputHash })
+    const pinned = (row: typeof first.execution) => [row.baseBranch, row.baseCommit, row.floor, row.landingMode, row.maxParallel, row.mergeMethod, row.startedAt]
+    expect(pinned(executions.execution(first.execution.id)!)).toEqual(pinned(first.execution))
+  })
+
+  // @covers: plan-execution › A running execution keeps its revision › Approval during an execution
+  test('approving revision 2 while an execution of revision 1 runs changes nothing: it keeps revision 1, and Start for revision 2 is refused as one-execution', async () => {
+    const target = approvedPlan(['appr1', 'appr2'])
+    const first = await start(target.planId, target.hash, 'cmd-appr')
+    if (!first.ok) throw new Error(first.message)
+    const revision = plansStore.atomically(() => plansStore.insertRevision(target.planId, { content: contentOf(['appr1', 'appr2', 'appr3']), contentHash: 'h-appr-2', pin: null, author: { kind: 'human', sessionId: null } }))
+    plansStore.setRevisionStatus(target.planId, 1, 'superseded')
+    plansStore.setRevisionStatus(target.planId, revision, 'approved')
+    plansStore.setCurrentApproved(target.planId, revision)
+    expect(executions.execution(first.execution.id)).toMatchObject({ state: 'running', revision: 1, contentHash: target.hash })
+    expect(executions.changes(first.execution.id).map(row => row.change)).toEqual(['appr1', 'appr2'])
+    const second = await start(target.planId, 'h-appr-2', 'cmd-appr-2', revision)
+    expect(second).toMatchObject({ ok: false, reason: 'precondition' })
+    // changes-unclaimed joins it: the running execution still owns these changes.
+    if (!second.ok) expect(second.failures!.map(failure => failure.name)).toEqual(['one-execution', 'changes-unclaimed'])
+    expect(executions.executionsOf(target.planId).map(row => row.id)).toEqual([first.execution.id])
+  })
+
   test('a different payload under the same command id is refused naming the field', async () => {
     const target = approvedPlan(['pay1', 'pay2'])
     const refused = { planId: target.planId, revision: 1, contentHash: 'not-the-hash', commandId: 'fresh' }
@@ -229,6 +273,30 @@ describe('ExecutionService.start', () => {
       backstop = 3
       expect(executions.execution(started.execution.id)!.maxFailedFixRounds).toBe(7)
     } finally { backstop = undefined }
+  })
+
+  // @covers: plan-execution › An execution records what it started from › Settings edited during an execution
+  test('the parallel limit edited while an execution runs reaches only the next execution; the running one keeps scheduling under the limit it recorded', async () => {
+    // What one executor tick would schedule for an execution: the changes leaving `waiting`.
+    const scheduled = (executionId: string) => planSteps(executionSnapshot(team.teamId, main, executions, plansStore), new Date().toISOString())
+      .transitions.filter(step => step.executionId === executionId).map(step => step.change)
+    parallelLimit = 2
+    try {
+      const running = approvedPlan(['lim1', 'lim2', 'lim3'])
+      const first = await start(running.planId, running.hash, 'cmd-limit-first')
+      if (!first.ok) throw new Error(first.message)
+      // The operator lowers the team's parallel limit while the execution runs.
+      parallelLimit = 1
+      // The running execution keeps the limit it recorded: two of its three changes are scheduled and the third waits for a free slot.
+      expect(executions.execution(first.execution.id)!.maxParallel).toBe(2)
+      expect(scheduled(first.execution.id)).toEqual(['lim1', 'lim2'])
+      // The next execution uses the new one: one of its two changes is scheduled.
+      const next = approvedPlan(['lim4', 'lim5'])
+      const second = await start(next.planId, next.hash, 'cmd-limit-next')
+      if (!second.ok) throw new Error(second.message)
+      expect(second.execution.maxParallel).toBe(1)
+      expect(scheduled(second.execution.id)).toEqual(['lim4'])
+    } finally { parallelLimit = 3 }
   })
 
   test('hand-built settings without the backstop record the default of 5', async () => {
