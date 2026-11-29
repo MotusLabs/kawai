@@ -9,7 +9,9 @@
 // creator, participants, the assignment target and state, and the result
 // badge (task-results-handoffs). Rows come from authoritative server
 // snapshots; actions disable while disconnected and refusals show inline.
-import { useEffect, useMemo, useRef, useState } from 'react'
+// The search also names tasks by id (team-task-id-search D2/D3): an id match
+// is listed past the filters, and Enter opens the one task an id names.
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import { filterTeamTaskRows, type TeamTaskRow } from '@shared/teamWorkspace'
 import { useReferencedSessions } from '../../hooks/useReferencedSessions'
@@ -23,6 +25,7 @@ import { useTeamGroups } from '../chat/useTeamGroups'
 import { openParticipantChat } from '../chat/openParticipant'
 import TaskListFilters, { queryFromFilters } from './TaskListFilters'
 import { TaskRow, buildTaskTree, filterTree } from './TaskTree'
+import { idMatchedTaskIds } from './taskIdQuery'
 import { usePlanTargetsRefresh } from './usePlanTargetsRefresh'
 import { parseContract } from '@shared/implementationContract'
 
@@ -80,7 +83,9 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   // task the read model has not described yet is kept rather than hidden.
   const filters = useTeamWorkspaceStore(state => state.views[teamPath]?.tabs.tasks.filters) ?? NO_FILTERS
   const rowsById = useMemo(() => new Map((rows ?? []).map(row => [row.id, row])), [rows])
-  const visibleTasks = useMemo(() => {
+  // Every task the search names by id, filters notwithstanding (D2).
+  const idMatched = useMemo(() => idMatchedTaskIds(view.tasks, search), [view.tasks, search])
+  const filteredTasks = useMemo(() => {
     const query = queryFromFilters(filters)
     // The closed-task default needs no read model: done/cancelled rows stay
     // out unless a search is active or the Status filter names them.
@@ -90,6 +95,16 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
     const keep = new Set(filterTeamTaskRows([...rows], { ...query, ...(searching ? { includeClosed: true } : {}) }).map(row => row.id))
     return view.tasks.filter(task => keep.has(task.id) || (!rowsById.has(task.id) && !hiddenClosed(task)))
   }, [view.tasks, rows, rowsById, filters, searching])
+  const { visibleTasks, outsideFilters } = useMemo(() => {
+    const filteredIds = new Set(filteredTasks.map(task => task.id))
+    const outside = new Set([...idMatched].filter(id => !filteredIds.has(id)))
+    return { visibleTasks: view.tasks.filter(task => filteredIds.has(task.id) || outside.has(task.id)), outsideFilters: outside }
+  }, [view.tasks, filteredTasks, idMatched])
+  // Enter opens the one task the search names by id; none or several leave the list as it is (D3).
+  const openIdMatch = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || idMatched.size !== 1) return
+    select([...idMatched][0]!)
+  }
   const tree = useMemo(() => filterTree(buildTaskTree(visibleTasks), search.trim()), [visibleTasks, search])
 
   // The change list narrows to the roots the server validates for the chosen
@@ -212,8 +227,8 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
       </div>
     ) : <>
       <div className="border-b border-border p-3">
-        <input className="input" type="search" aria-label="Search tasks" placeholder="Search title and direction"
-          value={search} onChange={event => useTeamWorkspaceStore.getState().setSearch(teamPath, 'tasks', event.target.value)} />
+        <input className="input" type="search" aria-label="Search tasks" placeholder="Search title, direction, or task id"
+          value={search} onKeyDown={openIdMatch} onChange={event => useTeamWorkspaceStore.getState().setSearch(teamPath, 'tasks', event.target.value)} />
         {rows && <TaskListFilters teamPath={teamPath} rows={rows} filters={filters} />}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -293,7 +308,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
           {searching ? 'No tasks match the search' : 'No tasks match the filters'}
         </p>}
         {tree.map(node => <TaskRow key={node.task.id} node={node} needle={search.trim()} depth={0}
-          sessions={sessions} rows={rowsById} collapsedParents={collapsedSet} searching={searching} onToggleParent={toggleParent} onSelect={select} />)}
+          sessions={sessions} rows={rowsById} collapsedParents={collapsedSet} searching={searching} outsideFilters={outsideFilters} onToggleParent={toggleParent} onSelect={select} />)}
       </div>
     </>}
   </div>
