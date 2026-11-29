@@ -174,7 +174,7 @@ what existing credentialed launches receive, so it is a Lead decision.
 - V1: Tables HP and HC run verbatim as table-driven tests; PH6 and PH1 run as seeded properties through `propertyCases`.
 - V2: HW1-HW3 run through the production composition, and each named mutant fails its test.
 - V3: Preserved workflows pass unchanged: the existing catalog parse/merge tests, the registry tests, the openrouter credentialed-launch tests, and the named-profile launch tests.
-- V4: Citation preflight zero unresolved; the clean committed head passes `bun run check --full-properties` (pinned Bun 1.4.3); `bun scripts/verify-result.ts` exits 0.
+- V4: Citation preflight zero unresolved; the clean committed head passes `bun run check --full-properties` using the Bun version declared by `.bun-version` at that commit; `bun scripts/verify-result.ts` exits 0.
 - V5: The sentinel fixture runs only with sentinel values on a loopback relay in CI or a disposable environment; no real credential or relay is contacted.
 
 ### Excluded
