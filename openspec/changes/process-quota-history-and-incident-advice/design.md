@@ -99,9 +99,17 @@ are grouped into their closed episode first, and only the rest chain, so each
 final limit belongs to one episode only. A closed episode admits nothing, and
 startup skips it before reading any cooldown: another team's later limit may
 keep the profile cooling, but it never reopens the episode or promotes a
-consumed member. A pruned anchor (15-day limit retention) is stood in for by
-what its recommendation froze: its id, cutoff, profile, window and reset. Its
-surviving members therefore keep their episode, live and in the witness. A
+consumed member. Each final limit an episode admits (its anchor at creation,
+a join, or a replay of either) is also recorded once, append-only, in
+`process_episode_admissions`: its opaque id, time, reset, profile and
+provider, never a body or credential. 15-day limit retention removes limit
+rows but never admissions, so a pruned admitted member is stood in for by
+its admission. The chain it linked keeps its anchor, cutoff and own end, and
+a limit committed during downtime joins only while that end is ahead of it.
+A pruned anchor never admitted (a crash between the two writes) is stood in
+for by what its recommendation froze: its id, cutoff, profile, window and
+reset. Its surviving members therefore keep their episode, live and in the
+witness. A
 resolution recorded without a witness (a database written before witnesses)
 closes its episode at its `created_at`. Its order is unknown, so an event at
 that instant counts as after it, and such an episode keyed by a pruned anchor

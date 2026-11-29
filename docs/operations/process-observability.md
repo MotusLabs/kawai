@@ -166,7 +166,10 @@ first resolved version is written with its closure witness
 (`process_episode_members`, the limit event ids it held then). A closed
 episode keeps exactly those members, admits nothing after them, and is never
 replayed, whatever the profile's cooldown later; a witness-less resolution
-from before witnesses closes at its recorded instant. Each assessment reads the router's cooldown as it
+from before witnesses closes at its recorded instant. Each limit an episode
+admits is recorded once in `process_episode_admissions` (its id, time, reset,
+profile and provider), so 15-day limit retention never splits an open episode
+or moves its anchor and cutoff. Each assessment reads the router's cooldown as it
 stood at its own cutoff (`LimitEventStore.cooldownAt`). Startup then
 re-enqueues every unresolved or unassessed recommendation. The Metrics view
 lists the advice from the snapshot (no Prometheus); agents read it through

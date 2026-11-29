@@ -5,7 +5,8 @@
 // else one hour after it. Oldest first, an event joins the episode while the
 // episode's own end so far — the latest end of its members, never the
 // provider's current aggregate — is still ahead of the event; otherwise it
-// opens a new episode. A recorded resolution closes an episode with its
+// opens a new episode. A member retention removed is stood in for by the
+// facts its admission recorded (D5), so the chain it linked stays one. A recorded resolution closes an episode with its
 // witness (`EpisodeClosures`): the members it held then stay its members and
 // nothing joins it after, so each final limit belongs to one episode only. An episode is in force at t while some member's own
 // end is ahead of t and that member's profile cooldown (the router's

@@ -7,7 +7,8 @@
 // nothing when the evidence hash equals the latest one (R2) or when the
 // evaluation saw older evidence than the latest (a stale replay never
 // becomes current); a quota episode's first `resolved` version commits with
-// its closure witness (R5). Evidence summaries are copied in, so they outlive the
+// its closure witness (R5), and each limit an episode admits is recorded
+// once with its own facts (`admit`, D5). Evidence summaries are copied in, so they outlive the
 // observations they cite; a summary whose observation was pruned is read
 // back as expired (R9).
 import type { Database } from 'bun:sqlite'
@@ -30,6 +31,15 @@ export interface NewRecommendation {
   cutoff: string
   snapshot: IncidentSnapshot
   snapshotBasis: 'incident' | 'reconstructed'
+}
+
+/** A final limit a quota episode admitted, with the facts its own end and cooldown need (D5). */
+export interface EpisodeAdmission {
+  id: string
+  at: string
+  resetsAt: string | null
+  profileId: string
+  providerId: string | null
 }
 
 export interface StoredRecommendation extends Omit<ProcessRecommendation, 'current' | 'versions'> {
@@ -133,6 +143,25 @@ export class RecommendationStore {
       witness: new Map(witness.map(row => [row.limit_event_id, row.episode_key])),
       unwitnessed: new Map(unwitnessed.map(row => [row.episode_key, Date.parse(row.resolved_at)])),
     }
+  }
+
+  /**
+   * Record that the quota recommendation's episode admitted a final limit
+   * (D5, R5). The first admission of an event wins: a replay never moves it.
+   */
+  admit(recommendationId: string, event: EpisodeAdmission): void {
+    this.db.prepare(`INSERT OR IGNORE INTO process_episode_admissions
+      (limit_event_id, recommendation_id, at, resets_at, profile_id, provider_id) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(event.id, recommendationId, event.at, event.resetsAt, event.profileId, event.providerId)
+  }
+
+  /** The team's admissions to quota episodes of a provider at or after `sinceIso`, oldest first. */
+  admissions(teamId: string, providerId: string, sinceIso: string): EpisodeAdmission[] {
+    return (this.db.prepare(`SELECT m.limit_event_id, m.at, m.resets_at, m.profile_id, m.provider_id
+      FROM process_episode_admissions m JOIN process_recommendations r ON r.id = m.recommendation_id
+      WHERE r.team_id = ? AND r.kind = 'quota' AND r.provider_id = ? AND m.at >= ? ORDER BY m.at, m.rowid`).all(teamId, providerId, sinceIso) as Array<{
+      limit_event_id: string; at: string; resets_at: string | null; profile_id: string; provider_id: string | null
+    }>).map(row => ({ id: row.limit_event_id, at: row.at, resetsAt: row.resets_at, profileId: row.profile_id, providerId: row.provider_id }))
   }
 
   /** One recommendation by id, any team (the evaluator's own read). */

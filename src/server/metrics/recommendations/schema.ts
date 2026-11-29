@@ -14,6 +14,11 @@
 //   opaque ids of the limit events it held when its first `resolved` version
 //   was written in the same transaction, in episode order. Each limit event
 //   belongs to one episode at most; triggers refuse UPDATE and DELETE.
+// - `process_episode_admissions`: each final limit a quota episode admitted
+//   (D5, R5), written when the live path or a replay admits it, with the
+//   event's own time, reset, profile and provider — so retention removing
+//   the limit row never loses a link of its episode or its own end. One episode
+//   per limit event; triggers refuse UPDATE and DELETE.
 // - `process_recommendation_gaps`: evaluator failures (R4). Managed work never
 //   waits on them.
 import type { Migration } from '../../dbSafety/migrations'
@@ -76,6 +81,18 @@ CREATE TRIGGER process_episode_members_immutable BEFORE UPDATE ON process_episod
 BEGIN SELECT RAISE(ABORT, 'episode witnesses are immutable'); END;
 CREATE TRIGGER process_episode_members_kept BEFORE DELETE ON process_episode_members
 BEGIN SELECT RAISE(ABORT, 'episode witnesses are immutable'); END;
+CREATE TABLE process_episode_admissions (
+  limit_event_id TEXT PRIMARY KEY,
+  recommendation_id TEXT NOT NULL REFERENCES process_recommendations(id),
+  at TEXT NOT NULL,
+  resets_at TEXT,
+  profile_id TEXT NOT NULL,
+  provider_id TEXT
+);
+CREATE TRIGGER process_episode_admissions_immutable BEFORE UPDATE ON process_episode_admissions
+BEGIN SELECT RAISE(ABORT, 'episode admissions are immutable'); END;
+CREATE TRIGGER process_episode_admissions_kept BEFORE DELETE ON process_episode_admissions
+BEGIN SELECT RAISE(ABORT, 'episode admissions are immutable'); END;
 CREATE TABLE process_recommendation_gaps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   team_id TEXT NOT NULL,

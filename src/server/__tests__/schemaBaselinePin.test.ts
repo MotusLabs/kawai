@@ -656,6 +656,11 @@ const migration31: SchemaShape['tables'] = {
     columns: [keyPart('recommendation_id', 1), { ...integer('ordinal'), pk: 2 }, column('limit_event_id')],
     indexes: [],
   },
+  // Each final limit a quota episode admitted (D5, R5), with its own facts; one episode per limit event.
+  process_episode_admissions: {
+    columns: [column('limit_event_id', 0, 1), column('recommendation_id'), column('at'), optional('resets_at'), column('profile_id'), optional('provider_id')],
+    indexes: [],
+  },
   process_recommendation_gaps: {
     columns: [{ name: 'id', type: 'INTEGER', notnull: 0, dflt_value: null, pk: 1 }, column('team_id'), column('episode_key'), column('error_kind'), column('at')],
     indexes: [],

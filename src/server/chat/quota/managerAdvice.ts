@@ -19,7 +19,8 @@
 // recommendation: at startup, and again once each session's team resolves,
 // the team's quota episode still cooling (`adviceEpisodes.ts`, the rule the
 // live join uses too; an episode closed with its witness — the members its
-// first resolved version recorded — is never repartitioned or replayed) and every flagged context are
+// first resolved version recorded — is never repartitioned or replayed; an
+// admitted limit retention removed is stood in for by its recorded facts) and every flagged context are
 // replayed through the same path (`reconstructed`, idempotent per episode,
 // R5). Every in-force question reads the router's cooldown as of its own time
 // (`LimitEventStore.cooldownAt`, I5), never the present aggregate. Quota
@@ -33,7 +34,7 @@ import type { LimitEvent } from '../../../shared/routing'
 import type { IncidentCandidate, WriterFacts } from '../../metrics/recommendations/evaluator'
 import { ProcessAdviceService, type AdviceServiceDeps } from '../../metrics/recommendations/service'
 import { incidentSnapshot } from '../../metrics/recommendations/snapshot'
-import { RecommendationStore, type StoredRecommendation } from '../../metrics/recommendations/store'
+import { RecommendationStore, type EpisodeAdmission, type StoredRecommendation } from '../../metrics/recommendations/store'
 import type { QuotaObservationStore } from '../../metrics/observations/quotaObservations'
 import { LIMIT_EVENT_READ_WINDOW_MS } from '../../team/routing/limitEvents'
 import { episodeFrom, episodeInForce, quotaEpisodes, type EpisodeClosures, type EpisodeEvent, type QuotaEpisode } from './adviceEpisodes'
@@ -43,6 +44,9 @@ interface LimitEventRow {
   id: string; profile_id: string; session_id: string; group_id: string | null; at: string; kind: LimitEvent['kind']; final: number
   status: number | null; message: string | null; resets_at: string | null; provider_id: string | null; limit_window: string | null
 }
+
+/** An episode event over its limit row (for a pruned one, rebuilt from what was recorded of it). */
+type EpisodeRow = EpisodeEvent & { row: LimitEventRow }
 
 const limitEventOf = (row: LimitEventRow): LimitEvent => ({
   id: row.id, profileId: row.profile_id, sessionId: row.session_id, groupId: row.group_id, at: row.at, kind: row.kind,
@@ -193,11 +197,22 @@ export class ManagerAdvice {
     return row.provider_id ?? this.deps.providerOf(row.profile_id, this.deps.record(row.session_id)?.projectPath ?? '')
   }
 
-  /** The team's final limits of the provider at or after `sinceIso` and at or before `untilMs`, as episode events. */
-  private teamEpisodeEvents(teamId: string, providerId: string, sinceIso: string, untilMs: number): Array<EpisodeEvent & { row: LimitEventRow }> {
-    return this.finalRows(sinceIso)
+  /**
+   * The team's final limits of the provider at or after `sinceIso` and at or
+   * before `untilMs`, as episode events, oldest first. An admitted limit that
+   * retention removed is stood in for by its admission's facts (D5), so its
+   * episode keeps it and its own end.
+   */
+  private teamEpisodeEvents(teamId: string, providerId: string, sinceIso: string, untilMs: number): EpisodeRow[] {
+    const rows: EpisodeRow[] = this.finalRows(sinceIso)
       .filter(row => Date.parse(row.at) <= untilMs && this.deps.teamOf(row.session_id) === teamId && this.rowProvider(row) === providerId)
       .map(row => ({ id: row.id, at: row.at, resetsAt: row.resets_at, row }))
+    const present = new Set(rows.map(row => row.id))
+    const pruned = this.store.admissions(teamId, providerId, sinceIso)
+      .filter(admission => !present.has(admission.id) && Date.parse(admission.at) <= untilMs)
+      .map(admission => this.standIn(admission))
+    // Retention removes the oldest rows first; the stable sort keeps the store's commit order within an instant.
+    return [...pruned, ...rows].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   }
 
   /**
@@ -207,7 +222,7 @@ export class ManagerAdvice {
    * and reset), so its surviving members keep their episode; null when the
    * anchor itself is excluded or lies after `untilMs`.
    */
-  private episodeOf(rec: StoredRecommendation, untilMs: number, exceptId?: string): QuotaEpisode<EpisodeEvent & { row: LimitEventRow }> | null {
+  private episodeOf(rec: StoredRecommendation, untilMs: number, exceptId?: string): QuotaEpisode<EpisodeRow> | null {
     if (rec.providerId === null) return null
     const firstId = rec.episodeKey.slice(`quota:${rec.providerId}:`.length)
     const events = this.teamEpisodeEvents(rec.teamId, rec.providerId, rec.cutoff, untilMs).filter(event => event.id !== exceptId)
@@ -215,14 +230,23 @@ export class ManagerAdvice {
     return episodeFrom(events, firstId, this.closures(rec.teamId, rec.providerId))
   }
 
-  /** A pruned anchor as its recommendation recorded it. */
-  private frozenAnchor(rec: StoredRecommendation, firstId: string): EpisodeEvent & { row: LimitEventRow } {
+  /** A pruned anchor as its recommendation recorded it (also when it was never admitted: a crash between the two writes). */
+  private frozenAnchor(rec: StoredRecommendation, firstId: string): EpisodeRow {
     const { limited } = rec.snapshot
     const row: LimitEventRow = {
       id: firstId, profile_id: limited.profileId, session_id: rec.sessionId ?? '', group_id: rec.groupId, at: rec.cutoff, kind: 'rate_limit', final: 1,
       status: null, message: null, resets_at: limited.resetsAt, provider_id: limited.providerId, limit_window: limited.window,
     }
     return { id: firstId, at: rec.cutoff, resetsAt: limited.resetsAt, row }
+  }
+
+  /** An admitted limit retention removed, from the facts its admission recorded (D5). */
+  private standIn(admission: EpisodeAdmission): EpisodeRow {
+    const row: LimitEventRow = {
+      id: admission.id, profile_id: admission.profileId, session_id: '', group_id: null, at: admission.at, kind: 'rate_limit', final: 1,
+      status: null, message: null, resets_at: admission.resetsAt, provider_id: admission.providerId, limit_window: null,
+    }
+    return { id: admission.id, at: admission.at, resetsAt: admission.resetsAt, row }
   }
 
   /** The team's recorded closures of the provider's episodes (D5): witnesses first, else a witness-less resolution's instant. */
@@ -286,6 +310,7 @@ export class ManagerAdvice {
     const open = this.joinable(teamId, providerId, event)
     if (open) {
       // A final limit within the open episode's own cooldown joins it; a stall raised since it opened attaches now (R6).
+      this.admit(open.id, event)
       const attention = this.planStallAttention(open.taskId)
       if (attention && this.store.attach(open.id, attention)) this.deps.onChange?.(teamId)
       this.service.enqueue(open.id)
@@ -293,7 +318,7 @@ export class ManagerAdvice {
     }
     if (basis === 'reconstructed' && this.store.byEpisode(teamId, 'quota', episodeKey)) return
     const held = this.deps.heldWork(event.sessionId)
-    this.service.incident({
+    const created = this.service.incident({
       teamId, kind: 'quota', episodeKey, sessionId: event.sessionId, taskId: held.taskId,
       groupId: event.groupId, profileId: event.profileId, providerId, attentionId: this.planStallAttention(held.taskId),
       cutoff: event.at, snapshotBasis: basis,
@@ -304,6 +329,12 @@ export class ManagerAdvice {
         writer: this.writerFacts(event.sessionId, held.taskId !== null),
       }),
     })
+    if (created) this.admit(created.id, event)
+  }
+
+  /** Record the episode's admission of a final limit (D5): its first admission stands, so a replay never moves it. */
+  private admit(recommendationId: string, event: LimitEvent): void {
+    this.store.admit(recommendationId, { id: event.id, at: event.at, resetsAt: event.resetsAt, profileId: event.profileId, providerId: event.providerId })
   }
 
   private contextIncident(sessionId: string, basis: 'incident' | 'reconstructed'): void {
@@ -354,7 +385,7 @@ export class ManagerAdvice {
   }
 
   /** The shared in-force rule (`episodeInForce`) over each member's router cooldown as of the time asked (I5). */
-  private inForce(members: ReadonlyArray<EpisodeEvent & { row: LimitEventRow }>, atMs: number): boolean {
+  private inForce(members: readonly EpisodeRow[], atMs: number): boolean {
     return episodeInForce(members, atMs, (member, at) => this.deps.limits.cooldownAt(member.row.profile_id, member.row.provider_id, at) !== null)
   }
 
