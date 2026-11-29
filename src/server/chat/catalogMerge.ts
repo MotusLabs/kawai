@@ -10,6 +10,8 @@
 // holding credential variable names from a trusted file has its route fixed
 // by the trusted tiers (openrouter-provider D2): a project file that would
 // set its base URL, or move one of its models elsewhere, is ignored whole.
+// A provider binding `headers` is credential-bearing too (relay-headers H4);
+// its header map merges as one scalar, the nearer map replacing the farther.
 // The `autoCompactWindow` scalar merges like the others (nearer wins; a
 // model's over its provider's; a re-homed key keeps its own).
 import type { ParsedProvider, PartialProfile } from './profileCatalog'
@@ -23,6 +25,7 @@ export interface InheritedSettings {
   limitResetTimeZone?: string
   authTokenEnv?: string
   balanceKeyEnv?: string
+  headers?: Record<string, string>
   autoCompactWindow?: number
 }
 
@@ -58,6 +61,8 @@ export interface MergedProvider {
   /** Credential variable names; only trusted files set them. */
   authTokenEnv?: string
   balanceKeyEnv?: string
+  /** Header name → credential variable (relay-headers H1); trusted files only. */
+  headers?: Record<string, string>
   autoCompactWindow?: number
   models: Map<string, MergedModel>
   /** An operator file introduced this provider; overlays never change it (F2). */
@@ -75,6 +80,7 @@ export function flattenModel(provider: MergedProvider, model: MergedModel): {
   limitResetTimeZone?: string
   authTokenEnv?: string
   balanceKeyEnv?: string
+  headers?: Record<string, string>
   autoCompactWindow?: number
 } {
   return {
@@ -85,16 +91,31 @@ export function flattenModel(provider: MergedProvider, model: MergedModel): {
     limitResetTimeZone: provider.limitResetTimeZone ?? model.inherited?.limitResetTimeZone,
     authTokenEnv: provider.authTokenEnv ?? model.inherited?.authTokenEnv,
     balanceKeyEnv: provider.balanceKeyEnv ?? model.inherited?.balanceKeyEnv,
+    headers: provider.headers ?? model.inherited?.headers,
     // A model's own window, else the one a re-homed key carried, else its provider's.
     autoCompactWindow: model.autoCompactWindow ?? model.inherited?.autoCompactWindow ?? provider.autoCompactWindow,
   }
 }
 
+/** Whether one set of settings names a credential variable: a token, a
+ * balance key, or a header binding (relay-headers H4). */
+export function namesCredential(settings: Pick<InheritedSettings, CredentialField> | undefined): boolean {
+  return credentialFields(settings ? [settings] : []) !== ''
+}
+
+type CredentialField = 'authTokenEnv' | 'balanceKeyEnv' | 'headers'
+
+/** The credential fields some of `settings` set, comma-joined, for messages that name them. */
+export function credentialFields(settings: Pick<InheritedSettings, CredentialField>[]): string {
+  const fields: CredentialField[] = ['authTokenEnv', 'balanceKeyEnv', 'headers']
+  return fields.filter(field => settings.some(one => one[field] !== undefined)).join(', ')
+}
+
 /** Whether a provider, or a model it took over, names a credential variable. */
 export function providerCredentialed(provider: MergedProvider): boolean {
-  if (provider.authTokenEnv !== undefined || provider.balanceKeyEnv !== undefined) return true
+  if (namesCredential(provider)) return true
   for (const model of provider.models.values()) {
-    if (model.inherited?.authTokenEnv !== undefined || model.inherited?.balanceKeyEnv !== undefined) return true
+    if (namesCredential(model.inherited)) return true
   }
   return false
 }
@@ -122,6 +143,7 @@ function inheritedFrom(flat: ReturnType<typeof flattenModel>): InheritedSettings
     limitResetTimeZone: flat.limitResetTimeZone,
     authTokenEnv: flat.authTokenEnv,
     balanceKeyEnv: flat.balanceKeyEnv,
+    headers: flat.headers,
     autoCompactWindow: flat.autoCompactWindow,
   }
 }
@@ -204,6 +226,7 @@ export class CatalogMerger {
           limitResetTimeZone: provider.limitResetTimeZone,
           authTokenEnv: provider.authTokenEnv,
           balanceKeyEnv: provider.balanceKeyEnv,
+          headers: provider.headers,
           autoCompactWindow: provider.autoCompactWindow,
           models: new Map(),
           operatorOrigin: !shipped,
@@ -218,6 +241,7 @@ export class CatalogMerger {
       merged.limitResetTimeZone = provider.limitResetTimeZone ?? merged.limitResetTimeZone
       merged.authTokenEnv = provider.authTokenEnv ?? merged.authTokenEnv
       merged.balanceKeyEnv = provider.balanceKeyEnv ?? merged.balanceKeyEnv
+      merged.headers = provider.headers ?? merged.headers
       merged.autoCompactWindow = provider.autoCompactWindow ?? merged.autoCompactWindow
     }
     for (const [id, provider] of providers) {
@@ -449,8 +473,7 @@ export class CatalogMerger {
     const provider = this.providers.get(providerId)
     const model = provider?.models.get(key)
     if (!provider || !model) return false
-    const flat = flattenModel(provider, model)
-    return flat.authTokenEnv !== undefined || flat.balanceKeyEnv !== undefined
+    return namesCredential(flattenModel(provider, model))
   }
 
   /**
@@ -574,18 +597,18 @@ export class CatalogMerger {
     for (const [id, provider] of this.providers) {
       const credentialedModels = [...provider.models.values()]
         .map(model => flattenModel(provider, model))
-        .filter(flat => flat.authTokenEnv !== undefined || flat.balanceKeyEnv !== undefined)
+        .filter(namesCredential)
       if (credentialedModels.length === 0) continue
       // The flattened env is the truth: a re-homed model can carry the base
       // URL in its inherited settings when the provider's own env lacks it.
       if (credentialedModels.some(flat => !flat.env.ANTHROPIC_BASE_URL)) {
         this.providers.delete(id)
-        this.errors.push(`${provider.originFile}: provider "${id}" names credential variables, but no trusted tier gives it a non-empty ANTHROPIC_BASE_URL; the provider is dropped so its key cannot leave for an unknown destination.`)
+        this.errors.push(`${provider.originFile}: provider "${id}" names credential variables (${credentialFields(credentialedModels)}), but no trusted tier gives it a non-empty ANTHROPIC_BASE_URL; the provider is dropped so its key cannot leave for an unknown destination.`)
         continue
       }
       if (provider.executable !== undefined || credentialedModels.some(flat => flat.executable !== undefined)) {
         this.providers.delete(id)
-        this.errors.push(`${provider.originFile}: provider "${id}" has credential variables and must not set executable; the wrapper would choose where the key is sent. The provider is dropped.`)
+        this.errors.push(`${provider.originFile}: provider "${id}" has credential variables (${credentialFields(credentialedModels)}) and must not set executable; the wrapper would choose where the key is sent. The provider is dropped.`)
       }
     }
   }

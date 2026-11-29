@@ -107,6 +107,8 @@ export interface CatalogProfile {
   authTokenEnv?: string
   /** Server variable holding the provider's balance-reading key; never given to agents. */
   balanceKeyEnv?: string
+  /** Header name → server variable, composed at launch (relay-headers H3); trusted tiers only. */
+  headers?: Record<string, string>
 }
 
 export interface CatalogProvider {
@@ -331,6 +333,8 @@ export function resolveProfileCatalog(
       for (const [providerId, provider] of parsed.providers) {
         if (provider.authTokenEnv !== undefined) credentialNames.add(provider.authTokenEnv)
         if (provider.balanceKeyEnv !== undefined) credentialNames.add(provider.balanceKeyEnv)
+        // Every header variable registers too (relay-headers H2).
+        for (const variable of Object.values(provider.headers ?? {})) credentialNames.add(variable)
         if (provider.family !== undefined) providerFamily.set(providerId, provider.family)
         for (const [modelKey, model] of provider.models) {
           const family = model.family ?? provider.family
@@ -391,6 +395,7 @@ export function resolveProfileCatalog(
         providerId,
         ...(flat.authTokenEnv !== undefined ? { authTokenEnv: flat.authTokenEnv } : {}),
         ...(flat.balanceKeyEnv !== undefined ? { balanceKeyEnv: flat.balanceKeyEnv } : {}),
+        ...(flat.headers !== undefined ? { headers: flat.headers } : {}),
       })
     }
   }
