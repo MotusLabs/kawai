@@ -46,12 +46,17 @@ function stubAdapters(view: View, merge: Merge, calls: string[], merged: string[
   const unused = async (): Promise<never> => { throw new Error('not called by the update-branch adapter') }
   return {
     fetch: unused, isAncestor: unused, mergeTree: unused, lsRemoteHead: unused, prMerge: unused,
-    prView: async (_repo, pr) => {
+    prView: async (repo, pr) => {
+      expect([repo, pr]).toEqual(['o/r', 7])
       calls.push('pr view')
       if (view === 'error') return failure(['gh', 'pr', 'view'], 502, 'Server Error')
       return { ok: true, data: { number: pr, url: 'https://example.internal/pr/7', state: view.state, headRefOid: view.head, mergeCommit: null } }
     },
-    updateBranch: async (): Promise<GithubOutcome<null>> => { calls.push('update-branch'); return { ok: true, data: null } },
+    updateBranch: async (repo, pr, head): Promise<GithubOutcome<null>> => {
+      expect([repo, pr, head]).toEqual(['o/r', 7, PIN])
+      calls.push('update-branch')
+      return { ok: true, data: null }
+    },
     mergeBranch: async (repo, branch, headRef, message): Promise<GithubOutcome<null>> => {
       calls.push('merges')
       merged.push([repo, branch, headRef, message])
@@ -94,6 +99,34 @@ describe('the update-branch adapter (table O)', () => {
     expect(commandUpdateMerge({ ...WITH, trailers: ['no colon here'] })).toBeNull()
     expect(commandUpdateMerge({ ...WITH, branch: '' })).toBeNull()
     expect(commandUpdateMerge({ ...WITH, baseBranch: 7 })).toBeNull()
+  })
+
+  // @covers: plan-execution › Branch updates can carry the team's trailers › A malformed list is ignored
+  test('O1: incomplete, mixed-invalid, and oversized commands use the legacy adapter', async () => {
+    const variants = [
+      ['missing trailers', { trailers: undefined }], ['empty list', { trailers: [] }],
+      ['missing branch', { branch: undefined }], ['missing base', { baseBranch: undefined }],
+      ['mixed-invalid', { trailers: ['A: b', 'malformed'] }],
+      ['oversized', { trailers: Array.from({ length: 9 }, (_, i) => `T${i}: v`) }],
+    ] as const
+    const routes: Array<{ variant: string; calls: string[] }> = []
+    for (const [variant, fields] of variants) {
+      const calls: string[] = []
+      const adapter = updateBranchAdapter(stubAdapters({ state: 'OPEN', head: PIN }, 'ok', calls, []))
+      expect(await adapter.call(effectOf({ ...WITH, ...fields }))).toEqual({ ok: true, outcome: { requested: true, head: PIN } })
+      routes.push({ variant, calls })
+    }
+    expect(routes).toEqual(variants.map(([variant]) => ({ variant, calls: ['update-branch'] })))
+  })
+
+  test('O5: all eight valid trailers reach merges in order', async () => {
+    const trailers = Array.from({ length: 8 }, (_, i) => `T${i}: v`)
+    const calls: string[] = []
+    const merged: string[][] = []
+    const adapter = updateBranchAdapter(stubAdapters({ state: 'OPEN', head: PIN }, 'ok', calls, merged))
+    expect(await adapter.call(effectOf({ ...WITH, trailers }))).toEqual({ ok: true, outcome: { requested: true, head: PIN } })
+    expect(calls).toEqual(['pr view', 'merges'])
+    expect(merged).toEqual([['o/r', 'feature', 'main', `Merge branch 'main' into feature\n\n${trailers.join('\n')}`]])
   })
 })
 

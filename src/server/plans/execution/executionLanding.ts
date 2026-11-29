@@ -19,7 +19,7 @@ import type { PlanService } from '../PlanService'
 import { isAncestor, mergeTree, gitFetch, lsRemoteHead, worktreeRemove } from '../landing/gitRemote'
 import { ghMergeBranch, ghPrMerge, ghPrView, ghUpdateBranch } from '../landing/github'
 import type { GhCommandOptions } from '../landing/ghCommand'
-import { commandUpdateMerge, updateMergeFields, updateMergeMessage, type UpdateMergeFields } from '../landing/updateMerge'
+import { commandUpdateMerge, updateMergeFields } from '../landing/updateMerge'
 import type { MergeMethod } from '../../../shared/planExecution'
 import { runGit } from '../../git/gitCommand'
 import { logger } from '../../logger'
@@ -29,6 +29,8 @@ import { EffectPinConflict } from './executionEffectStore'
 import { cleanMergeCheck } from '../landing/cleanMerge'
 import { authorizingRound, type LandedStep } from './landingRound'
 import type { LandingGuard } from './revisionAttempt'
+
+export { updateBranchAdapter } from '../landing/updateMerge'
 
 export interface LandingDeps {
   team: TeamIdentity
@@ -155,7 +157,7 @@ export async function applyLanding(deps: LandingDeps, adapters: LandingAdapters,
       store.transition(changeRow.executionId, changeRow.change, fresh, { state: 'gating', step: null, stopReason: null, stopDetail: null, passedAt: null })
       return deps.updateAttempt(changeRow, round, { files: prediction.conflicts, base: base.sha })
     }
-    // Clean: the update-branch effect runs, pinned to the reviewed head.
+    // A configured update pins the passed round even if origin has moved.
     // The pre-guard (A1): a live landing-kind row of another identity —
     // another round or kind — settles first; the step stays and the next
     // tick re-reads. The same identity is inserted and adopted (A1).
@@ -165,11 +167,13 @@ export async function applyLanding(deps: LandingDeps, adapters: LandingAdapters,
     const fresh = store.change(changeRow.executionId, changeRow.change)!
     const live = store.liveLandingEffect(changeRow.executionId, changeRow.change)
     if (live !== null && !(live.kind === 'update-branch' && live.roundId === round.id)) return
+    const command = { repo: deps.repo, pr: changeRow.prNumber ?? 0, head: head.sha, ...updateMergeFields(trailers, changeRow.branch, execution.baseBranch) }
+    if (commandUpdateMerge(command) !== null) command.head = round.commitSha
     try {
       store.insertEffect({
         executionId: changeRow.executionId, change: changeRow.change, roundId: round.id, kind: 'update-branch',
         effectKey: `${changeRow.executionId}:${changeRow.change}:update-branch:${round.number}:${fresh.generation}`,
-        command: { repo: deps.repo, pr: changeRow.prNumber ?? 0, head: head.sha, ...updateMergeFields(trailers, changeRow.branch, execution.baseBranch) },
+        command,
       })
     } catch (error) {
       // A1: a live row of this identity with a different command decides
@@ -243,62 +247,6 @@ async function failedUpdate(deps: LandingDeps, row: ChangeRow, updateRound: Roun
   await deps.updateAttempt(row, round, update)
 }
 
-/** The update-branch effect: GitHub merges the base into the PR, pinned to the reviewed head. */
-/** The update-branch effect keeps its gh call behind the adapters so tests stub it like every other. */
-export function updateBranchAdapter(adapters: LandingAdapters, ghOptions?: GhCommandOptions): EffectAdapter {
-  return {
-    async call(effect: EffectRow): Promise<EffectCallResult> {
-      const command = effect.command
-      const repo = String(command.repo ?? '')
-      const pr = Number(command.pr ?? 0)
-      const head = String(command.head ?? '')
-      // A command carrying the team's trailers is merged by Kawai itself
-      // (update-merge-trailers D3). Any other command, including one inserted
-      // before trailers existed, goes through update-branch as before.
-      const trailered = commandUpdateMerge(command)
-      if (trailered !== null) return mergeWithTrailers(adapters, { repo, pr, head, ...trailered }, ghOptions)
-      const result = await adapters.updateBranch(repo, pr, head, ghOptions)
-      // GitHub answers a conflicting update — or a head that moved past the
-      // pin — with 422: the update settles as not merged (D13), and the
-      // follow-on dispatches the attempt that answers it.
-      if (!result.ok && 'httpStatus' in result.error && result.error.httpStatus === 422) {
-        return { ok: true, outcome: { requested: false, conflict: true, head, message: result.error.message } }
-      }
-      if (!result.ok) return { ok: false, error: result.error }
-      return { ok: true, outcome: { requested: true, head } }
-    },
-  }
-}
-
-/**
- * The trailer path (update-merge-trailers D3). The adapter first reads the
- * pin that GitHub's update-branch checks. A pull request that is not open,
- * or whose head moved past the reviewed one, settles as a refused update,
- * just as update-branch's 422 does. Otherwise GitHub merges the base branch
- * into the pull request's branch, using GitHub's subject and the team's
- * trailers, and a 409 conflict settles the same way. If the head moves
- * between the read and the merge, the clean-merge check catches it: every
- * branch update already passes that check (parents [H, B']).
- */
-async function mergeWithTrailers(adapters: LandingAdapters, update: { repo: string; pr: number; head: string } & UpdateMergeFields, ghOptions?: GhCommandOptions): Promise<EffectCallResult> {
-  const { repo, pr, head } = update
-  const view = await adapters.prView(repo, pr, ghOptions)
-  if (!view.ok) return { ok: false, error: view.error }
-  if (view.data.state !== 'OPEN') {
-    return { ok: true, outcome: { requested: false, conflict: true, head, message: `the pull request is ${view.data.state.toLowerCase()}` } }
-  }
-  if (view.data.headRefOid !== head) {
-    return { ok: true, outcome: { requested: false, conflict: true, head, message: `the pull request's head is ${view.data.headRefOid}, not the reviewed ${head}` } }
-  }
-  const merge = adapters.mergeBranch ?? ghMergeBranch
-  const result = await merge(repo, update.branch, update.baseBranch, updateMergeMessage(update.baseBranch, update.branch, update.trailers), ghOptions)
-  if (!result.ok && 'httpStatus' in result.error && result.error.httpStatus === 409) {
-    return { ok: true, outcome: { requested: false, conflict: true, head, message: result.error.message } }
-  }
-  if (!result.ok) return { ok: false, error: result.error }
-  return { ok: true, outcome: { requested: true, head } }
-}
-
 /** The remove-worktree effect (D13 step 6): never forced; the stage only inserts it when clean and unoccupied. */
 export function removeWorktreeAdapter(): EffectAdapter {
   return {
@@ -360,7 +308,7 @@ export function mergeAdapter(adapters: LandingAdapters, ghOptions?: GhCommandOpt
  * the landing fact, accepts the task as Kawai, removes the worktree when
  * safe, and completes the execution and the plan when everything landed.
  */
-export async function applyLandingOutcome(deps: LandingDeps, effect: { id?: string; kind: string; change: string | null; executionId: string; roundId?: string | null; outcome: unknown }, adapters: LandingAdapters = landingAdapters): Promise<void> {
+export async function applyLandingOutcome(deps: LandingDeps, effect: EffectRow, adapters: LandingAdapters = landingAdapters): Promise<void> {
   const store = deps.executions
   if (effect.change === null) return
   const outcome = effect.outcome as { merged?: boolean; baseMoved?: boolean; base?: string; mergeCommit?: string; head?: string; requested?: boolean; conflict?: boolean } | null
@@ -375,8 +323,12 @@ export async function applyLandingOutcome(deps: LandingDeps, effect: { id?: stri
     const view = await adapters.prView(deps.repo, row.prNumber ?? 0, deps.ghOptions)
     if (!view.ok) return
     const fresh = store.change(effect.executionId, effect.change)!
-    const reviewedHead = String((effect.outcome as { head?: string } | null)?.head ?? '')
-    const updateRound = effect.roundId !== null && effect.roundId !== undefined ? store.round(effect.roundId) : null
+    const trailered = commandUpdateMerge(effect.command) !== null
+    const reviewedHead = String((trailered ? effect.command.head : outcome?.head) ?? '')
+    const updateRound = effect.roundId === null ? null : store.round(effect.roundId)
+    // A pre-fix command can have pinned a later push. A done or recovered
+    // effect can carry only the review of the round that authorized its pin.
+    const pinMismatch = trailered && reviewedHead !== updateRound?.commitSha
     // A human close while the update ran (D19): the update has settled, so
     // the change stops unless the update came through clean — then its
     // carried round is recorded first and the planner stops it. Nothing
@@ -389,36 +341,38 @@ export async function applyLandingOutcome(deps: LandingDeps, effect: { id?: stri
         stopDetail: { message: `The task was ${status} by hand while the branch update ran; nothing merges.`, resumeState: 'landing', ...(row.taskId !== null ? { taskId: row.taskId } : {}) },
       })
     }
-    if (outcome?.conflict === true) {
+    if (outcome?.conflict === true || pinMismatch) {
       if (closed) return stopClosed()
-      // GitHub refused the update: the slot is released and the conflicting
-      // files, predicted against the base head now, name the attempt.
+      // Report conflicts against the current base for a preflight refusal.
+      // An inconsistent persisted pin already fails the carry proof.
       const cwd = row.worktree ?? deps.team.groupsRoot
       const baseRef = `refs/heads/${execution.baseBranch}`
       const base = await adapters.lsRemoteHead(cwd, baseRef)
       if (!base.ok || base.sha === null) return
+      if (pinMismatch) return failedUpdate(deps, fresh, updateRound, { base: base.sha, files: [] }, effect.id)
       if (!(await fetchHeads(adapters, cwd, [baseRef]))) return
       const prediction = await adapters.mergeTree(cwd, reviewedHead, base.sha)
       if (!prediction.ok) return
-      return failedUpdate(deps, fresh, updateRound, { base: base.sha, files: prediction.conflicts }, effect.id ?? null)
+      return failedUpdate(deps, fresh, updateRound, { base: base.sha, files: prediction.conflicts }, effect.id)
     }
     if (view.data.headRefOid === reviewedHead) {
       if (closed) return stopClosed()
       return // not moved yet
     }
-    // The clean-merge check (cleanMerge.ts): parents [H, B'], the base contains B', the tree is merge-tree H B'.
-    const checked = await cleanMergeCheck(adapters, { cwd: row.worktree ?? deps.team.groupsRoot, baseBranch: execution.baseBranch, branch: row.branch!, reviewedHead, updatedHead: view.data.headRefOid })
+    const checked = await cleanMergeCheck(adapters, {
+      cwd: row.worktree ?? deps.team.groupsRoot, baseBranch: execution.baseBranch, branch: row.branch!,
+      reviewedHead, updatedHead: view.data.headRefOid, requireReviewedFirstParent: trailered,
+    })
     if (checked === null) return
     if (checked.clean) {
       // The carried round: CI runs on the new head (D13).
-      const round = effect.roundId !== null && effect.roundId !== undefined ? store.round(effect.roundId) : null
-      if (round !== null) {
+      if (updateRound !== null) {
         // A7: an open prior round superseded by the carried one loses its
         // live round-effect rows with it.
         const prior = store.rounds(effect.executionId, effect.change).at(-1) ?? null
         store.insertCarriedRound({
-          executionId: effect.executionId, change: effect.change, attemptId: round.attemptId,
-          resultId: round.resultId, commitSha: view.data.headRefOid, carriedFrom: round.id, ciWindowFrom: deps.now(),
+          executionId: effect.executionId, change: effect.change, attemptId: updateRound.attemptId,
+          resultId: updateRound.resultId, commitSha: view.data.headRefOid, carriedFrom: updateRound.id, ciWindowFrom: deps.now(),
         })
         if (prior !== null && prior.outcome === null) store.cancelLiveRoundEffects(effect.executionId, prior.id)
         store.transition(effect.executionId, effect.change, fresh, { step: 'up-to-date', passedAt: null })
@@ -426,7 +380,7 @@ export async function applyLandingOutcome(deps: LandingDeps, effect: { id?: stri
       return
     }
     if (closed) return stopClosed()
-    return failedUpdate(deps, fresh, updateRound, { base: checked.base, files: [] }, effect.id ?? null)
+    return failedUpdate(deps, fresh, updateRound, { base: checked.base, files: [] }, effect.id)
   }
 
   if (effect.kind === 'merge' && outcome !== null) {
@@ -450,7 +404,7 @@ export async function applyLandingOutcome(deps: LandingDeps, effect: { id?: stri
       headSha: head, baseSha: String(outcome.base ?? ''), mergeSha: mergeCommit, treeVerified,
     })
     store.transition(effect.executionId, effect.change, row, { state: 'landed', step: null })
-    await afterLanded(deps, row, effect.executionId, { head, roundId: effect.roundId ?? null })
+    await afterLanded(deps, row, effect.executionId, { head, roundId: effect.roundId })
   }
 }
 
