@@ -13,7 +13,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  ghAuthStatus, ghCheckRuns, ghCommitTree, ghCreateRef, ghFastForwardRef, ghPrClose, ghPrCreate,
+  ghAuthStatus, ghCheckRuns, ghCommitTree, ghCreateRef, ghFastForwardRef, ghMergeBranch, ghPrClose, ghPrCreate,
   ghPrList, ghPrMerge, ghPrView, ghRepo, ghRerunFailed, ghRunAttempt, ghStatuses, ghTreeEntries, ghUpdateBranch,
 } from '../plans/landing/github'
 import { MERGE_METHODS } from '../../shared/planExecution'
@@ -60,7 +60,7 @@ const joined = (group: string[]): string => group.join(' ')
 
 /**
  * Exercise every exported builder once (the merge once per method) and
- * return the recorded argv groups in call order — 18 groups, one per argv
+ * return the recorded argv groups in call order — 19 groups, one per argv
  * shape github.ts builds. Outcomes are irrelevant here (the recording stub
  * prints nothing to parse); the recorded argv is the artifact the contract
  * reads. Free-text payloads carry option-looking text, so payload that
@@ -73,6 +73,9 @@ async function exerciseAll(): Promise<string[][]> {
   await ghRerunFailed('owner/repo', 11, { env })
   await ghRunAttempt('owner/repo', 22, { env })
   await ghUpdateBranch('owner/repo', 7, 'sha-aaa', { env })
+  // One line: the log keeps one argv element per line, and the message's
+  // option-looking text must stay inside its `-f commit_message=` element.
+  await ghMergeBranch('owner/repo', 'kawai/branch', 'master', "Merge branch 'master' into kawai/branch --admin -X GET", { env })
   for (const method of MERGE_METHODS) await ghPrMerge('owner/repo', 7, method, 'sha-aaa', { env })
   await ghPrClose('owner/repo', 7, 'closing: --admin --force', { env })
   await ghCreateRef('owner/repo', 'kawai/branch', 'sha-bbb', { env })
@@ -120,7 +123,7 @@ function helpFor(root: string, sub: string | null): string {
 describe('github.ts argv against the real gh', () => {
   test.skipIf(!REAL_GH)('every exported builder is exercised and lands its argv in the call log', async () => {
     const recorded = await exerciseAll()
-    expect(recorded).toHaveLength(18)
+    expect(recorded).toHaveLength(19)
     const lines = recorded.map(joined)
     const signatures = [
       'pr list -R owner/repo',
@@ -129,6 +132,7 @@ describe('github.ts argv against the real gh', () => {
       'run rerun 11 --failed -R owner/repo',
       'api repos/owner/repo/actions/runs/22',
       'api -X PUT repos/owner/repo/pulls/7/update-branch',
+      'api -X POST repos/owner/repo/merges -f base=kawai/branch -f head=master',
       'pr merge 7 -R owner/repo --merge --match-head-commit sha-aaa',
       'pr merge 7 -R owner/repo --squash --match-head-commit sha-aaa',
       'pr merge 7 -R owner/repo --rebase --match-head-commit sha-aaa',

@@ -7,7 +7,11 @@
 //     "planExecution": { "floorChecks": { "lint": ["ci"], "typecheck": ["ci"], "unit-tests": ["ci"], "ci-e2e": ["e2e"] } },
 //     "teams": { "/home/coder/kawai": { "maxSpawnedSessions": 8,
 //                "planExecution": { "floorChecks": { ... }, "maxParallelChanges": 3, "mergeMethod": "merge",
-//                                   "maxFailedFixRounds": 5 } } } }
+//                                   "maxFailedFixRounds": 5, "updateMergeTrailers": ["Model-Vendor: none"] } } } }
+//
+// `updateMergeTrailers` (update-merge-trailers D1) lists git trailer lines
+// for the merges that bring a branch up to date with its base. With none,
+// GitHub's update-branch writes those merges, and it takes no message.
 //
 // `teams` keys may name the main checkout or any of its worktrees; each is
 // resolved to its team id (common git dir) at load. The file is read at
@@ -23,6 +27,7 @@ import path from 'node:path'
 import type { CiFloorCheck, FloorMap, MergeMethod } from '../../shared/planExecution'
 import { CI_FLOOR_CHECKS, MERGE_METHODS } from '../../shared/planExecution'
 import { DEFAULT_MAX_FAILED_FIX_ROUNDS, MAX_FAILED_FIX_ROUNDS_RANGE } from '../../shared/planExecutionProgress'
+import { isUpdateMergeTrailer, MAX_UPDATE_MERGE_TRAILERS } from '../plans/landing/updateMerge'
 import { resolveTeam } from './teamIdentity'
 
 export const DEFAULT_MAX_SPAWNED_SESSIONS = 5
@@ -35,6 +40,7 @@ interface ExecutionEntry {
   maxParallelChanges: number | null
   mergeMethod: MergeMethod | null
   maxFailedFixRounds: number | null
+  updateMergeTrailers: string[] | null
 }
 
 /** D16's settings for one team: the configured floor map or null (no default), with defaulted parallelism and merge method. */
@@ -44,6 +50,8 @@ export interface PlanExecutionSettings {
   mergeMethod: MergeMethod
   /** The backstop (review-convergence decision 3); always set here, optional for hand-built settings, which read the default. */
   maxFailedFixRounds?: number
+  /** The branch-update trailers (update-merge-trailers D1). Present only when the team lists some; absent means none. */
+  updateMergeTrailers?: readonly string[]
 }
 
 interface LoadedCaps {
@@ -57,13 +65,18 @@ const isPositiveInteger = (value: unknown): value is number =>
 
 /** Read one `planExecution` object (D16); every malformed value is reported and left unset. */
 function readExecution(value: unknown, where: string, errors: string[], file: string): ExecutionEntry {
-  const entry: ExecutionEntry = { floorChecks: null, maxParallelChanges: null, mergeMethod: null, maxFailedFixRounds: null }
+  const entry: ExecutionEntry = { floorChecks: null, maxParallelChanges: null, mergeMethod: null, maxFailedFixRounds: null, updateMergeTrailers: null }
   if (value === undefined || value === null) return entry
   if (typeof value !== 'object' || Array.isArray(value)) {
     errors.push(`${file}: ${where} must be an object`)
     return entry
   }
-  const root = value as { floorChecks?: unknown; maxParallelChanges?: unknown; mergeMethod?: unknown; maxFailedFixRounds?: unknown }
+  const root = value as { floorChecks?: unknown; maxParallelChanges?: unknown; mergeMethod?: unknown; maxFailedFixRounds?: unknown; updateMergeTrailers?: unknown }
+  if (root.updateMergeTrailers !== undefined) {
+    const list = root.updateMergeTrailers
+    if (Array.isArray(list) && list.length <= MAX_UPDATE_MERGE_TRAILERS && list.every(isUpdateMergeTrailer)) entry.updateMergeTrailers = [...list]
+    else errors.push(`${file}: ${where}.updateMergeTrailers must be a list of at most ${MAX_UPDATE_MERGE_TRAILERS} one-line "Token: value" trailers; ignoring it`)
+  }
   if (root.floorChecks !== undefined) entry.floorChecks = readFloorMap(root.floorChecks, `${where}.floorChecks`, errors, file)
   if (root.maxParallelChanges !== undefined) {
     if (isPositiveInteger(root.maxParallelChanges)) entry.maxParallelChanges = root.maxParallelChanges
@@ -137,11 +150,14 @@ export class TeamCaps {
     const caps = await this.current()
     const team = caps.execution.perTeam.get(teamId)
     const global = caps.execution.global
+    // A team's own list, even an empty one, overrides the top level's (update-merge-trailers D1).
+    const trailers = team?.updateMergeTrailers ?? global.updateMergeTrailers ?? []
     return {
       floorChecks: team?.floorChecks ?? global.floorChecks,
       maxParallelChanges: team?.maxParallelChanges ?? global.maxParallelChanges ?? DEFAULT_MAX_PARALLEL_CHANGES,
       mergeMethod: team?.mergeMethod ?? global.mergeMethod ?? DEFAULT_MERGE_METHOD,
       maxFailedFixRounds: team?.maxFailedFixRounds ?? global.maxFailedFixRounds ?? DEFAULT_MAX_FAILED_FIX_ROUNDS,
+      ...(trailers.length > 0 ? { updateMergeTrailers: trailers } : {}),
     }
   }
 
@@ -166,7 +182,7 @@ export class TeamCaps {
     const caps: LoadedCaps = {
       global: DEFAULT_MAX_SPAWNED_SESSIONS,
       perTeam: new Map(),
-      execution: { global: { floorChecks: null, maxParallelChanges: null, mergeMethod: null, maxFailedFixRounds: null }, perTeam: new Map() },
+      execution: { global: { floorChecks: null, maxParallelChanges: null, mergeMethod: null, maxFailedFixRounds: null, updateMergeTrailers: null }, perTeam: new Map() },
     }
     if (stamp === 'missing') return caps
     const errors: string[] = []
