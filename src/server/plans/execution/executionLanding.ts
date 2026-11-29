@@ -17,8 +17,9 @@ import type { ExecutionStore } from './executionStore'
 import type { PlanStore } from '../planStore'
 import type { PlanService } from '../PlanService'
 import { isAncestor, mergeTree, gitFetch, lsRemoteHead, worktreeRemove } from '../landing/gitRemote'
-import { ghPrMerge, ghPrView, ghUpdateBranch } from '../landing/github'
+import { ghMergeBranch, ghPrMerge, ghPrView, ghUpdateBranch } from '../landing/github'
 import type { GhCommandOptions } from '../landing/ghCommand'
+import { commandUpdateMerge, updateMergeFields, updateMergeMessage, type UpdateMergeFields } from '../landing/updateMerge'
 import type { MergeMethod } from '../../../shared/planExecution'
 import { runGit } from '../../git/gitCommand'
 import { logger } from '../../logger'
@@ -60,6 +61,11 @@ export interface LandingDeps {
   taskStatusOf: (taskId: string) => string | null
   /** The hold gate (revision-control 3.2): true when the change is held. */
   gate?: (change: string) => boolean
+  /**
+   * The team's `updateMergeTrailers` (update-merge-trailers D1), read when
+   * a branch update is scheduled. Absent or empty means GitHub's update-branch.
+   */
+  updateMergeTrailers?: () => Promise<readonly string[]>
 }
 
 /** The landing stage's git/gh reads, injectable for tests. */
@@ -71,10 +77,12 @@ export interface LandingAdapters {
   prMerge: typeof ghPrMerge
   prView: typeof ghPrView
   updateBranch: typeof ghUpdateBranch
+  /** The trailer path's merge (update-merge-trailers D3). Only a command with trailers calls it; when absent, the real `ghMergeBranch` runs. */
+  mergeBranch?: typeof ghMergeBranch
 }
 
 export const landingAdapters: LandingAdapters = {
-  fetch: gitFetch, isAncestor, mergeTree, lsRemoteHead, prMerge: ghPrMerge, prView: ghPrView, updateBranch: ghUpdateBranch,
+  fetch: gitFetch, isAncestor, mergeTree, lsRemoteHead, prMerge: ghPrMerge, prView: ghPrView, updateBranch: ghUpdateBranch, mergeBranch: ghMergeBranch,
 }
 
 /**
@@ -151,6 +159,9 @@ export async function applyLanding(deps: LandingDeps, adapters: LandingAdapters,
     // The pre-guard (A1): a live landing-kind row of another identity —
     // another round or kind — settles first; the step stays and the next
     // tick re-reads. The same identity is inserted and adopted (A1).
+    // The team's trailers (update-merge-trailers D2) are read before the
+    // change is re-read, so no row read crosses this await.
+    const trailers = (await deps.updateMergeTrailers?.()) ?? []
     const fresh = store.change(changeRow.executionId, changeRow.change)!
     const live = store.liveLandingEffect(changeRow.executionId, changeRow.change)
     if (live !== null && !(live.kind === 'update-branch' && live.roundId === round.id)) return
@@ -158,7 +169,7 @@ export async function applyLanding(deps: LandingDeps, adapters: LandingAdapters,
       store.insertEffect({
         executionId: changeRow.executionId, change: changeRow.change, roundId: round.id, kind: 'update-branch',
         effectKey: `${changeRow.executionId}:${changeRow.change}:update-branch:${round.number}:${fresh.generation}`,
-        command: { repo: deps.repo, pr: changeRow.prNumber ?? 0, head: head.sha },
+        command: { repo: deps.repo, pr: changeRow.prNumber ?? 0, head: head.sha, ...updateMergeFields(trailers, changeRow.branch, execution.baseBranch) },
       })
     } catch (error) {
       // A1: a live row of this identity with a different command decides
@@ -241,6 +252,11 @@ export function updateBranchAdapter(adapters: LandingAdapters, ghOptions?: GhCom
       const repo = String(command.repo ?? '')
       const pr = Number(command.pr ?? 0)
       const head = String(command.head ?? '')
+      // A command carrying the team's trailers is merged by Kawai itself
+      // (update-merge-trailers D3). Any other command, including one inserted
+      // before trailers existed, goes through update-branch as before.
+      const trailered = commandUpdateMerge(command)
+      if (trailered !== null) return mergeWithTrailers(adapters, { repo, pr, head, ...trailered }, ghOptions)
       const result = await adapters.updateBranch(repo, pr, head, ghOptions)
       // GitHub answers a conflicting update — or a head that moved past the
       // pin — with 422: the update settles as not merged (D13), and the
@@ -252,6 +268,35 @@ export function updateBranchAdapter(adapters: LandingAdapters, ghOptions?: GhCom
       return { ok: true, outcome: { requested: true, head } }
     },
   }
+}
+
+/**
+ * The trailer path (update-merge-trailers D3). The adapter first reads the
+ * pin that GitHub's update-branch checks. A pull request that is not open,
+ * or whose head moved past the reviewed one, settles as a refused update,
+ * just as update-branch's 422 does. Otherwise GitHub merges the base branch
+ * into the pull request's branch, using GitHub's subject and the team's
+ * trailers, and a 409 conflict settles the same way. If the head moves
+ * between the read and the merge, the clean-merge check catches it: every
+ * branch update already passes that check (parents [H, B']).
+ */
+async function mergeWithTrailers(adapters: LandingAdapters, update: { repo: string; pr: number; head: string } & UpdateMergeFields, ghOptions?: GhCommandOptions): Promise<EffectCallResult> {
+  const { repo, pr, head } = update
+  const view = await adapters.prView(repo, pr, ghOptions)
+  if (!view.ok) return { ok: false, error: view.error }
+  if (view.data.state !== 'OPEN') {
+    return { ok: true, outcome: { requested: false, conflict: true, head, message: `the pull request is ${view.data.state.toLowerCase()}` } }
+  }
+  if (view.data.headRefOid !== head) {
+    return { ok: true, outcome: { requested: false, conflict: true, head, message: `the pull request's head is ${view.data.headRefOid}, not the reviewed ${head}` } }
+  }
+  const merge = adapters.mergeBranch ?? ghMergeBranch
+  const result = await merge(repo, update.branch, update.baseBranch, updateMergeMessage(update.baseBranch, update.branch, update.trailers), ghOptions)
+  if (!result.ok && 'httpStatus' in result.error && result.error.httpStatus === 409) {
+    return { ok: true, outcome: { requested: false, conflict: true, head, message: result.error.message } }
+  }
+  if (!result.ok) return { ok: false, error: result.error }
+  return { ok: true, outcome: { requested: true, head } }
 }
 
 /** The remove-worktree effect (D13 step 6): never forced; the stage only inserts it when clean and unoccupied. */
