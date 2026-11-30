@@ -179,6 +179,28 @@ describe('table M — the startup migration of the legacy Settings map', () => {
     }
   })
 
+  // @covers: provider-credentials › `__proto__` is not a credential or launch-env name › Migration skips a legacy `__proto__` entry
+  test('M4: a map that holds only __proto__ is committed with the name as its one skip — no store write, nothing pending, the skip listed after a restart', async () => {
+    seedMap(Object.fromEntries([['__proto__', 'zq-only-proto']]))
+    // Before the run: a map waiting for this start, not "nothing to migrate".
+    expect(migrationStatus(db)).toEqual(pendingState(MIGRATION_TEXT.running))
+    const run = await start()
+    // Nothing to import, so nothing was written to the store.
+    expect({ migration: run.listing.migration, map: mapRow(), stamp: JSON.parse(stamp()!), storeFile: fs.existsSync(storeFile()) })
+      .toEqual({ migration: complete(['__proto__']), map: null, stamp: { version: 1, skipped: ['__proto__'] }, storeFile: false })
+    expect({ leaked: JSON.stringify([run.listing, run.delivery]).includes('zq-only-proto'), delivered: Object.hasOwn(run.delivery, '__proto__') })
+      .toEqual({ leaked: false, delivered: false })
+    expect((await start()).listing.migration).toEqual(complete(['__proto__']))
+  })
+
+  test('a map holding __proto__ beside an entry the validator refuses stays unreadable — pending, the map as found, no stamp, no store file', async () => {
+    // Taking the refused name out first never makes the rest readable.
+    const row = JSON.stringify(Object.fromEntries([['__proto__', 'zq-proto'], ['BAD-NAME', 'zq-bad']]))
+    db.setAppSetting(CHAT_PROVIDER_ENV_KEY, row)
+    expect((await start()).listing.migration).toEqual(pendingState(MIGRATION_TEXT.unreadableMap))
+    expect({ map: mapRow(), stamp: stamp(), storeFile: fs.existsSync(storeFile()) }).toEqual({ map: row, stamp: null, storeFile: false })
+  })
+
   test('I2: a durable import that left a validated name neither stored nor skipped keeps the map and no stamp', async () => {
     seedMap({ KEPT_A: 'zq-kept-a', LOST_B: 'zq-lost-b' })
     const real = newStore()
