@@ -136,6 +136,22 @@ describe('table HP — headers parse at the trusted tier only', () => {
     expect(catalog.credentialNames.has('RELAY_VK')).toBe(true)
   })
 
+  // A provider-level rule: the binding is judged with or without models (review F6).
+  test.each([
+    ['an empty models map', {}],
+    ['one model', { 'relay-m': { label: 'Relay M', model: 'opus' } }],
+  ])('HP7: a headers-only provider with %s and no base URL rejects its file whole; with a trusted base URL it resolves', (_label, models) => {
+    const file = write(home, 'providers.json', { relay: { label: 'Relay', env: {}, models, headers: { 'x-review': 'RH_REVIEW_VK' } }, plain })
+    const catalog = resolveProfileCatalog(ctx())
+    errorFor(catalog.errors, file, ['provider "relay"', 'headers', 'ANTHROPIC_BASE_URL', 'the file is rejected'])
+    expect(catalog.profiles.has('plain-m')).toBe(false)
+    expect(catalog.credentialNames.has('RH_REVIEW_VK')).toBe(true)
+    write(home, 'providers.json', { relay: { label: 'Relay', env: { ANTHROPIC_BASE_URL: BASE_URL }, models, headers: { 'x-review': 'RH_REVIEW_VK' } }, plain })
+    const ok = resolveProfileCatalog(ctx())
+    expect(ok.errors).toEqual([])
+    expect(ok.profiles.has('plain-m')).toBe(true)
+  })
+
   test('a header variable that is also the provider\'s authTokenEnv rejects its file whole naming the header; another file still resolves', () => {
     const file = write(home, 'providers.json', { relay: relay({ authTokenEnv: 'RH_SHARED', headers: { 'x-review': 'RH_SHARED' } }), plain })
     write(home, 'profiles.json', { other: { label: 'Other', model: 'haiku' } })

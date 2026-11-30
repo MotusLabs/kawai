@@ -610,13 +610,19 @@ export class CatalogMerger {
       const credentialedModels = [...provider.models.values()]
         .map(model => flattenModel(provider, model))
         .filter(namesCredential)
-      if (credentialedModels.length === 0) continue
-      const headerRefusal = headersRefusal(id, credentialedModels)
+      // A binding holds at provider level (HP7): with no model to flatten,
+      // the provider's own settings stand in, so an empty `models` map
+      // cannot skip the whole-file rejection.
+      const headerSettings = provider.models.size === 0 && provider.headers !== undefined
+        ? [flattenModel(provider, { env: {} })]
+        : credentialedModels
+      const headerRefusal = headersRefusal(id, headerSettings)
       if (headerRefusal) {
         this.rejectedFiles.set(headerRefusal.file, headerRefusal.message)
         this.providers.delete(id)
         continue
       }
+      if (credentialedModels.length === 0) continue
       // The flattened env is the truth: a re-homed model can carry the base
       // URL in its inherited settings when the provider's own env lacks it.
       if (credentialedModels.some(flat => !flat.env.ANTHROPIC_BASE_URL)) {
