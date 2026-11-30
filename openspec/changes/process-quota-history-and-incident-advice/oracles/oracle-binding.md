@@ -50,7 +50,12 @@ changing any output. These resolutions bind the executable tables.
   that key's history for its own recipients. A team receives an observation
   only through a session or worker holding the observation's key. Session
   targets come from admitted launch state, never a per-tick credential
-  resolution. Every pull has the
+  resolution. A live session is one whose admitted process is running: an
+  exited process (its driver kept for a respawn) is no publication target
+  or recipient until a later spawn is admitted, and with none left the
+  sole-worker fallback applies. Every spawn-pull outcome publishes only if
+  its key is still the live publication key when it settles (review F8).
+  Every pull has the
   target's own credentials redacted before any caller sees it
   (decision-1e654933). This covers every nonempty token and balance key,
   matched case-insensitively:

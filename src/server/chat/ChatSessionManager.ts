@@ -526,6 +526,12 @@ export class ChatSessionManager {
   /** The driver generation that owns each session's admitted route (F7): a dropped driver's late spawn report is ignored. */
   private readonly admittedRouteOwner = new Map<string, symbol>()
   /**
+   * Sessions whose admitted process exited while the driver stays (I6): the
+   * admitted route is kept for late callbacks, but the ended generation is no
+   * quota target or recipient until a later spawn is admitted.
+   */
+  private readonly endedProcesses = new Set<string>()
+  /**
    * Balance-key values whose credits pull was already refused (openrouter
    * D6): each value logs once. Bounded — cleared when it grows past 64.
    */
@@ -1735,6 +1741,7 @@ export class ChatSessionManager {
    */
   private admitSpawnedRoute(sessionId: string, owner: symbol, env: Record<string, string | undefined>): void {
     if (this.admittedRouteOwner.get(sessionId) !== owner) return
+    this.endedProcesses.delete(sessionId)
     // Re-insert so the map's order is admission order (sessionQuotaTarget).
     this.admittedLaunchEnv.delete(sessionId)
     this.admittedLaunchEnv.set(sessionId, Object.fromEntries(
@@ -2256,6 +2263,7 @@ export class ChatSessionManager {
     this.driverPromises.delete(sessionId)
     this.admittedLaunchEnv.delete(sessionId)
     this.admittedRouteOwner.delete(sessionId)
+    this.endedProcesses.delete(sessionId)
     this.outboundObservers.delete(sessionId)
     // The transcript is final once the agent is stopped: release the title
     // tail with it (design D4 risk note).
@@ -2435,6 +2443,7 @@ export class ChatSessionManager {
     this.driverPromises.delete(sessionId)
     this.admittedLaunchEnv.delete(sessionId)
     this.admittedRouteOwner.delete(sessionId)
+    this.endedProcesses.delete(sessionId)
     this.outboundObservers.delete(sessionId)
     this.releaseTitleWatch(sessionId)
     this.cancelCwdRefresh(sessionId)
@@ -3041,6 +3050,9 @@ export class ChatSessionManager {
         // driver respawns internally on the next send/start, so the notices
         // die here (design D4) instead of surviving into the replacement.
         onProcessEnd: () => {
+          // The ended generation leaves the quota target and recipients (I6);
+          // a dropped driver's late exit does not end its successor's.
+          if (this.admittedRouteOwner.get(record.sessionId) === routeOwner) this.endedProcesses.add(record.sessionId)
           this.observations.chat.processEnded(record.sessionId)
           this.clearAgentNotices(record.sessionId, { emit: true })
         },
@@ -3412,13 +3424,19 @@ export class ChatSessionManager {
     if (this.isShutDown) return false
     // Abandoned at the reader's timeout: as unreachable, the SDK pull applies.
     if (!pull) return true
+    // A pull that outlived a credential change, or whose session's process
+    // was superseded, is the retired account's: history only, never the live
+    // report (B5, I6). Checked at settlement, for every publishing outcome.
+    const current = !this.quota.service.isRetiredAccount({ providerId, ...target })
     if (pull.ok && 'remainingUsd' in pull) {
       // The OpenRouter endpoint answered (openrouter-provider D6): its own
       // data decides, and no outcome of these pulls ever enables the
       // host-login usage pull.
       this.providerUsageProfiles.add(providerId)
-      this.recordOpenRouterPull(providerId, pull)
-      this.noteOpenRouterCreditsRefused(providerId, pull, target.balanceKey)
+      if (current) {
+        this.recordOpenRouterPull(providerId, pull)
+        this.noteOpenRouterCreditsRefused(providerId, pull, target.balanceKey)
+      }
       this.quota.service.armSession(providerId)
       return false
     }
@@ -3434,20 +3452,18 @@ export class ChatSessionManager {
         reason: pull.reason,
       })
       this.providerUsageProfiles.add(providerId)
-      this.usageLimits.recordNoData(providerId)
+      if (current) this.usageLimits.recordNoData(providerId)
       this.quota.service.armSession(providerId)
       return false
     }
     if (pull.ok) {
       this.providerUsageProfiles.add(providerId)
-      // A pull that outlived a credential change is the retired account's:
-      // history only, never the live report (B5).
-      if (!this.quota.service.isRetiredAccount({ providerId, ...target })) this.usageLimits.record(providerId, pull.report)
+      if (current) this.usageLimits.record(providerId, pull.report)
       this.quota.service.armSession(providerId)
       return false
     }
     if (pull.outcome === 'provider-refused') {
-      this.usageLimits.recordNoData(providerId)
+      if (current) this.usageLimits.recordNoData(providerId)
       return false
     }
     // Not provider-shaped or unreachable: the host-login SDK pull applies.
@@ -3762,13 +3778,17 @@ export class ChatSessionManager {
     this.usageLimits.record(providerId, pull.report)
   }
 
-  /** Every non-archived session on one of the provider's models with a live driver (started agent). */
+  /**
+   * Every non-archived session on one of the provider's models with a live
+   * driver (started agent) whose admitted process has not exited (I6).
+   */
   private liveSessionsOf(providerId: string): ChatSessionRecord[] {
     return [...this.records.values()].filter(
       (record) =>
         this.providerIdOf(record.sessionId) === providerId &&
         !record.archivedAt &&
-        this.drivers.has(record.sessionId)
+        this.drivers.has(record.sessionId) &&
+        !this.endedProcesses.has(record.sessionId)
     )
   }
 
