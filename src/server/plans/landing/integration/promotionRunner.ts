@@ -21,6 +21,7 @@ import { EffectRunner } from '../../execution/effects'
 import type { InspectorReads } from '../../execution/effectInspectors'
 import { cleanMergeCheck } from '../cleanMerge'
 import type { GhCommandOptions } from '../ghCommand'
+import { commandUpdateMerge } from '../updateMerge'
 import type { PromotionRow } from './integrationStore'
 import type { PromotionEffectRow } from './promotionEffectStore'
 import { inspectPromotionEffect, promotionAdapters, promotionEffectAdapter, type PromotionAdapters } from './promotionEffects'
@@ -269,7 +270,10 @@ export class PromotionRunner {
         const updatedHead = await head(p.promotionBranch)
         // GitHub updates the branch asynchronously: until the head moves, there is nothing to check yet.
         if (updatedHead === null || reviewedHead === '' || updatedHead === reviewedHead) return { step, clean: null, head: updatedHead }
-        const check = await cleanMergeCheck(git, { cwd, baseBranch: p.targetBranch, branch: p.promotionBranch, reviewedHead, updatedHead })
+        const check = await cleanMergeCheck(git, {
+          cwd, baseBranch: p.targetBranch, branch: p.promotionBranch, reviewedHead, updatedHead,
+          requireReviewedFirstParent: update !== null && commandUpdateMerge(update.command) !== null,
+        })
         return { step, clean: check === null ? null : check.clean, head: updatedHead }
       }
       case 'ci': {
