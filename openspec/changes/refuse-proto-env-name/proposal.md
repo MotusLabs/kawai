@@ -8,8 +8,8 @@ An own `__proto__` launch-env entry can be stored today, because the store's nam
 
 - `__proto__` is an invalid variable name at every source that admits one. The credential store's set, reclassify, and Settings import refuse it with `invalid-name` before any file change or registry call, and a store document that holds it reads as malformed.
 - The one-time Settings-map migration stores every other valid entry, records `__proto__` in its names-only `skipped` list, and completes.
-- `AGENTBOARD_CHAT_ENV` parsing and the Settings chat-env name checks treat it as an invalid name.
-- The launch delivery copy leaves an inherited `__proto__` out with one names-only log line, so no Claude or Codex launch fails because of it.
+- `AGENTBOARD_CHAT_ENV` parsing and the Settings chat-env name checks treat it as an invalid name. The Settings form has no name rule of its own: it shows the server's refusal.
+- Both launch branches leave an inherited `__proto__` variable out, each with one names-only log line: the Claude delivery copy and the Codex spawn env (`codexSpawnEnv`). No Claude or Codex launch fails because of it.
 - The agent runtime's `resolveLaunch` refuses an own `__proto__` entry with a typed configuration error naming the entry.
 
 ## Capabilities
@@ -24,6 +24,6 @@ An own `__proto__` launch-env entry can be stored today, because the store's nam
 
 ## Impact
 
-- Code: `src/server/chat/credentialStore.ts`, `credentialStoreDocument.ts`, `credentialMigration.ts`, `credentialComposition.ts`, `chatProviderEnv.ts`, `src/client/components/ChatProviderSettings.tsx`, and `packages/agent-runtime/src/process/launch.ts`.
+- Code: `src/server/chat/credentialStore.ts`, `credentialStoreDocument.ts`, `credentialMigration.ts`, `credentialComposition.ts`, `chatProviderEnv.ts`, `codexProfiles.ts`, `src/client/components/ChatProviderSettings.tsx`, and `packages/agent-runtime/src/process/launch.ts`.
 - Docs: `docs/claude-session-profiles.md` ("Credential store").
 - A store that already holds `__proto__` is not repaired: it reads as malformed and the operator repairs it by hand. The rules for every other name, the entry caps, the value rules, and the never-salvage rule are unchanged.
