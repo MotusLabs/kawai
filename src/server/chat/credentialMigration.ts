@@ -12,7 +12,12 @@
 //     commits the map deletion and the names-only stamp in one SQLite
 //     transaction (M4-M7, M14, M15); an unconfirmed or refused write, an
 //     unusable store, or a failed transaction leaves the map and no stamp,
-//     so the next start retries (M8-M12).
+//     so the next start retries (M8-M12);
+//   - a map entry named __proto__ (refuse-proto-env-name): the validator
+//     admitted it before the name was refused and refuses it now, so it is
+//     taken out by name before validation. Its siblings migrate, the name
+//     goes into the stamp's skipped list, and a map holding nothing else
+//     completes with that stamp and no store write.
 // Values never leave the store write: the stamp, the status, and every log
 // line carry names and fixed text only.
 import type { CredentialMigrationState } from '../../shared/credentials'
@@ -51,7 +56,12 @@ export interface MigrationOptions {
   beforeCommit?: () => void
 }
 
-type MapRead = { kind: 'absent' } | { kind: 'unreadable' } | { kind: 'map'; env: ChatProviderEnv }
+/** `proto` names the entries the map holds under the refused name __proto__:
+ * left out of `env` and recorded as skipped, never migrated. */
+type MapRead =
+  | { kind: 'absent' }
+  | { kind: 'unreadable' }
+  | { kind: 'map'; env: ChatProviderEnv; proto: string[] }
 
 function readMap(db: Pick<SessionDatabase, 'getAppSetting'>): MapRead {
   const stored = db.getAppSetting(CHAT_PROVIDER_ENV_KEY)
@@ -62,8 +72,16 @@ function readMap(db: Pick<SessionDatabase, 'getAppSetting'>): MapRead {
   } catch {
     parsed = undefined
   }
+  const proto: string[] = []
+  if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) && Object.hasOwn(parsed, '__proto__')) {
+    // One refused entry must not make the whole map unreadable: take it out
+    // by name and let the validator judge the rest.
+    const { ['__proto__']: _refused, ...rest } = parsed as Record<string, unknown>
+    parsed = rest
+    proto.push('__proto__')
+  }
   const validated = validateChatProviderEnv(parsed)
-  return validated.ok ? { kind: 'map', env: validated.env } : { kind: 'unreadable' }
+  return validated.ok ? { kind: 'map', env: validated.env, proto } : { kind: 'unreadable' }
 }
 
 function readStamp(db: Pick<SessionDatabase, 'getAppSetting'>): Stamp | null {
@@ -91,7 +109,7 @@ export function migrationStatus(db: Pick<SessionDatabase, 'getAppSetting'>): Cre
     const ignored = map.kind === 'map' ? Object.keys(map.env).sort() : []
     return { state: 'complete', text: ignored.length > 0 ? MIGRATION_TEXT.ignored : null, skipped: [...stamp.skipped].sort(), ignored }
   }
-  if (map.kind === 'absent' || (map.kind === 'map' && Object.keys(map.env).length === 0)) {
+  if (map.kind === 'absent' || (map.kind === 'map' && Object.keys(map.env).length === 0 && map.proto.length === 0)) {
     return { state: 'none', text: null, skipped: [], ignored: [] }
   }
   return pending(map.kind === 'unreadable' ? MIGRATION_TEXT.unreadableMap : MIGRATION_TEXT.running)
@@ -108,7 +126,25 @@ export async function migrateLegacyProviderEnv(options: MigrationOptions): Promi
     logger.warn('credential_migration_map_unreadable', { key: CHAT_PROVIDER_ENV_KEY })
     return pending(MIGRATION_TEXT.unreadableMap)
   }
-  if (Object.keys(map.env).length === 0) return migrationStatus(db)
+  if (Object.keys(map.env).length === 0 && map.proto.length === 0) return migrationStatus(db)
+  /** Commit the map deletion and the names-only stamp together. */
+  const commit = (skipped: string[]): CredentialMigrationState => {
+    const stamp: Stamp = { version: 1, skipped }
+    try {
+      db.db.transaction(() => {
+        db.deleteAppSetting(CHAT_PROVIDER_ENV_KEY)
+        db.setAppSetting(MIGRATION_STAMP_KEY, JSON.stringify(stamp))
+        options.beforeCommit?.()
+      })()
+    } catch {
+      logger.warn('credential_migration_pending', { reason: 'commit-failed' })
+      return pending(MIGRATION_TEXT.commitFailed, skipped)
+    }
+    logger.info('credential_migration_complete', { imported: Object.keys(map.env).length, skipped })
+    return migrationStatus(db)
+  }
+  // Only the refused name: nothing to import, so nothing is written.
+  if (Object.keys(map.env).length === 0) return commit(map.proto)
   const status = store.list().status
   if (!status.ok && status.reason !== 'missing') {
     logger.warn('credential_migration_pending', { reason: status.reason })
@@ -136,17 +172,6 @@ export async function migrateLegacyProviderEnv(options: MigrationOptions): Promi
     logger.warn('credential_migration_pending', { reason: 'name-not-stored', skipped: outcome.skipped })
     return pending(MIGRATION_TEXT.writeFailed, outcome.skipped)
   }
-  const stamp: Stamp = { version: 1, skipped: outcome.skipped }
-  try {
-    db.db.transaction(() => {
-      db.deleteAppSetting(CHAT_PROVIDER_ENV_KEY)
-      db.setAppSetting(MIGRATION_STAMP_KEY, JSON.stringify(stamp))
-      options.beforeCommit?.()
-    })()
-  } catch {
-    logger.warn('credential_migration_pending', { reason: 'commit-failed' })
-    return pending(MIGRATION_TEXT.commitFailed, outcome.skipped)
-  }
-  logger.info('credential_migration_complete', { imported: Object.keys(map.env).length, skipped: outcome.skipped })
-  return migrationStatus(db)
+  // The refused name joins the store-wins skips once the write is durable.
+  return commit([...new Set([...outcome.skipped, ...map.proto])].sort())
 }

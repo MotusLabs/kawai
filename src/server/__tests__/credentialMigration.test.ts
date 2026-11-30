@@ -152,24 +152,30 @@ describe('table M — the startup migration of the legacy Settings map', () => {
     expect(again.listing.migration).toEqual(complete())
   })
 
-  test('M4: legacy __proto__, constructor, and prototype entries move as their own store entries beside a sibling, never dropped by the validator', async () => {
+  // @covers: provider-credentials › `__proto__` is not a credential or launch-env name › Migration skips a legacy `__proto__` entry
+  test('M4: a legacy __proto__ entry is skipped by name while constructor and prototype move beside the sibling, none dropped by the validator', async () => {
     for (const name of ['__proto__', 'constructor', 'prototype']) {
       // Each name starts from an unmigrated database and no store file.
       db.deleteAppSetting(MIGRATION_STAMP_KEY)
       fs.rmSync(storeFile(), { force: true })
       // findings F1: plain assignment hit the inherited __proto__ setter, so the
       // name vanished from the validated map and the commit deleted it unmoved.
+      // refuse-proto-env-name: __proto__ is an invalid name now. The migration
+      // takes it out by name, records the skip, and moves its sibling.
+      const refused = name === '__proto__'
       db.setAppSetting(CHAT_PROVIDER_ENV_KEY, JSON.stringify(Object.fromEntries([[name, `zq-${name}-value`], ['VALID_SIBLING', 'zq-sibling']])))
       const run = await start()
-      expect(storeEntries(run.store)).toEqual(Object.fromEntries([
-        [name, { kind: 'launch-env', value: `zq-${name}-value` }],
-        ['VALID_SIBLING', { kind: 'launch-env', value: 'zq-sibling' }],
-      ]))
+      expect(storeEntries(run.store)).toEqual({
+        ...(refused ? {} : { [name]: { kind: 'launch-env', value: `zq-${name}-value` } }),
+        VALID_SIBLING: { kind: 'launch-env', value: 'zq-sibling' },
+      })
       expect(mapRow()).toBeNull()
-      expect(JSON.parse(stamp()!)).toEqual({ version: 1, skipped: [] })
-      expect(Object.hasOwn(run.delivery, name)).toBe(true)
-      expect(Object.getOwnPropertyDescriptor(run.delivery, name)?.value).toBe(`zq-${name}-value`)
-      expect(run.listing.rows.find(row => row.name === name)?.source).toBe('store')
+      expect(JSON.parse(stamp()!)).toEqual({ version: 1, skipped: refused ? [name] : [] })
+      expect(Object.hasOwn(run.delivery, name)).toBe(!refused)
+      if (!refused) expect(Object.getOwnPropertyDescriptor(run.delivery, name)?.value).toBe(`zq-${name}-value`)
+      expect(run.listing.rows.find(row => row.name === name)?.source).toBe(refused ? undefined : 'store')
+      expect(run.listing.migration).toEqual(complete(refused ? [name] : []))
+      expect(JSON.stringify(run.listing)).not.toContain(`zq-${name}-value`)
     }
   })
 

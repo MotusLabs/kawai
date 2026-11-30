@@ -2,6 +2,9 @@
 // generation reads the caller's input once, validates it and freezes a clone;
 // the executable check and the spawn share that one value. Nothing here reads
 // process.env, os.homedir or any host setting.
+// __proto__ is refused (refuse-proto-env-name): it is not a variable name.
+// A copy by assignment would set the map's prototype instead of an entry,
+// and the spawn would lose it without a word, so the caller learns it here.
 
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
@@ -38,6 +41,9 @@ export function resolveLaunch(input: LaunchInput): ResolvedLaunch {
   }
   const childEnv: Record<string, string> = {}
   for (const [key, value] of Object.entries(env as Record<string, unknown>)) {
+    if (key === '__proto__') {
+      throw configurationError('launch.childEnv.__proto__ is refused: __proto__ is not a valid environment variable name')
+    }
     if (typeof value !== 'string') throw configurationError(`launch.childEnv.${key} must be a string`)
     childEnv[key] = value
   }
