@@ -115,31 +115,32 @@ describe('HW1 — a store-held header value reaches the query options composed',
 })
 
 describe('HW3 — a line-break value refuses the send after a valid preflight', () => {
-  for (const [label, value] of [['CR', 'hw3-sentinel\rX-Evil: 1'], ['LF', 'hw3-sentinel\nX-Evil: 1']] as const) {
-    test(`HW3 (${label}): the send settles failed naming the header only, and no query starts`, async () => {
-      const handles: FakeHandle[] = []
-      let armed = false
-      let fired = false
-      // The malformed value lands inside the send-time executable check:
-      // after creation and the send's own preflight resolve, before the
-      // spawn resolves its launch in claudeSpawnLaunch.
-      const { credentials, manager } = await server(handles, async () => {
-        if (!armed || fired) return
-        fired = true
-        await credentials.store.set('RELAY_VK', value, 'secret-source')
-      })
-      await credentials.store.set('RELAY_VK', 'hw3-valid', 'secret-source')
-      const created = await manager.createAvailableSession({ projectPath: project, claudeProfileId: 'relay-m' })
-      if (!created.ok) throw new Error(created.error)
-      armed = true
-      const outcome = await manager.send(created.session.id, 'hello')
-      await flush()
-      expect(fired).toBe(true)
-      expect(outcome.ok).toBe(false)
-      const error = outcome.ok ? '' : outcome.error
-      expect(error).toBe('Header "x-bf-vk" cannot be sent: its variable\'s value contains a line break or NUL, which could add another header. Fix the stored value and launch again.')
-      expect(error).not.toContain('hw3-')
-      expect(handles).toHaveLength(0)
+  /** HW3's oracle for one refused value, stored after the send's preflight. */
+  async function refusesAfterPreflight(value: string): Promise<void> {
+    const handles: FakeHandle[] = []
+    let armed = false
+    let fired = false
+    // The malformed value lands inside the send-time executable check:
+    // after creation and the send's own preflight resolve, before the
+    // spawn resolves its launch in claudeSpawnLaunch.
+    const { credentials, manager } = await server(handles, async () => {
+      if (!armed || fired) return
+      fired = true
+      await credentials.store.set('RELAY_VK', value, 'secret-source')
     })
+    await credentials.store.set('RELAY_VK', 'hw3-valid', 'secret-source')
+    const created = await manager.createAvailableSession({ projectPath: project, claudeProfileId: 'relay-m' })
+    if (!created.ok) throw new Error(created.error)
+    armed = true
+    const outcome = await manager.send(created.session.id, 'hello')
+    await flush()
+    expect(fired).toBe(true)
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? '' : outcome.error
+    expect(error).toBe('Header "x-bf-vk" cannot be sent: its variable\'s value contains a line break or NUL, which could add another header. Fix the stored value and launch again.')
+    expect(error).not.toContain('hw3-')
+    expect(handles).toHaveLength(0)
   }
+  test('HW3 (CR): the send settles failed naming the header only, and no query starts', () => refusesAfterPreflight('hw3-sentinel\rX-Evil: 1'))
+  test('HW3 (LF): the send settles failed naming the header only, and no query starts', () => refusesAfterPreflight('hw3-sentinel\nX-Evil: 1'))
 })

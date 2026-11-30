@@ -91,24 +91,27 @@ describe('table HC — bound headers compose into the launch env', () => {
     }
   })
 
-  for (const [label, value] of [['CR', 'v1\rX-Evil: 1'], ['LF', 'v1\nX-Evil: 1'], ['NUL', 'v1\0x']] as const) {
-    // @covers: claude-session-profiles › Bound headers compose into the launch environment › A header value carrying a line break is refused
-    test(`HC5: a value with ${label} refuses the launch naming the header, never the value`, () => {
-      writeProviders({ relay: relay({ 'x-ok': 'RELAY_OK', 'x-bf-vk': 'RELAY_VK' }) })
-      let thrown: unknown
-      try {
-        launch({ RELAY_OK: 'fine', RELAY_VK: value })
-      } catch (error) {
-        thrown = error
-      }
-      expect(thrown).toBeInstanceOf(HeaderValueRefusal)
-      const message = (thrown as Error).message
-      expect(message).toContain('"x-bf-vk"')
-      expect(message).not.toContain('v1')
-      expect(message).not.toContain('X-Evil')
-      expect(message).not.toContain('fine')
-    })
+  /** HC5's oracle for one refused value. */
+  function refusesValue(value: string): void {
+    writeProviders({ relay: relay({ 'x-ok': 'RELAY_OK', 'x-bf-vk': 'RELAY_VK' }) })
+    let thrown: unknown
+    try {
+      launch({ RELAY_OK: 'fine', RELAY_VK: value })
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(HeaderValueRefusal)
+    const message = (thrown as Error).message
+    expect(message).toContain('"x-bf-vk"')
+    expect(message).not.toContain('v1')
+    expect(message).not.toContain('X-Evil')
+    expect(message).not.toContain('fine')
   }
+  // @covers: claude-session-profiles › Bound headers compose into the launch environment › A header value carrying a line break is refused
+  test('HC5: a value with CR refuses the launch naming the header, never the value', () => refusesValue('v1\rX-Evil: 1'))
+  // @covers: claude-session-profiles › Bound headers compose into the launch environment › A header value carrying a line break is refused
+  test('HC5: a value with LF refuses the launch naming the header, never the value', () => refusesValue('v1\nX-Evil: 1'))
+  test('HC5: a value with NUL refuses the launch naming the header, never the value', () => refusesValue('v1\0x'))
 
   // @covers: claude-session-profiles › A headers-only provider pins its route › A headers-only provider pins its route
   test('HC6: a headers-only provider composes its headers and pins base URL and TRANSPORT_PIN_ENV; no ANTHROPIC_AUTH_TOKEN', () => {
@@ -199,7 +202,7 @@ function rng(seed: number): () => number {
 
 describe('PH1 — header values never leave the composed variable', () => {
   const CASES = 200
-  test(`PH1: seeded bindings and sentinels never appear in settings.env, a log line, a route body, or another env name (${CASES} cases, seed 0x91)`, async () => {
+  test('PH1: seeded bindings and sentinels never appear in settings.env, a log line, a route body, or another env name (200 cases, seed 0x91)', async () => {
     const random = rng(0x91)
     const lines: string[] = []
     const capture = (...args: unknown[]) => { lines.push(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ')) }

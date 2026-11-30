@@ -110,14 +110,17 @@ describe('table HP — headers parse at the trusted tier only', () => {
     expect(catalog.profiles.has('relay-m')).toBe(false)
   })
 
-  for (const name of ['x bf vk', 'x-bf:vk', '', 'x-bf-vk\r\nX-Evil']) {
-    test(`HP6: header name ${JSON.stringify(name)} is rejected naming the header`, () => {
-      const file = write(home, 'providers.json', { relay: relay({ headers: { [name]: 'RELAY_VK' } }) })
-      const catalog = resolveProfileCatalog(ctx())
-      errorFor(catalog.errors, file, ['"headers"', JSON.stringify(name)])
-      expect(catalog.profiles.has('relay-m')).toBe(false)
-    })
+  /** HP6's oracle for one invalid header name. */
+  function rejectsHeaderName(name: string): void {
+    const file = write(home, 'providers.json', { relay: relay({ headers: { [name]: 'RELAY_VK' } }) })
+    const catalog = resolveProfileCatalog(ctx())
+    errorFor(catalog.errors, file, ['"headers"', JSON.stringify(name)])
+    expect(catalog.profiles.has('relay-m')).toBe(false)
   }
+  test('HP6: a header name with a space is rejected naming the header', () => rejectsHeaderName('x bf vk'))
+  test('HP6: a header name with a colon is rejected naming the header', () => rejectsHeaderName('x-bf:vk'))
+  test('HP6: an empty header name is rejected naming the header', () => rejectsHeaderName(''))
+  test('HP6: a header name with CRLF is rejected naming the header', () => rejectsHeaderName('x-bf-vk\r\nX-Evil'))
 
   // @covers: claude-session-profiles › A headers-only provider pins its route › Headers-only provider without a base URL
   test('HP7: a user provider with headers, no authTokenEnv and no base URL is rejected naming the provider', () => {
@@ -175,7 +178,7 @@ function rng(seed: number): () => number {
 
 describe('PH6 — trust does not descend for headers', () => {
   const CASES = 100
-  test(`PH6: a project file at any depth setting headers is rejected whole, named, and the rest resolves (${CASES} cases, seed 0x4e6)`, () => {
+  test('PH6: a project file at any depth setting headers is rejected whole, named, and the rest resolves (100 cases, seed 0x4e6)', () => {
     const random = rng(0x4e6)
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!
     // Project positions: the project dir and each ancestor up to the run root.
