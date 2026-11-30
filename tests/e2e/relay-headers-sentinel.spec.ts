@@ -1,7 +1,10 @@
 // relay-headers A5 (umbrella D12 obligation 1): the sentinel-only CLI fixture.
-// Kawai's own launch composition (resolveClaudeProfile over a disposable
-// user catalog binding x-bf-vk and a token to sentinel variables) drives the
-// REAL Claude Code CLI through the Agent SDK against a loopback fake relay.
+// Kawai's own spawn composition (claudeSpawnLaunch over the server's
+// credentials built as bootstrap does — a disposable store and database, a
+// user catalog binding x-bf-vk and a token to store-held sentinel variables,
+// one launch-env store entry (W6) and one launch-env entry migrated from the
+// legacy Settings map (W9)) drives the REAL Claude Code CLI through the Agent
+// SDK against a loopback fake relay.
 // The relay scripts one Bash tool call that dumps the tool child's env, and
 // records what the CLI process env and argv hold while it runs. Sentinel
 // values only; nothing leaves 127.0.0.1. Fixture-gated so
@@ -54,14 +57,33 @@ function stream(res: http.ServerResponse, content: Block[], stopReason: string):
 }
 
 /** The bun-side driver: Kawai's composition, then one SDK query over the real CLI. */
+// The sentinels arrive in a seed file the driver deletes, never in its own
+// environment, so only the composition can put them in the CLI's.
 const DRIVER = `
-const [repo, home, cwd, claude] = process.argv.slice(2)
-const { resolveClaudeProfile } = await import(repo + '/src/server/chat/ClaudeProfiles.ts')
+import { readFileSync, unlinkSync } from 'node:fs'
+const [repo, home, cwd, claude, dbPath, seedFile] = process.argv.slice(2)
+const { initDatabase } = await import(repo + '/src/server/db.ts')
+const { createServerCredentials, credentialManagerOptions } = await import(repo + '/src/server/chat/credentialComposition.ts')
+const { CHAT_PROVIDER_ENV_KEY, migrateLegacyProviderEnv } = await import(repo + '/src/server/chat/credentialMigration.ts')
+const { claudeSpawnLaunch } = await import(repo + '/src/server/chat/provider/claudeRuntimeLaunch.ts')
 const { query } = await import(repo + '/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs')
-const launch = resolveClaudeProfile('relay-m', {}, { homeDir: home })
-console.log('LAUNCH ' + JSON.stringify({ env: launch.env, settings: launch.settings }))
+const seed = JSON.parse(readFileSync(seedFile, 'utf8'))
+unlinkSync(seedFile)
+const db = initDatabase({ path: dbPath })
+db.setAppSetting(CHAT_PROVIDER_ENV_KEY, JSON.stringify(seed.legacy))
+const credentials = createServerCredentials({ db, seed: {}, homeDir: home })
+await migrateLegacyProviderEnv({ db, store: credentials.store })
+for (const [name, value] of Object.entries(seed.secret)) await credentials.store.set(name, value, 'secret-source')
+for (const [name, value] of Object.entries(seed.launchEnv)) await credentials.store.set(name, value, 'launch-env')
+console.log('STORE ' + JSON.stringify(credentials.store.list().entries.map(entry => [entry.name, entry.kind])))
+const spawn = claudeSpawnLaunch({
+  claudeProfileId: 'relay-m', ...credentialManagerOptions(credentials.composition),
+  profileCatalogHome: home, retainedNamesDb: db, projectPath: cwd, claudeExecutablePath: claude, injected: false,
+})
+const settings = { env: spawn.settingsEnv ?? {} }
+console.log('LAUNCH ' + JSON.stringify({ env: spawn.launch.childEnv, settings }))
 const q = query({ prompt: 'dump the environment', options: {
-  env: launch.env, settings: launch.settings, model: launch.model, cwd,
+  env: spawn.launch.childEnv, settings, model: spawn.model, cwd,
   pathToClaudeCodeExecutable: claude, permissionMode: 'bypassPermissions',
   allowDangerouslySkipPermissions: true, settingSources: [],
 } })
@@ -70,7 +92,7 @@ for await (const message of q) {
 }
 `
 
-test('the CLI process env and one Bash tool child hold the composed variables only; the settings layer holds no value', async () => {
+test('the CLI process env and one Bash tool child hold the composed variables and the W6/W9 launch-env entries under their own names only; the settings layer holds no value', async () => {
   const info = test.info()
   test.setTimeout(180_000)
   const claude = claudeExecutable()
@@ -87,6 +109,9 @@ test('the CLI process env and one Bash tool child hold the composed variables on
   const run = `rh-sentinel-${process.pid}-${Date.now()}`
   const VK = `vk-sentinel-${run}`
   const TOKEN = `token-sentinel-${run}`
+  const W6 = `w6-sentinel-${run}`
+  const W9 = `w9-sentinel-${run}`
+  const own = [`RH_W6_ENTRY=${W6}`, `RH_W9_LEGACY=${W9}`]
   const bashEnvFile = join(root, 'bash-env.txt')
   const requests: Array<{ url: string; vk: unknown; auth: unknown }> = []
   let cliEnv: string[] | null = null
@@ -132,7 +157,7 @@ test('the CLI process env and one Bash tool child hold the composed variables on
   try {
     const port = (relay.address() as AddressInfo).port
     const home = join(root, 'home')
-    mkdirSync(join(home, '.kawai'), { recursive: true })
+    mkdirSync(join(home, '.kawai'), { recursive: true, mode: 0o700 })
     writeFileSync(join(home, '.kawai', 'profiles.json'), '{}')
     writeFileSync(join(home, '.kawai', 'providers.json'), JSON.stringify({
       relay: {
@@ -143,15 +168,23 @@ test('the CLI process env and one Bash tool child hold the composed variables on
     }))
     const cliHome = join(root, 'cli-home')
     mkdirSync(cliHome)
-    // The server environment the composition reads: sentinels, a private
-    // HOME and Claude config, and nothing inherited beyond PATH.
+    // The server environment: a private HOME and Claude config, the run
+    // marker, and nothing inherited beyond PATH. Every sentinel reaches the
+    // composition through the store: the token and header as secret-source
+    // entries, W6 as a launch-env entry, W9 through the legacy migration.
     const serverEnv = {
       PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: cliHome, CLAUDE_CONFIG_DIR: join(root, 'claude-config'),
-      RH_RELAY_VK: VK, RH_RELAY_TOKEN: TOKEN, RH_SENTINEL_RUN: run,
+      RH_SENTINEL_RUN: run,
     }
+    const seedFile = join(root, 'seed.json')
+    writeFileSync(seedFile, JSON.stringify({
+      legacy: { RH_W9_LEGACY: W9 },
+      secret: { RH_RELAY_VK: VK, RH_RELAY_TOKEN: TOKEN },
+      launchEnv: { RH_W6_ENTRY: W6 },
+    }), { mode: 0o600 })
     const driverFile = join(root, 'driver.ts')
     writeFileSync(driverFile, DRIVER)
-    const child = spawn('bun', [driverFile, process.cwd(), home, root, claude], { cwd: root, env: serverEnv, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('bun', [driverFile, process.cwd(), home, root, claude, join(root, 'kawai.db'), seedFile], { cwd: root, env: serverEnv, stdio: ['ignore', 'pipe', 'pipe'] })
     driverPid = child.pid ?? -1
     let stdout = ''
     let stderr = ''
@@ -160,13 +193,17 @@ test('the CLI process env and one Bash tool child hold the composed variables on
     const code = await new Promise<number | null>(resolve => child.on('exit', resolve))
     expect({ code, result: stdout.match(/^RESULT (.*)$/m)?.[1], stderr: code === 0 ? '' : stderr.slice(-2000) }).toEqual({ code: 0, result: 'success', stderr: '' })
 
-    // Kawai's launch: the token and header compose; the settings layer holds neither.
+    // The store holds the four entries by kind; W9 arrived by migration.
+    const store = JSON.parse(stdout.match(/^STORE (.*)$/m)![1]!) as Array<[string, string]>
+    expect(store.sort()).toEqual([['RH_RELAY_TOKEN', 'secret-source'], ['RH_RELAY_VK', 'secret-source'], ['RH_W6_ENTRY', 'launch-env'], ['RH_W9_LEGACY', 'launch-env']])
+    // Kawai's launch: the token and header compose, W6/W9 deliver as
+    // themselves, and the settings layer holds no sentinel.
     const launch = JSON.parse(stdout.match(/^LAUNCH (.*)$/m)![1]!) as { env: Record<string, string>; settings: { env: Record<string, string> } }
     expect(launch.env.ANTHROPIC_CUSTOM_HEADERS).toBe(`x-bf-vk: ${VK}`)
     expect(launch.env.ANTHROPIC_AUTH_TOKEN).toBe(TOKEN)
+    expect({ w6: launch.env.RH_W6_ENTRY, w9: launch.env.RH_W9_LEGACY }).toEqual({ w6: W6, w9: W9 })
     expect(launch.settings.env).not.toHaveProperty('ANTHROPIC_CUSTOM_HEADERS')
-    expect(JSON.stringify(launch.settings)).not.toContain(VK)
-    expect(JSON.stringify(launch.settings)).not.toContain(TOKEN)
+    for (const sentinel of [VK, TOKEN, W6, W9]) expect({ sentinel, settings: JSON.stringify(launch.settings).includes(sentinel) }).toEqual({ sentinel, settings: false })
 
     // The wire: the relay received the header and the bearer token.
     const messages = requests.filter(request => request.url.startsWith('/v1/messages'))
@@ -179,16 +216,21 @@ test('the CLI process env and one Bash tool child hold the composed variables on
     const cli = cliEnv ?? []
     expect(cli.filter(entry => entry.startsWith('RH_RELAY_VK=') || entry.startsWith('RH_RELAY_TOKEN='))).toEqual([])
     expect(cli.filter(entry => entry.includes(VK) || entry.includes(TOKEN)).map(entry => entry.split('=')[0]).sort()).toEqual(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS'])
-    expect(cliArgv.includes(VK) || cliArgv.includes(TOKEN)).toBe(false)
+    // W6/W9: each launch-env value only under its own name.
+    expect(cli.filter(entry => entry.includes(W6) || entry.includes(W9)).sort()).toEqual(own)
+    for (const sentinel of [VK, TOKEN, W6, W9]) expect({ sentinel, argv: cliArgv.includes(sentinel) }).toEqual({ sentinel, argv: false })
 
     // One Bash tool child: the measured exposure boundary on this CLI.
     const bash = readFileSync(bashEnvFile, 'utf8').split('\n')
     expect(bash.filter(line => line.startsWith('RH_RELAY_VK=') || line.startsWith('RH_RELAY_TOKEN='))).toEqual([])
     const carriers = bash.filter(line => line.includes(VK) || line.includes(TOKEN)).map(line => line.split('=')[0]).sort()
-    info.annotations.push({ type: 'bash-child', description: `credential values reach the Bash child under: ${carriers.join(', ') || 'none'}` })
-    // Only the composed variables may carry a value; which of them the CLI
-    // passes to its tools is the recorded measurement, not a claim.
+    const launchEnv = bash.filter(line => line.includes(W6) || line.includes(W9)).sort()
+    info.annotations.push({ type: 'bash-child', description: `credential values reach the Bash child under: ${carriers.join(', ') || 'none'}; launch-env entries: ${launchEnv.map(line => line.split('=')[0]).join(', ') || 'none'}` })
+    // Only the composed variables may carry a value, and a launch-env value
+    // only under its own name; which of them the CLI passes to its tools is
+    // the recorded measurement, not a claim.
     for (const name of carriers) expect(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS']).toContain(name)
+    for (const line of launchEnv) expect(own).toContain(line)
   } finally {
     relay.close()
     rmSync(root, { recursive: true, force: true })

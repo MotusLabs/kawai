@@ -261,6 +261,9 @@ Placement and parsing:
 - Each header name must be an HTTP field-name token, and each variable must
   match `^[A-Z_][A-Z0-9_]*$`. Two names equal case-insensitively (`X-Bf-Vk`
   and `x-bf-vk`) refuse the file, naming the header. An empty map binds nothing.
+- A header variable may not also be the provider's `authTokenEnv`: the value
+  would reach the launch as `ANTHROPIC_AUTH_TOKEN` too, so the file is
+  rejected whole, naming the header.
 - Every header variable is a registered secret name: no agent launch, Claude
   or Codex, receives it under its own name — also after its binding is
   removed (the name stays in the retained set).
@@ -285,7 +288,8 @@ Composition at launch:
 
 Headers-only providers: a provider with `headers` and no `authTokenEnv` is
 credential-bearing. It needs a non-empty `ANTHROPIC_BASE_URL` from a trusted
-tier (the provider is dropped otherwise, naming it), takes no `executable`,
+tier (otherwise the file that bound its `headers` is rejected whole, naming
+the provider), takes no `executable`,
 and its launches pin the base URL and the transport variables (`HTTPS_PROXY`,
 `HTTP_PROXY`, `NO_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`,
 `NODE_EXTRA_CA_CERTS`) in both layers, with the same refusal of a non-empty
@@ -303,7 +307,10 @@ relay receives the header and the bearer token; the CLI process environment
 holds both values only inside `ANTHROPIC_AUTH_TOKEN` and
 `ANTHROPIC_CUSTOM_HEADERS`, never under the source variables' names, and its
 argv holds neither; and one Bash tool child inherits both composed variables,
-so any tool an agent runs can read the token and the header values. CI
+so any tool an agent runs can read the token and the header values. The same
+run seeds one launch-env store entry and one launch-env entry migrated from
+the legacy Settings map: each reaches the CLI process and the Bash child under
+its own name only, and neither appears in argv or the flag settings layer. CI
 installs no Claude Code CLI, so the spec skips there and records the gap;
 for other CLI versions this document claims parity of mechanism with the
 token path, not measured exposure.

@@ -174,7 +174,7 @@ what existing credentialed launches receive, so it is a Lead decision.
 - V1: Tables HP and HC run verbatim as table-driven tests; PH6 and PH1 run as seeded properties through `propertyCases`.
 - V2: HW1-HW3 run through the production composition, and each named mutant fails its test.
 - V3: Preserved workflows pass unchanged: the existing catalog parse/merge tests, the registry tests, the openrouter credentialed-launch tests, and the named-profile launch tests.
-- V4: Citation preflight zero unresolved; the clean committed head passes `bun run check --full-properties` using the Bun version declared by `.bun-version` at that commit; `bun scripts/verify-result.ts` exits 0.
+- V4: Citation preflight finds zero unresolved. The clean submitted head passes `bun run check --full-properties` under the Bun version declared in that commit's `.bun-version`. Require `bun scripts/verify-result.ts --commit <head> --coverage <map>` to exit 0. Exit 1 is allowed only when the commit, head, clean, recorded and current-base facts and contract scope pass, every Bun citation is `ran-passed`, and the only non-green causes are peer conflicts reproduced at the same paths against the untouched assigned base or A5/V5/3.1 Playwright citations marked `not-in-run`. List the peer heads and matched conflicts. For each such Playwright citation, provide a passing real-CLI sentinel receipt on that head in a disposable environment, including the CLI version and the required W6/W9 observations. Keep the A5 CI skip disclosure, V5, current-head CI and exact-result cross-model review.
 - V5: The sentinel fixture runs only with sentinel values on a loopback relay in CI or a disposable environment; no real credential or relay is contacted.
 
 ### Excluded
