@@ -45,11 +45,15 @@ The system SHALL accept only profile identifiers present in the catalog resolved
 - **THEN** the request is rejected and no session is created
 
 ### Requirement: Named profiles configure independent provider sessions
-Each named profile SHALL apply its predefined environment configuration to its agent session without changing the backend environment or other sessions. The session's environment SHALL be the backend environment merged with the effective global provider overrides, with profile settings taking precedence over conflicting user, project, or local Claude settings for the profile-controlled variables.
+Each named profile SHALL apply its predefined environment configuration to its agent session without changing the backend environment or other sessions. The session's environment SHALL be the backend environment merged per variable with the effective global provider overrides (the store's launch-env entry, else the AGENTBOARD_CHAT_ENV seed value), with profile settings taking precedence over conflicting user, project, or local Claude settings for the profile-controlled variables.
 
 #### Scenario: Effective global provider overrides
 - **WHEN** the system assembles a session's environment
-- **THEN** the effective global provider overrides are the persisted Settings override when present, otherwise AGENTBOARD_CHAT_ENV, merged over the backend environment
+- **THEN** each variable takes the credential store's launch-env entry when one exists — imported once from the persisted Settings map at upgrade — otherwise its AGENTBOARD_CHAT_ENV value, merged per variable over the backend environment
+
+#### Scenario: A seed-only sibling key survives
+- **WHEN** AGENTBOARD_CHAT_ENV holds two variables and the store holds a launch-env entry for only one of them
+- **THEN** the session carries the store's value for that variable and the seed's value for the other — composition is per variable, never wholesale
 
 #### Scenario: Default and named profiles over the merged environment
 - **WHEN** Default and a named profile session start from the merged environment

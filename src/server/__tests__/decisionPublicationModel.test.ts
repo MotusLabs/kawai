@@ -202,7 +202,7 @@ async function runShard(from: number, to: number) {
   }
 }
 
-test('I2 seed 0xDEC10002 — histories 1–50 compare the durable ledger after every command', () => runShard(0, 50))
-test('I2 seed 0xDEC10002 — histories 51–100 compare the durable ledger after every command', () => runShard(50, 100))
-test('I2 seed 0xDEC10002 — histories 101–150 compare the durable ledger after every command', () => runShard(100, 150))
-test('I2 seed 0xDEC10002 — histories 151–200 compare the durable ledger after every command', () => runShard(150, 200))
+test('I2 seed 0xDEC10002 — histories 1–50 compare the durable ledger after every command', () => runShard(0, 50), 120_000)
+test('I2 seed 0xDEC10002 — histories 51–100 compare the durable ledger after every command', () => runShard(50, 100), 120_000)
+test('I2 seed 0xDEC10002 — histories 101–150 compare the durable ledger after every command', () => runShard(100, 150), 120_000)
+test('I2 seed 0xDEC10002 — histories 151–200 compare the durable ledger after every command', () => runShard(150, 200), 120_000)

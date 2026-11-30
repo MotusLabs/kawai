@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  ghCheckRuns, ghPrCreate, ghPrList, ghPrMerge, ghPrView, ghRerunFailed, ghStatuses, ghUpdateBranch,
+  ghCheckRuns, ghMergeBranch, ghPrCreate, ghPrList, ghPrMerge, ghPrView, ghRerunFailed, ghStatuses, ghUpdateBranch,
 } from '../plans/landing/github'
 
 let dir: string
@@ -43,13 +43,17 @@ case "$*" in
     if [ "$GH_STUB_UPDATE" = "422" ]; then echo "gh: The head sha is not the latest (HTTP 422)" >&2; exit 1; fi
     if [ "$GH_STUB_UPDATE" = "502" ]; then echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
     printf '%s' '{"message":"Updating pull request branch."}' ;;
+  *"POST repos/owner/repo/merges"*)
+    if [ "$GH_STUB_MERGES" = "409" ]; then echo "gh: Merge conflict (HTTP 409)" >&2; exit 1; fi
+    if [ "$GH_STUB_MERGES" = "204" ]; then exit 0; fi
+    printf '%s' '{"sha":"mmm"}' ;;
   *"pr merge"*)
     if [ "$GH_STUB_MERGE" = "403" ]; then echo "gh: Branch protection requires a human review (HTTP 403)" >&2; exit 1; fi
     exit 0 ;;
   *) echo "gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 `, { mode: 0o755 })
-  env = { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`, GH_STUB_LOG: log, GH_STUB_CREATE: '', GH_STUB_UPDATE: '', GH_STUB_MERGE: '' }
+  env = { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`, GH_STUB_LOG: log, GH_STUB_CREATE: '', GH_STUB_UPDATE: '', GH_STUB_MERGE: '', GH_STUB_MERGES: '' }
 })
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
@@ -144,6 +148,18 @@ describe('github over the stub gh', () => {
     const server = await ghUpdateBranch('owner/repo', 7, 'aaa', { env: { ...env, GH_STUB_UPDATE: '502' } })
     expect(server.ok).toBe(false)
     if (!server.ok) expect(server.error.httpStatus).toBe(502)
+  })
+
+  test('the merges API (update-merge-trailers D3) posts base, head and the message; 204 is success; 409 carries its status', async () => {
+    const message = "Merge branch 'main' into kawai/api\n\nModel-Vendor: none"
+    expect(await ghMergeBranch('owner/repo', 'kawai/api', 'main', message, { env })).toEqual({ ok: true, data: null })
+    const recorded = invoked().join('\n')
+    expect(recorded).toContain("api -X POST repos/owner/repo/merges -f base=kawai/api -f head=main -f commit_message=Merge branch 'main' into kawai/api")
+    expect(recorded).toContain('Model-Vendor: none')
+    expect(await ghMergeBranch('owner/repo', 'kawai/api', 'main', message, { env: { ...env, GH_STUB_MERGES: '204' } })).toEqual({ ok: true, data: null })
+    const conflict = await ghMergeBranch('owner/repo', 'kawai/api', 'main', message, { env: { ...env, GH_STUB_MERGES: '409' } })
+    expect(conflict.ok).toBe(false)
+    if (!conflict.ok) expect(conflict.error.httpStatus).toBe(409)
   })
 
   test('merge pins the head with the method flag, and a refused merge carries 403', async () => {
