@@ -98,7 +98,7 @@ export default function SessionsShell(props: SessionsShellProps) {
   }, [setSidebarWidth])
 
   const chatShown = selectedSession?.kind === 'chat'
-  return <div data-testid="sessions-shell" className="flex min-h-0 min-w-0 flex-1 flex-col">
+  return <div data-testid="sessions-shell" className="sessions-shell flex min-h-0 min-w-0 flex-1 flex-col">
     {props.topBar(chatShown ? null : <BackToTeamButton />)}
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Left column: header + sidebar - always hidden on mobile (drawer handles it) */}

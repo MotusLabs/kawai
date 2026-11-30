@@ -841,8 +841,14 @@ details[open] > .chat-summary::before {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* The Sessions shell's top bar (TopBar.tsx, a whole 40 px) sits above the
+   terminal, so the overlay takes the visual viewport less that bar. */
+.sessions-shell {
+  --shell-top-bar-height: 40px;
+}
+
 .ios .terminal-mobile-overlay {
-  height: var(--visual-viewport-height, 100dvh);
+  height: calc(var(--visual-viewport-height, 100dvh) - var(--shell-top-bar-height, 0px));
 }
 
 .ios-pwa .terminal-mobile-overlay {
