@@ -108,6 +108,8 @@ export interface ExecutorDeps {
   pauses?: import('../revisionControl/pauseTick').PauseTickDeps
   /** The owed review-restart stage's dispatch (revision-control 4.5 LC1), wired by the composition from the pause side's stores. */
   reviewRestart?: import('./executionRounds').ReviewRestartSeam
+  /** The team's live plan-execution settings: their `updateMergeTrailers` go into each branch update (update-merge-trailers D2). */
+  settings?: { planExecution: (teamId: string) => Promise<import('../../team/teamCaps').PlanExecutionSettings> }
 }
 
 export class ExecutionExecutor {

@@ -404,6 +404,8 @@ export function composePlanServices(options: PlanServicesOptions): {
     composedPauses = pauses
     const executor = new ExecutionExecutor({
       mechanisms,
+      // update-merge-trailers D2: each branch update reads the team's trailers live.
+      settings: executionSettings(options.caps),
       store: executionStore,
       plans: options.plans,
       tasks: team.tasks,

@@ -50,7 +50,13 @@ export function landingDeps(deps: ExecutorDeps, team: TeamIdentity, repo: string
     }),
     taskStatusOf: taskId => deps.tasks.store.get(taskId)?.status ?? null,
     ...(gate ? { gate } : {}),
+    ...(deps.settings ? { updateMergeTrailers: updateMergeTrailersOf(deps.settings, team.teamId) } : {}),
   }
+}
+
+/** The team's `updateMergeTrailers`, read live when a branch update is scheduled (update-merge-trailers D2). */
+export function updateMergeTrailersOf(settings: NonNullable<ExecutorDeps['settings']>, teamId: string): () => Promise<readonly string[]> {
+  return async () => (await settings.planExecution(teamId)).updateMergeTrailers ?? []
 }
 
 /** The dispatch deps (D7/D8, D12). */
