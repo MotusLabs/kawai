@@ -267,12 +267,14 @@ async function runTable(probe: Probe): Promise<void> {
   for (const [label, run] of SOURCES) {
     warn.mockClear()
     fs.rmSync(storePath, { force: true })
-    const observed = await run(probe, await keptStore())
     const at = `${probe.name} at "${label}"`
+    let observed: Row
     try {
+      observed = await run(probe, await keptStore())
       expect(observed).toEqual(EXPECTED[label]!(probe))
     } catch (error) {
-      // The diff alone shows only the differing field: name the row.
+      // A diff shows only the differing field and a thrown error only its own
+      // line: name the row either way (the cause keeps the original stack).
       throw new Error(`${at}: ${(error as Error).message}`, { cause: error })
     }
     if (probe.refused) {
