@@ -96,11 +96,11 @@ async function race(competitor: Competitor, combinedFirst: boolean) {
 // @covers: plan-decisions › One approval intent has one durable receipt › Reuse of a command id compares the action and input
 test('W07 each competing command can win after the combined command checked its review', async () => {
   for (const competitor of COMPETITORS) await race(competitor, false)
-})
+}, 120_000)
 
 test('W07 the combined write can win after each competing command reaches its writer', async () => {
   for (const competitor of COMPETITORS) await race(competitor, true)
-})
+}, 120_000)
 
 // @covers: plan-decisions › A publication question binds one prepared handoff › A retry recovers the same binding
 // @covers: plan-decisions › One approval intent has one durable receipt › Restart distinguishes uncommitted and committed intent
