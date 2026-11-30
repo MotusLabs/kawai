@@ -173,7 +173,8 @@ answer to an abandoned attempt and is dropped (S4, P1). `unsubscribe` and
 `worker removed` both remove the key's worker reason; the pre-event reasons
 tell S7 from S8. A repeated subscribe on an armed key adds the team (S13);
 a subscribe during the B3 drain joins its request. B3 drains and B4 shutdown
-hold with no new request; B6 serves a worker only from a same-key session.
+hold with no new request; B6 serves a worker only from a same-key session,
+the newest admitted live session's key (B5, revision r4).
 Agent-only keys keep S9/S10 and record lifecycle changes. Unreachable: an
 agent-only request in flight, a tick or settlement of one, a timeout with
 nothing in flight, removing an absent worker reason, a restart with a

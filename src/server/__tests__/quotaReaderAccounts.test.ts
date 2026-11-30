@@ -62,9 +62,9 @@ test('a retired key\'s late answer after a credential change goes to history und
   expect(new Set(rows.map(row => row.account_scope)).size).toBe(2)
 })
 
-// One provider has one effective key at a time (credentials and base URLs
-// are user-level, the values come from the server environment), so two keys
-// of a provider coexist across a credential rotation.
+// Credentials and base URLs are user-level, from the server environment, but
+// each live child keeps its admitted route (F7), so two keys of a provider
+// coexist across a credential rotation.
 test('after a rotation a session on the new key pulls its own account, not the retired worker key\'s, and the new key\'s observation reaches the worker and session teams', async () => {
   const env: Record<string, string> = { ZQ_TOKEN: QUOTA_TOKEN }
   composition = await quotaComposition({ env, sdkPull: true })
@@ -131,7 +131,9 @@ test('a spawn pull and a worker subscription during held requests join them: one
 
 // Sol re-check note-d5b9f0e9 item 2: a held request spans two instants, so a
 // joined session's recipients are captured under the request's key, and no
-// live path publishes a retired key's answer.
+// live path publishes a retired key's answer. Revision r4 (F7): the live key
+// is the newest admitted live session's, so the K2 worker poll is history
+// only while B runs on K1, and K2 turns live through C's admission.
 test('a spawn joined to a held old-key poll before a rotation publishes nothing live, and a team that only used the new key gets none of the old key\'s history', async () => {
   const env: Record<string, string> = { ZQ_TOKEN: QUOTA_TOKEN }
   composition = await quotaComposition({ env, sdkPull: true })
@@ -146,17 +148,26 @@ test('a spawn joined to a held old-key poll before a rotation publishes nothing 
   // Rotate; C's team resolution moves the worker to K2, which answers 40%.
   env.ZQ_TOKEN = QUOTA_TOKEN_B
   const sessionC = await sessionIn(composition, extraProject(composition, 'project-c', 'workers: [hostonly]'), 'glm')
-  await start(sessionC)
   await until(() => composition!.calls.length === 2)
   expect(composition.calls.map(call => call.auth)).toEqual([QUOTA_TOKEN, QUOTA_TOKEN_B])
-  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(40)
-  // K1 answers a second later, inside its bound.
+  // B's running admission is still K1: the K2 worker answer is K2 history, for A only.
+  expect(composition.manager.providerUsageOf('zai')?.windows[0]).toBeUndefined()
+  expect(historyRows(composition.db).filter(row => percentOf(row) === 40).map(row => String(row.team_id))).toEqual([teamOf(anchorA)])
+  await start(sessionC)
+  // K1 answers a second later, inside its bound, after C was admitted on K2.
   await advance(1_000)
   old.release(12)
   await settle()
-  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(40)
+  expect(composition.manager.providerUsageOf('zai')?.windows[0]).toBeUndefined()
   const k1 = historyRows(composition.db).filter(row => percentOf(row) === 12)
   expect(k1.map(row => String(row.team_id)).sort()).toEqual([teamOf(anchorA), teamOf(sessionB)].sort())
+  // The session cadence serves the newest admission, C's K2: it turns live.
+  composition.answers.push(jsonResponse(quotaCapture(55)))
+  const calls = composition.calls.length
+  for (let at = 0; at < CADENCE_MS * 1.2 && composition.calls.length === calls; at += 1_000) await advance(1_000)
+  await settle()
+  expect(composition.calls.at(-1)!.auth).toBe(QUOTA_TOKEN_B)
+  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(55)
 })
 
 // Sol re-check note-d5b9f0e9 item 1: the accepted capture echoes the
@@ -177,6 +188,11 @@ test('an accepted answer echoing the credential reaches the live usage trace red
   expect(JSON.stringify(historyRows(composition.db))).not.toContain(QUOTA_TOKEN)
 })
 
+// Revision r4 (B5 under the landed F7 admitted route): a store rotation moves
+// the worker key and starts its refresh, but never a running admission. The
+// worker's K2 answer is history only while the live session runs on K1; a
+// session admitted on K2 makes K2 the live key, and a later K1 answer stays
+// K1 history for K1's recipients only.
 test('a session cadence tick held across a rotation publishes nothing live when it answers after the new key\'s poll', async () => {
   const env: Record<string, string> = { ZQ_TOKEN: QUOTA_TOKEN }
   composition = await quotaComposition({ env, sdkPull: true })
@@ -184,21 +200,73 @@ test('a session cadence tick held across a rotation publishes nothing live when 
   const session = await sessionIn(composition, composition.project, 'glm')
   await start(session)
   await until(() => composition!.calls.length === 1)
+  const first = composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed
+  expect(first).toBeDefined()
   // Hold the next cadence tick's K1 request.
   const tick = held()
   composition.answers.push(tick.answer, jsonResponse(quotaCapture(40)))
   for (let at = 0; at < CADENCE_MS * 1.2 && composition.calls.length === 1; at += 1_000) await advance(1_000)
   expect(composition.calls.map(call => call.auth)).toEqual([QUOTA_TOKEN, QUOTA_TOKEN])
-  // Rotate; a glm worker listed now polls K2, which answers 40%.
+  // Rotate; a glm worker listed now polls K2 (S14), which answers 40%: history only.
   env.ZQ_TOKEN = QUOTA_TOKEN_B
   composition.writeGroup('workers: [glm]')
   await sessionIn(composition)
   await until(() => composition!.calls.length === 3)
   expect(composition.calls[2]!.auth).toBe(QUOTA_TOKEN_B)
-  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(40)
+  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(first)
+  expect(historyRows(composition.db).some(row => percentOf(row) === 40)).toBe(true)
+  // A session admitted on K2, in a team without the worker, makes K2 live.
+  const sessionK2 = await sessionIn(composition, extraProject(composition, 'project-k2', 'workers: [hostonly]'), 'glm')
+  await start(sessionK2)
+  composition.writeGroup('workers: [hostonly]')
+  await sessionIn(composition)
+  composition.answers.push(jsonResponse(quotaCapture(66)))
+  composition.writeGroup('workers: [glm]')
+  await sessionIn(composition)
+  await until(() => composition!.calls.length === 4)
+  expect(composition.calls[3]!.auth).toBe(QUOTA_TOKEN_B)
+  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(66)
+  const k2 = historyRows(composition.db).filter(row => percentOf(row) === 66)
+  expect(k2.map(row => String(row.team_id)).sort()).toEqual([teamOf(session), teamOf(sessionK2)].sort())
+  // The held K1 tick answers inside its bound: K1 history for K1's team, never live.
   await advance(1_000)
   tick.release(12)
   await settle()
-  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(40)
-  expect(historyRows(composition.db).some(row => percentOf(row) === 12)).toBe(true)
+  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(66)
+  expect(historyRows(composition.db).filter(row => percentOf(row) === 12).map(row => String(row.team_id))).toEqual([teamOf(session)])
+})
+
+// Revision r4: the newest successful admission decides the live key,
+// re-admission included. S1 (K1) and S2 (K2) run at once; S1's process dies
+// and respawns on K1, so the session cadence moves back to K1 without any
+// per-tick resolution, and each key's tick reaches only its sessions' teams.
+test('the session cadence follows the newest admission across simultaneous keys, a respawn included', async () => {
+  const env: Record<string, string> = { ZQ_TOKEN: QUOTA_TOKEN }
+  composition = await quotaComposition({ env, sdkPull: true })
+  composition.writeGroup('workers: [hostonly]')
+  const s1 = await sessionIn(composition, composition.project, 'glm')
+  await start(s1)
+  await until(() => composition!.calls.length === 1)
+  env.ZQ_TOKEN = QUOTA_TOKEN_B
+  const s2 = await sessionIn(composition, extraProject(composition, 'project-k2', 'workers: [hostonly]'), 'glm')
+  await start(s2)
+  const tick = async (percent: number) => {
+    composition!.answers.push(jsonResponse(quotaCapture(percent)))
+    const calls = composition!.calls.length
+    for (let at = 0; at < CADENCE_MS * 1.2 && composition!.calls.length === calls; at += 1_000) await advance(1_000)
+    await settle()
+    return composition!.calls.at(-1)!.auth
+  }
+  expect(await tick(61)).toBe(QUOTA_TOKEN_B)
+  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(61)
+  expect(historyRows(composition.db).filter(row => percentOf(row) === 61).map(row => String(row.team_id))).toEqual([teamOf(s2)])
+  // S1's process exits; the credential moves back and its next send respawns it on K1.
+  env.ZQ_TOKEN = QUOTA_TOKEN
+  composition.handles[0]!.query.close()
+  await settle()
+  await start(s1)
+  expect(composition.handles).toHaveLength(3)
+  expect(await tick(62)).toBe(QUOTA_TOKEN)
+  expect(composition.manager.providerUsageOf('zai')?.windows[0]?.percentUsed).toBe(62)
+  expect(historyRows(composition.db).filter(row => percentOf(row) === 62).map(row => String(row.team_id))).toEqual([teamOf(s1)])
 })

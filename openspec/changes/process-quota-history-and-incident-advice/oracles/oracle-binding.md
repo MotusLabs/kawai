@@ -39,7 +39,18 @@ changing any output. These resolutions bind the executable tables.
   instants, so its recipients are captured under its key, at start and at
   each joining session. A settlement adds later recipients only while they
   still hold the key. No live path (worker settlement, spawn pull, session
-  tick) publishes a key the provider no longer holds. Every pull has the
+  tick) publishes a key the provider no longer holds. Revision r4 (landed
+  Credential Store F7: each live child keeps the route it was spawned with):
+  the provider's live publication key is the newest eligible live session's
+  successfully admitted account key, and with no live session the existing
+  sole-worker fallback applies. A store change may move a worker key and
+  start its configuration-triggered refresh (S14); it never changes a
+  running admission, so that worker's answer is history only until a
+  session is admitted on its key. A response for any other key stays in
+  that key's history for its own recipients. A team receives an observation
+  only through a session or worker holding the observation's key. Session
+  targets come from admitted launch state, never a per-tick credential
+  resolution. Every pull has the
   target's own credentials redacted before any caller sees it
   (decision-1e654933). This covers every nonempty token and balance key,
   matched case-insensitively:
@@ -52,7 +63,10 @@ changing any output. These resolutions bind the executable tables.
   cadence and spawn pull (A2: the session tests stay unchanged). A worker key
   whose provider's session cadence resolves to the same key is served by
   that cadence and issues no request of its own. When the session reason
-  goes, the worker schedule resumes on the same key.
+  goes, the worker schedule resumes on the same key. The cadence resolves to
+  the newest admitted live session's key (B5); a provider's live sessions
+  can hold several keys at once, and each key's session recipients are only
+  the teams whose sessions were admitted on it.
 - **B7 (F1).** A window shows room when its percent used is below 100. An age
   of exactly 10 minutes is fresh (`≤`).
 - **B8 (F3).** A reset at or before the cutoff has passed.
@@ -110,7 +124,8 @@ literal row outside its own class, or a named test that does not exist.
 - **Drain and shutdown.** B3 drains and B4 shutdown apply even when no new
   request starts.
 - **Credential change.** B5 keeps an old-key settlement under its own
-  identity and out of the live report.
+  identity and out of the live report; a new key becomes live only when a
+  session is admitted on it, or with no live session as the sole worker key.
 - **Session cadence.** B6 serves a worker key only from a session cadence
   whose target resolves to the same effective key.
 - **Agent-only keys.** S9 and S10 semantics hold, and lifecycle changes
