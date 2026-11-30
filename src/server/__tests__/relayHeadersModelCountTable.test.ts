@@ -184,38 +184,89 @@ function relayState(catalog: ProfileCatalog) {
   }
 }
 
-describe('provider-level HP rules hold whatever the model count (F6/F7)', () => {
-  for (const [row, layouts] of Object.entries(TABLE)) {
-    for (const layout of ['same-file', 'split-file'] as const) {
-      for (const count of [0, 1, 2]) {
-        const cell = layouts[layout]
-        test(`${row} ${layout} with ${count} models: rejected naming the file and field; the control is accepted`, () => {
-          const { files, named, parts } = cell.bad(count)
-          const paths = files.map(file => write(file.dir, file.name, file.json))
-          const catalog = resolveProfileCatalog(ctx())
-          const hits = catalog.errors.filter(error => error.startsWith(`${paths[named]}:`))
-          expect({ row, layout, count, hits: hits.length }).toEqual({ row, layout, count, hits: 1 })
-          for (const part of parts) expect(hits[0]).toContain(part)
-          const state = relayState(catalog)
-          if (cell.relaySurvives) {
-            // Only the offending file goes: the trusted relay keeps its route and models.
-            expect(state.baseUrl).toBe(BASE_URL)
-            expect(state.modelKeys).toEqual(['rk-a', 'rk-b'].slice(0, count))
-          } else {
-            // No relay that binds headers survives, and none of its models.
-            expect(state.headers).toBeUndefined()
-            expect(state.modelKeys).toEqual([])
-          }
-          expect(state.executable === undefined || state.headers === undefined).toBe(true)
-
-          for (const file of paths) fs.rmSync(file)
-          const good = cell.good(count).map(file => write(file.dir, file.name, file.json))
-          const ok = resolveProfileCatalog(ctx())
-          expect({ row, layout, count, errors: ok.errors }).toEqual({ row, layout, count, errors: [] })
-          expect(relayState(ok).modelKeys).toEqual(['rk-a', 'rk-b'].slice(0, count))
-          for (const file of good) fs.rmSync(file)
-        })
-      }
-    }
+/** One cell: its rejection names the file and field; its control is accepted. */
+function cell(row: string, layout: Layout, count: number): void {
+  const spec = TABLE[row]![layout]
+  const { files, named, parts } = spec.bad(count)
+  const paths = files.map(file => write(file.dir, file.name, file.json))
+  const catalog = resolveProfileCatalog(ctx())
+  const hits = catalog.errors.filter(error => error.startsWith(`${paths[named]}:`))
+  expect({ row, layout, count, hits: hits.length }).toEqual({ row, layout, count, hits: 1 })
+  for (const part of parts) expect(hits[0]).toContain(part)
+  const state = relayState(catalog)
+  if (spec.relaySurvives) {
+    // Only the offending file goes: the trusted relay keeps its route and models.
+    expect(state.baseUrl).toBe(BASE_URL)
+    expect(state.modelKeys).toEqual(['rk-a', 'rk-b'].slice(0, count))
+  } else {
+    // No relay that binds headers survives, and none of its models.
+    expect(state.headers).toBeUndefined()
+    expect(state.modelKeys).toEqual([])
   }
+  expect(state.executable === undefined || state.headers === undefined).toBe(true)
+
+  for (const file of paths) fs.rmSync(file)
+  const good = spec.good(count).map(file => write(file.dir, file.name, file.json))
+  const ok = resolveProfileCatalog(ctx())
+  expect({ row, layout, count, errors: ok.errors }).toEqual({ row, layout, count, errors: [] })
+  expect(relayState(ok).modelKeys).toEqual(['rk-a', 'rk-b'].slice(0, count))
+  for (const file of good) fs.rmSync(file)
+}
+
+// Literal titles, one per cell, so each is citable (no generated titles).
+describe('provider-level HP rules hold whatever the model count (F6/F7)', () => {
+  test('HP2 same-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP2', 'same-file', 0))
+  test('HP2 same-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP2', 'same-file', 1))
+  test('HP2 same-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP2', 'same-file', 2))
+  test('HP2 split-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP2', 'split-file', 0))
+  test('HP2 split-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP2', 'split-file', 1))
+  test('HP2 split-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP2', 'split-file', 2))
+  test('HP3 same-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP3', 'same-file', 0))
+  test('HP3 same-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP3', 'same-file', 1))
+  test('HP3 same-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP3', 'same-file', 2))
+  test('HP3 split-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP3', 'split-file', 0))
+  test('HP3 split-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP3', 'split-file', 1))
+  test('HP3 split-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP3', 'split-file', 2))
+  test('HP4 same-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP4', 'same-file', 0))
+  test('HP4 same-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP4', 'same-file', 1))
+  test('HP4 same-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP4', 'same-file', 2))
+  test('HP4 split-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP4', 'split-file', 0))
+  test('HP4 split-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP4', 'split-file', 1))
+  test('HP4 split-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP4', 'split-file', 2))
+  test('HP5 same-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP5', 'same-file', 0))
+  test('HP5 same-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP5', 'same-file', 1))
+  test('HP5 same-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP5', 'same-file', 2))
+  test('HP5 split-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP5', 'split-file', 0))
+  test('HP5 split-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP5', 'split-file', 1))
+  test('HP5 split-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP5', 'split-file', 2))
+  test('HP6 same-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP6', 'same-file', 0))
+  test('HP6 same-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP6', 'same-file', 1))
+  test('HP6 same-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP6', 'same-file', 2))
+  test('HP6 split-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP6', 'split-file', 0))
+  test('HP6 split-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP6', 'split-file', 1))
+  test('HP6 split-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP6', 'split-file', 2))
+  test('HP7 same-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP7', 'same-file', 0))
+  test('HP7 same-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP7', 'same-file', 1))
+  test('HP7 same-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP7', 'same-file', 2))
+  test('HP7 split-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP7', 'split-file', 0))
+  test('HP7 split-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP7', 'split-file', 1))
+  test('HP7 split-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP7', 'split-file', 2))
+  test('HP8 same-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP8', 'same-file', 0))
+  test('HP8 same-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP8', 'same-file', 1))
+  test('HP8 same-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP8', 'same-file', 2))
+  test('HP8 split-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('HP8', 'split-file', 0))
+  test('HP8 split-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('HP8', 'split-file', 1))
+  test('HP8 split-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('HP8', 'split-file', 2))
+  test('token/header sharing same-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('token/header sharing', 'same-file', 0))
+  test('token/header sharing same-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('token/header sharing', 'same-file', 1))
+  test('token/header sharing same-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('token/header sharing', 'same-file', 2))
+  test('token/header sharing split-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('token/header sharing', 'split-file', 0))
+  test('token/header sharing split-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('token/header sharing', 'split-file', 1))
+  test('token/header sharing split-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('token/header sharing', 'split-file', 2))
+  test('route same-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('route', 'same-file', 0))
+  test('route same-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('route', 'same-file', 1))
+  test('route same-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('route', 'same-file', 2))
+  test('route split-file with 0 models: rejected naming the file and field; the control is accepted', () => cell('route', 'split-file', 0))
+  test('route split-file with 1 models: rejected naming the file and field; the control is accepted', () => cell('route', 'split-file', 1))
+  test('route split-file with 2 models: rejected naming the file and field; the control is accepted', () => cell('route', 'split-file', 2))
 })
