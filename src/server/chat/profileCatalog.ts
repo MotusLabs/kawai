@@ -302,62 +302,78 @@ export function profileCatalogLevels(ctx: ProfileCatalogContext = {}): CatalogLe
 export function resolveProfileCatalog(
   ctx: ProfileCatalogContext = {}
 ): ProfileCatalog {
-  const merger = new CatalogMerger()
-  const errors: string[] = []
   // Parsed-layer credential names (provider-relay-setup D2): collected as
   // each providers.json layer parses, before the merge drops or re-homes
   // anything, so removal or an entry state never un-hides a variable.
   // profiles.json entries and Codex entries cannot name credentials — the
   // parsers refuse the fields — so the providers layers are the whole set.
   const credentialNames = new Set<string>()
-  // Families (starter-team-setup D4) come from trusted levels only — the
-  // parsers refuse `family` elsewhere — keyed by model key and by provider,
-  // nearer trusted levels winning, so a re-home keeps the key's lineage.
-  const keyFamily = new Map<string, string>()
-  const providerFamily = new Map<string, string>()
   const levels = profileCatalogLevels(ctx)
-  for (const level of levels) {
-    // Only the shipped base falls back to the embedded shipped defaults;
-    // a missing project file just contributes nothing.
-    if (level.kind === 'providers') {
-      const read = readCatalogJson(level.file, level.embeddedFallback ? { value: EMBEDDED_PROVIDER_CATALOG } : undefined)
-      if (!read.ok) {
-        errors.push(read.error)
+  /** One merge of every level outside `skip`. */
+  const mergeLevels = (skip: { has(file: string): boolean }) => {
+    const merger = new CatalogMerger()
+    const errors: string[] = []
+    // Families (starter-team-setup D4) come from trusted levels only — the
+    // parsers refuse `family` elsewhere — keyed by model key and by provider,
+    // nearer trusted levels winning, so a re-home keeps the key's lineage.
+    const keyFamily = new Map<string, string>()
+    const providerFamily = new Map<string, string>()
+    for (const level of levels) {
+      if (skip.has(level.file)) continue
+      // Only the shipped base falls back to the embedded shipped defaults;
+      // a missing project file just contributes nothing.
+      if (level.kind === 'providers') {
+        const read = readCatalogJson(level.file, level.embeddedFallback ? { value: EMBEDDED_PROVIDER_CATALOG } : undefined)
+        if (!read.ok) {
+          errors.push(read.error)
+          continue
+        }
+        const parsed = parseProviderCatalogValue(read.value, read.fromMissing ? EMBEDDED_PROVIDER_CATALOG_SOURCE : level.file, level.trusted)
+        if (!parsed.ok) {
+          errors.push(parsed.error)
+          continue
+        }
+        for (const [providerId, provider] of parsed.providers) {
+          if (provider.authTokenEnv !== undefined) credentialNames.add(provider.authTokenEnv)
+          if (provider.balanceKeyEnv !== undefined) credentialNames.add(provider.balanceKeyEnv)
+          // Every header variable registers too (relay-headers H2).
+          for (const variable of Object.values(provider.headers ?? {})) credentialNames.add(variable)
+          if (provider.family !== undefined) providerFamily.set(providerId, provider.family)
+          for (const [modelKey, model] of provider.models) {
+            const family = model.family ?? provider.family
+            if (family !== undefined) keyFamily.set(modelKey, family)
+          }
+        }
+        merger.addProviders(level.file, level.shipped ?? false, parsed.providers, level.tier, level.trusted)
         continue
       }
-      const parsed = parseProviderCatalogValue(read.value, read.fromMissing ? EMBEDDED_PROVIDER_CATALOG_SOURCE : level.file, level.trusted)
+      const parsed = parseCatalogFile(level.file, level.trusted, level.embeddedFallback
+        ? { value: EMBEDDED_PROFILE_CATALOG, source: EMBEDDED_PROFILE_CATALOG_SOURCE }
+        : undefined)
       if (!parsed.ok) {
         errors.push(parsed.error)
         continue
       }
-      for (const [providerId, provider] of parsed.providers) {
-        if (provider.authTokenEnv !== undefined) credentialNames.add(provider.authTokenEnv)
-        if (provider.balanceKeyEnv !== undefined) credentialNames.add(provider.balanceKeyEnv)
-        // Every header variable registers too (relay-headers H2).
-        for (const variable of Object.values(provider.headers ?? {})) credentialNames.add(variable)
-        if (provider.family !== undefined) providerFamily.set(providerId, provider.family)
-        for (const [modelKey, model] of provider.models) {
-          const family = model.family ?? provider.family
-          if (family !== undefined) keyFamily.set(modelKey, family)
-        }
+      for (const [id, entry] of parsed.entries) {
+        if (entry.family !== undefined) keyFamily.set(id, entry.family)
       }
-      merger.addProviders(level.file, level.shipped ?? false, parsed.providers, level.tier, level.trusted)
-      continue
+      merger.addProfiles(level.file, level.shipped ?? false, parsed.entries, level.tier, level.trusted)
     }
-    const parsed = parseCatalogFile(level.file, level.trusted, level.embeddedFallback
-      ? { value: EMBEDDED_PROFILE_CATALOG, source: EMBEDDED_PROFILE_CATALOG_SOURCE }
-      : undefined)
-    if (!parsed.ok) {
-      errors.push(parsed.error)
-      continue
-    }
-    for (const [id, entry] of parsed.entries) {
-      if (entry.family !== undefined) keyFamily.set(id, entry.family)
-    }
-    merger.addProfiles(level.file, level.shipped ?? false, parsed.entries, level.tier, level.trusted)
+    merger.finish()
+    return { merger, errors, keyFamily, providerFamily }
   }
-  merger.finish()
-  errors.push(...merger.errors)
+  // A trusted file whose `headers` break D2 is rejected whole (relay-headers
+  // HP7): merge again without it until no file is newly rejected — at most
+  // once per file. Its header variables stay registered (H2): the names come
+  // from every parse, rejected files included.
+  const rejected = new Map<string, string>()
+  let merged = mergeLevels(rejected)
+  while ([...merged.merger.rejectedFiles.keys()].some(file => !rejected.has(file))) {
+    for (const [file, message] of merged.merger.rejectedFiles) if (!rejected.has(file)) rejected.set(file, message)
+    merged = mergeLevels(rejected)
+  }
+  const { merger, keyFamily, providerFamily } = merged
+  const errors = [...merged.errors, ...rejected.values(), ...merger.errors]
 
   const profiles = new Map<string, CatalogProfile>()
   const providers = new Map<string, CatalogProvider>()

@@ -228,8 +228,12 @@ describe('PH1 — header values never leave the composed variable', () => {
           sentinels.push(sentinel)
         }
         const withToken = random() < 0.5
-        if (withToken) env.PH1_TOKEN = `ph1-token-${i}`
-        writeProviders({ relay: relay(bindings, withToken ? { authTokenEnv: 'PH1_TOKEN' } : {}) })
+        // Some token cases share a header's variable as authTokenEnv: the
+        // catalog rejects the file, so the value composes under no name.
+        const shared = withToken && random() < 0.3
+        const tokenEnv = shared ? Object.values(bindings)[0]! : 'PH1_TOKEN'
+        if (withToken && !shared) env.PH1_TOKEN = `ph1-token-${i}`
+        writeProviders({ relay: relay(bindings, withToken ? { authTokenEnv: tokenEnv } : {}) })
         let config: ClaudeLaunchConfiguration | undefined
         let refusal = ''
         try {
@@ -243,6 +247,7 @@ describe('PH1 — header values never leave the composed variable', () => {
           JSON.stringify(Object.entries(config?.env ?? {}).filter(([name]) => name !== 'ANTHROPIC_CUSTOM_HEADERS')),
         ].join('\n')
         for (const sentinel of sentinels) expect({ i, leaked: outside.includes(sentinel) }).toEqual({ i, leaked: false })
+        if (shared) expect({ i, launched: config !== undefined }).toEqual({ i, launched: false })
         if (config) {
           for (const [name, variable] of Object.entries(bindings)) {
             if (!env[variable]!.includes('\n')) expect(config.env?.ANTHROPIC_CUSTOM_HEADERS).toContain(`${name}: ${env[variable]}`)

@@ -26,6 +26,8 @@ export interface InheritedSettings {
   authTokenEnv?: string
   balanceKeyEnv?: string
   headers?: Record<string, string>
+  /** The trusted file that bound `headers`, rejected whole when they break D2. */
+  headersFile?: string
   autoCompactWindow?: number
 }
 
@@ -63,6 +65,8 @@ export interface MergedProvider {
   balanceKeyEnv?: string
   /** Header name → credential variable (relay-headers H1); trusted files only. */
   headers?: Record<string, string>
+  /** The nearest file that set `headers`. */
+  headersFile?: string
   autoCompactWindow?: number
   models: Map<string, MergedModel>
   /** An operator file introduced this provider; overlays never change it (F2). */
@@ -81,6 +85,7 @@ export function flattenModel(provider: MergedProvider, model: MergedModel): {
   authTokenEnv?: string
   balanceKeyEnv?: string
   headers?: Record<string, string>
+  headersFile?: string
   autoCompactWindow?: number
 } {
   return {
@@ -92,6 +97,7 @@ export function flattenModel(provider: MergedProvider, model: MergedModel): {
     authTokenEnv: provider.authTokenEnv ?? model.inherited?.authTokenEnv,
     balanceKeyEnv: provider.balanceKeyEnv ?? model.inherited?.balanceKeyEnv,
     headers: provider.headers ?? model.inherited?.headers,
+    headersFile: provider.headers ? provider.headersFile : model.inherited?.headersFile,
     // A model's own window, else the one a re-homed key carried, else its provider's.
     autoCompactWindow: model.autoCompactWindow ?? model.inherited?.autoCompactWindow ?? provider.autoCompactWindow,
   }
@@ -144,6 +150,7 @@ function inheritedFrom(flat: ReturnType<typeof flattenModel>): InheritedSettings
     authTokenEnv: flat.authTokenEnv,
     balanceKeyEnv: flat.balanceKeyEnv,
     headers: flat.headers,
+    headersFile: flat.headersFile,
     autoCompactWindow: flat.autoCompactWindow,
   }
 }
@@ -179,6 +186,9 @@ export class CatalogMerger {
   /** Codex profiles (R1), in first-seen order; never inside a provider. */
   readonly codexProfiles = new Map<string, MergedCodexProfile>()
   readonly errors: string[] = []
+  /** Trusted files whose `headers` break D2, with the refusal (relay-headers
+   * HP7): the caller merges again without them, so the file is rejected whole. */
+  readonly rejectedFiles = new Map<string, string>()
   /** Model key → where it sits now and which file put it there. */
   private holders = new Map<string, KeyHolder>()
   /**
@@ -227,6 +237,7 @@ export class CatalogMerger {
           authTokenEnv: provider.authTokenEnv,
           balanceKeyEnv: provider.balanceKeyEnv,
           headers: provider.headers,
+          headersFile: provider.headers ? file : undefined,
           autoCompactWindow: provider.autoCompactWindow,
           models: new Map(),
           operatorOrigin: !shipped,
@@ -242,6 +253,7 @@ export class CatalogMerger {
       merged.authTokenEnv = provider.authTokenEnv ?? merged.authTokenEnv
       merged.balanceKeyEnv = provider.balanceKeyEnv ?? merged.balanceKeyEnv
       merged.headers = provider.headers ?? merged.headers
+      if (provider.headers) merged.headersFile = file
       merged.autoCompactWindow = provider.autoCompactWindow ?? merged.autoCompactWindow
     }
     for (const [id, provider] of providers) {
@@ -599,6 +611,12 @@ export class CatalogMerger {
         .map(model => flattenModel(provider, model))
         .filter(namesCredential)
       if (credentialedModels.length === 0) continue
+      const headerRefusal = headersRefusal(id, credentialedModels)
+      if (headerRefusal) {
+        this.rejectedFiles.set(headerRefusal.file, headerRefusal.message)
+        this.providers.delete(id)
+        continue
+      }
       // The flattened env is the truth: a re-homed model can carry the base
       // URL in its inherited settings when the provider's own env lacks it.
       if (credentialedModels.some(flat => !flat.env.ANTHROPIC_BASE_URL)) {
@@ -612,6 +630,26 @@ export class CatalogMerger {
       }
     }
   }
+}
+
+/**
+ * Why a header binding rejects its file (relay-headers HP7, PH1): the
+ * provider has no trusted base URL, or a header variable is also its
+ * authTokenEnv, which would compose the value under ANTHROPIC_AUTH_TOKEN too.
+ */
+function headersRefusal(id: string, models: ReturnType<typeof flattenModel>[]): { file: string; message: string } | undefined {
+  for (const flat of models) {
+    if (flat.headers === undefined || flat.headersFile === undefined) continue
+    const file = flat.headersFile
+    if (!flat.env.ANTHROPIC_BASE_URL) {
+      return { file, message: `${file}: provider "${id}" binds headers, but no trusted tier gives it a non-empty ANTHROPIC_BASE_URL; the file is rejected so a header value cannot leave for an unknown destination.` }
+    }
+    const shared = Object.entries(flat.headers).find(([, variable]) => variable === flat.authTokenEnv)
+    if (shared) {
+      return { file, message: `${file}: provider "${id}" binds header ${JSON.stringify(shared[0])} to ${shared[1]}, which is also its authTokenEnv; a header value must reach the launch only as ANTHROPIC_CUSTOM_HEADERS, so the file is rejected.` }
+    }
+  }
+  return undefined
 }
 
 function routeRefusal(file: string, providerId: string): string {

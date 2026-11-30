@@ -123,14 +123,33 @@ describe('table HP — headers parse at the trusted tier only', () => {
   test('HP6: a header name with CRLF is rejected naming the header', () => rejectsHeaderName('x-bf-vk\r\nX-Evil'))
 
   // @covers: claude-session-profiles › A headers-only provider pins its route › Headers-only provider without a base URL
-  test('HP7: a user provider with headers, no authTokenEnv and no base URL is rejected naming the provider', () => {
+  test('HP7: a user provider with headers, no authTokenEnv and no base URL rejects its file whole naming the provider; another file still resolves', () => {
     const file = write(home, 'providers.json', { relay: relay({ headers: { 'x-bf-vk': 'RELAY_VK' } }, {}), plain })
+    write(home, 'profiles.json', { other: { label: 'Other', model: 'haiku' } })
     const catalog = resolveProfileCatalog(ctx())
-    errorFor(catalog.errors, file, ['provider "relay"', 'headers', 'ANTHROPIC_BASE_URL'])
+    errorFor(catalog.errors, file, ['provider "relay"', 'headers', 'ANTHROPIC_BASE_URL', 'the file is rejected'])
     expect(catalog.profiles.has('relay-m')).toBe(false)
-    expect(catalog.profiles.has('plain-m')).toBe(true)
-    // Dropped, yet its variable stays registered (H2: parsed layers).
+    // The same file's sibling goes with it; the sibling file still resolves.
+    expect(catalog.profiles.has('plain-m')).toBe(false)
+    expect(catalog.profiles.has('other')).toBe(true)
+    // Rejected, yet its variable stays registered (H2: parsed layers).
     expect(catalog.credentialNames.has('RELAY_VK')).toBe(true)
+  })
+
+  test('a header variable that is also the provider\'s authTokenEnv rejects its file whole naming the header; another file still resolves', () => {
+    const file = write(home, 'providers.json', { relay: relay({ authTokenEnv: 'RH_SHARED', headers: { 'x-review': 'RH_SHARED' } }), plain })
+    write(home, 'profiles.json', { other: { label: 'Other', model: 'haiku' } })
+    const catalog = resolveProfileCatalog(ctx())
+    errorFor(catalog.errors, file, ['provider "relay"', '"x-review"', 'RH_SHARED', 'authTokenEnv', 'the file is rejected'])
+    expect(catalog.profiles.has('relay-m')).toBe(false)
+    expect(catalog.profiles.has('plain-m')).toBe(false)
+    expect(catalog.profiles.has('other')).toBe(true)
+    expect(catalog.credentialNames.has('RH_SHARED')).toBe(true)
+    // Distinct variables compose as HC7 does.
+    write(home, 'providers.json', { relay: relay({ authTokenEnv: 'RH_TOKEN', headers: { 'x-review': 'RH_SHARED' } }), plain })
+    const ok = resolveProfileCatalog(ctx())
+    expect(ok.errors).toEqual([])
+    expect([ok.profiles.has('relay-m'), ok.profiles.has('plain-m')]).toEqual([true, true])
   })
 
   test('HP7: a base URL only a project file supplies does not satisfy a headers-only provider', () => {
@@ -190,14 +209,17 @@ describe('PH6 — trust does not descend for headers', () => {
       const headers = pick(headerValues)
       const withBaseUrl = random() < 0.5
       write(home, 'providers.json', { plain })
+      // A sibling entry without headers in the same file: rejecting the file
+      // removes it too, which dropping only the header entry would not.
       const content = format === 'providers.json'
-        ? { [`p${i}`]: { label: 'P', headers, ...(withBaseUrl ? { env: { ANTHROPIC_BASE_URL: BASE_URL } } : {}), models: { [`p${i}-m`]: { model: 'opus' } } } }
-        : { [`p${i}-m`]: { label: 'P', model: 'opus', headers } }
+        ? { [`p${i}`]: { label: 'P', headers, ...(withBaseUrl ? { env: { ANTHROPIC_BASE_URL: BASE_URL } } : {}), models: { [`p${i}-m`]: { model: 'opus' } } }, [`s${i}`]: { label: 'S', models: { [`s${i}-m`]: { model: 'haiku' } } } }
+        : { [`p${i}-m`]: { label: 'P', model: 'opus', headers }, [`s${i}-m`]: { label: 'S', model: 'haiku' } }
       const file = write(dir, format, content)
       const catalog = resolveProfileCatalog(ctx())
       const named = catalog.errors.filter(error => error.startsWith(`${file}:`))
       expect({ i, dir, format, named: named.length, field: named[0]?.includes('"headers"') }).toEqual({ i, dir, format, named: 1, field: true })
       expect(catalog.profiles.has(`p${i}-m`)).toBe(false)
+      expect({ i, sibling: catalog.profiles.has(`s${i}-m`) }).toEqual({ i, sibling: false })
       expect(catalog.profiles.has('plain-m')).toBe(true)
       expect(catalog.credentialNames.has('RELAY_VK')).toBe(false)
       fs.rmSync(file)

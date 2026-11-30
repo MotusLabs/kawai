@@ -9,13 +9,18 @@
 //        of env" fails it.
 //   HW3  a CR or LF value stored after a valid preflight settles the send
 //        failed with a header-name-only diagnostic and zero queries; mutant
-//        "refusal replaced by silent omission" fails it.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+//        "refusal replaced by silent omission" fails it, and every log line,
+//        console call and stdout/stderr write around the refused send stays
+//        free of the value (mutant "log the snapshot on the refusal" fails).
+// Empty variable (spec "Empty variable omits the header"): creation and the
+// send proceed with an empty or absent value and the query carries no header.
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createServerCredentials, credentialManagerOptions } from '../chat/credentialComposition'
 import { initDatabase, type SessionDatabase } from '../db'
+import { logger } from '../logger'
 import { SessionRegistry } from '../SessionRegistry'
 import { anyDirectory, type FakeHandle, fakeQueryFactory, flush, initMessage, installManagerCleanup, managedManager, spawned } from './helpers/chatSessionManagerHarness'
 
@@ -81,6 +86,24 @@ async function server(handles: FakeHandle[], onExecutableCheck: () => Promise<vo
   return { credentials, manager }
 }
 
+/** Every logger call, console call and stdout/stderr write while `run` runs. */
+async function captureOutput<T>(run: () => Promise<T>): Promise<{ result: T; output: string }> {
+  const lines: string[] = []
+  const capture = (...args: unknown[]) => { lines.push(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ')) }
+  const writes = (chunk: unknown) => { lines.push(String(chunk)); return true }
+  const spies = [
+    ...(['debug', 'info', 'warn', 'error'] as const).map(level => spyOn(logger, level).mockImplementation(capture)),
+    ...(['log', 'info', 'warn', 'error', 'debug', 'trace'] as const).map(level => spyOn(console, level).mockImplementation(capture)),
+    spyOn(process.stdout, 'write').mockImplementation(writes),
+    spyOn(process.stderr, 'write').mockImplementation(writes),
+  ]
+  try {
+    return { result: await run(), output: lines.join('\n') }
+  } finally {
+    for (const spy of spies) spy.mockRestore()
+  }
+}
+
 const settingsEnvOf = (handle: FakeHandle) => (handle.options.settings as { env?: Record<string, string> } | undefined)?.env ?? {}
 
 describe('HW1 — a store-held header value reaches the query options composed', () => {
@@ -132,9 +155,14 @@ describe('HW3 — a line-break value refuses the send after a valid preflight', 
     const created = await manager.createAvailableSession({ projectPath: project, claudeProfileId: 'relay-m' })
     if (!created.ok) throw new Error(created.error)
     armed = true
-    const outcome = await manager.send(created.session.id, 'hello')
-    await flush()
+    const { result: outcome, output } = await captureOutput(async () => {
+      const sent = await manager.send(created.session.id, 'hello')
+      await flush()
+      return sent
+    })
     expect(fired).toBe(true)
+    // No diagnostic around the refusal carries the value (PH1 at the real send).
+    expect(output).not.toContain('hw3-')
     expect(outcome.ok).toBe(false)
     const error = outcome.ok ? '' : outcome.error
     expect(error).toBe('Header "x-bf-vk" cannot be sent: its variable\'s value contains a line break or NUL, which could add another header. Fix the stored value and launch again.')
@@ -143,4 +171,30 @@ describe('HW3 — a line-break value refuses the send after a valid preflight', 
   }
   test('HW3 (CR): the send settles failed naming the header only, and no query starts', () => refusesAfterPreflight('hw3-sentinel\rX-Evil: 1'))
   test('HW3 (LF): the send settles failed naming the header only, and no query starts', () => refusesAfterPreflight('hw3-sentinel\nX-Evil: 1'))
+})
+
+describe('an empty header variable lets creation and the send proceed', () => {
+  /** One creation and send with RELAY_VK `value` (undefined: no entry). */
+  async function proceedsWithout(value: string | undefined): Promise<void> {
+    const handles: FakeHandle[] = []
+    const { credentials, manager } = await server(handles)
+    if (value !== undefined) expect(await credentials.store.set('RELAY_VK', value, 'secret-source')).toEqual({ applied: true, durable: true })
+    const created = await manager.createAvailableSession({ projectPath: project, claudeProfileId: 'relay-m' })
+    if (!created.ok) throw new Error(created.error)
+    expect(await manager.send(created.session.id, 'hello')).toEqual({ ok: true })
+    await spawned(handles)
+    handles[0]!.push(initMessage('sdk-empty'))
+    await flush()
+    expect(handles).toHaveLength(1)
+    const env = handles[0]!.options.env ?? {}
+    expect(env).not.toHaveProperty('ANTHROPIC_CUSTOM_HEADERS')
+    expect(env).not.toHaveProperty('RELAY_VK')
+    expect(settingsEnvOf(handles[0]!)).not.toHaveProperty('ANTHROPIC_CUSTOM_HEADERS')
+    // The route stays pinned for the headers-only provider (HC6).
+    expect(env.ANTHROPIC_BASE_URL).toBe(BASE_URL)
+  }
+  // @covers: claude-session-profiles › A provider may bind custom headers to credential variables › Empty variable omits the header
+  test('a blank store entry for the header variable: creation and the send succeed with one query and no ANTHROPIC_CUSTOM_HEADERS', () => proceedsWithout(''))
+  // @covers: claude-session-profiles › A provider may bind custom headers to credential variables › Empty variable omits the header
+  test('no value for the header variable: creation and the send succeed with one query and no ANTHROPIC_CUSTOM_HEADERS', () => proceedsWithout(undefined))
 })
