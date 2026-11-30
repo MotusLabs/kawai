@@ -607,16 +607,16 @@ export class CatalogMerger {
   private enforceTrustedCredentialInvariants(): void {
     // Deleting from a Map during for…of iteration is safe, so no array copy.
     for (const [id, provider] of this.providers) {
-      const credentialedModels = [...provider.models.values()]
-        .map(model => flattenModel(provider, model))
-        .filter(namesCredential)
-      // A binding holds at provider level (HP7): with no model to flatten,
-      // the provider's own settings stand in, so an empty `models` map
-      // cannot skip the whole-file rejection.
-      const headerSettings = provider.models.size === 0 && provider.headers !== undefined
+      // Every rule below judges the same units: each model flattened under
+      // its provider, or — with no model — the provider's own settings, so
+      // provider-level facts (route, headers, executable) are judged whatever
+      // the model count (relay-headers F6/F7); a model only adds what it
+      // inherited. No rule runs before, or exits ahead of, this list.
+      const units = provider.models.size === 0
         ? [flattenModel(provider, { env: {} })]
-        : credentialedModels
-      const headerRefusal = headersRefusal(id, headerSettings)
+        : [...provider.models.values()].map(model => flattenModel(provider, model))
+      const credentialedModels = units.filter(namesCredential)
+      const headerRefusal = headersRefusal(id, credentialedModels)
       if (headerRefusal) {
         this.rejectedFiles.set(headerRefusal.file, headerRefusal.message)
         this.providers.delete(id)
