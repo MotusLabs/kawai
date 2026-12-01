@@ -24,20 +24,24 @@ The runner already reruns a failed real-tmux file once, alone (check-time-optimi
 - it names one or two failed files;
 - each failed file is unchanged since the merge-base with `origin/master`.
 
-Each failed file is then rerun once, alone, right after the main batch. A rerun passes only when it runs exactly the tests its file ran the first time and every one of them passes. Otherwise the step fails as today: no rerun, or a failed rerun, and no real-tmux file runs.
+Each failed file is then rerun once, alone, right after the main batch. One outcome function judges both attempts. A rerun passes only when it runs exactly the tests its file ran the first time, every failed or passed one passes, and every skipped or todo one keeps its status. Otherwise the step fails as today: no rerun, or a failed rerun, and no real-tmux file runs.
 
 Then:
-- **Order.** The real-tmux tier runs after the main tier passes, on the first attempt or after its reruns, with its own rules. One pass retries at most two files per tier.
-- **Retry evidence.** On every passing run whose reports it planned, the runner writes its retries, possibly none. The check records a pass only when that evidence is present, readable and equal to the reruns in the planned-report manifest.
-  - Missing, unreadable, partial or inconsistent evidence fails the check unrecorded. Today a missing or unreadable sidecar silently records the pass without its retries.
-  - A runner given a caller's own reporter reruns nothing.
+- **Order.** The real-tmux tier runs after the main tier passes, on the first attempt or after its reruns, with its own rules. One pass retries at most two files per tier. A run with no main batch, such as the nightly, has only the real-tmux tier.
+- **Retry evidence.** The `real-tmux-retries.json` sidecar is removed. The runner writes the planned-report manifest on every run with a check report directory (empty when a caller's reporter plans none) and appends each rerun before spawning it. The check derives a pass's retries from the manifest's rerun entries and the first-attempt reports they replace.
+  - A missing or unreadable manifest, a missing planned report, a report on disk the manifest does not list, or a main rerun whose first report names no failure in its file fails the check unrecorded. Today a missing or unreadable sidecar silently records the pass without its retries.
+  - A runner given a caller's own reporter reruns nothing, in either tier.
+  - A check without a report directory turns retries off for its steps (`KAWAI_TEST_NO_RETRY=1`).
+  - A real-tmux retry whose first attempt left no readable report keeps today's behaviour: it is recorded with an empty failure list, which means unknown.
 - **The record.**
-  - Its retries gain a tier, `main` or `real-tmux`; an old entry without one reads as `real-tmux`.
+  - Its retries gain a tier, `main` or `real-tmux`; an old entry without one reads as `real-tmux`. A `main` retry always lists its first-attempt failed tests.
   - The test list takes a retried file's tests from its rerun.
-  - A record whose retries are present but unreadable is no pass for reuse, pre-push or the result facts.
+  - A stored record whose retries are present but malformed is no pass for reuse, pre-push or the result facts, judged on the record alone.
 - **Visibility.** `bun run check` prints each retry, on fresh and reused passes. The recorded-pass fact in Kawai and `scripts/verify-result.ts` stays `pass`, with a note naming the retried files.
 - **`--no-retry`.** It turns off both tiers. `bun run check --no-retry` reuses only a retry-free pass.
-- **Timings.** After a retry, the timings record is published only from a fresh main-batch snapshot. A rerun's duration never enters it.
+- **Timings.** After a retry, the timings record is published only from a fresh main-batch snapshot, or not at all. A rerun's duration never enters it.
+
+**Scope of the guarantee.** The exact-rerun guarantee holds for the main tier only. The real-tmux tier keeps today's exit-code rule.
 
 ## Capabilities
 
@@ -53,19 +57,19 @@ Then:
     - "A main-batch failure is complete only when fully accounted"
     - "A rerun passes only when it reruns the first attempt's tests"
     - "A retried run's timings come from a fresh main-batch snapshot"
-    - "A check records a pass only with complete retry evidence"
+    - "A check takes a pass's retries from the planned-report manifest"
     - "Checks and result facts show a pass's retries"
     - "`--no-retry` asks for a pass without retries"
   - MODIFIED:
     - "Slowest files start first": a retried run records durations from a fresh main-batch snapshot, or nothing.
-    - "A failed real-tmux file is retried once": it runs after a main tier that passed, possibly after reruns, and gains the two-tier compositions.
-    - "A recorded pass names its retries and case profile": adds the tier and the full-profile rerun, and pre-push accepts a *readable* pass.
+    - "A failed real-tmux file is retried once": it runs after a main tier that passed, possibly after reruns, gains the two-tier compositions, and a caller's reporter turns it off.
+    - "A recorded pass names its retries and case profile": adds the tier, an empty list as unknown for a real-tmux retry with no first report, and the full-profile rerun; pre-push accepts a *readable* pass.
 
 ## Overlap
 
 **dev-checks main spec.** Besides the three MODIFIED requirements, two others are touched without being edited:
 - "Full-check records list the tests that ran" stays as written. A rerun must run exactly its file's first-attempt tests, so replacing that file's entries keeps every executed test, once.
-- "A local script reports a result's checks" keeps the same facts from the same module. A retry note is added beside it as a new requirement, and so is the rule that a record with unreadable retries reads as no pass.
+- "A local script reports a result's checks" keeps the same facts from the same module. A retry note is added beside it as a new requirement, and so is the rule that a record with malformed retries reads as no pass.
 
 These requirements are unchanged:
 - "The slow tier is selectable"
@@ -81,19 +85,20 @@ These requirements are unchanged:
   - a selection error;
   - a D2 escape path, including a commit that edits the runner itself;
   - a message-only amend with no recorded pass.
-- The push hook accepts any readable pass whatever its retries. A record with unreadable retries is no pass, so the hook falls through to its fallback check or refusal. Its fallback `bun run check` gets the retry.
+- The push hook accepts any readable pass whatever its retries. A record with malformed retries is no pass, so the hook falls through to its fallback check or refusal. Its fallback `bun run check` gets the retry.
 
 **pre-push-bun-pin** (unarchived; its code has landed). It modifies only "Pushes require a full check of the pushed tree". That requirement is not touched here, and the Bun the hook accepts does not depend on retries. There is no conflict and no ordering.
 
-**check-time-optimization** (archived 2026-11-18). This change reverses its D2 rule "a main-batch failure is never retried", for complete failures in full runs only. Its RT1 tests become instances of the MB8 row (incomplete: no completeness evidence) and keep their outcome: fail, no rerun, no real-tmux.
+**check-time-optimization** (archived 2026-11-18). This change reverses its D2 rule "a main-batch failure is never retried", for complete failures in full runs only. Its RT1 tests become instances of the MB8 row (incomplete: no summary) with retries on and of MB9 with retries off, and keep their outcome: fail, no rerun, no real-tmux.
 
 **Residual risk.** A branch-caused flaky or parallel-only failure in an *unchanged* test that imports changed code can still certify locally after an alone rerun. The diff guard sees only the test file itself. Such a retry is recorded and shown everywhere, and CI never retries the main batch.
 
 ## Impact
 
-- **Runner:** `scripts/runPlan.ts`, `scripts/test-runner.ts` (tee each child's output and keep the tail), `scripts/planBatches.ts`, `scripts/lib/retryWiring.ts`, `scripts/lib/realTmuxRetries.ts`, `scripts/lib/junitReports.ts` (per-file replacement, completeness totals, identity sets), `scripts/lib/realTmuxSelection.ts` (merge-base reuse), and a new `scripts/lib/bunSummary.ts` (summary parsing).
+- **Runner:** `scripts/runPlan.ts`, `scripts/test-runner.ts` (tee each child's output and keep the tail), `scripts/planBatches.ts`, `scripts/lib/retryWiring.ts`, `scripts/lib/realTmuxRetries.ts` (the sidecar removed), `scripts/lib/junitReports.ts` (the always-written manifest, filed main reruns, per-file replacement, parsed cases), `scripts/lib/realTmuxSelection.ts` (merge-base reuse), and new `scripts/lib/bunSummary.ts` (summary parsing) and `scripts/lib/attemptOutcome.ts` (the outcome function).
 - **Check and records:** `scripts/lib/checkRun.ts`, `scripts/lib/treeRecord.ts`, `scripts/check.ts`, `src/server/checks/checkRecords.ts`, `src/server/verification/resultChecks.ts`.
-- **Tests:** `scripts/__tests__/runPlanRetry.test.ts` (RT1 re-titled to MB8), `planBatches.test.ts`, `testRunner.test.ts`, the check-run, record, push and result-check tests, and new production-composition fixtures.
+- **Tests:** `scripts/__tests__/runPlanRetry.test.ts` (RT1 re-titled to MB8 and MB9), `planBatches.test.ts`, `testRunner.test.ts`, the check-run, record, push and result-check tests, and new production-composition fixtures.
+- **Fixtures:** the check now requires the manifest from every test step, so stub test steps write `{"reports":[]}`: `src/server/__tests__/prePush.integration.test.ts`, the `checkRun` tests, and the other stub-step fixtures.
 - **Docs:** `AGENTS.md`'s Commands paragraph, and the runner's header comment.
 - **Unchanged:**
   - the content key and record pruning;
