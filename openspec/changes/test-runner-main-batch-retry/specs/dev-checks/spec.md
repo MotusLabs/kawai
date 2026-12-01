@@ -1,10 +1,10 @@
 ## ADDED Requirements
 
 ### Requirement: A failed main-batch file is retried once in a full run
-In a full run with retries on and `CI` not `true`, when the main batch fails and its report names one or two failed files, each unchanged since its merge-base with `origin/master`, the runner SHALL rerun each once, alone, before any real-tmux file. The main batch SHALL pass only when every rerun passes. With more files, a changed file, no merge-base, or no named file, no file SHALL be rerun and the unit step SHALL fail.
+In a full run with retries on and `CI` not `true`, when the main batch's failure is complete and names one or two failed files, each unchanged since its merge-base with `origin/master`, the runner SHALL rerun each once, alone, before any real-tmux file. The main batch SHALL pass only when every rerun passes. In every other case no main-batch file SHALL be rerun and the unit step SHALL fail.
 
 #### Scenario: One load-failed file
-- **WHEN** a full run's main batch fails in one file the branch does not change, and that file passes when rerun alone
+- **WHEN** a full run's main batch fails completely in one file the branch does not change, and that file passes when rerun alone
 - **THEN** the unit step passes, the file ran exactly twice, and every selected real-tmux file ran after its rerun
 
 #### Scenario: Two load-failed files
@@ -13,7 +13,7 @@ In a full run with retries on and `CI` not `true`, when the main batch fails and
 
 #### Scenario: The rerun fails too
 - **WHEN** a failed main-batch file fails again when rerun alone
-- **THEN** the unit step fails naming the file and both attempts' failing tests, and no real-tmux file runs
+- **THEN** the unit step fails naming the file and both attempts' failing tests, no real-tmux file runs, and no record is written
 
 #### Scenario: Three main-batch files fail
 - **WHEN** three main-batch files fail in one full run
@@ -31,28 +31,82 @@ In a full run with retries on and `CI` not `true`, when the main batch fails and
 - **WHEN** a main-batch file fails and `origin/master` is missing or shares no history with HEAD
 - **THEN** no file is rerun and the unit step fails
 
-#### Scenario: No failed file named
-- **WHEN** the main batch exits non-zero and its report is missing, unreadable, or names no failed file
-- **THEN** no file is rerun and the unit step fails
+#### Scenario: An incomplete failure
+- **WHEN** the main batch fails with one named, unchanged failed file and its failure is not complete
+- **THEN** no file is rerun and the unit step fails, saying the failure is not fully accounted for
 
 #### Scenario: Main-batch retry turned off
-- **WHEN** the runner is given `--no-retry` and one unchanged main-batch file fails
+- **WHEN** the runner is given `--no-retry` and one unchanged main-batch file fails completely
 - **THEN** no file is rerun and the unit step fails
 
 #### Scenario: Under CI
-- **WHEN** the runner runs with `CI=true` and one unchanged main-batch file fails
+- **WHEN** the runner runs with `CI=true` and one unchanged main-batch file fails completely
 - **THEN** no file is rerun and the unit step fails
 
 #### Scenario: Explicit files
 - **WHEN** the runner is given explicit test files or a test-name filter, and one of the files fails
 - **THEN** no file is rerun and the unit step fails
 
-### Requirement: A retried run's timings come from the main batch
-When the main batch passes only after its reruns, the runner SHALL publish the timings record from the main batch's own snapshot, as for a passing main batch. A rerun's duration SHALL NOT enter the record. When that snapshot is missing or unreadable, or a rerun fails, the runner SHALL publish nothing, and a missing snapshot SHALL NOT fail the run.
+### Requirement: A main-batch failure is complete only when fully accounted
+A main-batch failure SHALL count as complete only when the child exited with code 1, its summary reports no error outside a test, its fail count equals the failed test cases in its report and the report's totals, its file count equals the scheduled files, and every failed test case names a scheduled file. A failure that cannot be read or reconciled SHALL count as incomplete.
+
+#### Scenario: A file that failed to load
+- **WHEN** one scheduled file throws while loading and another fails one test
+- **THEN** the failure is incomplete and no file is rerun
+
+#### Scenario: An error between tests
+- **WHEN** the main batch's summary reports an unhandled error beside one named test failure
+- **THEN** the failure is incomplete and no file is rerun
+
+#### Scenario: Counts that disagree
+- **WHEN** the report names one failed test case but the summary's fail count or the report's totals say two
+- **THEN** the failure is incomplete and no file is rerun
+
+#### Scenario: A killed or abnormal batch
+- **WHEN** the main batch ends by a signal, or with an exit code other than 1
+- **THEN** the failure is incomplete and no file is rerun
+
+#### Scenario: No summary or report
+- **WHEN** the main batch's summary cannot be found or its report cannot be read
+- **THEN** the failure is incomplete and no file is rerun
+
+#### Scenario: A complete failure
+- **WHEN** the main batch exits 1, reports no error, every scheduled file is counted, and the summary's fail count equals the report's two failed test cases in one scheduled file
+- **THEN** the failure is complete and names that file
+
+### Requirement: A rerun passes only when it reruns the first attempt's tests
+A main-batch rerun SHALL count as passed only when it exits zero, its report is readable and complete, it ran exactly the tests its file ran in the main batch, and each of them passed or kept the skipped or todo status it had there. Otherwise the rerun SHALL count as failed. A passing check's test list SHALL take a retried file's entries from its rerun and every other file's from the main batch.
+
+#### Scenario: A rerun that omits a failed test
+- **WHEN** file A ran A1, which failed, and A2, which passed, and A's rerun report holds only A2, passed
+- **THEN** the rerun counts as failed, the unit step fails, and no record is written
+
+#### Scenario: A rerun with no report
+- **WHEN** a rerun exits zero but its report is missing or unreadable
+- **THEN** the rerun counts as failed and the unit step fails
+
+#### Scenario: A rerun that runs other tests
+- **WHEN** a rerun's report holds a test its file did not run in the main batch
+- **THEN** the rerun counts as failed and the unit step fails
+
+#### Scenario: A failed test skipped on the rerun
+- **WHEN** a test that failed in the main batch is reported skipped by the rerun
+- **THEN** the rerun counts as failed and the unit step fails
+
+#### Scenario: The test list after a retry
+- **WHEN** a check passes after file A was retried, with A1 and A2 passing on the rerun, and file B passed in the main batch
+- **THEN** its test list holds A1 and A2 from the rerun and B's tests from the main batch, each exactly once, and no failed entry
+
+### Requirement: A retried run's timings come from a fresh main-batch snapshot
+When the main batch passes only after its reruns, the runner SHALL publish the timings record from the main batch's snapshot only when that snapshot is fresh: written after the batch started and different from the seed it was given. A rerun's duration SHALL NOT enter the record. A missing, unreadable or unchanged snapshot, or a failed rerun, SHALL publish nothing and keep no new run snapshot, and SHALL NOT fail the run.
 
 #### Scenario: Published after a retry
-- **WHEN** a full run passes after one main-batch file was rerun and the main batch's snapshot parses
+- **WHEN** a full run passes after one main-batch file was rerun, and the main batch rewrote its snapshot
 - **THEN** the published record holds the main batch's durations for every file, including the retried one, and no rerun's duration
+
+#### Scenario: An untouched seed
+- **WHEN** the run was seeded with a previous record, the failed main batch left the snapshot byte-identical to that seed, and its reruns pass
+- **THEN** the timings record and the kept run snapshots are unchanged, and the unit step passes
 
 #### Scenario: No snapshot after a failed batch
 - **WHEN** the main batch's reruns pass but the failed main batch left no readable snapshot
@@ -60,10 +114,33 @@ When the main batch passes only after its reruns, the runner SHALL publish the t
 
 #### Scenario: A failed rerun publishes nothing
 - **WHEN** a main-batch rerun fails
-- **THEN** the timings record on disk is unchanged
+- **THEN** the timings record and the kept run snapshots on disk are unchanged
 
-### Requirement: Result checks name a pass's retries
-`bun run check` SHALL print each retried file with its tier and first-attempt failing tests, both when it records a pass and when it reports a recorded one. The recorded-pass fact in Kawai's result checks and in `scripts/verify-result.ts` SHALL stay `pass` for a matching pass that has retries, and its note SHALL name the retried files. A matching record whose retries cannot be read SHALL make that fact `warn`.
+### Requirement: A check records a pass only with complete retry evidence
+When the runner planned reports into the check's directory, it SHALL write its retries, possibly none, at the end of every passing run. The check SHALL record a pass only when that file is present, readable and valid, and names exactly the reruns that the planned-report manifest lists. Otherwise the check SHALL write no record and exit non-zero. A runner given a caller's own reporter SHALL rerun no file.
+
+#### Scenario: Evidence that vanished
+- **WHEN** the manifest lists a rerun and the retries file is missing when the check reads it
+- **THEN** no record is written and the check exits non-zero, saying the retry evidence is missing
+
+#### Scenario: Evidence that disagrees with the plan
+- **WHEN** the manifest lists a rerun and the retries file is a valid empty list
+- **THEN** no record is written and the check exits non-zero, saying the evidence disagrees with the plan
+
+#### Scenario: Evidence that cannot be read
+- **WHEN** reading the retries file fails, or its content is malformed
+- **THEN** no record is written and the check exits non-zero, saying the retry evidence is unreadable
+
+#### Scenario: A pass without retries
+- **WHEN** the unit step passes, the manifest lists no rerun, and the retries file is an empty list
+- **THEN** the check records the pass without retries
+
+#### Scenario: A caller's own reporter
+- **WHEN** the runner is given its own `--reporter-outfile` and a file fails
+- **THEN** no file is rerun and the unit step fails
+
+### Requirement: Checks and result facts show a pass's retries
+`bun run check` SHALL print each retried file, its tier and first-attempt failing tests, both when it records a pass and when it reports a recorded one. Kawai's recorded-pass fact and `scripts/verify-result.ts` SHALL keep `pass` for a matching pass with retries and name the retried files in the note. A record whose retries are present but unreadable SHALL count as no pass for reuse, pre-push and that fact, and the check SHALL say so.
 
 #### Scenario: A fresh pass with a retry
 - **WHEN** `bun run check` passes after one main-batch file was retried
@@ -77,25 +154,44 @@ When the main batch passes only after its reruns, the runner SHALL publish the t
 - **WHEN** `scripts/verify-result.ts` checks a commit whose matching recorded pass retried one file, and every other fact is green
 - **THEN** the recorded-pass fact reads `pass`, its note names the retried file, and the script exits zero
 
-#### Scenario: Unreadable retries in a record
-- **WHEN** the matching record's `retries` field is present but malformed
-- **THEN** the recorded-pass fact reads `warn` and its note says the retries are unreadable
+#### Scenario: A record with unreadable retries
+- **WHEN** the only record for a tree has a `retries` field that is present but malformed
+- **THEN** `bun run check` says the record's retries are unreadable and runs every step, the recorded-pass fact reads `warn` with that note, and the pre-push hook treats the tree as having no pass
 
-### Requirement: A check whose retries cannot be read records nothing
-When the unit step passes but the runner's retries file is present and cannot be read, the check SHALL write no record and SHALL exit non-zero, saying the retries are unreadable. A run that retried nothing SHALL write no retries file, and its absence SHALL read as no retries.
+### Requirement: `--no-retry` asks for a pass without retries
+`bun run check --no-retry` SHALL pass `--no-retry` to the unit runner and SHALL reuse only a recorded pass without retries. A recorded pass with retries SHALL make it run every step, and its fresh pass SHALL replace that record. Under `CI=true` the check's unit step SHALL rerun no main-batch file.
 
-#### Scenario: Unreadable runner retries
-- **WHEN** the unit step passes but the runner's retries file is malformed
-- **THEN** no record is written and the check exits non-zero, saying the retries are unreadable
+#### Scenario: A retried pass does not answer `--no-retry`
+- **WHEN** the tree's recorded pass has a retry and `bun run check --no-retry` runs
+- **THEN** every step runs, and a pass replaces the record with one without retries
 
-#### Scenario: No retries file
-- **WHEN** the unit step passes without any retry
-- **THEN** the runner writes no retries file and the check records the pass without retries
+#### Scenario: A retry-free pass answers `--no-retry`
+- **WHEN** the tree's recorded pass has no retries and `bun run check --no-retry` runs
+- **THEN** it reports the recorded pass and runs no step
+
+#### Scenario: A check under CI
+- **WHEN** `bun run check` runs with `CI=true` and one unchanged main-batch file fails completely
+- **THEN** no file is rerun, no record is written, and the check exits non-zero
 
 ## MODIFIED Requirements
 
+### Requirement: Slowest files start first
+After a full run whose main batch passed, on its first attempt or after its reruns, the runner SHALL record each file's duration from the main batch, and the next run SHALL schedule files longest-first from that record. A retried run whose main-batch snapshot is not fresh SHALL record nothing. A missing or unreadable record SHALL fall back to an unordered run, never a failure.
+
+#### Scenario: Recorded timings
+- **WHEN** a previous full run recorded timings
+- **THEN** the next run starts the files with the longest recorded durations first
+
+#### Scenario: No record
+- **WHEN** no timing record exists
+- **THEN** the suite runs normally and writes one at the end
+
+#### Scenario: A retried run with a stale snapshot
+- **WHEN** a full run passes after a main-batch rerun and its main-batch snapshot is unchanged since its seed
+- **THEN** the timings record is not rewritten
+
 ### Requirement: A failed real-tmux file is retried once
-A failing real-tmux file SHALL NOT stop the remaining selected real-tmux files. After them, the runner SHALL rerun each failed one once, alone. When the main batch passed, at most two real-tmux files failed, and every rerun passed, the unit step SHALL pass. Otherwise the run SHALL fail. A main-batch failure that is not retried SHALL fail the run before any real-tmux file runs, and `--no-retry` SHALL disable every retry.
+Once the main batch has passed, on its first attempt or after its reruns, a failing real-tmux file SHALL NOT stop the remaining selected real-tmux files. After them, the runner SHALL rerun each failed one once, alone. When at most two failed and every rerun passed, the unit step SHALL pass; otherwise it SHALL fail. A main-batch failure its reruns do not resolve SHALL fail the run before any real-tmux file, and `--no-retry` SHALL disable every retry.
 
 #### Scenario: One timing failure
 - **WHEN** the main batch passes and one real-tmux file fails, then passes when rerun alone
@@ -107,18 +203,30 @@ A failing real-tmux file SHALL NOT stop the remaining selected real-tmux files. 
 
 #### Scenario: Three real-tmux files fail
 - **WHEN** three real-tmux files fail in one run
-- **THEN** no file is rerun and the unit step fails
+- **THEN** no real-tmux file is rerun and the unit step fails
+
+#### Scenario: Both tiers retried
+- **WHEN** two unchanged main-batch files and two real-tmux files each fail once and pass when rerun alone
+- **THEN** the unit step passes and the record names four retries, two of tier `main` and two of tier `real-tmux`
+
+#### Scenario: A main retry, then three real-tmux failures
+- **WHEN** two main-batch files pass on their reruns and then three real-tmux files fail
+- **THEN** the two main-batch reruns ran, no real-tmux file is rerun, the unit step fails, and no record is written
+
+#### Scenario: No real-tmux tier
+- **WHEN** a main-batch file passes on its rerun and no real-tmux file is selected or the run skips them
+- **THEN** the unit step passes and the record names only the `main` retry
 
 #### Scenario: A main-batch failure
-- **WHEN** a file in the main batch fails and the main-batch retry does not apply
-- **THEN** no file is rerun, no real-tmux file runs, and the unit step fails
+- **WHEN** a file in the main batch fails and its reruns do not resolve it, or the main-batch retry does not apply
+- **THEN** no real-tmux file runs and the unit step fails
 
 #### Scenario: Retries turned off
 - **WHEN** the runner is given `--no-retry` and one real-tmux file fails
 - **THEN** no file is rerun and the unit step fails
 
 ### Requirement: A recorded pass names its retries and case profile
-A full pass SHALL record each retried file with its tier (`main` or `real-tmux`) and first-attempt failing tests, each real-tmux file skipped as unaffected with the merge-base, and the case profile (`reduced` or `full`). Its test list SHALL take a retried file's tests from its rerun. A retry without a tier SHALL read as `real-tmux`; a record without these fields as no retries and an unknown profile. The pre-push hook SHALL accept a pass whatever its retries and profile.
+A full pass SHALL record each retried file with its tier (`main` or `real-tmux`) and first-attempt failing tests, each real-tmux file skipped as unaffected with the merge-base, and the case profile (`reduced` or `full`). Its test list SHALL take a retried file's tests from its rerun. A retry without a tier SHALL read as `real-tmux`; a record without these fields as no retries and an unknown profile. The pre-push hook SHALL accept a readable pass whatever its retries and profile.
 
 #### Scenario: Pass after a retry
 - **WHEN** a full check passes after one real-tmux file was retried
@@ -126,7 +234,7 @@ A full pass SHALL record each retried file with its tier (`main` or `real-tmux`)
 
 #### Scenario: Pass after a main-batch retry
 - **WHEN** a full check passes after one main-batch file was retried
-- **THEN** its record names that file, the tier `main`, and the first attempt's failing tests, and its test list holds the rerun's outcomes for that file and the main batch's for every other file
+- **THEN** its record names that file, the tier `main`, and the first attempt's failing tests
 
 #### Scenario: An older record
 - **WHEN** a record written before the case profile existed is read
@@ -143,3 +251,7 @@ A full pass SHALL record each retried file with its tier (`main` or `real-tmux`)
 #### Scenario: Pushing a pass with a main-batch retry
 - **WHEN** the pushed commit's tree has a recorded pass that retried a main-batch file
 - **THEN** the pre-push hook accepts it
+
+#### Scenario: A full-profile rerun
+- **WHEN** `bun run check --full-properties` runs a test whose reduced prefix passes but a later declared case fails on every run
+- **THEN** the main batch and the rerun both evaluate that case and fail, and no record is written
