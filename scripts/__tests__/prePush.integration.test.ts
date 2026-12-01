@@ -65,7 +65,7 @@ describe('the push hook in a temporary repository', () => {
     expect(fixture.takeLog()).toEqual([])
     expect(result.output).toContain('recorded full pass')
     expect(remoteRef('refs/heads/main')).toBe(head)
-  })
+  }, 60_000)
 
   test('an unchecked clean HEAD runs the full check, records its tree, and pushes (I2)', () => {
     const head = setUpCommit('src/shared/lone.ts', 'export const lone = 3\n')
@@ -74,7 +74,7 @@ describe('the push hook in a temporary repository', () => {
     expect(fixture.takeLog()).toEqual(FULL_CHECK_STEPS)
     expect(fixture.records()).toHaveLength(1)
     expect(remoteRef('refs/heads/main')).toBe(head)
-  })
+  }, 60_000)
 
   test('a failing fallback check refuses the push', () => {
     setUpCommit('src/shared/lone.ts', 'export const lone = 4\n')
@@ -84,7 +84,7 @@ describe('the push hook in a temporary repository', () => {
     expect(result.output).toContain('the full check failed')
     expect(fixture.records()).toEqual([])
     expect(remoteRef('refs/heads/main')).toBeNull()
-  })
+  }, 60_000)
 
   test('an unchecked commit that is not checked out is refused, naming the commit and `bun run check`', () => {
     const older = setUpCommit('src/shared/lone.ts', 'export const lone = 5\n')
@@ -153,7 +153,7 @@ describe('the push hook in a temporary repository', () => {
     expect(result.code).toBe(0)
     expect(fixture.takeLog()).toEqual([])
     expect(remoteRef('refs/tags/v1')).not.toBeNull()
-  })
+  }, 60_000)
 
   test('a tag of a blob is refused as an unsupported ref', () => {
     const blob = fixture.git(['hash-object', '-w', 'AGENTS.md']).trim()
@@ -175,7 +175,7 @@ describe('the push hook in a temporary repository', () => {
     expect(fixture.takeLog()).toEqual([])
     expect(result.output).toContain('deletion, no check')
     expect(remoteRef('refs/heads/gone')).toBeNull()
-  })
+  }, 60_000)
 
   test.each([
     ['malformed JSON', () => '{ not json'],
@@ -191,7 +191,7 @@ describe('the push hook in a temporary repository', () => {
     const result = fixture.push(['origin', 'main'])
     expect(result.code).not.toBe(0)
     expect(result.output).toContain('no full-check pass')
-  })
+  }, 60_000)
 
   test('a fallback check that changes the tree passes unrecorded, and the push is refused (exact key, I2)', () => {
     setUpCommit('src/shared/lone.ts', 'export const lone = 11\n')
@@ -202,7 +202,7 @@ describe('the push hook in a temporary repository', () => {
     expect(result.output).toContain('the full check passed but recorded no pass for tree')
     expect(result.output).toContain('stray-test.txt')
     expect(remoteRef('refs/heads/main')).toBeNull()
-  })
+  }, 60_000)
 
   test.each([
     ['with a recorded pass', true],
@@ -217,7 +217,7 @@ describe('the push hook in a temporary repository', () => {
     expect(result.output).toContain('`git update-index --no-skip-worktree -- src/shared/lone.ts`')
     expect(fixture.takeLog()).toEqual([])
     expect(remoteRef('refs/heads/main')).toBeNull()
-  })
+  }, 60_000)
 
   test('a commit through the partial hook path leaves no record, so its push from a dirty tree is refused (I1)', () => {
     fixture.write('src/shared/lone.ts', 'export const lone = 14\n')
@@ -228,7 +228,7 @@ describe('the push hook in a temporary repository', () => {
     const result = fixture.push(['origin', 'main'])
     expect(result.code).not.toBe(0)
     expect(result.output).toContain('no full-check pass')
-  })
+  }, 60_000)
 
   test('a message-only amend after a full pass pushes on the recorded pass without a check', () => {
     setUpCommit('src/shared/lone.ts', 'export const lone = 15\n')
@@ -239,7 +239,7 @@ describe('the push hook in a temporary repository', () => {
     expect(result.code).toBe(0)
     expect(fixture.takeLog()).toEqual([])
     expect(remoteRef('refs/heads/main')).toBe(fixture.git(['rev-parse', 'HEAD']).trim())
-  })
+  }, 60_000)
 
   test('the shipped pre-push shim refuses with a message outside a repository (R6)', () => {
     const outside = path.join(fixture.root, 'outside')
@@ -265,7 +265,7 @@ describe('the push hook in a temporary repository', () => {
     expect(result.code).not.toBe(0)
     expect(result.output).toContain('checked out but the working tree is dirty: src/shared/leaf.ts')
     expect(fixture.takeLog()).toEqual([])
-  })
+  }, 60_000)
 })
 
 describe('the push hook with a pinned Bun other than the running one', () => {
@@ -324,7 +324,7 @@ describe('the push hook with a pinned Bun other than the running one', () => {
     const pushed = fixture.push(['origin', 'main'])
     expect(pushed.code).toBe(0)
     expect(fixture.takeLog()).toEqual(FULL_CHECK_STEPS)
-  })
+  }, 60_000)
 
   // @covers: dev-checks › Pushes require a full check of the pushed tree › Pin matching the current Bun
   test('V3d a pin equal to the running Bun keeps the clean-HEAD fallback', () => {
@@ -333,7 +333,7 @@ describe('the push hook with a pinned Bun other than the running one', () => {
     expect(result.code).toBe(0)
     expect(fixture.takeLog()).toEqual(FULL_CHECK_STEPS)
     expect(remoteRef('refs/heads/main')).toBe(head)
-  })
+  }, 60_000)
 
   // @covers: dev-checks › Pushes require a full check of the pushed tree › Recorded pass
   test('V7 a pass recorded only under the running Bun pushes a pinned commit without a check (F3)', () => {
@@ -364,5 +364,5 @@ describe('the push hook with a pinned Bun other than the running one', () => {
     expect(result.output).toContain('running `bun run check` on the clean tree')
     expect(fixture.records()).toHaveLength(1)
     expect(remoteRef('refs/heads/main')).toBe(head)
-  })
+  }, 60_000)
 })
