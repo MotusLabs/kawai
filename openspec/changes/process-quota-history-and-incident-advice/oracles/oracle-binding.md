@@ -39,7 +39,7 @@ changing any output. These resolutions bind the executable tables.
   instants, so its recipients are captured under its key, at start and at
   each joining session. A settlement adds later recipients only while they
   still hold the key. No live path (worker settlement, spawn pull, session
-  tick) publishes a key the provider no longer holds. Revision r4 (landed
+  tick) publishes a key the provider does not positively select. Revision r4 (landed
   Credential Store F7: each live child keeps the route it was spawned with):
   the provider's live publication key is the newest eligible live session's
   successfully admitted account key, and with no live session the existing
@@ -53,8 +53,12 @@ changing any output. These resolutions bind the executable tables.
   resolution. A live session is one whose admitted process is running: an
   exited process (its driver kept for a respawn) is no publication target
   or recipient until a later spawn is admitted, and with none left the
-  sole-worker fallback applies. Every spawn-pull outcome publishes only if
-  its key is still the live publication key when it settles (review F8).
+  sole-worker fallback applies. Every settlement (worker, spawn pull,
+  session tick) and every outcome (meter, no-data, credits notice) passes
+  one positive gate when it settles: its key is the newest live admission's
+  or, with none live, the sole worker's. No selection (no live process and
+  no worker, or competing worker keys) publishes nothing live, and the
+  settlement stays history for its captured recipients (review F8).
   Every pull has the
   target's own credentials redacted before any caller sees it
   (decision-1e654933). This covers every nonempty token and balance key,

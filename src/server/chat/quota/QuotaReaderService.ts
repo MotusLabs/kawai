@@ -133,8 +133,10 @@ export class QuotaReaderService {
   /**
    * Whether the target is the provider's current effective account: the key
    * its live session cadence resolves to, or — with no live session — its
-   * only worker key. A settlement under a retired or a sibling key goes to
-   * history under its own identity and never replaces the live report (B5).
+   * only worker key. The one live-publication gate for worker and session
+   * settlements alike: any other key (retired, sibling, an ended process's,
+   * or one of competing worker keys) goes to history under its own identity
+   * and never replaces the live report (B5, I6).
    */
   isCurrentAccount(target: QuotaTarget): boolean {
     const key = accountKeyOf(target)
@@ -142,20 +144,6 @@ export class QuotaReaderService {
     if (session !== undefined) return session !== null && accountKeyOf(session) === key
     const keys = [...this.workers.values()].filter(entry => entry.target.providerId === target.providerId).map(entry => entry.key)
     return keys.length === 1 && keys[0] === key
-  }
-
-  /**
-   * Whether the target's key is no longer one the provider holds: its live
-   * sessions resolve to another account, or — with none live — its workers
-   * hold only other keys. A session-origin settlement of a retired key (a
-   * request that outlived a credential change) is history only (B5).
-   */
-  isRetiredAccount(target: QuotaTarget): boolean {
-    const key = accountKeyOf(target)
-    const session = this.options.sessionTarget(target.providerId)
-    if (session !== undefined) return session === null || accountKeyOf(session) !== key
-    const keys = [...this.workers.values()].filter(entry => entry.target.providerId === target.providerId).map(entry => entry.key)
-    return keys.length > 0 && !keys.includes(key)
   }
 
   /** Whether the worker entry for this target has a timer armed. */

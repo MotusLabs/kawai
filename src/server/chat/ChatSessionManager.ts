@@ -3424,10 +3424,12 @@ export class ChatSessionManager {
     if (this.isShutDown) return false
     // Abandoned at the reader's timeout: as unreachable, the SDK pull applies.
     if (!pull) return true
-    // A pull that outlived a credential change, or whose session's process
-    // was superseded, is the retired account's: history only, never the live
-    // report (B5, I6). Checked at settlement, for every publishing outcome.
-    const current = !this.quota.service.isRetiredAccount({ providerId, ...target })
+    // Only the provider's positively selected account publishes live (B5,
+    // I6): the newest live admission's key, or with none live the sole
+    // worker's. A pull that outlived a credential change, a superseded or
+    // ended process, or competing worker keys is history only. Checked at
+    // settlement, for every publishing outcome.
+    const current = this.quota.service.isCurrentAccount({ providerId, ...target })
     if (pull.ok && 'remainingUsd' in pull) {
       // The OpenRouter endpoint answered (openrouter-provider D6): its own
       // data decides, and no outcome of these pulls ever enables the
@@ -3768,8 +3770,8 @@ export class ChatSessionManager {
   /** Publish one session-cadence pull: a failed refresh keeps the held report (store semantics). */
   private publishSessionPull(providerId: string, target: QuotaTarget, pull: QuotaPull): void {
     if (this.isShutDown || !pull.ok) return
-    // A tick whose request outlived a credential change: history only (B5).
-    if (this.quota.service.isRetiredAccount(target)) return
+    // A tick whose key is no longer the selected account: history only (B5, I6).
+    if (!this.quota.service.isCurrentAccount(target)) return
     if ('remainingUsd' in pull) {
       this.recordOpenRouterPull(providerId, pull)
       this.noteOpenRouterCreditsRefused(providerId, pull, target.balanceKey)
