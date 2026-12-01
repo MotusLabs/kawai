@@ -49,7 +49,17 @@ async function bind(request: { id: number }, attempt: string) {
 
 let ids = 0
 const trace: string[] = []
-const wait = (label: string, predicate: () => boolean) => until(predicate).catch((error: Error) => { throw new Error(`${label} [${trace.join(' ')}] status ${status()}: ${error.message}`) })
+/**
+ * The first turn's wait has its own budget. The shared 4 s covers every later
+ * hop in a chain, but the slowest wait here is a first start that mail begins
+ * (a whole dispatcher pass with its SQLite commits: 155 ms at the median and
+ * under 0.8 s at the slowest of 1,250 measured chains), and in two loaded
+ * full checks a stall carried one past 4 s (cases 226 and 680). 60 s is
+ * twice the package's 30 s request deadline and a thirtieth of this test's
+ * own limit; an absent turn still fails with its case.
+ */
+const FIRST_START_MS = 60_000
+const wait = (label: string, predicate: () => boolean, ms?: number) => until(predicate, ms).catch((error: Error) => { throw new Error(`${label} [${trace.join(' ')}] status ${status()}: ${error.message}`) })
 
 /** One logical turn's capacity chain; resolves once the chat is idle again. */
 async function chain(random: () => number): Promise<void> {
@@ -59,7 +69,7 @@ async function chain(random: () => number): Promise<void> {
     s.manager.mailbox.store.enqueue({ teamId: s.teamId, toKind: 'session', toId: s.id, fromSession: random() < 0.5 ? null : 'chat-peer', fromGroup: null, originPath: s.project, body: `mail ${ids}` })
     s.manager.dispatcher.notify()
   }
-  await wait('first start', () => s.server.turnStarts().length > before)
+  await wait('first start', () => s.server.turnStarts().length > before, FIRST_START_MS)
   let attempt = `p${++ids}`
   await bind(s.server.turnStarts().at(-1)!, attempt)
   const failures = 1 + Math.floor(random() * 4)
