@@ -7,7 +7,8 @@
 // to commit and mount, and model entries may not set the routing base URL,
 // which belongs to the provider alone. Trusted providers may NAME the server
 // environment variables holding their credentials (`authTokenEnv`,
-// `balanceKeyEnv`); the values never appear in a catalog file.
+// `balanceKeyEnv`, and the variables `headers` binds to HTTP header names,
+// relay-headers H1); the values never appear in a catalog file.
 import path from 'node:path'
 import { isResetTimeZone } from './limitSignals'
 import { isAutoCompactWindow } from './claudeCompaction'
@@ -47,6 +48,42 @@ const CONTROLLED = new Set<string>(PROFILE_CONTROLLED_ENV)
 export const CREDENTIAL_NAME_FIELDS = ['authTokenEnv', 'balanceKeyEnv'] as const
 const CREDENTIAL_FIELDS = new Set<string>(CREDENTIAL_NAME_FIELDS)
 const CREDENTIAL_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/
+/** An RFC 9110 field-name token: the names `headers` may bind (relay-headers H1). */
+const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+const MAX_HEADER_BINDINGS = 32
+
+/** One provider's `headers` (relay-headers H1): trusted files only, like
+ * `authTokenEnv`; token names, credential-name variables, and no two names
+ * equal case-insensitively (HTTP's rule). An empty map binds nothing. */
+function validateHeaders(file: string, id: string, value: unknown, trusted: boolean): string | Record<string, string> {
+  if (!trusted) {
+    return `${file}: provider "${id}" field "headers" is allowed only in the user-level ~/.kawai/providers.json; this file is not operator-owned.`
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return `${file}: provider "${id}" field "headers" must be an object of header name: variable name pairs.`
+  }
+  const pairs = Object.entries(value)
+  if (pairs.length > MAX_HEADER_BINDINGS) {
+    return `${file}: provider "${id}" field "headers" binds more than ${MAX_HEADER_BINDINGS} headers.`
+  }
+  const headers: Record<string, string> = {}
+  const seen = new Map<string, string>()
+  for (const [name, variable] of pairs) {
+    if (!HEADER_NAME_PATTERN.test(name)) {
+      return `${file}: provider "${id}" header ${JSON.stringify(name)} in field "headers" is not a valid HTTP header name.`
+    }
+    const earlier = seen.get(name.toLowerCase())
+    if (earlier !== undefined) {
+      return `${file}: provider "${id}" field "headers" binds header "${name}" and "${earlier}", which are the same HTTP header; keep one.`
+    }
+    seen.set(name.toLowerCase(), name)
+    if (typeof variable !== 'string' || !CREDENTIAL_NAME_PATTERN.test(variable)) {
+      return `${file}: provider "${id}" field "headers" must bind header "${name}" to an environment variable matching ${CREDENTIAL_NAME_PATTERN}.`
+    }
+    Object.defineProperty(headers, name, { value: variable, enumerable: true, writable: true, configurable: true })
+  }
+  return headers
+}
 
 /**
  * A model family names the lineage a profile runs (`claude`, `gpt`, `glm`),
@@ -145,7 +182,7 @@ function validateEntry(
     if (field === 'runtime') continue
     // Credentials live on providers.json providers alone (openrouter-provider
     // D1): never valid on a profiles.json entry, whatever its runtime.
-    if (CREDENTIAL_FIELDS.has(field)) {
+    if (CREDENTIAL_FIELDS.has(field) || field === 'headers') {
       return `${file}: profile "${id}" field "${field}" is allowed only on a provider in the user-level ~/.kawai/providers.json.`
     }
     if (!allowed.has(field)) {
@@ -280,6 +317,8 @@ export interface ParsedProvider {
   authTokenEnv?: string
   /** Server variable holding a balance-reading key, never given to agents. */
   balanceKeyEnv?: string
+  /** HTTP header name → server variable holding its value (trusted files only, relay-headers H1). */
+  headers?: Record<string, string>
   /** The provider's window preference, inherited by models without their own (D2). */
   autoCompactWindow?: number
   /** The family of the provider's models that name none (trusted tier only). */
@@ -291,7 +330,7 @@ export type ProviderFileParse =
   | { ok: true; providers: Map<string, ParsedProvider> }
   | { ok: false; error: string }
 
-const PROVIDER_FIELDS = new Set(['label', 'env', 'limitResetTimeZone', 'executable', 'models', 'autoCompactWindow', 'family', ...CREDENTIAL_NAME_FIELDS])
+const PROVIDER_FIELDS = new Set(['label', 'env', 'limitResetTimeZone', 'executable', 'models', 'autoCompactWindow', 'family', 'headers', ...CREDENTIAL_NAME_FIELDS])
 const MODEL_FIELDS = new Set(['label', 'model', 'env', 'autoCompactWindow', 'family'])
 
 /**
@@ -349,6 +388,12 @@ export function parseProviderCatalogValue(
           return { ok: false, error: `${source}: provider "${id}" field "${field}" must name an environment variable matching ${CREDENTIAL_NAME_PATTERN}.` }
         }
         provider[field] = fieldValue
+        continue
+      }
+      if (field === 'headers') {
+        const headers = validateHeaders(source, id, fieldValue, trusted)
+        if (typeof headers === 'string') return { ok: false, error: headers }
+        if (Object.keys(headers).length > 0) provider.headers = headers
         continue
       }
       if (field === 'limitResetTimeZone') {
@@ -438,8 +483,10 @@ export function parseProviderCatalogValue(
     // base URL there would defeat the delegation — and leaving it unpinned
     // would let the wrapper, or a settings file, send the key anywhere. The
     // file is refused whole, naming the provider and the field.
-    if (provider.executable !== undefined && (provider.authTokenEnv !== undefined || provider.balanceKeyEnv !== undefined)) {
-      return { ok: false, error: `${source}: provider "${id}" has credential variables and must not set executable; the wrapper would choose where the key is sent. The file is refused.` }
+    // A headers-only provider is credential-bearing too (relay-headers H4).
+    const credentialed = ['authTokenEnv', 'balanceKeyEnv', 'headers'].filter(field => provider[field as keyof ParsedProvider] !== undefined)
+    if (provider.executable !== undefined && credentialed.length > 0) {
+      return { ok: false, error: `${source}: provider "${id}" has credential variables (${credentialed.join(', ')}) and must not set executable; the wrapper would choose where the key is sent. The file is refused.` }
     }
     if (provider.executable !== undefined
       && (provider.autoCompactWindow !== undefined || [...provider.models.values()].some(model => model.autoCompactWindow !== undefined))) {
