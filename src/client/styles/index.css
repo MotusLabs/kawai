@@ -129,6 +129,14 @@
   outline-offset: 2px;
 }
 
+/* Phone action targets (team-workspace-redesign N1): an item expanded on the
+   phone inbox mounts the desktop control, so every target in it is held to
+   44 by 44 px here, whatever that control's own sizing. */
+.phone-targets :is(button, select, summary, a[href]) {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 /* Light theme */
 [data-theme="light"] {
   color-scheme: light;

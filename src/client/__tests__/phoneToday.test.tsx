@@ -251,3 +251,18 @@ test('N1: every phone Today and decision-view action target is at least 44 px ta
   expect(byId(renderer, 'phone-decision-undo')).toHaveLength(1)
   for (const button of decisionTargets()) expect([button.props['data-testid'], sized(button)]).toEqual([button.props['data-testid'], true])
 })
+
+// N1 for expanded items (round-2 F1): the control an item expands to is the
+// desktop one, so its container carries `phone-targets`, the index.css rule
+// that holds every target in it to 44×44 px (teamTokens.test.ts reads it).
+test('N1: an expanded phone item mounts its control inside the 44 px target container', () => {
+  const renderer = mountToday()
+  act(() => {
+    renderer.root.findAll(node => node.props['data-testid'] === 'phone-item' && node.props['data-item-id'] === 'pending-acceptance:t-1')[0]!
+      .findByType('button').props.onClick()
+  })
+  const containers = byId(renderer, 'phone-item-control')
+  expect(containers).toHaveLength(1)
+  expect(String(containers[0]!.props.className).split(/\s+/)).toContain('phone-targets')
+  expect(textOf(containers[0]!.findByProps({ 'data-testid': 'control' }))).toBe('pending-acceptance:t-1')
+})

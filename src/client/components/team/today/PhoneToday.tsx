@@ -59,7 +59,7 @@ export default function PhoneToday({ teamKey, items, loaded, plans, renderContro
         <span className="block font-medium">{item.cause}</span>
         <span className="block text-xs text-team-text-2">{attentionKindLabel(item.kind)} · {item.nextAction}</span>
       </button>
-      {expanded === item.id && <div className="border-t border-team-border p-2">{renderControl(item)}</div>}
+      {expanded === item.id && <div className="phone-targets border-t border-team-border p-2" data-testid="phone-item-control">{renderControl(item)}</div>}
     </li>)}</ul>
   </section>
   return <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2" data-testid="phone-today">
