@@ -125,7 +125,7 @@ When the main batch passes only after its reruns, the runner SHALL publish the t
 - **THEN** the timings record and the kept run snapshots on disk are unchanged, and the unit step fails
 
 ### Requirement: A check takes a pass's retries from the planned-report manifest
-The check SHALL require its test step to leave a readable planned-report manifest whose rerun entries name their tier and file in run order, and SHALL take each retry's file from its entry and its failures from the report it replaces. A missing or unreadable manifest, a missing main-batch or rerun report, a report on disk the manifest does not list, or a main rerun whose first report names no failure in its file SHALL fail the check with no record.
+The check SHALL require its test step to leave a readable planned-report manifest whose rerun entries name their tier and file in run order, and SHALL take each retry's file from its entry and its failures from the report it replaces. A missing or unreadable manifest, a missing main-batch or rerun report, a report on disk the manifest does not list, a main rerun whose first report names no failure in its file, or a failed main file with no main rerun SHALL fail the check with no record.
 
 #### Scenario: A manifest that vanished
 - **WHEN** the unit step passes but its planned-report manifest is missing when the check reads it
@@ -138,6 +138,10 @@ The check SHALL require its test step to leave a readable planned-report manifes
 #### Scenario: A main retry with no first-attempt failure
 - **WHEN** the manifest lists a main rerun of file A and the first main-batch report holds no failed test in A
 - **THEN** no record is written and the check exits non-zero
+
+#### Scenario: A failed main file with no rerun entry
+- **WHEN** the first main-batch report fails files A and B, and the manifest lists a passing main rerun of A only
+- **THEN** no record is written and the check exits non-zero, naming B
 
 #### Scenario: A test step with an empty manifest
 - **WHEN** the test step passes and leaves a manifest that plans no report
