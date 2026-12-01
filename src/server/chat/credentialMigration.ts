@@ -5,7 +5,8 @@
 // The map is never a composition source (OD-M9/M10 = b): it is read here
 // only, for the migration and for names-only diagnostics. One startup step:
 //   - a stamp already present: no write; a residual map beside it is
-//     ignored and listed by name (M1, M2, M13);
+//     ignored and listed by name, an entry named __proto__ in it too
+//     (M1, M2, M13);
 //   - no stamp and an absent or empty map: nothing to do, no write (M3);
 //   - no stamp, a non-empty map, a usable store: the core's per-file owner
 //     imports it (importLaunchEnv, file first), and only a durable outcome
@@ -106,7 +107,9 @@ export function migrationStatus(db: Pick<SessionDatabase, 'getAppSetting'>): Cre
   const stamp = readStamp(db)
   const map = readMap(db)
   if (stamp) {
-    const ignored = map.kind === 'map' ? Object.keys(map.env).sort() : []
+    // The refused name is listed with the rest (I1): readMap took it out of
+    // `env`, and a residual map holding only it must still say so.
+    const ignored = map.kind === 'map' ? [...Object.keys(map.env), ...map.proto].sort() : []
     return { state: 'complete', text: ignored.length > 0 ? MIGRATION_TEXT.ignored : null, skipped: [...stamp.skipped].sort(), ignored }
   }
   if (map.kind === 'absent' || (map.kind === 'map' && Object.keys(map.env).length === 0 && map.proto.length === 0)) {

@@ -148,6 +148,38 @@ describe('the __proto__ name (refuse-proto-env-name)', () => {
   })
 
   // @covers: provider-credentials › `__proto__` is not a credential or launch-env name › The runtime refuses a programmatic `__proto__`
+  test('an own __proto__ behind any descriptor is refused before an entry is read: the exact typed refusal, no value, a getter never run', () => {
+    // Enumeration alone misses a non-enumerable entry and runs a getter, so
+    // the refusal is decided by the own property, before any entry is read.
+    const VALUE = 'zq-proto-descriptor-value'
+    const hidden = { value: VALUE, writable: true, configurable: true, enumerable: false }
+    const cases: Array<[string, PropertyDescriptor, boolean, Record<string, unknown>]> = [
+      ['a non-enumerable string', hidden, false, {}],
+      ['an enumerable getter', { configurable: true, enumerable: true }, true, {}],
+      ['a non-enumerable getter', { configurable: true, enumerable: false }, true, {}],
+      ['a non-enumerable string after an invalid sibling', hidden, false, { A: 1 }],
+    ]
+    for (const [label, descriptor, getter, beside] of cases) {
+      let invoked = 0
+      const childEnv: Record<string, unknown> = { PATH: '/usr/bin:/bin', constructor: 'zq-ctor', prototype: 'zq-proto-name', ...beside }
+      Object.defineProperty(childEnv, '__proto__', getter ? { ...descriptor, get: () => { invoked += 1; return VALUE } } : descriptor)
+      let refused: AgentRuntimeError | null = null
+      try {
+        // Typed as a valid map: the invalid shapes are what the runtime must judge.
+        resolveLaunch({ cwd: root, childEnv: childEnv as Record<string, string>, homeDir: join(root, 'home'), cacheDir: join(root, 'cache'), tempDir: join(root, 'tmp') })
+      } catch (error) {
+        refused = error as AgentRuntimeError
+      }
+      expect({ label, typed: refused instanceof AgentRuntimeError, category: refused?.category, message: refused?.message, causes: refused?.causes, invoked, valueLeaked: JSON.stringify([refused, String(refused)]).includes(VALUE) })
+        .toEqual({ label, typed: true, category: 'configuration', message: PROTO_MESSAGE, causes: [], invoked: 0, valueLeaked: false })
+    }
+    // The check names that one name: an own non-enumerable constructor is not refused.
+    const other: Record<string, unknown> = { PATH: '/usr/bin:/bin' }
+    Object.defineProperty(other, 'constructor', { value: 'zq-ctor', enumerable: false })
+    expect(() => launch(other as Record<string, string>)).not.toThrow()
+  })
+
+  // @covers: provider-credentials › `__proto__` is not a credential or launch-env name › The runtime refuses a programmatic `__proto__`
   test('an own __proto__ entry is refused, and own constructor and prototype entries reach a real child process', async () => {
     const env = Object.fromEntries([['__proto__', 'zq-proto'], ['constructor', 'zq-ctor'], ['prototype', 'zq-proto-name']])
     let refused: unknown = null
