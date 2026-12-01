@@ -175,7 +175,8 @@ describe('rejected disputes re-gate the failed round (D8)', () => {
     expect(all.some(round => round.regateOf !== null)).toBe(false)
     expect(all[0]).toMatchObject({ outcome: 'fail', resultId: failed.resultId })
     expect(all.at(-1)).toMatchObject({ outcome: null, commitSha: newer })
-    expect(row(executionId, 'rg-newer')).toMatchObject({ state: 'implementing', passedAt: null })
+    // The newer result is what gets gated; nothing passed.
+    expect(row(executionId, 'rg-newer')).toMatchObject({ state: 'gating', passedAt: null })
   })
 
   // @covers: plan-execution › Rejected disputes re-gate a failed round's result › A superseded finding is not a refutation
