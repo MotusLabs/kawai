@@ -24,15 +24,15 @@ The runner already reruns a failed real-tmux file once, alone (check-time-optimi
 - it names one or two failed files;
 - each failed file is unchanged since the merge-base with `origin/master`.
 
-Each failed file is then rerun once, alone, right after the main batch. One outcome function judges both attempts. A rerun passes only when it runs exactly the tests its file ran the first time, every failed or passed one passes, and every skipped or todo one keeps its status. Otherwise the step fails as today: no rerun, or a failed rerun, and no real-tmux file runs.
+Each failed file is then rerun once, alone, right after the main batch. One outcome function judges both attempts. A rerun passes only when it runs exactly the tests its file ran the first time, every failed or passed one passes, and every skipped or todo one keeps its status. Any other failed main batch fails the step as today: no rerun, or a failed rerun, and no real-tmux file runs. A main batch that passes on its first attempt is unaffected.
 
 Then:
 - **Order.** The real-tmux tier runs after the main tier passes, on the first attempt or after its reruns, with its own rules. One pass retries at most two files per tier. A run with no main batch, such as the nightly, has only the real-tmux tier.
-- **Retry evidence.** The `real-tmux-retries.json` sidecar is removed. The runner writes the planned-report manifest on every run with a check report directory (empty when a caller's reporter plans none) and appends each rerun before spawning it. The check derives a pass's retries from the manifest's rerun entries and the first-attempt reports they replace.
+- **Retry evidence.** The `real-tmux-retries.json` sidecar is removed. The runner writes the planned-report manifest on every run with a check report directory (empty when a caller's reporter plans none) and appends each rerun before spawning it, as `{tier, file, report, replaces}` in run order. The check takes each retry's tier and file from its entry, never from a report's test cases, and its failures from the first-attempt report it replaces.
   - A missing or unreadable manifest, a missing planned report, a report on disk the manifest does not list, or a main rerun whose first report names no failure in its file fails the check unrecorded. Today a missing or unreadable sidecar silently records the pass without its retries.
   - A runner given a caller's own reporter reruns nothing, in either tier.
   - A check without a report directory turns retries off for its steps (`KAWAI_TEST_NO_RETRY=1`).
-  - A real-tmux retry whose first attempt left no readable report keeps today's behaviour: it is recorded with an empty failure list, which means unknown.
+  - A real-tmux retry whose first attempt left no readable report keeps today's behaviour, beside a main retry too: it is recorded with an empty failure list, which means unknown, and the pass has no test list. Only real-tmux first reports may be absent.
 - **The record.**
   - Its retries gain a tier, `main` or `real-tmux`; an old entry without one reads as `real-tmux`. A `main` retry always lists its first-attempt failed tests.
   - The test list takes a retried file's tests from its rerun.

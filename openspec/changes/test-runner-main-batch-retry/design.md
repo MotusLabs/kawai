@@ -102,7 +102,7 @@ Alternatives:
   - `<skipped message="TODO"/>` cases = `todo`;
   - root `skipped` = `skip` + `todo`.
 - **C-f.** Every case carries a `file` attribute that names a scheduled file.
-- **C-g.** No failed file holds two cases with the same describe path and title. Bun gives such cases distinct `line` attributes, but generated tests share a line, so duplicates fail closed.
+- **C-g (first attempt only).** No file with a failed case holds two cases with the same describe path and title. Bun gives such cases distinct `line` attributes, but generated tests share a line, so duplicates fail closed. A rerun is not judged by C-g: a duplicate in a rerun breaks C-h's one-to-one comparison.
 - **C-h (role-specific).**
   - First attempt: at least one case failed.
   - Rerun: no case failed, and its cases equal the first attempt's cases for that file one-to-one by (describe path, title). Every first-attempt passed or failed case passed. Every skip or todo kept its status.
@@ -115,7 +115,7 @@ So the round-1 and round-2 reproductions each fail one condition:
 - the load error fails C-c;
 - the file missing from the report fails C-e's total;
 - a passed test reported as skipped fails C-e's pass and skip counts;
-- duplicate names fail C-g;
+- duplicate names in a first attempt's failed file fail C-g, and a duplicate in a rerun fails C-h;
 - a rerun that omits A1, adds a test, skips a failed test, or passes a skipped one fails C-h.
 
 To read the summary, the runner tees each child's stdout and stderr to its own streams, as now, and keeps the last 64 KiB of each.
@@ -144,34 +144,34 @@ Alternatives:
 
 The runner:
 - writes `planned.json` at plan time on **every** run that has a check report directory. When a caller's reporter means it plans no report, the manifest says so: `{"reports":[]}`;
-- appends each rerun's entry before the rerun spawns. A rerun is real-tmux `{report, replaces}` or main `{report, replaces, file}`. If the append fails, the retry is abandoned and the step fails;
+- appends each rerun's entry before the rerun spawns. Every rerun entry, in both tiers, is `{tier, file, report, replaces}`: `tier` is `main` or `real-tmux`, and `file` is the scheduled test file the runner reran. Entries stay in append (execution) order; the writer never sorts them, unlike today's lexicographic sort of report names. If the append fails, the retry is abandoned and the step fails;
 - reruns nothing in either tier when it has a caller's reporter.
 
-The check derives a pass's retries itself. Each manifest rerun entry, in manifest order, gives a retry `{tier, file, failures}`:
+The check derives a pass's retries itself. Each manifest rerun entry, in manifest order, gives a retry `{tier, file, failures}`. The retry's `tier` and `file` come from the entry, never from test-case attribution in a report:
 - a main entry's `failures` are the failed cases of `file` in the replaced main report;
 - a real-tmux entry's `failures` are the failing tests of its replaced report, or `[]` when that report is unreadable.
 
 It writes **no record**, and exits 1 with a line naming the cause, when:
-- **(a)** the manifest is missing, unreadable or malformed. That includes a duplicate main entry for one file, or a filed and an unfiled entry for one report;
-- **(b)** a planned main-batch or rerun report is missing or unreadable;
+- **(a)** the manifest is missing, unreadable or malformed. That includes a rerun entry without a valid `tier` or `file`, two entries for one tier and file, and two entries for one report;
+- **(b)** a planned main-batch report, a rerun's own report, or a main entry's replaced report is missing or unreadable. Only a **real-tmux** entry's replaced report may be absent (the fallback below);
 - **(c)** a `*.junit.xml` in the directory is not in the manifest: an orphan rerun report;
 - **(d)** a main entry's replaced report holds no failed case in its `file`;
-- **(e)** the merge returns no list while the manifest lists a main rerun.
+- **(e)** a main entry's per-file replacement cannot be made: its rerun report's cases for `file` do not reconcile with the replaced report's cases for `file`, as C-h requires. This applies to main entries only; a real-tmux entry never triggers (e).
 
 The manifest is required from **every** test step. In production that step is always the runner. Fixtures with stub test steps write `{"reports":[]}`, which records a pass without a test list and without retries, as stub passes do today.
 
 A check without a report directory passes `KAWAI_TEST_NO_RETRY=1` to its steps. That only happens through the `junit: null` test seam.
 
-**Real-tmux fallback.** This keeps today's behaviour:
-- when a real-tmux file exits nonzero and leaves no readable first report, then reruns to exit 0, the record names it with `failures: []`, which means the first-attempt tests are unknown;
-- that missing first report is the one tolerated absence;
-- the merge then yields no list, as today. The manifest lists no main rerun, so (e) does not apply.
+**Real-tmux fallback.** This keeps today's behaviour, in every composition:
+- when a real-tmux file exits nonzero and leaves no readable first report, then reruns to exit 0, the record names it, from its entry's `file`, with `failures: []`, which means the first-attempt tests are unknown. That holds even when its rerun report holds no test case naming it (a zero-test file);
+- that missing first report is the one tolerated absence, and only for real-tmux entries;
+- the pass then records **no test list**, as today, whether or not main entries are present. Main entries are still checked by (b), (d) and (e), so a main retry beside the fallback keeps its proof and its recorded failures.
 
 **Record.**
 - `RecordRetry` gains `tier`. A missing tier reads as `real-tmux`.
 - `readRecord` treats a present but malformed `retries` field as **no pass**, whoever wrote it. This is judged on the stored record alone, independent of any runner artifact. The same applies to the pre-push lookup (`treeRecord.ts`) and the recorded-pass fact.
 
-**Merge.** For a main entry, the merge replaces only that file's entries in the main report. C-h makes the replacement exact.
+**Merge.** For a main entry, the merge replaces only that file's entries in the main report. C-h makes the replacement exact. A real-tmux entry replaces its whole first report, as today; when that report is absent, the merge yields no list, and the pass records none.
 
 Alternatives:
 - Keep the sidecar and cross-check it against the plan. Rejected: round 2 showed that each cross-check had its own gaps (vanished plan, empty payload). With no sidecar there is nothing to disagree.
@@ -292,7 +292,7 @@ Scheduled files are A and B unless the row says otherwise.
 | OC6 | 1 | as OC1 | root failures=2, one failed case listed | no (C-e) |
 | OC7 | 1 | `Ran 2 tests across 1 file.` with 2 scheduled | as OC1 | no (C-d) |
 | OC8 | 1 | as OC1 | a failed case naming an unscheduled file, or with no `file` | no (C-f) |
-| OC9 | 1 | 2 pass, 1 fail, T=3, F=2 | in A: A1 failed, and two cases titled `a4` (one passed), B1 passed | no (C-g) |
+| OC9 | 1 | 3 pass, 1 fail, T=4, F=2 | in A: A1 failed and two passed cases both titled `a4` in the same describe path; B1 passed; root tests=4, failures=1, skipped=0 (C-a to C-f hold) | no (C-g) |
 | OC10 | SIGKILL, or 2 | * | * | no (C-a) |
 | OC11 | 1 | no `Ran … across …` line | * | no (C-b) |
 | OC12 | 1 | as OC1 | missing, empty, or cut mid-element | no (C-e) |
@@ -314,7 +314,7 @@ A's first attempt: A1 failed, A2 passed, A3 skipped, A4 todo.
 | OR7 | 1 | any | failed (C-a) |
 | OR8 | 0 | A1 fail | failed (C-h: a failed case) |
 | OR9 | 0 | OR1, with the summary reporting 1 error | failed (C-c) |
-| OR10 | 0 | OR1 with A1 twice (round-2 F3 duplicate reproduction) | failed (C-g and C-h) |
+| OR10 | 0 | OR1 with A1 twice, both passed; summary 3 pass, 1 skip, 1 todo, T=5, F=1, matching the report (round-2 F3 duplicate reproduction) | failed (C-h, the only failing condition) |
 | OR11 | 0 | OR1, with the summary saying `across 2 files` | failed (C-d) |
 
 ### Table EV: the check's evidence (D5)
@@ -324,7 +324,7 @@ A's first attempt: A1 failed, A2 passed, A3 skipped, A4 todo.
 | EV1 | valid manifest, no rerun entries, every report present | records; no retries |
 | EV2 | manifest lists a main rerun of A, then a real-tmux rerun of T; all reports present | records `[{main, A, [A1]}, {real-tmux, T, <T's first failures>}]` |
 | EV3 | manifest missing after a passing step (round-2 F1 reproduction) | no record, exit 1, "manifest missing" |
-| EV4 | manifest unreadable (`EACCES`, or a directory at the path) or malformed, including a duplicate main entry for one file, or a filed and an unfiled entry for one report | no record, exit 1 |
+| EV4 | manifest unreadable (`EACCES`, or a directory at the path) or malformed: a rerun entry with no `tier`, `tier: 'other'`, or no `file`; two entries for one tier and file; two entries for one report | no record, exit 1 |
 | EV5 | a `*-rerun-*.junit.xml` on disk whose entry and report name were stripped from an otherwise valid manifest (round-2 advisory orphan) | no record, exit 1, naming the unplanned report |
 | EV6 | manifest lists a rerun whose own report is missing | no record, exit 1 |
 | EV7 | manifest lists a main rerun of A, and the replaced main report has no failed case in A (round-2 empty-failures reproduction) | no record, exit 1 |
@@ -332,8 +332,10 @@ A's first attempt: A1 failed, A2 passed, A3 skipped, A4 todo.
 | EV9 | stub test step with manifest `{"reports":[]}` | records; no list, no retries |
 | EV10 | runner with a caller's `--reporter-outfile`: manifest `{"reports":[]}`, and a file fails | the runner reruns nothing; the step fails |
 | EV11 | check without a report directory (the `junit: null` seam) and a file fails | steps get `KAWAI_TEST_NO_RETRY=1`; nothing is rerun |
-| EV12 | manifest lists a main rerun and the merge yields no list (e.g. a rerun report holds a failure) | no record, exit 1 |
-| RTU1 | a real-tmux file exits nonzero with no readable first report, then its rerun exits 0; no main rerun | records `{real-tmux, T, []}` (unknown), without a list, as today |
+| EV12 | a main entry's rerun report holds a failed case in its `file`, or cases that differ from the replaced report's for that file | no record, exit 1 |
+| EV13 | a main rerun of A appended at manifest index 9 (report `…-9-…`), then a real-tmux rerun of T at index 10 (report `…-10-…`), so lexicographic order would put T first | records A (`main`) then T (`real-tmux`), in append order |
+| RTU1 | a real-tmux file T exits nonzero with no readable first report, then its rerun exits 0 with a report holding no test case (zero tests); no main rerun | records `{real-tmux, T, []}` (unknown), T taken from the entry's `file`; no test list, as today |
+| RTU2 | main file A fails completely and passes its exact rerun; then real-tmux T behaves as RTU1 (round-3 F4 reproduction) | pass; records `[{main, A, [A1]}, {real-tmux, T, []}]`; no test list |
 
 ### Table CT: the tiers composed (D10)
 
@@ -351,21 +353,23 @@ k and j each range over {1, 2}, so tests enumerate 1+1, 1+2, 2+1 and 2+2.
 | CT8 | passed | failed | fail | none |
 | CT9 | retried(k) | absent | pass | k `main` |
 | CT10 | retried(k) | passed | pass | k `main` |
-| CT11 | retried(k) | retried(j) | pass | k `main`, then j `real-tmux` |
+| CT11 | retried(k) | retried(j) | pass | k `main`, then j `real-tmux`, in append order; a reportless real-tmux retry records `[]` and drops the test list (RTU2) |
 | CT12 | retried(k) | failed: ≥3, a failed rerun, or off/caller with 1–2 failures | fail; attempted k main plus any real-tmux reruns | none |
 | CT13 | failed | not run | fail | none |
 | CT14 | any state but failed | a signal during any rerun | exit 130 or 143 | none |
 
 ### Table TM: the timings record (D6)
 
-| id | state | published | step |
-|---|---|---|---|
-| TM1 | the main batch passes on its first attempt | as today | per the tiers |
-| TM2 | a retried run with a fresh snapshot | the snapshot, with first-attempt durations for every file and no rerun duration; one new kept snapshot | pass |
-| TM3 | a retried run whose snapshot is missing or does not parse | nothing; the record and kept snapshots byte-identical | pass |
-| TM4 | a retried run whose snapshot is byte-identical to its seed, or older than the spawn | nothing; byte-identical | pass |
-| TM5 | a main-batch rerun fails | nothing; byte-identical | **fail** |
-| TM6 | explicit files or a `-t` filter | never | per the tiers |
+The real-tmux tier is absent in every row (none selected), so the main-tier outcome is the step's outcome.
+
+| id | state | published | main tier | step |
+|---|---|---|---|---|
+| TM1 | the main batch passes on its first attempt | as today | passed | pass |
+| TM2 | a retried run with a fresh snapshot | the snapshot, with first-attempt durations for every file and no rerun duration; one new kept snapshot | retried(1) | pass |
+| TM3 | a retried run whose snapshot is missing or does not parse | nothing; the record and kept snapshots byte-identical | retried(1) | pass |
+| TM4 | a retried run whose snapshot is byte-identical to its seed, or older than the spawn | nothing; byte-identical | retried(1) | pass |
+| TM5 | a main-batch rerun fails | nothing; byte-identical | failed | **fail** |
+| TM6 | explicit files or a `-t` filter, with one main file failing | never | failed (MB11) | fail |
 
 ### Table RC: record, plan, merge and visibility
 
@@ -454,14 +458,14 @@ Rollback is a revert. Retry entries with a tier stay readable by the old parser.
 ### Acceptance
 - A1: The main tier follows Table MB, and the tiers compose per Table CT (MB0–MB13, CT1–CT14).
 - A2: The outcome function decides completeness and rerun success per Tables OC and OR (OC1–OC14, OR1–OR11).
-- A3: The check takes retries only from the manifest and the reports it plans, and fails closed per Table EV (EV1–EV12, RTU1). A stored record with malformed retries is no pass (RC3).
+- A3: The check takes retries only from the manifest and the reports it plans, and fails closed per Table EV (EV1–EV13, RTU1, RTU2). A stored record with malformed retries is no pass (RC3).
 - A4: The record, the merge, the check CLI's retry lines and the result fact follow Table RC (RC1–RC9).
 - A5: Reuse under `--no-retry` and CI follows Table NR (NR1–NR6).
 - A6: Timings follow Table TM (TM1–TM6), and "Slowest files start first" holds as modified.
 - A7: The delta spec's scenarios hold, each with an `@covers` test.
 
 ### Invariants
-- I1: Every retry of a passing run is recorded with its tier. A `main` retry always lists its first-attempt failed tests. Missing, orphaned or inconsistent evidence never yields a pass (P1 c, EV3–EV8, EV12).
+- I1: Every retry of a passing run is recorded with its tier. A `main` retry always lists its first-attempt failed tests. Missing, orphaned or inconsistent evidence never yields a pass (P1 c, EV3–EV8, EV12). A retry's file always comes from its manifest entry (RTU1, EV13).
 - I2: `--no-retry` (and `KAWAI_TEST_NO_RETRY=1`) turns every retry off. `bun run check --no-retry` reuses no retried pass (MB9, NR1, P1 e).
 - I3: The content key, record pruning, the nightly workflow and CI workflows are unchanged. The real-tmux cap and its exit-code rule are unchanged; only a caller's reporter now turns that tier's retry off. Pre-push accepts any readable pass.
 - I4: Under `CI=true`, explicit files, a test-name filter or a caller's reporter, a main-batch failure fails without a rerun.
@@ -497,7 +501,10 @@ Rollback is a revert. Retry entries with a tier stay readable by the old parser.
   - C-c removed (OC3, PC1 c);
   - the C-e total removed (OC4);
   - the C-e pass/skip reconciliation removed (OC5);
-  - C-g removed (OC9, OR10);
+  - C-g removed (OC9);
+  - retry identity taken from test-case attribution instead of the entry (RTU1);
+  - manifest entries sorted instead of kept in append order (EV13);
+  - the reportless exemption extended to main entries, or (e) applied to real-tmux entries (EV6, RTU2);
   - the C-h one-to-one comparison removed (OR2, OR4, OR6);
   - a missing manifest read as empty (EV3);
   - the orphan check removed (EV5);
