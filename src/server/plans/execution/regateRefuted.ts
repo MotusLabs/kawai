@@ -73,7 +73,8 @@ export function regateFacts(deps: Pick<RegateDeps, 'executions' | 'tasks'>, chan
   return {
     newest,
     alreadyRegated: newest !== null && rounds.some(round => round.regateOf === newest.id),
-    newestResultId: deps.tasks.results.listByTask(change.taskId).at(-1)?.id ?? null,
+    // listByTask is newest first (`created_at DESC, rowid DESC`): the task's newest result is its first row.
+    newestResultId: deps.tasks.results.listByTask(change.taskId)[0]?.id ?? null,
     resultRevision: result?.taskRevision ?? null,
     taskRevision: task.revision,
     ledger: foldLedger(deps.tasks.findings.countedSubmissions(change.taskId), deps.tasks.findings.events(change.taskId)),

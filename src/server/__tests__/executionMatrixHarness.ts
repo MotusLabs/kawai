@@ -70,6 +70,8 @@ export interface GhScript {
   reruns: number[]
   merges: Array<{ pr: number; method: MergeMethod; head: string }>
   updates: Array<{ pr: number; head: string }>
+  /** The merges API's calls (update-merge-trailers D3): GitHub merges `headRef` into `branch` with `message`. */
+  mergeBranches: Array<{ branch: string; headRef: string; message: string }>
   /** Runs inside the merge call before GitHub merges (a race: move the base or the head). */
   beforeMerge: (() => void | Promise<void>) | null
   /** Replaces update-branch's clean merge (a hand merge, a push), acting on origin; 'conflict' answers GitHub's 422. */
@@ -176,7 +178,7 @@ export function createMatrixBench(matrix: MatrixWorld, fixture: MatrixFixture = 
   })
   const clock = { now: Date.parse('2026-10-17T00:00:00.000Z') }
   const gh: GhScript = {
-    checks: new Map(), defaultChecks: greenChecks(), pulls: [], prCreates: 0, pushes: [], reruns: [], merges: [], updates: [],
+    checks: new Map(), defaultChecks: greenChecks(), pulls: [], prCreates: 0, pushes: [], reruns: [], merges: [], updates: [], mergeBranches: [],
     beforeMerge: null, update: null,
   }
   const conditions: Record<string, string[]> = {}
@@ -221,6 +223,16 @@ export function createMatrixBench(matrix: MatrixWorld, fixture: MatrixFixture = 
         git(['checkout', '-q', pull.branch], clone)
         git(['-c', 'user.email=gh@e', '-c', 'user.name=GitHub', 'merge', '-q', '--no-ff', '-m', 'Merge base into branch', 'origin/master'], clone)
         git(['push', '-q', 'origin', `HEAD:refs/heads/${pull.branch}`], clone)
+      })
+      return { ok: true, data: null }
+    },
+    // GitHub's merges API (update-merge-trailers D3): merges `headRef` into `branch` on origin with the given message.
+    mergeBranch: async (_repo, branch, headRef, message) => {
+      gh.mergeBranches.push({ branch, headRef, message })
+      onOrigin(matrix, clone => {
+        git(['checkout', '-q', branch], clone)
+        git(['-c', 'user.email=gh@e', '-c', 'user.name=GitHub', 'merge', '-q', '--no-ff', '-m', message, `origin/${headRef}`], clone)
+        git(['push', '-q', 'origin', `HEAD:refs/heads/${branch}`], clone)
       })
       return { ok: true, data: null }
     },

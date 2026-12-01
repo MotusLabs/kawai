@@ -12,6 +12,7 @@ import type { CiCheck, FloorMap } from '../../../../shared/planExecution'
 import type { PromotionEffectKind, PromotionFailure } from '../../../../shared/planIntegration'
 import type { PromotionPatch, PromotionRow } from './integrationStore'
 import type { PromotionEffectRow } from './promotionEffectStore'
+import { updateMergeFields } from '../updateMerge'
 
 /** The reads a step asked for; each field null when it could not be read. */
 export type PromotionReadsFor =
@@ -31,6 +32,8 @@ export interface PromotionStepInput {
   repo: string
   /** The team's main checkout: the cwd of every git read and ref effect. */
   main: string
+  /** The team's branch-update trailers (update-merge-trailers D2); absent or empty means GitHub's update-branch. */
+  updateMergeTrailers?: readonly string[]
   reads?: PromotionReadsFor
 }
 
@@ -173,7 +176,7 @@ export function planPromotionStep(input: PromotionStepInput): PromotionDecision 
         return { kind: 'fail', failure: 'promotion-conflict', detail: { message: `${p.branch} conflicts with ${p.targetBranch} in ${reads.conflicts.join(', ')}.`, files: reads.conflicts } }
       }
       if (p.prNumber === null) return { kind: 'fail', failure: 'effect-failed', detail: { message: 'The promotion has no pull request to update.' } }
-      return ask('update-branch', { repo: input.repo, pr: p.prNumber, head: reads.promotionHead }, p.moves)
+      return ask('update-branch', { repo: input.repo, pr: p.prNumber, head: reads.promotionHead, ...updateMergeFields(input.updateMergeTrailers ?? [], p.promotionBranch, p.targetBranch) }, p.moves)
     }
     case 'ci': {
       const rerun = effect('rerun', p.moves)

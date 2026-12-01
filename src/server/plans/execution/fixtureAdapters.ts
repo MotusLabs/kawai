@@ -125,6 +125,8 @@ export function fixtureLandingAdapters(): LandingAdapters {
       return { ok: true, data: { number: pr.number, url: pr.url, state: prState(pr), headRefOid: pr.headRefOid, mergeCommit: pr.mergeCommit } }
     },
     updateBranch: async (): Promise<GithubOutcome<null>> => ({ ok: true, data: null }),
+    // The fixture never calls GitHub: the trailer path (update-merge-trailers D3) is a no-op here too.
+    mergeBranch: async (): Promise<GithubOutcome<null>> => ({ ok: true, data: null }),
   }
 }
 

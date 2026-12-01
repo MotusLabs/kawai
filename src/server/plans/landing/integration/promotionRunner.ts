@@ -21,6 +21,7 @@ import { EffectRunner } from '../../execution/effects'
 import type { InspectorReads } from '../../execution/effectInspectors'
 import { cleanMergeCheck } from '../cleanMerge'
 import type { GhCommandOptions } from '../ghCommand'
+import { commandUpdateMerge } from '../updateMerge'
 import type { PromotionRow } from './integrationStore'
 import type { PromotionEffectRow } from './promotionEffectStore'
 import { inspectPromotionEffect, promotionAdapters, promotionEffectAdapter, type PromotionAdapters } from './promotionEffects'
@@ -41,6 +42,8 @@ export interface PromotionRunnerDeps extends PromotionCore {
   now?: () => Date
   /** The plan's active holds (revision-control D5): a held carried change stops the promotion before its merge. */
   holds?: { active(teamId: string, planId: string): ActiveHold[] }
+  /** The team's live plan-execution settings: their `updateMergeTrailers` go into the promotion's branch update (update-merge-trailers D2). */
+  settings?: { planExecution: (teamId: string) => Promise<import('../../../team/teamCaps').PlanExecutionSettings> }
 }
 
 /** Effect rounds per pass: each settles at most one effect per promotion. */
@@ -128,6 +131,8 @@ export class PromotionRunner {
     const store = this.deps.integration
     const repo = this.deps.repoOf(team.teamId)
     const heldChanges = this.heldCarried(promotionId)
+    // update-merge-trailers D2: read once, before any row read of the loop.
+    const updateMergeTrailers = (await this.deps.settings?.planExecution(team.teamId))?.updateMergeTrailers ?? []
     let reads: PromotionReadsFor | undefined
     for (let steps = 0; steps < STEP_BUDGET; steps++) {
       const p = store.promotion(promotionId)
@@ -135,7 +140,7 @@ export class PromotionRunner {
       const effects = store.promotionEffects(p.id)
       const held = this.deps.executions.slot(p.teamId)
       const slot = held === null ? null : { holderKind: held.holderKind, holderId: held.holderId, label: this.deps.executions.slotHolderLabel(p.teamId) ?? held.holderId }
-      const decision = planPromotionStep({ promotion: p, effects, slot, heldChanges, now: this.iso(), repo, main: team.groupsRoot, ...(reads ? { reads } : {}) })
+      const decision = planPromotionStep({ promotion: p, effects, slot, heldChanges, now: this.iso(), repo, main: team.groupsRoot, updateMergeTrailers, ...(reads ? { reads } : {}) })
       const asked = reads
       reads = undefined
       switch (decision.kind) {
@@ -265,7 +270,10 @@ export class PromotionRunner {
         const updatedHead = await head(p.promotionBranch)
         // GitHub updates the branch asynchronously: until the head moves, there is nothing to check yet.
         if (updatedHead === null || reviewedHead === '' || updatedHead === reviewedHead) return { step, clean: null, head: updatedHead }
-        const check = await cleanMergeCheck(git, { cwd, baseBranch: p.targetBranch, branch: p.promotionBranch, reviewedHead, updatedHead })
+        const check = await cleanMergeCheck(git, {
+          cwd, baseBranch: p.targetBranch, branch: p.promotionBranch, reviewedHead, updatedHead,
+          requireReviewedFirstParent: update !== null && commandUpdateMerge(update.command) !== null,
+        })
         return { step, clean: check === null ? null : check.clean, head: updatedHead }
       }
       case 'ci': {

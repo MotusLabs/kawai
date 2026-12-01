@@ -1,10 +1,8 @@
-// cleanMerge.ts - The clean-merge check (plan-execution D13), moved verbatim
-// out of executionLanding.ts so every landing mechanism reads one rule
-// (integration-candidates D5): after GitHub's branch update, the updated
-// head has parents [H, B'], the base contains B', and its tree equals
-// `merge-tree H B'`. B' is the merge's own second parent, so a base that
-// moved on after the update still passes; the next up-to-date check brings
-// the carried head along again.
+// cleanMerge.ts - The shared clean-merge check (plan-execution D13)
+// gives every landing mechanism the same ancestry and tree proof
+// (integration-candidates D5). The updated head has two parents, the pin H
+// and base commit B'. The base contains B', and the update's tree equals
+// `merge-tree H B'`. Trailer updates require H as first parent.
 import type { LandingAdapters } from '../execution/executionLanding'
 import { runGit } from '../../git/gitCommand'
 
@@ -18,6 +16,8 @@ export interface CleanMergeInput {
   reviewedHead: string
   /** The pull request's head after the update. */
   updatedHead: string
+  /** A valid persisted trailer command requires the reviewed head first (update-merge-trailers D3). */
+  requireReviewedFirstParent?: boolean
 }
 
 /**
@@ -39,6 +39,9 @@ export async function cleanMergeCheck(
   }
   const parents = await runGit(['log', '-1', '--pretty=%P', updatedHead], { cwd })
   const parentList = parents.ok ? parents.stdout.trim().split(/\s+/) : []
+  if (input.requireReviewedFirstParent && (parentList.length !== 2 || parentList[0] !== reviewedHead)) {
+    return { clean: false, base: base.sha }
+  }
   const secondParent = parentList.find(parent => parent !== reviewedHead) ?? ''
   const predicted = secondParent === '' ? null : await adapters.mergeTree(cwd, reviewedHead, secondParent)
   const secondAncestry = secondParent === '' ? null : await adapters.isAncestor(cwd, secondParent, base.sha)
