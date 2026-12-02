@@ -3,7 +3,8 @@
 // and never changes process.env. Every variable the catalog names as a
 // credential is withheld from every launch; a credentialed provider's session
 // receives its own token as ANTHROPIC_AUTH_TOKEN instead (openrouter-provider
-// D3).
+// D3), and a provider's bound headers as ANTHROPIC_CUSTOM_HEADERS, in the
+// process env only (relay-headers H3).
 import fs from 'node:fs'
 import os from 'node:os'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
@@ -210,10 +211,13 @@ export function buildClaudeLaunch(
   const credential = profile.authTokenEnv !== undefined
     ? { ANTHROPIC_AUTH_TOKEN: serverEnv[profile.authTokenEnv] ?? '', ...BLANK_OTHER_CREDENTIALS }
     : undefined
+  // A provider binding headers is credential-bearing (relay-headers H4): it
+  // takes the pinned branch below even without a token.
+  const bearing = credential !== undefined || profile.headers !== undefined
   const hasOverrides =
     Object.keys(profile.env).length > 0 || profile.model !== undefined || profile.executable !== undefined
   // A file entry that sets nothing inherits the (filtered) global environment.
-  if (!hasOverrides && !credential) {
+  if (!hasOverrides && !bearing) {
     return { env: base, runtime: 'claude' }
   }
   if (profile.executable) {
@@ -245,9 +249,17 @@ export function buildClaudeLaunch(
   // (provider-credential-store I3/M7) — the launch would otherwise carry a
   // registered name under its own name.
   const controlledCollisions = PROFILE_CONTROLLED_ENV.filter(name => registered.has(name))
-  if (credential) {
-    const pinnedCollisions = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', ...TRANSPORT_PIN_ENV].filter(name => registered.has(name))
-    const blankCollisions = Object.keys(BLANK_OTHER_CREDENTIALS).filter(name => registered.has(name))
+  // The composed headers (relay-headers H3), refused before anything spawns
+  // when a value could synthesize another header.
+  const headers = composeHeaders(profile.headers, serverEnv)
+  if (bearing) {
+    const written = [
+      // The headers key is written unless every binding resolved empty (OD-H1).
+      ...(credential ? ['ANTHROPIC_AUTH_TOKEN'] : []), ...(headers !== undefined || profile.headers === undefined ? [CUSTOM_HEADERS] : []),
+      'ANTHROPIC_BASE_URL', ...TRANSPORT_PIN_ENV,
+    ]
+    const pinnedCollisions = written.filter(name => registered.has(name))
+    const blankCollisions = credential ? Object.keys(BLANK_OTHER_CREDENTIALS).filter(name => registered.has(name)) : []
     const collisions = [...new Set([...controlledCollisions, ...pinnedCollisions, ...blankCollisions])].sort()
     if (collisions.length > 0) throw new RegisteredNameRefusal('credentialed', collisions)
     // The transport pins below copy each key's effective value into the flag
@@ -266,7 +278,7 @@ export function buildClaudeLaunch(
     controlled[name] = profile.env[name] ?? ''
   }
   Object.assign(env, profile.env, credential)
-  if (!credential) {
+  if (!bearing) {
     return {
       env,
       settings: { env: controlled },
@@ -283,12 +295,58 @@ export function buildClaudeLaunch(
     pinned[name] = serverEnv[name] ?? ''
   }
   Object.assign(env, pinned)
+  // The composed headers ride the process env only, never the flag layer
+  // (I1). OD-H1 (a): an ambient value never reaches the pinned relay — the
+  // composed value replaces it, bindings that all resolve empty leave the
+  // key absent (HC4), and a token launch without bindings blanks it (HC8).
+  if (headers !== undefined) env[CUSTOM_HEADERS] = headers
+  else if (profile.headers !== undefined) delete env[CUSTOM_HEADERS]
+  else env[CUSTOM_HEADERS] = ''
   return {
     env,
-    settings: { env: { ...controlled, ...pinned, ...BLANK_OTHER_CREDENTIALS } },
+    settings: { env: { ...controlled, ...pinned, ...(credential ? BLANK_OTHER_CREDENTIALS : {}) } },
     runtime: 'claude',
     ...(profile.model !== undefined ? { model: profile.model } : {}),
   }
+}
+
+const CUSTOM_HEADERS = 'ANTHROPIC_CUSTOM_HEADERS'
+
+/**
+ * A header value Kawai refuses to compose (relay-headers H3): CR, LF, or NUL
+ * could synthesize another header. Names the header only, never the value;
+ * a RegisteredNameRefusal subclass, so every pre-spawn refusal site settles
+ * the send failed the same way and no child starts.
+ */
+export class HeaderValueRefusal extends RegisteredNameRefusal {
+  constructor(header: string) {
+    super('credentialed', [header])
+    this.message =
+      `Header ${JSON.stringify(header)} cannot be sent: its variable's value contains a line break or NUL, ` +
+      `which could add another header. Fix the stored value and launch again.`
+    this.name = 'HeaderValueRefusal'
+  }
+}
+
+/**
+ * The `Name: Value` lines of a provider's bound headers, newline-joined in
+ * binding order, from the composed credential resolution (relay-headers H3).
+ * A variable resolving empty omits its header; no non-empty one leaves the
+ * variable undefined. A CR, LF, or NUL value throws HeaderValueRefusal.
+ */
+export function composeHeaders(
+  bindings: Record<string, string> | undefined,
+  serverEnv: Record<string, string | undefined>
+): string | undefined {
+  const lines: string[] = []
+  for (const [name, variable] of Object.entries(bindings ?? {})) {
+    const raw = serverEnv[variable]
+    const value = typeof raw === 'string' ? raw : ''
+    if (value === '') continue
+    if (value.includes('\r') || value.includes('\n') || value.includes('\0')) throw new HeaderValueRefusal(name)
+    lines.push(`${name}: ${value}`)
+  }
+  return lines.length > 0 ? lines.join('\n') : undefined
 }
 
 /** Credentials a credentialed provider's session must not fall back to (D3). */

@@ -389,6 +389,9 @@ describe('registered secret names stay withheld (provider-credentials delta scen
         ANTHROPIC_AUTH_TOKEN: 'or-inference-sentinel',
         ANTHROPIC_API_KEY: '',
         CLAUDE_CODE_OAUTH_TOKEN: '',
+        // relay-headers OD-H1 (a): a token launch without header bindings
+        // blanks any ambient ANTHROPIC_CUSTOM_HEADERS in its child env.
+        ANTHROPIC_CUSTOM_HEADERS: '',
         ...Object.fromEntries(
           ['HTTP_PROXY', 'NO_PROXY', 'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS']
             .filter(name => !(name in input))

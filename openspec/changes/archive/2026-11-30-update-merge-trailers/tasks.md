@@ -20,8 +20,8 @@ This change only ADDS a requirement, so it has no archive-order constraint.
 
 ## 4. Correct the reviewed pin, proof, and production coverage
 
-- [ ] 4.1 Pin a configured direct update to its passed round. Verify C2, P1 and P6 with a push before scheduling and an older persisted pin that differs from the round.
-- [ ] 4.2 Select the ordered-parent guard from the persisted command in both paths. Verify P2–P7 over a bare origin, including reversed parents, a wrong tree, second-parent containment, and recovery with changed settings. Check that the existing legacy proof still applies to legacy commands.
-- [ ] 4.3 Prove E1 and E2 through `composePlanServices` with private `teams.json` settings. Observe the commands and GitHub calls. Verify each witness fails when its settings wiring is removed.
-- [ ] 4.4 Decode the entire persisted trailer list. Verify O1 and O5 with missing fields, mixed-invalid lists, and the eight-entry and nine-entry boundaries.
-- [ ] 4.5 Verify the corrected artifacts with strict validation, the regression and legacy workflows, and a full check on the submitted commit.
+- [x] 4.1 Pin a configured direct update to its passed round. Verify C2, P1 and P6 with a push before scheduling and an older persisted pin that differs from the round.
+- [x] 4.2 Select the ordered-parent guard from the persisted command in both paths. Verify P2–P7 over a bare origin, including reversed parents, a wrong tree, second-parent containment, and recovery with changed settings. Check that the existing legacy proof still applies to legacy commands.
+- [x] 4.3 Prove E1 and E2 through `composePlanServices` with private `teams.json` settings. Observe the commands and GitHub calls. Verify each witness fails when its settings wiring is removed.
+- [x] 4.4 Decode the entire persisted trailer list. Verify O1 and O5 with missing fields, mixed-invalid lists, and the eight-entry and nine-entry boundaries.
+- [x] 4.5 Verify the corrected artifacts with strict validation, the regression and legacy workflows, and a full check on the submitted commit.
