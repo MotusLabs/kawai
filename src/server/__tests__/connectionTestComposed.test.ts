@@ -178,7 +178,7 @@ const OUTCOMES: Array<{ label: string; respond: () => Response }> = [
 
 describe('PT1 test purity', () => {
   const CASES = 100
-  test(`seeded outcomes leave rows, events, and wire logs unchanged (${CASES} cases)`, async () => {
+  test('seeded outcomes leave rows, events, and wire logs unchanged (100 cases)', async () => {
     const { runTest } = await composed()
     const next = rng(0x7e57)
     const before = rowCounts()

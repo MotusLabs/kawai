@@ -184,7 +184,7 @@ function cell(next: () => number): DiagnosticEvidence {
 
 describe('D9 completeness (model-based)', () => {
   const CASES = 400
-  test(`every seeded cell matches exactly the reference class (${CASES} cases)`, () => {
+  test('every seeded cell matches exactly the reference class (400 cases)', () => {
     const next = rng(0xd9)
     for (let i = 0; i < propertyCases(CASES); i++) {
       const e = cell(next)
@@ -261,7 +261,7 @@ describe('P4 — limits first, diagnostics disjoint, tests pure', () => {
   })
 
   const CASES = 200
-  test(`seeded rows through the classifier in both contexts (${CASES} cases)`, () => {
+  test('seeded rows through the classifier in both contexts (200 cases)', () => {
     const next = rng(0x94)
     for (let i = 0; i < propertyCases(CASES); i++) {
       const status = pick(next, STATUSES)

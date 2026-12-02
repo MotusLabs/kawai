@@ -49,26 +49,31 @@ const edit = (extra: Record<string, unknown> = {}) => ({
 })
 
 describe('table SW', () => {
-  const sw1: Array<[string, Record<string, unknown>, string]> = [
-    ['malformed base URL', { baseUrl: 'relay.example.test' }, 'baseUrl'],
-    ['base URL with credentials', { baseUrl: 'https://u:p@relay.example.test' }, 'baseUrl'],
-    ['unknown request field', { projectPath: '/tmp/x' }, 'projectPath'],
-    ['executable placement', { executable: '/bin/sh' }, 'executable'],
-    ['unknown model field', { models: [{ key: 'm', env: { X: '1' } }] }, 'models[0].env'],
-    ['token variable the parser refuses', { authTokenEnv: 'lower_case' }, 'authTokenEnv'],
-    ['header variable the parser refuses', { headers: { 'x-vk': 'bad name' } }, 'headers'],
-    ['credential for an undeclared variable', { credentials: { OTHER: 'v' } }, 'credentials.OTHER'],
-  ]
-  for (const [name, change, field] of sw1) {
-    // @covers: provider-setup › The setup write path is safe under failure and concurrency › Invalid entry refuses whole
-    test(`SW1 ${name}: refused whole naming ${field}; file bytes unchanged`, async () => {
-      const before = seedUserFile()
-      const outcome = await saveProviderEntry(deps(), edit(change))
-      expect(outcome).toMatchObject({ kind: 'refused', field })
-      expect(fs.readFileSync(providersFile(), 'utf8')).toBe(before)
-      expect(writes).toEqual([])
-    })
+  /** SW1: one invalid entry is refused whole, naming its field; the file is unchanged. */
+  async function sw1Case(change: Record<string, unknown>, field: string) {
+    const before = seedUserFile()
+    const outcome = await saveProviderEntry(deps(), edit(change))
+    expect(outcome).toMatchObject({ kind: 'refused', field })
+    expect(fs.readFileSync(providersFile(), 'utf8')).toBe(before)
+    expect(writes).toEqual([])
   }
+
+  // @covers: provider-setup › The setup write path is safe under failure and concurrency › Invalid entry refuses whole
+  test('SW1 malformed base URL: refused whole naming baseUrl; file bytes unchanged', () => sw1Case({ baseUrl: 'relay.example.test' }, 'baseUrl'))
+  // @covers: provider-setup › The setup write path is safe under failure and concurrency › Invalid entry refuses whole
+  test('SW1 base URL with credentials: refused whole naming baseUrl; file bytes unchanged', () => sw1Case({ baseUrl: 'https://u:p@relay.example.test' }, 'baseUrl'))
+  // @covers: provider-setup › The setup write path is safe under failure and concurrency › Invalid entry refuses whole
+  test('SW1 unknown request field: refused whole naming projectPath; file bytes unchanged', () => sw1Case({ projectPath: '/tmp/x' }, 'projectPath'))
+  // @covers: provider-setup › The setup write path is safe under failure and concurrency › Invalid entry refuses whole
+  test('SW1 executable placement: refused whole naming executable; file bytes unchanged', () => sw1Case({ executable: '/bin/sh' }, 'executable'))
+  // @covers: provider-setup › The setup write path is safe under failure and concurrency › Invalid entry refuses whole
+  test('SW1 unknown model field: refused whole naming models[0].env; file bytes unchanged', () => sw1Case({ models: [{ key: 'm', env: { X: '1' } }] }, 'models[0].env'))
+  // @covers: provider-setup › The setup write path is safe under failure and concurrency › Invalid entry refuses whole
+  test('SW1 token variable the parser refuses: refused whole naming authTokenEnv; file bytes unchanged', () => sw1Case({ authTokenEnv: 'lower_case' }, 'authTokenEnv'))
+  // @covers: provider-setup › The setup write path is safe under failure and concurrency › Invalid entry refuses whole
+  test('SW1 header variable the parser refuses: refused whole naming headers; file bytes unchanged', () => sw1Case({ headers: { 'x-vk': 'bad name' } }, 'headers'))
+  // @covers: provider-setup › The setup write path is safe under failure and concurrency › Invalid entry refuses whole
+  test('SW1 credential for an undeclared variable: refused whole naming credentials.OTHER; file bytes unchanged', () => sw1Case({ credentials: { OTHER: 'v' } }, 'credentials.OTHER'))
 
   // @covers: provider-setup › The setup write path is safe under failure and concurrency › A concurrent edit conflicts instead of overwriting
   test('SW2 two saves race on one stamp: the second conflicts with the current stamp; nothing partial lands', async () => {

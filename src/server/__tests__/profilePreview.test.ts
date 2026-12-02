@@ -182,7 +182,7 @@ const MODELS = ['sonnet', 'opus', 'haiku', 'sonnet[1m]', 'relay-native-1', undef
 
 describe('P5 preview equals launch', () => {
   const CASES = 100
-  test(`seeded catalogs × profiles × paths: every non-credential field equals the production composition (${CASES} cases)`, () => {
+  test('seeded catalogs × profiles × paths: every non-credential field equals the production composition (100 cases)', () => {
     const next = rng(0x5e7)
     const pick = <T,>(list: readonly T[]): T => list[Math.floor(next() * list.length)]!
     for (let i = 0; i < propertyCases(CASES); i++) {

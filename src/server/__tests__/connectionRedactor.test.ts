@@ -64,7 +64,7 @@ function word(next: () => number, min: number, max: number): string {
 
 describe('PR1 — redaction before every sink', () => {
   const CASES = 200
-  test(`seeded unshaped sentinels split across chunks and overlapping never survive (${CASES} cases)`, () => {
+  test('seeded unshaped sentinels split across chunks and overlapping never survive (200 cases)', () => {
     const next = rng(0x9e1)
     for (let i = 0; i < propertyCases(CASES); i++) {
       const secrets = Array.from({ length: 1 + Math.floor(next() * 3) }, () => word(next, MIN_SECRET_LENGTH, 24).replace(/ /g, 'q'))
