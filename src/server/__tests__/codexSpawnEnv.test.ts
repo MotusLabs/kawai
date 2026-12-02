@@ -3,7 +3,7 @@
 // environment value ever reaches the profiles route payload — the boundary
 // the claude-session-profiles delta states as "The Codex home SHALL NOT be
 // sent to browsers".
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -64,6 +64,31 @@ describe('the Codex spawn environment (task 3.2, design D4)', () => {
       new Set(['OPENROUTER_API_KEY', 'OPENROUTER_MANAGEMENT_KEY']),
     )
     expect(Object.keys(env).sort()).toEqual(['CODEX_HOME', 'OTHER', 'PATH'])
+  })
+
+  // @covers: provider-credentials › `__proto__` is not a credential or launch-env name › Environment sources leave `__proto__` out
+  test('an inherited __proto__ variable is left out with one names-only line, and constructor and prototype reach the Codex env', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      // An own entry by computed key: the literal `{ __proto__: … }` sets the prototype instead.
+      const serverEnv = Object.fromEntries([
+        ['PATH', '/usr/bin'], ['__proto__', 'zq-inherited-proto-value'],
+        ['constructor', 'zq-ctor'], ['prototype', 'zq-proto-name'], ['Mixed_Legacy_Name', 'zq-mixed'],
+      ])
+      const env = codexSpawnEnv(serverEnv, '/srv/codex', new Set())
+      expect(Object.keys(env).sort()).toEqual(['CODEX_HOME', 'Mixed_Legacy_Name', 'PATH', 'constructor', 'prototype'])
+      expect(Object.getOwnPropertyDescriptor(env, 'constructor')?.value).toBe('zq-ctor')
+      expect(Object.getOwnPropertyDescriptor(env, 'prototype')?.value).toBe('zq-proto-name')
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0]).toEqual(['[agentboard] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.'])
+      expect(warn.mock.calls[0]!.join(' ')).not.toContain('zq-inherited-proto-value')
+      // No inherited entry, no line.
+      delete serverEnv.__proto__
+      codexSpawnEnv(serverEnv, '/srv/codex', new Set())
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   test('no Codex home or env value reaches the profiles route payload', () => {

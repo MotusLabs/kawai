@@ -10,8 +10,9 @@
 // the migration deletes the map before the durable acknowledgement (PW4/M8,
 // an injected directory-fsync fault through a `bun --preload` in the
 // disposable root). M16 runs the pre-change binary — the tree of
-// PRE_CHANGE_COMMIT, extracted with `git archive` — on a migrated copy and on
-// its restored pre-upgrade backup.
+// PRE_CHANGE_COMMIT, extracted with `git archive` — on a migrated copy that
+// crosses only the credential change (downgradeCopy) and on its restored
+// pre-upgrade backup, seeded with that binary's schema (preChangeSeed).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -381,6 +382,53 @@ function legacyLaunch(tree: string, root: string, home: string, names: string[])
   return JSON.parse(fs.readFileSync(out, 'utf8')) as Record<string, string | null>
 }
 
+/** A legacy-map seed from the pre-change tree's own initDatabase: exactly the schema that binary knows. */
+function preChangeSeed(tree: string, root: string, map: Record<string, string>): void {
+  const seed = path.join(root, 'seed-pre-change.db')
+  const probe = path.join(root, 'pre-change-seed.ts')
+  fs.writeFileSync(probe, [
+    `import { initDatabase } from ${JSON.stringify(path.join(tree, 'src/server/db'))}`,
+    'const db = initDatabase({ path: process.argv[2] })',
+    `db.setAppSetting('chat_provider_env', ${JSON.stringify(JSON.stringify(map))})`,
+    'db.close()',
+    '',
+  ].join('\n'))
+  const run = Bun.spawnSync(['bun', probe, seed], { cwd: tree, env: process.env, stdout: 'pipe', stderr: 'pipe' })
+  if (run.exitCode !== 0) throw new Error(`pre-change seed failed: ${run.stderr.toString().slice(-2000)}`)
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true })
+  fs.copyFileSync(seed, path.join(root, 'data', 'agentboard.db'))
+}
+
+/**
+ * Simulate a downgrade that crosses only the credential change: migrations
+ * landed after PRE_CHANGE_COMMIT take the current build past that binary's
+ * schema, which database safety refuses by design. The post-upgrade copy
+ * keeps every row the upgrade wrote but loses the objects the reference
+ * (pre-change) schema lacks and the `schema_migrations` rows above its newest
+ * version, read from the reference so it holds for any later additive
+ * migration (the runner decides on recorded versions; user_version mirrors).
+ */
+function downgradeCopy(dbPath: string, referencePath: string): void {
+  const reference = new Database(referencePath, { readonly: true })
+  const known = new Set((reference.query("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all() as { type: string; name: string }[])
+    .map(row => `${row.type}\0${row.name}`))
+  const newest = (reference.query('SELECT max(version) AS version FROM schema_migrations').get() as { version: number }).version
+  reference.close()
+  const db = new Database(dbPath)
+  try {
+    const extra = (db.query("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all() as { type: string; name: string }[])
+      .filter(row => !known.has(`${row.type}\0${row.name}`))
+    for (const type of ['trigger', 'view', 'index', 'table']) {
+      for (const row of extra.filter(entry => entry.type === type)) db.exec(`DROP ${type.toUpperCase()} IF EXISTS "${row.name}"`)
+    }
+    db.prepare('DELETE FROM schema_migrations WHERE version > ?').run(newest)
+    db.exec(`PRAGMA user_version = ${Math.trunc(newest)}`)
+  } finally {
+    db.close()
+  }
+  for (const suffix of ['-wal', '-shm']) fs.rmSync(`${dbPath}${suffix}`, { force: true })
+}
+
 if (runnable && !preChangeAvailable) {
   test.skip(`M16: ${PRE_CHANGE_COMMIT} is not in this clone - skipping the pre-change binary`, () => {})
 }
@@ -413,7 +461,8 @@ if (runnable && preChangeAvailable) {
     test('M16: the legacy surface and launch read process and seed after the migration, and the restored backup\'s map once restored', async () => {
       // | M16 | present | absent | ok | — | — | none | downgrade to a pre-change binary | External store remains in place across binary downgrade | Map absent and stamp ignored on the post-upgrade database. Restoring the pre-upgrade backup supplies its old map | Legacy surface reports environment or none before restore, with legacy settings source when backup supplies the map | Legacy launch reads process and seed before restore and uses its configured legacy map after restore, with that binary's filters |
       const map = { PCS_MAP_ROUTE: MAP_SENTINEL }
-      seededDatabaseCopy(root, map)
+      // The seed and its backup carry the pre-change schema (preChangeSeed).
+      preChangeSeed(tree, root, map)
       const backup = path.join(root, 'pre-upgrade.db')
       fs.copyFileSync(path.join(root, 'data', 'agentboard.db'), backup)
       // Upgrade: the current binary migrates the map, then stops.
@@ -424,6 +473,7 @@ if (runnable && preChangeAvailable) {
       const storeFile = path.join(home, '.kawai', 'credentials.json')
       const storeBytes = fs.readFileSync(storeFile, 'utf8')
       const names = ['PCS_MAP_ROUTE', 'PCS_BOOT_SEED', 'PCS_LEGACY_PROCESS']
+      downgradeCopy(path.join(root, 'data', 'agentboard.db'), backup)
 
       // Downgrade on the post-upgrade database: the old binary starts; its
       // surface reports the environment (the seed), never the migrated map.

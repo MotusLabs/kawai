@@ -61,7 +61,9 @@ export const CODEX_PROVIDER_LABEL = 'Codex'
  * catalog names as a credential (openrouter-provider D3, task 1.8), so no
  * Codex agent inherits another provider's key. Configuration travels as
  * `-c` overrides instead (task 5.3's sandbox builds them), and the spawn
- * writes nothing into the home.
+ * writes nothing into the home. An inherited __proto__ variable is left out
+ * by name with one names-only line (refuse-proto-env-name): the copy below
+ * would lose it, and the runtime's launch resolution refuses it.
  */
 export function codexSpawnEnv(
   serverEnv: Record<string, string | undefined>,
@@ -82,6 +84,12 @@ export function codexSpawnEnv(
     if (name === 'AGENTBOARD_CHAT_ENV') continue
     if (name === 'CLAUDE_CONFIG_DIR') continue
     if (name.startsWith('ANTHROPIC_') || name.startsWith('CLAUDE_CODE_')) continue
+    if (name === '__proto__') {
+      // The name alone: the line never carries the value. console, like the
+      // chatProviderEnv.ts warnings (this module stays free of the logger).
+      console.warn('[agentboard] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.')
+      continue
+    }
     env[name] = value
   }
   env.CODEX_HOME = resolvedHome

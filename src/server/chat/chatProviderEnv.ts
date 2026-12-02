@@ -25,7 +25,10 @@ export interface ProviderEnvSnapshot {
 export const CHAT_PROVIDER_ENV_MAX_ENTRIES = 32
 export const CHAT_PROVIDER_ENV_MAX_VALUE_LENGTH = 4096
 
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+// The legacy name shape, refusing __proto__ exactly as the store's
+// STORE_NAME does (refuse-proto-env-name; credentialStoreAdmissionEquivalence
+// pins the two): the prototype accessor's name can never survive a plain copy.
+const ENV_NAME = /^(?!__proto__$)[A-Za-z_][A-Za-z0-9_]*$/
 
 /**
  * Validate an untrusted value (a Settings PUT body or stored JSON) as a
@@ -64,7 +67,8 @@ export function validateChatProviderEnv(
 /**
  * Parse AGENTBOARD_CHAT_ENV ("KEY=VALUE;KEY=VALUE"). Values may contain "="
  * (only the first splits). Malformed pairs are skipped with a warning: a typo
- * in a service file must not stop the server from starting.
+ * in a service file must not stop the server from starting. A __proto__ pair
+ * is one of them, logged by name only — never with its value.
  */
 export function parseChatProviderEnv(raw: string | undefined): ChatProviderEnv {
   const env: ChatProviderEnv = {}
@@ -74,7 +78,8 @@ export function parseChatProviderEnv(raw: string | undefined): ChatProviderEnv {
     const eq = trimmed.indexOf('=')
     const name = eq === -1 ? trimmed : trimmed.slice(0, eq).trim()
     if (eq === -1 || !ENV_NAME.test(name)) {
-      console.warn(`[agentboard] Ignoring malformed AGENTBOARD_CHAT_ENV entry: "${trimmed}"`)
+      if (name === '__proto__') console.warn(`[agentboard] Ignoring malformed AGENTBOARD_CHAT_ENV entry "${name}": it is not a valid environment variable name.`)
+      else console.warn(`[agentboard] Ignoring malformed AGENTBOARD_CHAT_ENV entry: "${trimmed}"`)
       continue
     }
     setEnvEntry(env, name, trimmed.slice(eq + 1).trim())
