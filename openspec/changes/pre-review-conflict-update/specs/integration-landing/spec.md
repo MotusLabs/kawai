@@ -12,5 +12,5 @@ Kawai SHALL provide the landing mechanism for `integration-branch`, so Start no 
 - **THEN** its pull request's base is the integration branch, and nothing is pushed to or merged into the default branch
 
 #### Scenario: Pre-review conflict proof uses the integration head
-- **WHEN** a pushed round conflicts with the current integration head during CI before review
+- **WHEN** a pushed round has a conflict with the current integration head during CI before review and qualifies for a new update
 - **THEN** its update names that integration head and its conflicting paths, with no landing slot, branch write or candidate created by the conflict decision

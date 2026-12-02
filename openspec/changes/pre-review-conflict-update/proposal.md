@@ -7,7 +7,7 @@ On December 2, 2026, round 3 of `team-workspace-redesign` pushed `898ce8ba` to P
 ## What Changes
 
 - During pre-review CI, use GitHub's conflict indication to check the exact round head against the current PR base and identify the conflicting paths.
-- On confirmed conflict, supersede the round and return the change to its implementing group as an update attempt naming the base head and files. The implementer's next result gets its own fix round, CI and review.
+- A first confirmed conflict supersedes the round and sends an update naming the base head and files. The update's result gets a new fix round. A proved re-conflict that omits its named base counts toward the existing failed-fix backstop. After the result contains that base, a conflict against a genuinely newer base can issue another ordinary update.
 - Use the existing owed handoff when a hold or pause defers dispatch. Ordinary CI decisions keep their original timing when the conflict cannot be confirmed.
 
 ## Capabilities
