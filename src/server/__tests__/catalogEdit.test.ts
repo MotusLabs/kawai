@@ -3,12 +3,14 @@
 // naming the field, reports a stale stamp as a conflict, previews what
 // replace mode drops before the first user-level save, keeps values out of
 // the catalog, and re-serializes other entries untouched. SW3's crash case
-// runs in a child process killed between the temp write and the rename.
+// runs in a child process killed between the temp write and the rename; the
+// cross-process lock and the startup sweep use a dead child's pid as the
+// orphan and a live `sleep` as a running holder.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { catalogEditStamp, readEditState, replaceModeDrops, saveProviderEntry, sweepCatalogTemps, type CatalogEditDeps } from '../chat/catalogEdit'
+import { catalogEditStamp, clearOrphanLock, droppedIds, pidAlive, readEditState, saveProviderEntry, sweepCatalogTemps, type CatalogEditDeps } from '../chat/catalogEdit'
 import { resolveProfileCatalog } from '../chat/profileCatalog'
 
 let home: string
@@ -112,8 +114,11 @@ describe('table SW', () => {
     expect(resolveProfileCatalog({ homeDir: home }).profiles.has('keep-a')).toBe(true)
     expect(resolveProfileCatalog({ homeDir: home }).profiles.has('relay-a')).toBe(false)
     // Restart: the startup sweep removes the stranded temp file.
+    // The dead writer's lock is still there until the restart clears it.
+    expect(fs.existsSync(lockFile())).toBe(true)
     expect(sweepCatalogTemps(home)).toEqual(stranded)
     expect(fs.readdirSync(path.join(home, '.kawai')).filter(name => name.endsWith('.tmp'))).toEqual([])
+    expect(fs.existsSync(lockFile())).toBe(false)
   })
 
   test('SW3 a failed rename in-process removes its temp file and leaves the target unchanged', async () => {
@@ -175,9 +180,9 @@ describe('table SW', () => {
     expect(outcome.kind).toBe('saved')
   })
 
-  test('SW5 replaceModeDrops resolves through the production catalog', () => {
+  test('SW5 droppedIds resolves through the production catalog', () => {
     const candidate = JSON.stringify({ claude: { models: { opus: { model: 'claude-opus-5-5' } } } })
-    const dropped = replaceModeDrops({ homeDir: home }, candidate)
+    const dropped = droppedIds({ homeDir: home }, candidate)
     expect(dropped).not.toContain('opus')
     expect(dropped).toContain('sonnet')
   })
@@ -196,5 +201,86 @@ describe('table SW', () => {
     expect(after.relay.limitResetTimeZone).toBe('Asia/Shanghai')
     expect(after.relay.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('s')
     expect(after.relay.models['relay-sonnet']).toEqual({ label: 'Relay Sonnet', family: 'claude', model: 'claude-sonnet-5-5' })
+  })
+})
+
+const lockFile = () => path.join(home, '.kawai', '.providers.json.lock')
+
+/** A pid that existed and is now dead (reaped), and a live holder. */
+function deadPid(): number {
+  const child = Bun.spawnSync(['true'])
+  return child.pid
+}
+
+describe('I4 and cross-process recovery', () => {
+  // @covers: provider-setup › The setup write path is safe under failure and concurrency › A later save names the ids it removes
+  test('I4 a later save that removes a model key previews it and writes nothing unconfirmed', async () => {
+    seedUserFile({ relay: { label: 'Relay', env: { ANTHROPIC_BASE_URL: 'https://relay.example.test' }, models: { 'relay-a': { model: 'a' }, 'relay-b': { model: 'b' } } } })
+    const before = fs.readFileSync(providersFile(), 'utf8')
+    const outcome = await saveProviderEntry(deps(), edit({ authTokenEnv: undefined, headers: undefined, models: [{ key: 'relay-a' }] }))
+    expect(outcome).toMatchObject({ kind: 'replace-preview', dropped: ['relay-b'] })
+    expect(fs.readFileSync(providersFile(), 'utf8')).toBe(before)
+    const confirmed = await saveProviderEntry(deps(), edit({ authTokenEnv: undefined, headers: undefined, models: [{ key: 'relay-a' }], confirmReplace: ['relay-b'] }))
+    expect(confirmed.kind).toBe('saved')
+    expect(resolveProfileCatalog({ homeDir: home }).profiles.has('relay-b')).toBe(false)
+  })
+
+  test('I4 the sibling profiles.json counts: a Codex id it defines is not reported as dropped', () => {
+    fs.mkdirSync(path.join(home, '.kawai'), { recursive: true })
+    fs.writeFileSync(path.join(home, '.kawai', 'profiles.json'), JSON.stringify({ cx: { label: 'Codex', runtime: 'codex' } }))
+    const candidate = JSON.stringify({ relay: { env: { ANTHROPIC_BASE_URL: 'https://relay.example.test' }, models: { 'relay-a': {} } } })
+    expect(droppedIds({ homeDir: home }, candidate)).not.toContain('cx')
+  })
+
+  test('SW2 a lock held by a live process refuses the save as a conflict; nothing is written', async () => {
+    const before = seedUserFile()
+    const holder = Bun.spawn(['sleep', '30'])
+    try {
+      fs.writeFileSync(lockFile(), `${holder.pid}\n`)
+      const outcome = await saveProviderEntry(deps(), edit({ credentials: { RELAY_TOKEN: 't' } }))
+      expect(outcome.kind).toBe('conflict')
+      expect(fs.readFileSync(providersFile(), 'utf8')).toBe(before)
+      expect(writes).toEqual([])
+      // A live holder's lock is never cleared.
+      expect(clearOrphanLock(home)).toBe(false)
+      expect(fs.existsSync(lockFile())).toBe(true)
+    } finally {
+      holder.kill()
+    }
+  })
+
+  test('SW2 a lock whose holder died is an orphan: the save clears it and proceeds, then releases', async () => {
+    seedUserFile()
+    const pid = deadPid()
+    expect(pidAlive(pid)).toBe(false)
+    fs.writeFileSync(lockFile(), `${pid}\n`)
+    const outcome = await saveProviderEntry(deps(), edit())
+    expect(outcome.kind).toBe('saved')
+    expect(fs.existsSync(lockFile())).toBe(false)
+    expect(fs.readdirSync(path.join(home, '.kawai')).filter(name => name.startsWith('.providers.json.lock'))).toEqual([])
+  })
+
+  test('SW3 the startup sweep removes a dead writer temp and keeps a live writer temp', () => {
+    seedUserFile()
+    const dir = path.join(home, '.kawai')
+    const holder = Bun.spawn(['sleep', '30'])
+    try {
+      const dead = `.providers.json.${deadPid()}.abcdef.tmp`
+      const live = `.providers.json.${holder.pid}.abcdef.tmp`
+      const staged = `.providers.json.lock.${deadPid()}.abcdef`
+      for (const name of [dead, live, staged]) fs.writeFileSync(path.join(dir, name), '{}')
+      expect(sweepCatalogTemps(home).sort()).toEqual([dead, staged].sort())
+      expect(fs.existsSync(path.join(dir, live))).toBe(true)
+    } finally {
+      holder.kill()
+    }
+  })
+
+  test('SW3 a refused credential import leaves the catalog and no temp file', async () => {
+    const before = seedUserFile()
+    const outcome = await saveProviderEntry(deps({ setCredential: async () => { throw new Error('store full') } }), edit({ credentials: { RELAY_TOKEN: 't' } }))
+    expect(outcome).toMatchObject({ kind: 'refused', field: 'credentials.RELAY_TOKEN' })
+    expect(fs.readFileSync(providersFile(), 'utf8')).toBe(before)
+    expect(fs.readdirSync(path.join(home, '.kawai')).filter(name => name.startsWith('.providers.json.'))).toEqual([])
   })
 })

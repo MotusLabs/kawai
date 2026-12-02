@@ -70,6 +70,7 @@ import { ClaudeUsageFacts } from './usageFacts.js'
 import { ControlInvocation, genuineQuery, sampleCleanupAtStop } from './sdkControlCleanup.js'
 import { UsageControls } from './usageControls.js'
 import type { ClaudeSessionOptions } from './sessionOptions.js'
+import { noteAssistantEvidence, noteRetryEvidence } from './failureEvidence.js'
 export type { ClaudeQueryFactory, ClaudeSessionOptions } from './sessionOptions.js'
 
 export class ClaudeSession {
@@ -308,10 +309,14 @@ export class ClaudeSession {
     switch (message.type) {
       case 'system':
         if (message.subtype === 'init') return this.init(generation, message)
-        if (message.subtype === 'api_retry') this.usage.apiRetry(frame, bound)
+        if (message.subtype === 'api_retry') {
+          this.usage.apiRetry(frame, bound)
+          noteRetryEvidence(bound, frame)
+        }
         return this.frames.system(message)
       case 'assistant': {
         this.usage.assistant(frame, bound)
+        noteAssistantEvidence(bound, frame)
         const content = this.frames.assistant(message)
         const turn = this.active()
         if (!content || !turn) return

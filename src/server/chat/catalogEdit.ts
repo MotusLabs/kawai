@@ -1,13 +1,18 @@
 // The one owned write path for setup-surface catalog edits (relay-setup-flow
 // group 1; umbrella D13). A save validates the whole resulting user-level
 // providers.json through the production parser, checks the stamp the editor
-// read (a mismatch is a conflict that overwrites nothing), refuses the first
-// user-level save until the operator confirmed the shipped ids replace mode
-// drops (F1, SW5), imports credential values into the store only, and writes
-// the file atomically: a temp file beside it, fsync, rename, directory fsync.
-// A crash before the rename leaves the previous file serving; the temp files
-// it strands are swept at startup (SW3). Saves are serialized per home, so the
-// stamp check and the rename are one step within this server.
+// read (a mismatch is a conflict that overwrites nothing), refuses any save
+// that would stop offering an id until the operator confirmed exactly those
+// ids (F1, SW5, I4: the first user-level save's replace mode, or a later edit
+// removing a model), stages the file durably beside the target, imports
+// credential values into the store only, then renames and fsyncs the
+// directory. A crash before the rename leaves the previous file serving. A
+// value imported before a crash that preceded the rename stays in the store
+// unbound — harmless, and the retry imports it again. Saves are serialized
+// per home in-process and across processes by a lock file holding its
+// owner's pid: a lock whose pid is dead is an orphan and is cleared at
+// startup and whenever a save finds the lock taken (D11). Temp files a dead
+// writer stranded are swept at startup (SW3); a live writer's are kept.
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -27,7 +32,9 @@ export interface CatalogEditDeps {
 
 const REQUEST_FIELDS = new Set(['stamp', 'providerId', 'label', 'baseUrl', 'authTokenEnv', 'headers', 'models', 'credentials', 'confirmReplace'])
 const MODEL_FIELDS = new Set(['key', 'label', 'model'])
-const TEMP_PATTERN = /^\.providers\.json\.\d+\.[0-9a-f]+\.tmp$/
+const TEMP_PATTERN = /^\.providers\.json\.(\d+)\.[0-9a-f]+\.tmp$/
+const LOCK_NAME = '.providers.json.lock'
+const STAGED_LOCK_PATTERN = /^\.providers\.json\.lock\.(\d+)\.[0-9a-f]+$/
 
 const userFiles = (home: string) => ({
   dir: path.join(home, '.kawai'),
@@ -213,11 +220,14 @@ function definedIds(catalog: ProfileCatalog): Set<string> {
 }
 
 /**
- * The shipped ids a first user-level save would stop offering (F1, SW5),
- * through the production resolution: the current catalog of the home beside
- * the candidate file resolved as the only user-level file of a scratch home.
+ * The ids a save would stop offering (F1, SW5, I4), through the production
+ * resolution: the home's current global catalog against the same home with
+ * only providers.json replaced by the candidate — a scratch home holding the
+ * real sibling profiles.json bytes. Shipped Codex ids count; the synthetic
+ * `default` never does (it is always offered). Project layers are outside a
+ * setup save's reach and are not consulted.
  */
-export function replaceModeDrops(ctx: CatalogEditDeps['ctx'], candidate: string): string[] {
+export function droppedIds(ctx: CatalogEditDeps['ctx'], candidate: string): string[] {
   const base: ProfileCatalogContext = { ...ctx }
   delete base.projectPath
   const current = definedIds(resolveProfileCatalog(base))
@@ -225,11 +235,80 @@ export function replaceModeDrops(ctx: CatalogEditDeps['ctx'], candidate: string)
   try {
     fs.mkdirSync(path.join(scratch, '.kawai'), { mode: 0o700 })
     fs.writeFileSync(path.join(scratch, '.kawai', 'providers.json'), candidate)
+    const profiles = readBytes(userFiles(ctx.homeDir).profiles)
+    if (profiles !== null) fs.writeFileSync(path.join(scratch, '.kawai', 'profiles.json'), profiles)
     const next = definedIds(resolveProfileCatalog({ ...base, homeDir: scratch }))
     return [...current].filter(id => !next.has(id)).sort()
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true })
   }
+}
+
+/** Whether a pid names a live process (the lock's and the sweep's liveness predicate). */
+export function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // EPERM: the process exists under another user.
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** The lock's owner pid, or null when absent or unreadable. */
+function lockOwner(lock: string): number | null {
+  const bytes = readBytes(lock)
+  if (bytes === null) return null
+  const pid = Number(bytes.toString('utf8').trim())
+  return Number.isInteger(pid) && pid > 0 ? pid : 0
+}
+
+/** Clear the lock when its holder is dead (orphan clearance); true when it was cleared. */
+export function clearOrphanLock(home: string): boolean {
+  const lock = path.join(userFiles(home).dir, LOCK_NAME)
+  let inode: number
+  try {
+    inode = fs.statSync(lock).ino
+  } catch {
+    return false
+  }
+  const owner = lockOwner(lock)
+  if (owner === null || pidAlive(owner)) return false
+  // Remove only the file whose owner was read: a lock another process took
+  // meanwhile has a new inode. (A residual window between this stat and the
+  // unlink remains; two processes clearing one orphan at once is the case.)
+  try {
+    if (fs.statSync(lock).ino !== inode) return false
+  } catch {
+    return false
+  }
+  fs.rmSync(lock, { force: true })
+  return true
+}
+
+/** Take the cross-process lock, or null when a live process holds it. */
+function acquireLock(home: string): (() => void) | null {
+  const dir = userFiles(home).dir
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const lock = path.join(dir, LOCK_NAME)
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    // The pid is written first and the lock appears whole through link(2),
+    // so no reader ever sees an empty lock and mistakes it for an orphan.
+    const staged = path.join(dir, `${LOCK_NAME}.${process.pid}.${randomBytes(6).toString('hex')}`)
+    fs.writeFileSync(staged, `${process.pid}\n`, { mode: 0o600 })
+    try {
+      fs.linkSync(staged, lock)
+      return () => { if (lockOwner(lock) === process.pid) fs.rmSync(lock, { force: true }) }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      // Found taken: clear an orphan and try once more.
+      if (!clearOrphanLock(home)) return null
+    } finally {
+      fs.rmSync(staged, { force: true })
+    }
+  }
+  return null
 }
 
 const saveQueues = new Map<string, Promise<unknown>>()
@@ -249,24 +328,39 @@ export function saveProviderEntry(deps: CatalogEditDeps, body: unknown): Promise
   if ('kind' in checked) return Promise.resolve(checked)
   const req = checked
   return serialized(deps.ctx.homeDir, async () => {
-    const files = userFiles(deps.ctx.homeDir)
-    const doc = readUserDocument(deps.ctx.homeDir)
-    if (!doc.ok) return refused('file', `${doc.error} Repair the file by hand before editing it here.`)
-    const next = { ...doc.value, [req.providerId]: overlayEntry(doc.value[req.providerId], req) }
-    const parsed = parseProviderCatalogValue(next, files.providers, true)
-    if (!parsed.ok) return refused(fieldOfParserError(parsed.error), parsed.error)
-    const stamp = catalogEditStamp(deps.ctx.homeDir)
-    if (stamp !== req.stamp) {
-      return { kind: 'conflict', stamp, error: 'The catalog changed since the editor read it; reload and apply the edit again. Nothing was written.' }
+    const release = acquireLock(deps.ctx.homeDir)
+    if (!release) {
+      return { kind: 'conflict', stamp: catalogEditStamp(deps.ctx.homeDir), error: 'Another Kawai process is saving the catalog; try again in a moment. Nothing was written.' }
     }
-    const text = `${JSON.stringify(next, null, 2)}\n`
-    if (!userLevelInEffect(deps.ctx)) {
-      const dropped = replaceModeDrops(deps.ctx, text)
-      const confirmed = [...(req.confirmReplace ?? [])].sort()
-      if (req.confirmReplace === undefined || confirmed.length !== dropped.length || confirmed.some((id, i) => id !== dropped[i])) {
-        return { kind: 'replace-preview', stamp, dropped }
-      }
+    try {
+      return await saveLocked(deps, req)
+    } finally {
+      release()
     }
+  })
+}
+
+async function saveLocked(deps: CatalogEditDeps, req: ProviderEditRequest): Promise<ProviderEditOutcome> {
+  const files = userFiles(deps.ctx.homeDir)
+  const doc = readUserDocument(deps.ctx.homeDir)
+  if (!doc.ok) return refused('file', `${doc.error} Repair the file by hand before editing it here.`)
+  const next = { ...doc.value, [req.providerId]: overlayEntry(doc.value[req.providerId], req) }
+  const parsed = parseProviderCatalogValue(next, files.providers, true)
+  if (!parsed.ok) return refused(fieldOfParserError(parsed.error), parsed.error)
+  const stamp = catalogEditStamp(deps.ctx.homeDir)
+  if (stamp !== req.stamp) {
+    return { kind: 'conflict', stamp, error: 'The catalog changed since the editor read it; reload and apply the edit again. Nothing was written.' }
+  }
+  const text = `${JSON.stringify(next, null, 2)}\n`
+  const dropped = droppedIds(deps.ctx, text)
+  if (dropped.length > 0) {
+    const confirmed = [...(req.confirmReplace ?? [])].sort()
+    if (req.confirmReplace === undefined || confirmed.length !== dropped.length || confirmed.some((id, i) => id !== dropped[i])) {
+      return { kind: 'replace-preview', stamp, dropped }
+    }
+  }
+  const temp = stageTemp(files.dir, files.providers, text)
+  try {
     for (const [name, value] of Object.entries(req.credentials ?? {})) {
       try {
         await deps.setCredential(name, value)
@@ -274,12 +368,19 @@ export function saveProviderEntry(deps: CatalogEditDeps, body: unknown): Promise
         return refused(`credentials.${name}`, `The credential store refused ${name}; the catalog was not written.`)
       }
     }
-    writeAtomically(files.dir, files.providers, text, deps.beforeRename)
-    return { kind: 'saved', stamp: catalogEditStamp(deps.ctx.homeDir), replaceInEffect: true }
-  })
+    deps.beforeRename?.(temp)
+    fs.renameSync(temp, files.providers)
+  } finally {
+    // A failed import or rename removes this process's own temp file; a
+    // crash leaves it for the startup sweep.
+    fs.rmSync(temp, { force: true })
+  }
+  fsyncDir(files.dir)
+  return { kind: 'saved', stamp: catalogEditStamp(deps.ctx.homeDir), replaceInEffect: true }
 }
 
-function writeAtomically(dir: string, target: string, text: string, beforeRename?: (temp: string) => void): void {
+/** Write the candidate durably beside the target, named with this pid. */
+function stageTemp(dir: string, target: string, text: string): string {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   const temp = path.join(dir, `.providers.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`)
   let mode = 0o644
@@ -295,15 +396,10 @@ function writeAtomically(dir: string, target: string, text: string, beforeRename
   } finally {
     fs.closeSync(fd)
   }
-  try {
-    beforeRename?.(temp)
-    fs.renameSync(temp, target)
-  } catch (error) {
-    // A failed rename in this process removes its own temp file; a crash
-    // leaves it for the startup sweep.
-    fs.rmSync(temp, { force: true })
-    throw error
-  }
+  return temp
+}
+
+function fsyncDir(dir: string): void {
   try {
     const dfd = fs.openSync(dir, 'r')
     try { fs.fsyncSync(dfd) } finally { fs.closeSync(dfd) }
@@ -312,7 +408,11 @@ function writeAtomically(dir: string, target: string, text: string, beforeRename
   }
 }
 
-/** Remove temp files a crash stranded beside the user catalog (SW3); returns the removed names. */
+/**
+ * Startup recovery (SW3, D11): remove temp files whose writer pid is dead and
+ * clear an orphan lock. A live pid's temp may be an in-flight save of another
+ * process and is kept. Returns the removed temp names.
+ */
 export function sweepCatalogTemps(home: string): string[] {
   const dir = userFiles(home).dir
   let names: string[]
@@ -321,9 +421,11 @@ export function sweepCatalogTemps(home: string): string[] {
   } catch {
     return []
   }
+  clearOrphanLock(home)
   const removed: string[] = []
   for (const name of names) {
-    if (!TEMP_PATTERN.test(name)) continue
+    const match = TEMP_PATTERN.exec(name) ?? STAGED_LOCK_PATTERN.exec(name)
+    if (!match || pidAlive(Number(match[1]))) continue
     try {
       fs.rmSync(path.join(dir, name), { force: true })
       removed.push(name)

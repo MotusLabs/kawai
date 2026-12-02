@@ -90,9 +90,16 @@ Source pin: `f52963d0ab20d5ff9693fcd941e3c3f17970aa26`.
 
 **F1 — Replace mode stays honest (SW5).** Until the held install modes
 land, the first user-level save on an install without user files makes the
-shipped catalog disappear for every id the new file does not define. The
-editor computes that difference through the production resolution, shows it,
-and writes only after the operator confirms. Alternatives rejected: (a)
+shipped catalog disappear for every id the new file does not define, and a
+later save can remove an offered model key. Every save (r2, decision-ceef9609)
+compares the current and candidate global picker offers through the
+production resolution with no project path, using the real sibling
+`profiles.json` and the effective shipped catalog (embedded fallback
+included); the synthesized `default` is always offered and never listed.
+Under the save serialization and before any write, the editor shows the
+exact set of offered ids the candidate removes and writes only when the
+operator confirms exactly that set. Project-layer offers are outside this
+guard: the editor owns only the user-level file. Alternatives rejected: (a)
 copying the shipped catalog into the user file silently, which brings back
 the copy-to-override problem without saying so; (b) blocking the write path
 on the held lineage, which would hold every unheld group too. Offering an
@@ -131,7 +138,7 @@ per profile and returns them only to the requesting client.
 | SW2 | two saves race; the second carries the stamp the first replaced | the second gets `conflict` with the current stamp; nothing partial lands |
 | SW3 | crash between temp-file write and rename | the previous catalog keeps serving; no temp file is left beside the target after restart |
 | SW4 | editor save with a token value and a header value | the catalog entry holds variable names only; the values are in the credential store only |
-| SW5 | first save on an install with no user-level file | a preview lists every shipped id that would stop being offered; unconfirmed → nothing written; confirmed → file written and the listing shows replace in effect |
+| SW5 | first save on an install with no user-level file, or any save removing an offered id | a preview lists every id that would stop being offered in the global picker (shipped Codex ids included, `default` never); unconfirmed or a different set → nothing written; confirmed → file written and the listing shows replace in effect |
 | SW6 | save into an existing user file | only the edited entry changes (other entries byte-preserved after re-serialization) |
 
 ### Listing and preview table LP

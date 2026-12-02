@@ -41,7 +41,7 @@ import { auditDeniedCard, auditHookReplay, auditSpawnEnd, claudeSpawnLaunch, cre
 import { QuestionDeadlines } from './claudeQuestionDeadlines'
 import { callKey, forwardedCallbacks, mergedTaskRecords, mergedTasks, mergedWorkers, promptEnvelope, recordedContext, resolvedDraft, timeoutNote } from './claudeRuntimeViews'
 import { requestOutcome } from './codexRuntimeSupport'
-import { ChatEventSequencer, chatDraftOf, type ChatEventDraft } from './runtimeEvents'
+import { ChatEventSequencer, chatDraftOf, liveFailureContext, type ChatEventDraft, type LiveFailureContext } from './runtimeEvents'
 import { OwnedWork, TerminalJoin, outsideRuntime } from './runtimeOwnership'
 import { DeliveredTurns } from './deliveredTurns'
 import { QueuedEchoes } from './queuedEchoes'
@@ -69,6 +69,8 @@ class ClaudeChatDriver implements ChatAgentDriver {
   private readonly images = new Map<string, ChatImage[]>()
   private killed = false
   private dead = false
+  /** The current spawn's failure context (relay-setup-flow 4.4); undefined before the first spawn. */
+  private failureContext: LiveFailureContext | undefined
   private sessionId: string | null
   private projectPath: string
   private executablePath: string | undefined
@@ -329,6 +331,8 @@ class ClaudeChatDriver implements ChatAgentDriver {
   private ensure(): Promise<ClaudeAgentDriver | null> {
     return this.boot.ensure(() => {
       const spawn = claudeSpawnLaunch({ ...this.options, projectPath: this.projectPath, claudeExecutablePath: this.executablePath, injected: Boolean(this.options.queryFactory) })
+      // The spawn's context for a live failure's class (relay-setup-flow 4.4, I6).
+      this.failureContext = liveFailureContext({ profileId: this.options.claudeProfileId, projectPath: this.projectPath, ...(this.options.profileCatalogHome ? { profileCatalogHome: this.options.profileCatalogHome } : {}), ...(this.options.getProviderEnvSnapshot ? { snapshot: this.options.getProviderEnvSnapshot() } : {}), spawn })
       this.dead = false
       return () => this.create(this.innerOptions(spawn), this.options.queryFactory, this.options.wire)
     }, (error) => {
@@ -453,7 +457,7 @@ class ClaudeChatDriver implements ChatAgentDriver {
       }
       case 'error':
         // An unexpected exit is reported once, by onProcessEnd.
-        if (event.error.message !== PROCESS_EXIT) this.emit({ type: 'error', message: event.error.message }, event.at)
+        if (event.error.message !== PROCESS_EXIT) this.emit(chatDraftOf(event, this.failureContext)!, event.at)
         break
       default: {
         if (event.type === 'turn_started') {

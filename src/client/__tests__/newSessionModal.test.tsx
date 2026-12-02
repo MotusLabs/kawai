@@ -1128,7 +1128,9 @@ describe('NewSessionModal open-transition race', () => {
     // Master fetched the catalog twice on open (stale path from the first
     // render, refetch after the init effect set the default); the render-phase
     // init means one fetch per endpoint, for the right path.
-    expect(urls.filter((url) => url.startsWith('/api/chat/profiles'))).toEqual([
+    // The catalog endpoint itself; the picker marks (relay-setup-flow D10)
+    // are a separate, later read of /api/chat/profiles/availability.
+    expect(urls.filter((url) => url.startsWith('/api/chat/profiles') && !url.startsWith('/api/chat/profiles/'))).toEqual([
       '/api/chat/profiles?projectPath=%2Fbase',
     ])
     expect(urls.filter((url) => url.startsWith('/api/chat/groups'))).toEqual([

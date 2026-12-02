@@ -66,6 +66,8 @@ export interface CatalogSourceRow {
   reason?: string
   /** The supported setting to use instead, for a rejection. */
   supported?: string
+  /** Entry-level problems in a file that still loaded. */
+  warnings?: string[]
 }
 
 /** One credential variable of the composed environment. */
@@ -73,7 +75,8 @@ export interface CredentialSourceRow {
   name: string
   state: 'set' | 'blank' | 'unset'
   kind: 'secret-source' | 'launch-env' | null
-  source: 'store' | 'seed' | 'none'
+  /** `process`: the server's own environment; `none`: nothing provides it. */
+  source: 'store' | 'seed' | 'process' | 'none'
 }
 
 export interface CredentialCollisionRow {
@@ -164,7 +167,9 @@ export interface ConnectionDiagnostic {
 
 /** POST /api/chat/profiles/test */
 export type ConnectionTestResult =
-  | { kind: 'result'; profileId: string; diagnostic: ConnectionDiagnostic; durationMs: number }
+  | { kind: 'result'; profileId: string; diagnostic: ConnectionDiagnostic; durationMs: number; /** Redacted, tail-capped output. */ output?: string }
+  /** The launch could not be composed or spawned; the message is redacted. */
+  | { kind: 'error'; profileId: string; message: string }
   | { kind: 'busy'; profileId: string; providerId: string }
   | { kind: 'not-supported'; profileId: string; loginCheck: { ok: boolean; message: string } }
 

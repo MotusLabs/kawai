@@ -459,6 +459,12 @@ export function startServer(): void {
       setCredential: (name, value) => credentials.store.set(name, value, 'secret-source'),
     }),
     ...(credentialsReady ? { ready: credentialsReady } : {}),
+    setup: {
+      spawnInput: (profileId, projectPath) => chatSessionManager.setupSpawnInput(profileId, projectPath),
+      credentialListing: () => credentials.composition.listing(withheldCredentialNamesAt({}, {
+        getAppSetting: key => db.getAppSetting(key), setAppSetting: () => {}, secretSourceKeys: () => credentials.composition.secretSourceKeys(),
+      }), credentialMigration),
+    },
   })
   app.route('/api/chat/groups', createTeamGroupRoutes({
     groupProfileCounts: (teamId, groupId) => chatSessionManager.groupProfileCounts(teamId, groupId),

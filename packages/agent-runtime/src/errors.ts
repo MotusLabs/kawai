@@ -36,6 +36,22 @@ export type AgentErrorCategory =
   /** A defect inside the runtime. */
   | 'internal'
 
+/**
+ * Structured evidence of a failed provider request: the HTTP status, the
+ * runtime's error class, and the response body's structured `type` and
+ * `code`, each null when the failure did not state it. Read from structured
+ * fields only, never from prose; additive (relay-setup-flow F3).
+ */
+export interface AgentErrorEvidence {
+  status: number | null
+  /** The runtime's own class for the failure (Claude: `rate_limit`, `authentication_failed`, …). */
+  errorClass: string | null
+  /** The body's `error.type` (or a gateway's top-level `type`). */
+  type: string | null
+  /** The body's `error.code` (or `error.details.error_code`). */
+  code: string | null
+}
+
 /** The serializable form of every runtime error. */
 export interface AgentErrorInfo {
   category: AgentErrorCategory
@@ -43,6 +59,8 @@ export interface AgentErrorInfo {
   message: string
   /** A provider- or runtime-specific code when one is known. */
   code?: string
+  /** A failed provider request's structured evidence, when the turn reported one. */
+  evidence?: AgentErrorEvidence
 }
 
 export class AgentRuntimeError extends Error {

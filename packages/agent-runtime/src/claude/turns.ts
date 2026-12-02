@@ -7,7 +7,7 @@
 // what is known and null for the rest.
 import type { SDKResultMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ImageInput, TurnOutcome, TurnResult } from '../contract.js'
-import { AgentRuntimeError, type AgentErrorInfo } from '../errors.js'
+import { AgentRuntimeError, type AgentErrorEvidence, type AgentErrorInfo } from '../errors.js'
 import type { BeforeSubmit, SubmitContext } from '../options.js'
 import type { TokenUsage } from '../usage/types.js'
 import { envelopeFields, type ComposedEnvelope } from './compose.js'
@@ -36,6 +36,8 @@ export interface Turn {
   result: Promise<TurnResult>
   /** The host's checked composition for this turn's own prompt (R4), or null. */
   envelope?: ComposedEnvelope | null
+  /** The latest failed request's structured evidence (relay-setup-flow F3), or null. */
+  failureEvidence?: AgentErrorEvidence | null
 }
 
 export function newTurn(turnId: string, messageUuid: string | null, text: string): Turn {

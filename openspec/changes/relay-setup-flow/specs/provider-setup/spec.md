@@ -16,7 +16,8 @@ validates through the production parsers, saves user-level catalog files
 atomically, and reports a stale catalog stamp as a conflict that overwrites
 nothing. An invalid entry SHALL refuse the write whole, naming the field.
 Edited credential values SHALL go only into the credential store, and no
-save SHALL drop a shipped id without an operator-confirmed preview naming it.
+save SHALL drop a shipped id from the global picker's offers unless the
+operator confirmed exactly the ids it removes.
 
 #### Scenario: Invalid entry refuses whole
 - **WHEN** an operator saves a provider entry with a malformed base URL or an unknown field
@@ -29,6 +30,10 @@ save SHALL drop a shipped id without an operator-confirmed preview naming it.
 #### Scenario: A first save states what replace mode drops
 - **WHEN** an operator saves the first user-level catalog file on an install that has none
 - **THEN** the editor first previews every shipped id that would stop being offered, and nothing is written unless the operator confirms that preview
+
+#### Scenario: A later save names the ids it removes
+- **WHEN** a save to an existing user-level catalog removes a model key the global picker offers
+- **THEN** the editor previews that id first, and nothing is written unless the operator confirms exactly that set
 
 ### Requirement: Configuration sources are listed with their status
 The system SHALL list every configuration source profile resolution reads:

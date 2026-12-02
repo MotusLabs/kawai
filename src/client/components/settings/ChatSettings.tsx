@@ -1,5 +1,6 @@
 // ChatSettings.tsx - the Chat tab of the Settings modal: the Claude provider
-// environment settings, a pointer to the per-team default approval policy
+// environment settings, the relay provider block (configuration sources and
+// the provider editor, relay-setup-flow), a pointer to the per-team default approval policy
 // (unify-approval-defaults D1: set on the Team page, not here), the chat font
 // size, and the server-persisted question auto-answer wait. The drafts live
 // in the modal shell and commit on Save (design D5); the auto-answer wait
@@ -7,6 +8,7 @@
 import type { Ref } from 'react'
 import ChatProviderSettings, { type ChatProviderSettingsHandle } from '../ChatProviderSettings'
 import FontSizeStepper from '../FontSizeStepper'
+import ProviderSettingsSection from '../providerSetup/ProviderSettingsSection'
 import QuestionAutoAnswerSetting from './QuestionAutoAnswerSetting'
 import {
   CHAT_FONT_SIZE_MIN,
@@ -29,6 +31,8 @@ export default function ChatSettings({
   return (
     <>
       <ChatProviderSettings ref={providerSettingsRef} onBusyChange={onProviderBusyChange} />
+
+      <ProviderSettingsSection />
 
       <div className="border-t border-border pt-4">
         <label className="mb-2 block text-xs text-secondary">

@@ -3,6 +3,7 @@
 // whose team is offered setup and has no group to choose, user-level groups
 // included, shows the missing-groups notice.
 import { useClaudeProfiles } from './chat/useClaudeProfiles'
+import ProviderSetupSection, { profileOptionLabel, warningsBesideSources } from './providerSetup/ProviderSetupSection'
 import { capWarning, useTeamGroups } from './chat/useTeamGroups'
 import MissingGroupsNotice from './chat/MissingGroupsNotice'
 import { useEffect, useRef, useState } from 'react'
@@ -570,9 +571,9 @@ export default function NewSessionModal({
                 onChange={event => setClaudeProfileId(event.target.value)}>
                 {profilePickerGroups(catalog.profiles).map(group => group.optgroup
                   ? <optgroup key={group.providerId} label={group.providerLabel}>
-                      {group.models.map(profile => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
+                      {group.models.map(profile => <option key={profile.id} value={profile.id}>{profileOptionLabel(profile.label, catalog.absent.has(profile.id))}</option>)}
                     </optgroup>
-                  : group.models.map(profile => <option key={profile.id} value={profile.id}>{profile.label}</option>))}
+                  : group.models.map(profile => <option key={profile.id} value={profile.id}>{profileOptionLabel(profile.label, catalog.absent.has(profile.id))}</option>))}
               </select>
             </label>
             {catalog.loading && <p className="mt-1 text-xs text-secondary">Loading profiles…</p>}
@@ -580,7 +581,8 @@ export default function NewSessionModal({
               <p role="alert">{catalog.error}</p>
               <button type="button" className="btn mt-1" onClick={catalog.retry}>Retry profiles</button>
             </div>}
-            {catalog.warnings.map(warning => <p key={warning} role="status" className="mt-1 text-xs text-amber-400">{warning}</p>)}
+            {warningsBesideSources(catalog.warnings, catalog.sources).map(warning => <p key={warning} role="status" className="mt-1 text-xs text-amber-400">{warning}</p>)}
+            {!catalog.loading && !catalog.error && <ProviderSetupSection sources={catalog.sources} profileId={claudeProfileId} projectPath={projectPath} onCatalogChanged={catalog.retry} />}
             <label className="mt-3 block text-xs text-secondary">Group
               <select aria-label="Group" className="input mt-1.5" value={groupId}
                 onChange={event => setGroupId(event.target.value)}>

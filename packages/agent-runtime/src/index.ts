@@ -3,7 +3,7 @@
 // Runtime drivers live behind ./claude and ./codex.
 export type { JsonPrimitive, JsonValue, JsonObject } from './json.js'
 export { AgentRuntimeError } from './errors.js'
-export type { AgentErrorCategory, AgentErrorInfo } from './errors.js'
+export type { AgentErrorCategory, AgentErrorEvidence, AgentErrorInfo } from './errors.js'
 export type {
   AgentDriver,
   AgentRuntimeKind,

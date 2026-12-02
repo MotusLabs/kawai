@@ -5,6 +5,7 @@
 // stay in the driver; this file is SDK-agnostic so the client never imports
 // the agent SDK.
 
+import type { ConnectionDiagnostic } from './providerSetup'
 import type { ChatPeerTaskContext, RevisionNotice } from './teamTasks'
 import type { ChatHandoffPackage } from './team'
 import type { WorkspaceMessageContext } from './planWorkspace'
@@ -294,7 +295,12 @@ export type ChatEvent =
        */
       kind?: 'compacted' | 'capacity_recovery'
     })
-  | (ChatEventBase & { type: 'error'; message: string })
+  | (ChatEventBase & {
+      type: 'error'
+      message: string
+      /** A live failed turn's connection class with its evidence (relay-setup-flow 4.4); limit-shaped failures carry none. */
+      diagnostic?: ConnectionDiagnostic
+    })
 
 /** How a pending approval/question request ended. */
 export type ChatRequestOutcome =
