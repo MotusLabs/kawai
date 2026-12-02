@@ -105,6 +105,12 @@ export interface AttentionItem {
    * client that ignores it, or an item without it, renders the link (AD3).
    */
   detail?: AttentionDetail
+  /**
+   * Incident advice attached to this item (process-quota-history-and-
+   * incident-advice D6): a context-exhaustion or plan-stall item links to
+   * its recommendation in Insights (the former Metrics tab) — never a second alert.
+   */
+  advice?: { recommendationId: string }
 }
 
 /** The request an approval or question item answers (D3, AD1–AD2). */

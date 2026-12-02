@@ -2,7 +2,7 @@
 // Tables RC and MG of team-workspace-redesign/design.md (D5): the rework
 // threshold set and Let it continue over the real chat connection and
 // workspace connection layer (RC1–RC6), the agent boundary (RC7: no
-// kawai-team tool reaches either write), and migration 31 (MG1–MG3).
+// kawai-team tool reaches either write), and migration 32 (MG1–MG3).
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import fs from 'node:fs'
@@ -299,12 +299,12 @@ describe('RC7: only the human reaches the rework writes', () => {
   })
 })
 
-describe('MG — migration 31', () => {
-  test('MG1, MG3: from version 30 the migration creates team_settings and rework_acks and leaves team_approval_defaults untouched', () => {
+describe('MG — migration 32', () => {
+  test('MG1, MG3: from version 31 the migration creates team_settings and rework_acks and leaves team_approval_defaults untouched', () => {
     const migration = MIGRATIONS.find(entry => entry.name === 'team-rework-settings')!
-    expect([migration.version, MIGRATIONS.at(-1)!.name]).toEqual([31, 'team-rework-settings'])
+    expect([migration.version, MIGRATIONS.at(-1)!.name]).toEqual([32, 'team-rework-settings'])
     const target = path.join(dir, 'upgrade.sqlite')
-    initDatabase({ path: target, migrations: MIGRATIONS.filter(entry => entry.version < 31) }).close()
+    initDatabase({ path: target, migrations: MIGRATIONS.filter(entry => entry.version < 32) }).close()
     const before = new Database(target)
     expect(before.prepare("SELECT name FROM sqlite_master WHERE name IN ('team_settings', 'rework_acks')").all()).toEqual([])
     before.prepare("INSERT INTO team_approval_defaults (team_id, policy, updated_at) VALUES ('team', 'auto', '2026-10-14T00:00:00.000Z')").run()

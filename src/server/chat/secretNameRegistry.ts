@@ -2,7 +2,8 @@
 // registered-name set every launch withholds. It unions the credential
 // variables named at any parsed catalog layer (any entry state — removal,
 // disabling, or clearing never stops withholding), every header variable
-// (§4's source, empty until headers land), every secret-source store key
+// (relay-headers H2: they arrive with the catalog names, since
+// resolveProfileCatalog collects them per parsed layer), every secret-source store key
 // (the credential store's listing, read at each observation), and the
 // retained names — every
 // name ever registered, persisted as names only in app_settings. Names are
@@ -18,12 +19,12 @@ export interface RetainedNamesDb {
   setAppSetting(key: string, value: string): void
 }
 
-/** The registered-name sources (table W). Catalog layers always contribute;
- * headers and store keys are explicit sources that are empty until §4/§2. */
+/** The registered-name sources (table W). Catalog layers always contribute,
+ * header variables included (relay-headers H2); store keys are explicit. */
 export interface SecretNameSources {
   /** Credential variables named at any parsed catalog layer, any entry state. */
   catalogNames?: Iterable<string>
-  /** Header variables bound by trusted providers (§4). */
+  /** Header variables supplied apart from a catalog (production feeds them through catalogNames). */
   headerVariables?: Iterable<string>
   /** Secret-source store keys (§2). */
   secretSourceKeys?: Iterable<string>
@@ -160,7 +161,7 @@ export interface RegistryContext extends RetainedNamesDb {
 
 /** The registered set for a resolved catalog: its parsed-layer names, the
  * context's secret-source store keys, and whatever the persisted retained
- * set holds (header variables remain an explicit, empty source until §4). */
+ * set holds. The catalog names include every header variable (relay-headers H2). */
 export function catalogRegisteredNames(
   db: RegistryContext | undefined,
   catalog: Pick<ProfileCatalog, 'credentialNames'>

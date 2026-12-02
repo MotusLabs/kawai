@@ -5,7 +5,7 @@
 // command's task, rounds, note, time, and original response, so a replay
 // answers exactly what the first send answered. Written only by the human's
 // Team page commands — no agent tool reaches this store — and read uncached
-// by every workspace snapshot. Both tables are schema migration 31
+// by every workspace snapshot. Both tables are schema migration 32
 // (`team-rework-settings`); this store never creates them, and the migration
 // leaves `team_approval_defaults` alone.
 import type { Database } from 'bun:sqlite'
@@ -33,7 +33,7 @@ CREATE INDEX rework_acks_task ON rework_acks (team_id, task_id);
 
 /** Additive, no backfill: absent rows are the defaults, so no startup reconciliation exists. */
 export const reworkSettingsMigration: Migration = {
-  version: 31,
+  version: 32,
   name: 'team-rework-settings',
   up: db => db.exec(CREATE_REWORK_TABLES_SQL),
 }

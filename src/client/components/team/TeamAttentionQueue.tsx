@@ -4,14 +4,18 @@
 // owner, impact, and next action, never dropped. The next action is a link to
 // where the existing action lives; the queue itself writes nothing. State
 // words are text, not color: the section titles and the owner's kind carry
-// them. On Today (team-workspace-redesign D3) a host passes `renderControl`:
-// each item then expands in place to the control that owns its action, one
-// at a time, and when the expanded item resolves the expanded slot moves to
-// the item now in its place, as focus does; `foldAgentWaits` folds Waiting
-// on agents behind a toggle.
+// them. An item with incident advice (process-quota-history-and-incident-advice
+// D6) also links to it in Insights — the same item, never a second alert. On
+// Today (team-workspace-redesign D3) a host passes `renderControl`: each item
+// then expands in place to the control that owns its action, one at a time,
+// and when the expanded item resolves the expanded slot moves to the item now
+// in its place, as focus does; `foldAgentWaits` folds Waiting on agents behind
+// a toggle.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AttentionItem } from '@shared/teamWorkspace'
+import { useMetricsStore } from '../../stores/metricsStore'
 import { attentionCounts } from '../../stores/teamWorkspaceDataStore'
+import { parseTeamHash, teamHashOf } from '../../utils/teamLocation'
 import { attentionLinkLabel } from './attentionLinks'
 
 const KIND_LABELS: Record<string, string> = {
@@ -59,9 +63,23 @@ export function focusAfterRemoval(previous: readonly string[], current: readonly
   return current[Math.min(index, current.length - 1)] ?? null
 }
 
-function Item({ item, onOpen, control, expanded, onToggle }: {
+/**
+ * Open a recommendation in the current team's Insights area (formerly the
+ * Metrics tab): the reveal target rides the metrics store (the view opens it
+ * once listed) and the location moves to the area. The team is the one the
+ * page shows.
+ */
+export function openAdviceInMetrics(recommendationId: string): void {
+  const location = parseTeamHash(window.location.hash)
+  if (!location) return
+  useMetricsStore.getState().revealAdvice(location.teamKey, recommendationId)
+  window.location.hash = teamHashOf({ teamKey: location.teamKey, tab: 'insights' })
+}
+
+function Item({ item, onOpen, onOpenAdvice, control, expanded, onToggle }: {
   item: AttentionItem
   onOpen: (item: AttentionItem) => void
+  onOpenAdvice: (recommendationId: string) => void
   /** The item's inline control while expanded; undefined = not expandable. */
   control?: ReactNode
   expanded?: boolean
@@ -80,6 +98,10 @@ function Item({ item, onOpen, control, expanded, onToggle }: {
       onClick={() => onOpen(item)}>
       {item.nextAction}<span className="text-secondary"> · {attentionLinkLabel(item.link)}</span>
     </button>
+    {item.advice && <button type="button" className="btn mt-1 ml-1 text-chat-meta" data-testid="attention-advice"
+      aria-label={`View advice: ${item.cause}`} onClick={() => onOpenAdvice(item.advice!.recommendationId)}>
+      View advice
+    </button>}
     {onToggle && <button type="button" className="btn ml-1 mt-1 text-chat-meta" data-testid="attention-expand"
       aria-expanded={expanded === true} aria-controls={controlId} onClick={onToggle}
       aria-label={`${expanded ? 'Hide' : 'Act here'}: ${item.cause}`}>
@@ -89,11 +111,13 @@ function Item({ item, onOpen, control, expanded, onToggle }: {
   </li>
 }
 
-export default function TeamAttentionQueue({ items, loaded, onOpen, renderControl, foldAgentWaits = false }: {
+export default function TeamAttentionQueue({ items, loaded, onOpen, onOpenAdvice = openAdviceInMetrics, renderControl, foldAgentWaits = false }: {
   items: readonly AttentionItem[]
   /** False until the first snapshot arrives, so loading is not read as empty. */
   loaded: boolean
   onOpen: (item: AttentionItem) => void
+  /** Open an item's attached advice; the current team's Insights area by default. */
+  onOpenAdvice?: (recommendationId: string) => void
   /** Today's inline control of a human-required item (D3); absent = links only. */
   renderControl?: (item: AttentionItem) => ReactNode
   /** Fold Waiting on agents behind a toggle (Today). */
@@ -133,7 +157,7 @@ export default function TeamAttentionQueue({ items, loaded, onOpen, renderContro
     {loaded && items.length === 0 && <p className="text-chat-meta text-secondary" data-testid="attention-empty">Nothing needs attention.</p>}
     {human.length > 0 && <div data-testid="attention-human">
       <h4 className="mt-1 text-chat-meta font-medium">Needs you ({human.length})</h4>
-      <ul className="mt-1 space-y-1">{human.map(item => <Item key={item.id} item={item} onOpen={onOpen}
+      <ul className="mt-1 space-y-1">{human.map(item => <Item key={item.id} item={item} onOpen={onOpen} onOpenAdvice={onOpenAdvice}
         {...(renderControl ? {
           control: expanded === item.id ? renderControl(item) : null, expanded: expanded === item.id,
           onToggle: () => setExpanded(current => current === item.id ? null : item.id),
@@ -147,7 +171,7 @@ export default function TeamAttentionQueue({ items, loaded, onOpen, renderContro
         </button>
         : <h4 className="mt-1 text-chat-meta font-medium">Waiting on agents ({agent.length})</h4>}
       {(!foldAgentWaits || agentsOpen) && <ul id="attention-agent-list" className="mt-1 space-y-1">
-        {agent.map(item => <Item key={item.id} item={item} onOpen={onOpen} />)}</ul>}
+        {agent.map(item => <Item key={item.id} item={item} onOpen={onOpen} onOpenAdvice={onOpenAdvice} />)}</ul>}
     </div>}
   </section>
 }
