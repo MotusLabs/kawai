@@ -6,17 +6,15 @@ import path from 'node:path'
 import { isProcDead } from './fixtures/runnerProbe/procState'
 import { buildBunTestArgs, planBatches, type PlannedBatch } from '../planBatches'
 import { hasTestNameFilter, planRun, runBatchesAndPublish } from '../runPlan'
+import { collectFiles, parseRunArgs, refuseBatchAfterSignal } from '../test-runner'
 import {
-  collectFiles,
   forwardSignalAndReap,
   isOwnerAlive,
-  parseRunArgs,
   readOwnerMarker,
   readProcStartTime,
-  refuseBatchAfterSignal,
   sweepStaleRoots,
   writeOwnerMarker,
-} from '../test-runner'
+} from '../lib/runRoot'
 import { defaultWorkers, parseCpuQuota, workersFromEnv } from '../lib/workerCount'
 
 describe('refuseBatchAfterSignal', () => {

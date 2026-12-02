@@ -316,13 +316,10 @@ describe('the real runner gives each file its own root', () => {
     })
   }, 30_000)
 
-  // The no-planned-reports path (C2 advisor review, note 2): a caller
-  // carrying its own --reporter-outfile (the hook's affected-tests pass,
-  // nested under a full check) must write NOTHING into the directory the
-  // env names — no report, and no manifest, since a manifest here would
-  // fail the owning run's exact-set merge. readdir cannot see an overwrite
-  // (the name survives), so the seeded case asserts bytes.
-  test('a caller-reporter run leaves an empty foreign report directory empty', async () => {
+  // D5/EV10: a directly supplied report directory gets the planned
+  // manifest even when the caller supplies the reporter. The runner
+  // plans zero reports there and the caller's report lands at its own path.
+  test('a caller-reporter run writes an empty manifest and its own report', async () => {
     const foreignDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-roots-junit-foreign-'))
     probeDirs.push(foreignDir)
     const callerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-roots-caller-'))
@@ -339,13 +336,13 @@ describe('the real runner gives each file its own root', () => {
     )
     const { code, stderr } = await drainAndExit(proc)
     expect(code, stderr.slice(-2000)).toBe(0)
-    // The probe hands only an empty directory; nothing may appear in it.
-    expect(fs.readdirSync(foreignDir)).toEqual([])
+    expect(fs.readdirSync(foreignDir)).toEqual(['planned.json'])
+    expect(JSON.parse(fs.readFileSync(path.join(foreignDir, 'planned.json'), 'utf8'))).toEqual({ reports: [] })
     // The caller's own report landed at the path the caller named.
     expect(fs.existsSync(path.join(callerDir, 'caller.junit.xml'))).toBe(true)
   }, 30_000)
 
-  test('a caller-reporter run leaves a seeded foreign report directory byte-for-byte intact', async () => {
+  test('a caller-reporter run writes an empty manifest and preserves a seeded foreign report', async () => {
     const foreignDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-roots-junit-foreign-'))
     probeDirs.push(foreignDir)
     const callerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-roots-caller-'))
@@ -367,8 +364,7 @@ describe('the real runner gives each file its own root', () => {
     )
     const { code, stderr } = await drainAndExit(proc)
     expect(code, stderr.slice(-2000)).toBe(0)
-    // Byte equality, not name equality: an overwrite keeps the name.
-    expect(fs.readFileSync(path.join(foreignDir, 'planned.json'))).toEqual(manifestBytes)
+    expect(JSON.parse(fs.readFileSync(path.join(foreignDir, 'planned.json'), 'utf8'))).toEqual({ reports: [] })
     expect(fs.readFileSync(path.join(foreignDir, '0-parallel-1-2.junit.xml'))).toEqual(reportBytes)
     expect(fs.readdirSync(foreignDir).sort()).toEqual(['0-parallel-1-2.junit.xml', 'planned.json'])
     expect(fs.existsSync(path.join(callerDir, 'caller.junit.xml'))).toBe(true)

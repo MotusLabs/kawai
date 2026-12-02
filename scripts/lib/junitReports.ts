@@ -62,8 +62,9 @@ export function plannedReportNames(batches: ReadonlyArray<{ report?: string | un
   return batches.map((batch) => batch.report).filter((name): name is string => name !== undefined)
 }
 
-/** Write the plan before the first batch: one sorted row of report
- * basenames per planned batch. The write is last-writer-wins: a nested run
+/** Write the plan before the first batch: the sorted report basenames,
+ * and the reruns in append (execution) order, never sorted
+ * (test-runner-main-batch-retry D5). The write is last-writer-wins: a nested run
  * that overwrote the directory owner's manifest would fail the owner's
  * exact-set comparison and merge null — fail-closed, never a partial list
  * — and the runner never plans reports into a directory it does not own,
@@ -73,26 +74,32 @@ export function writePlannedReports(dir: string, names: string[], reruns: Planne
     path.join(dir, PLANNED_REPORTS_NAME),
     JSON.stringify({
       reports: [...names].sort(),
-      ...(reruns.length > 0 ? { reruns: [...reruns].sort((a, b) => a.report.localeCompare(b.report)) } : {}),
+      ...(reruns.length > 0 ? { reruns } : {}),
     })
   )
 }
 
-/** A real-tmux rerun's report and the first attempt's report it replaces in
- * the test list (check-time-optimization D2/D3, task 3.3). */
+/** One rerun (test-runner-main-batch-retry D5): its tier, the scheduled
+ * test file it reran — the retry's identity, never read from a report's
+ * test cases — its own report, and the first attempt's report it replaces
+ * in the test list: wholly for a real-tmux rerun, only `file`'s cases of
+ * the main report for a main rerun. */
 export interface PlannedRerun {
+  tier: 'main' | 'real-tmux'
+  file: string
   report: string
   replaces: string
 }
 
-/** Add a rerun's report to the plan before the rerun starts (task 3.3): it
- * joins the planned set, and the first attempt's report it replaces leaves
- * the merge. A plan that cannot be read stays unreadable — the merge then
- * records no list, fail-closed. */
+/** Add a rerun to the plan before the rerun starts: its report joins the
+ * planned set, after every earlier rerun. A plan that cannot be read or
+ * written throws, and the caller abandons the retry (D5). */
 export function appendPlannedRerun(dir: string, rerun: PlannedRerun): void {
   const plan = readPlan(dir)
-  if (plan === null) return
-  writePlannedReports(dir, [...plan.reports, rerun.report], [...plan.reruns, rerun])
+  if (plan === null) throw new Error(`the planned-report manifest in ${dir} is unreadable; no rerun`)
+  const next = { reports: [...plan.reports, rerun.report], reruns: [...plan.reruns, rerun] }
+  if (parsePlan(next) === null) throw new Error(`the rerun entry for ${rerun.file} makes the manifest invalid; no rerun`)
+  writePlannedReports(dir, next.reports, next.reruns)
 }
 
 /** The plan, fail-closed: a missing, unreadable, or malformed manifest is
@@ -109,9 +116,12 @@ function isReportName(entry: unknown): entry is string {
   return typeof entry === 'string' && entry.endsWith(REPORT_SUFFIX) && !/[/\\\0]/.test(entry)
 }
 
-/** The plan with its reruns. Each rerun's report and the report it replaces
- * must both be planned, distinct, and used by one rerun only; anything else
- * is a malformed plan (null). */
+/** The plan with its reruns, in append order. Each rerun names a tier and
+ * a file; its report and the report it replaces must both be planned and
+ * distinct; no report is two reruns' own or a rerun's and replaced; one
+ * tier and file is retried once; and a real-tmux first report is replaced
+ * once (two main reruns may replace the one main report). Anything else is
+ * a malformed plan (null). */
 export function readPlan(dir: string): { reports: string[]; reruns: PlannedRerun[] } | null {
   let text: string
   try {
@@ -119,12 +129,14 @@ export function readPlan(dir: string): { reports: string[]; reruns: PlannedRerun
   } catch {
     return null
   }
-  let parsed: unknown
   try {
-    parsed = JSON.parse(text)
+    return parsePlan(JSON.parse(text))
   } catch {
     return null
   }
+}
+
+function parsePlan(parsed: unknown): { reports: string[]; reruns: PlannedRerun[] } | null {
   const reports = (parsed as { reports?: unknown } | null)?.reports
   if (!Array.isArray(reports)) return null
   const names: string[] = []
@@ -133,19 +145,28 @@ export function readPlan(dir: string): { reports: string[]; reruns: PlannedRerun
     names.push(entry)
   }
   if (new Set(names).size !== names.length) return null
-  const rawReruns = (parsed as { reruns?: unknown }).reruns ?? []
+  const rawReruns = (parsed as { reruns?: unknown }).reruns
+  if (rawReruns === undefined) return { reports: names.sort(), reruns: [] }
   if (!Array.isArray(rawReruns)) return null
   const reruns: PlannedRerun[] = []
-  const used = new Set<string>()
+  const own = new Set<string>()
+  const replaced = new Map<string, PlannedRerun['tier']>()
+  const retried = new Set<string>()
   for (const entry of rawReruns) {
-    const { report, replaces } = (entry ?? {}) as Partial<PlannedRerun>
+    const { tier, file, report, replaces } = (entry ?? {}) as Partial<PlannedRerun>
+    if (tier !== 'main' && tier !== 'real-tmux') return null
+    if (typeof file !== 'string' || file === '' || file.includes('\0')) return null
     if (!isReportName(report) || !isReportName(replaces) || report === replaces) return null
     if (!names.includes(report) || !names.includes(replaces)) return null
-    if (used.has(report) || used.has(replaces)) return null
-    used.add(report)
-    used.add(replaces)
-    reruns.push({ report, replaces })
+    if (own.has(report) || own.has(replaces) || retried.has(`${tier}\0${file}`)) return null
+    const replacingTier = replaced.get(replaces)
+    if (replacingTier !== undefined && (tier === 'real-tmux' || replacingTier === 'real-tmux')) return null
+    own.add(report)
+    retried.add(`${tier}\0${file}`)
+    replaced.set(replaces, tier)
+    reruns.push({ tier, file, report, replaces })
   }
+  if (reruns.some((rerun) => own.has(rerun.replaces))) return null
   return { reports: names.sort(), reruns }
 }
 
@@ -230,108 +251,137 @@ interface SuiteFrame {
   describe: string[]
 }
 
-/** Convert one JUnit document into list entries, fail-closed: no
- * `<testsuites>` root, a stray close tag, a testcase without a name or
- * without any file source, or a failure/error child — none of which a
- * full pass produces — makes the whole report unusable (null). A skip is
- * `<skipped />`; a todo is `<skipped message="TODO" />` (4.1 spike). The
- * entry's file is the testcase's own `file` attribute when it carries one,
- * the enclosing suite chain's nearest `file` otherwise (D7); Bun 1.4.3
- * writes them equal. The `name` attribute is the bare title `testTitles`
- * extracts, not describe-qualified (spike: describe-qualification rides
- * `classname`, which is reversed and unused). */
-export function parseJUnitTestEntries(xml: string): TestListEntry[] | null {
-  let sawRoot = false
-  const suites: SuiteFrame[] = [{ file: null, describe: [] }]
-  // Nesting depth of elements opened inside the current testcase, so a
-  // nested </testcase>-looking construct cannot end it early.
-  let testcase: { name: string; file: string | null; skipMessage: string | null; failed: boolean; depth: number } | null = null
-  const entries: TestListEntry[] = []
-  TAG.lastIndex = 0
+/** A parsed testcase. Keep the describe names separate for exact matching:
+ * a single name containing " > " is distinct from a nested describe. */
+export interface ReportCase {
+  file: string | null
+  describe: readonly string[]
+  name: string
+  status: 'passed' | 'failed' | 'skipped' | 'todo'
+}
+
+/** A parsed report: its cases in document order and the root's totals
+ * (null when the root omits one). */
+export interface ParsedReport {
+  tests: number | null
+  failures: number | null
+  skipped: number | null
+  cases: ReportCase[]
+}
+
+function count(value: string | undefined): number | null {
+  if (value === undefined || !/^\d+$/.test(value)) return null
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) ? parsed : null
+}
+
+const DOCUMENT_TOKEN = new RegExp(
+  /<!--[\s\S]*?-->|<\?xml\s[^?]*\?>|<!\[CDATA\[[\s\S]*?\]\]>/.source + '|' + TAG.source,
+  'y'
+)
+const DOCUMENT_ATTRIBUTE = new RegExp('\\s+' + ATTRIBUTE.source, 'y')
+
+function documentAttributes(raw: string): Record<string, string> | null {
+  const attrs: Record<string, string> = Object.create(null)
+  DOCUMENT_ATTRIBUTE.lastIndex = 0
   let match: RegExpExecArray | null
-  while ((match = TAG.exec(xml)) !== null) {
-    const [, closing, name, rawAttrs, selfClosing] = match as unknown as [string, string, string, string, string]
-    const attrs = parseAttributes(rawAttrs)
+  let end = 0
+  while ((match = DOCUMENT_ATTRIBUTE.exec(raw)) !== null) {
+    const name = match[1]!
+    const value = match[2] ?? match[3] ?? ''
+    if (attrs[name] !== undefined || /<|&(?!#x[0-9a-fA-F]+;|#\d+;|lt;|gt;|quot;|apos;|amp;)/.test(value)) return null
+    attrs[name] = unescapeXml(value)
+    end = DOCUMENT_ATTRIBUTE.lastIndex
+  }
+  return raw.slice(end).trim() === '' ? attrs : null
+}
+
+/** Parse a complete Bun JUnit document. Main retry proof requires the
+ * testcase's own file attribute (D3 C-f). The legacy test list can also
+ * use the file from its enclosing suite (independent-verification D7). */
+export function parseJUnitReport(xml: string, inheritSuiteFile = false): ParsedReport | null {
+  let root: Record<string, string> | null = null
+  const suites: SuiteFrame[] = [{ file: null, describe: [] }]
+  const elements: string[] = []
+  const cases: ReportCase[] = []
+  let testcase: ReportCase | null = null
+  let cursor = 0
+  for (;;) {
+    const start = xml.indexOf('<', cursor)
+    if (elements.length === 0 && xml.slice(cursor, start < 0 ? undefined : start).trim() !== '') return null
+    if (start < 0) break
+    DOCUMENT_TOKEN.lastIndex = start
+    const token = DOCUMENT_TOKEN.exec(xml)
+    if (token === null) return null
+    cursor = DOCUMENT_TOKEN.lastIndex
+    const [raw, closing, name, rawAttrs, selfClosing] = token
+    if (name === undefined) {
+      if (raw.startsWith('<?xml') && (root !== null || xml.slice(0, start).trim() !== '')) return null
+      if (raw.startsWith('<![CDATA[') && elements.length === 0) return null
+      continue
+    }
     if (closing) {
-      if (name === 'testsuites') continue
-      if (name === 'testsuite') {
-        if (suites.length <= 1) return null
-        suites.pop()
-        continue
-      }
-      if (testcase !== null) {
-        if (name === 'testcase' && testcase.depth === 0) {
-          if (testcase.failed) return null
-          const file = testcase.file ?? suiteFile(suites)
-          if (file === null) return null
-          entries.push({
-            file,
-            path: suites[suites.length - 1]!.describe.join(' > '),
-            name: testcase.name,
-            status: testcase.skipMessage === 'TODO' ? 'todo' : 'skipped',
-          })
-          testcase = null
-          continue
-        }
-        if (testcase.depth > 0) testcase.depth -= 1
-        continue
-      }
-      continue
-    }
-    if (name === 'testsuites') {
-      sawRoot = true
-      continue
-    }
-    if (name === 'testsuite') {
-      suites.push({
-        file: attrs.file !== undefined ? attrs.file.replace(/^\.\//, '') : suites[suites.length - 1]!.file,
-        describe:
-          attrs.line !== undefined && attrs.name !== undefined
-            ? [...suites[suites.length - 1]!.describe, attrs.name]
-            : suites[suites.length - 1]!.describe,
-      })
-      continue
-    }
-    if (name === 'testcase') {
-      if (testcase !== null) return null
-      if (attrs.name === undefined) return null
-      // The testcase's own file wins over the suite chain (advisory (a),
-      // C2 review); `./` is stripped by the shared convention.
-      testcase = {
-        name: attrs.name,
-        file: attrs.file !== undefined ? attrs.file.replace(/^\.\//, '') : null,
-        skipMessage: null,
-        failed: false,
-        depth: 0,
-      }
-      if (selfClosing) {
-        const file = testcase.file ?? suiteFile(suites)
-        if (file === null) return null
-        entries.push({ file, path: suites[suites.length - 1]!.describe.join(' > '), name: testcase.name, status: 'passed' })
+      if (selfClosing || rawAttrs!.trim() !== '' || elements.pop() !== name) return null
+      if (name === 'testsuite') suites.pop()
+      if (name === 'testcase') {
+        cases.push(testcase!)
         testcase = null
       }
       continue
     }
-    if (testcase !== null) {
-      if (name === 'skipped') testcase.skipMessage = attrs.message ?? ''
-      else if (name === 'failure' || name === 'error') testcase.failed = true
-      else if (!selfClosing) testcase.depth += 1
-      continue
+    const parent = elements.at(-1)
+    const attrs = documentAttributes(rawAttrs!)
+    if (attrs === null) return null
+    if (parent === undefined) {
+      if (root !== null || name !== 'testsuites') return null
+      root = attrs
+    } else if (name === 'testsuites') {
+      return null
+    } else if (name === 'testsuite') {
+      if (parent !== 'testsuites' && parent !== 'testsuite') return null
+      const enclosing = suites.at(-1)!
+      if (!selfClosing) {
+        suites.push({
+          file: attrs.file?.replace(/^\.\//, '') ?? enclosing.file,
+          describe: attrs.line !== undefined && attrs.name !== undefined ? [...enclosing.describe, attrs.name] : enclosing.describe,
+        })
+      }
+    } else if (name === 'testcase') {
+      if (parent !== 'testsuite' || attrs.name === undefined) return null
+      const enclosing = suites.at(-1)!
+      const entry: ReportCase = {
+        file: attrs.file?.replace(/^\.\//, '') ?? (inheritSuiteFile ? enclosing.file : null),
+        describe: enclosing.describe,
+        name: attrs.name,
+        status: 'passed',
+      }
+      if (selfClosing) cases.push(entry)
+      else testcase = entry
+    } else if (parent === 'testcase' && testcase !== null) {
+      if (name === 'skipped' || name === 'failure' || name === 'error') {
+        if (testcase.status !== 'passed') return null
+        testcase.status = name !== 'skipped' ? 'failed' : attrs.message === 'TODO' ? 'todo' : 'skipped'
+      }
     }
-    // Elements outside any testcase (properties, system-out) are skipped;
-    // only their tags matter for nesting, and none nest a testcase.
+    if (!selfClosing) elements.push(name)
   }
-  if (!sawRoot) return null
-  if (testcase !== null || suites.length !== 1) return null
-  return entries
+  if (root === null || elements.length !== 0) return null
+  return { tests: count(root.tests), failures: count(root.failures), skipped: count(root.skipped), cases }
 }
 
-function suiteFile(suites: SuiteFrame[]): string | null {
-  for (let index = suites.length - 1; index >= 0; index--) {
-    const file = suites[index]!.file
-    if (file !== null) return file
+/** Convert one JUnit document into list entries, fail-closed: anything
+ * parseJUnitReport rejects, a failed case, or a case with no file source —
+ * none of which a full pass produces — makes the whole report unusable
+ * (null). */
+export function parseJUnitTestEntries(xml: string): TestListEntry[] | null {
+  const report = parseJUnitReport(xml, true)
+  if (report === null) return null
+  const entries: TestListEntry[] = []
+  for (const { file, describe, name, status } of report.cases) {
+    if (status === 'failed' || file === null) return null
+    entries.push({ file, path: describe.join(' > '), name, status })
   }
-  return null
+  return entries
 }
 
 /** Merge the run's planned reports into the sorted entry list,
@@ -350,8 +400,15 @@ export function mergeJUnitReports(dir: string): TestListEntry[] | null {
   if (plan === null) return null
   const planned = plan.reports
   // A retried real-tmux file's first report holds its failure; the rerun's
-  // report stands for the file instead (check-time-optimization D2).
-  const replaced = new Set(plan.reruns.map((rerun) => rerun.replaces))
+  // report stands for the file instead (check-time-optimization D2). A main
+  // rerun replaces only its file's cases of the main report
+  // (test-runner-main-batch-retry D5).
+  const replaced = new Set(plan.reruns.filter((rerun) => rerun.tier === 'real-tmux').map((rerun) => rerun.replaces))
+  const replacedFiles = new Map<string, Set<string>>()
+  for (const rerun of plan.reruns) {
+    if (rerun.tier !== 'main') continue
+    replacedFiles.set(rerun.replaces, (replacedFiles.get(rerun.replaces) ?? new Set()).add(rerun.file))
+  }
   let names: string[]
   try {
     names = fs.readdirSync(dir).filter((name) => name.endsWith(REPORT_SUFFIX)).sort()
@@ -375,9 +432,14 @@ export function mergeJUnitReports(dir: string): TestListEntry[] | null {
     } catch {
       return null
     }
-    const parsed = parseJUnitTestEntries(xml)
-    if (parsed === null || parsed.length === 0) return null
-    entries.push(...parsed)
+    const report = parseJUnitReport(xml, true)
+    if (report === null || report.cases.length === 0) return null
+    const dropped = replacedFiles.get(name)
+    for (const { file, describe, name: title, status } of report.cases) {
+      if (dropped !== undefined && file !== null && dropped.has(file)) continue
+      if (status === 'failed' || file === null) return null
+      entries.push({ file, path: describe.join(' > '), name: title, status })
+    }
   }
   if (entries.length === 0) return null
   return entries.sort(compareTestListEntries)
