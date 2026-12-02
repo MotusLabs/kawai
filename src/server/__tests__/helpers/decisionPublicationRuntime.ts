@@ -237,6 +237,22 @@ export async function publicationRuntime() {
       await waitFor(() => !db.db.prepare("SELECT 1 FROM team_messages WHERE state = 'delivered' AND claim_commit IS NULL LIMIT 1").get(),
         'claim-time revision pins')
     }
+    // The plan executor and the supervision monitor react to writes of their own: a cancelled
+    // task's change stops in the executor's tick, and one debounced sweep later its plan-stop
+    // mail is queued. Rounds of executor, monitor and delivery settle once a whole round leaves
+    // the decision tables as `snapshot` reads them unchanged.
+    const settleExecution = async () => {
+      let previous: string | undefined
+      for (let round = 0; round < 8; round++) {
+        await manager['executionRuntime']?.idle()
+        await manager['supervisionMonitor']?.idle()
+        await settleDelivery()
+        const current = JSON.stringify(decisionWriteSnapshot(db.db))
+        if (current === previous) return
+        previous = current
+      }
+      throw new Error('The plan executor did not settle')
+    }
     return {
       get db() { return db }, get manager() { return manager }, frames, route, routed, teamPath, lead, holder, task, plan, approved, attempt,
       execution, initialMessageId: messageId, team, feature, repo,
@@ -245,7 +261,7 @@ export async function publicationRuntime() {
       advanceApproval: () => addRevision(plan.planId, manager.plans.store.get(plan.planId)!.currentApprovedRevision!),
       loseReply: (requestId: string) => { lostReplies.add(requestId) },
       pauseDelivery: async () => { await manager['dispatcher'].settled(); manager['dispatcher'].close() },
-      settleDelivery,
+      settleDelivery, settleExecution,
       tools: () => Object.keys(registry(repo)),
       leadTool: <T>(name: string, input: unknown) => tool<T>(repo, name, input),
       holderTool: <T>(name: string, input: unknown) => tool<T>(feature, name, input),
