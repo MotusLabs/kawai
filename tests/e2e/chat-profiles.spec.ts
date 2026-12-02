@@ -127,9 +127,10 @@ test('invalid project catalog file warns without blocking creation', async ({ pa
     const dialog = page.getByRole('dialog', { name: 'New Session' })
     await dialog.getByLabel('Session kind').selectOption('chat')
     await dialog.getByLabel('Project Path').fill(project)
-    // The invalid file is reported by path...
-    // Unrelated group warnings share the status role; match by content.
-    await expect(dialog.getByRole('status').filter({ hasText: 'profiles.json' })).toContainText('profiles.json')
+    // The invalid file is reported by path, as an alert in the configuration
+    // sources listing (relay-setup-flow D7: a rejection is loud, shown once)...
+    // Other alerts may share the role; match by content.
+    await expect(dialog.getByRole('alert').filter({ hasText: 'profiles.json' })).toContainText('profiles.json')
     // ...while the rest of the catalog resolves: creation still works.
     await expect(dialog.getByLabel('Profile')).toHaveValue('default')
     await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeEnabled()
