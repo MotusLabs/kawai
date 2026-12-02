@@ -102,15 +102,21 @@ test('AX1: keyboard only — the M flows, then one Today action per D3 kind, eac
     await openToday(page, team.root)
 
     const itemOf = (kind: string) => page.getByTestId('attention-human').locator(`[data-testid="attention-item"][data-kind="${kind}"]`)
+    // A resolved item hands focus and the expanded slot to the item now in its
+    // place (TY2), so the walk waits for it to leave before moving on, and an
+    // item that inherited the expanded slot is not toggled shut.
     const expand = async (kind: string) => {
       await expect(itemOf(kind)).toHaveCount(1, { timeout: 30_000 })
-      await pressOn(page, itemOf(kind).getByTestId('attention-expand'))
+      const toggle = itemOf(kind).getByTestId('attention-expand')
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await pressOn(page, toggle)
       return itemOf(kind).getByTestId('attention-control')
     }
+    const resolved = (kind: string) => expect(itemOf(kind)).toHaveCount(0, { timeout: 30_000 })
 
     // TD1: Approve once.
     await pressOn(page, (await expand('approval')).getByTestId('today-approve'))
     await once('chat-approval').toEqual([expect.objectContaining({ decision: 'allow' })])
+    await resolved('approval')
     // TD2: the question form — Space picks an option, Enter submits.
     const question = await expand('question')
     await pressOn(page, question.getByRole('radio', { name: 'Left' }), 'Space')
@@ -126,11 +132,13 @@ test('AX1: keyboard only — the M flows, then one Today action per D3 kind, eac
     await page.keyboard.type('Decided by keyboard')
     await pressOn(page, decision.getByTestId('plan-decision-answer-confirm'))
     await once('team-plan-decide').toEqual([expect.objectContaining({ planId: plan.planId, cardId: plan.cardId, optionIndex: 1 })])
+    await resolved('decision-question')
     // TD4: Accept result, then its confirmation.
     const acceptance = await expand('pending-acceptance')
     await pressOn(page, acceptance.getByTestId('task-accept'))
     await pressOn(page, acceptance.getByTestId('task-accept-confirm-button'))
     await once('team-task-accept-result').toHaveLength(1)
+    await resolved('pending-acceptance')
     // TD5: Retry the held delivery.
     await pressOn(page, (await expand('uncertain-delivery')).getByTestId('today-retry'))
     await once('team-mailbox-retry').toHaveLength(1)
@@ -142,6 +150,7 @@ test('AX1: keyboard only — the M flows, then one Today action per D3 kind, eac
     // TD8: Let it continue.
     await pressOn(page, (await expand('rework-stuck')).getByTestId('today-rework-continue'))
     await once('team-workspace-rework-ack').toEqual([expect.objectContaining({ taskId: stuck, rounds: 3 })])
+    await resolved('rework-stuck')
     // TD7, TD9, TD10: Open plan, Open audit, and Open navigate to the area that holds the action.
     for (const [kind, area] of [['plan-condition', 'plans'], ['outbound-violation', 'audit'], ['tm-keys-unknown', 'tasks']] as const) {
       await pressOn(page, (await expand(kind)).getByTestId('today-open-button'))
