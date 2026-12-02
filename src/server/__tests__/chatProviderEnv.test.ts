@@ -39,6 +39,17 @@ describe('parseChatProviderEnv', () => {
     expect(parseChatProviderEnv('NOEQUALS;1BAD=x;has-dash=y;GOOD=1')).toEqual({ GOOD: '1' })
     expect(warn).toHaveBeenCalledTimes(3)
   })
+
+  // @covers: provider-credentials › `__proto__` is not a credential or launch-env name › Environment sources leave `__proto__` out
+  test('a __proto__ pair is skipped by name only: one warning names it and never its value, and the other pairs survive', () => {
+    const env = parseChatProviderEnv('__proto__=zq-seed-proto-value;constructor=zq-ctor;prototype=zq-proto-name;Mixed_Legacy_Name=zq-mixed')
+    expect(Object.keys(env)).toEqual(['constructor', 'prototype', 'Mixed_Legacy_Name'])
+    expect(Object.getOwnPropertyDescriptor(env, 'constructor')?.value).toBe('zq-ctor')
+    expect(Object.getOwnPropertyDescriptor(env, 'prototype')?.value).toBe('zq-proto-name')
+    expect(env.Mixed_Legacy_Name).toBe('zq-mixed')
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]).toEqual(['[agentboard] Ignoring malformed AGENTBOARD_CHAT_ENV entry "__proto__": it is not a valid environment variable name.'])
+  })
 })
 
 describe('validateChatProviderEnv', () => {
@@ -56,6 +67,14 @@ describe('validateChatProviderEnv', () => {
   test('refuses an invalid name and names it', () => {
     const result = validateChatProviderEnv({ 'BAD NAME': 'x' })
     expect(result).toEqual({ ok: false, error: '"BAD NAME" is not a valid environment variable name.' })
+  })
+
+  test('refuses __proto__ exactly as spelled: __PROTO__ and the other prototype-shaped names stay valid', () => {
+    // An own entry by computed key: the literal `{ __proto__: … }` sets the prototype instead.
+    expect(validateChatProviderEnv(Object.fromEntries([['__proto__', 'v']]))).toEqual({ ok: false, error: '"__proto__" is not a valid environment variable name.' })
+    for (const name of ['__PROTO__', 'constructor', 'prototype', 'Mixed_Legacy_Name']) {
+      expect(validateChatProviderEnv({ [name]: 'v' })).toEqual({ ok: true, env: { [name]: 'v' } })
+    }
   })
 
   test('refuses non-string, oversized, and NUL-containing values', () => {

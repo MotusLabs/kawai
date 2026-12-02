@@ -35,6 +35,22 @@ describe('credential store documentation', () => {
     expect(doc).toContain('No backup taken after the commit holds the map values.')
   })
 
+  test('the section states the __proto__ rule: refused at every source, a malformed store repaired by hand, never a silent drop', () => {
+    const doc = section('Credential store')
+    for (const phrase of [
+      '`__proto__` is not a variable name',
+      'Settings answers with its invalid-name error',
+      'a store file that holds it is malformed (repair it by hand)',
+      '`AGENTBOARD_CHAT_ENV` skips the pair and logs its name',
+      'the startup migration skips it and Settings lists the skip by name',
+      'a Claude or Codex launch leaves out an inherited `__proto__` variable and logs its name',
+      'A log line carries the name only, never a value',
+      '`constructor` and `prototype` are ordinary names',
+      'A map entry named `__proto__` is skipped the same way',
+      'a map holding nothing else completes with nothing stored',
+    ]) expect(doc).toContain(phrase)
+  })
+
   test('the section documents both kinds, the per-variable order, and the write-only routes', () => {
     const doc = section('Credential store')
     for (const phrase of [
