@@ -40,7 +40,7 @@ import { WorkspaceWatcher, createNodeWatcherHost } from './workspace/workspaceWa
 import { SessionRefreshLoop } from './refresh/SessionRefreshLoop'
 import { RemoteSessionService } from './remote/RemoteSessionService'
 import type { SessionOpsContext } from './sessions/context'
-import { createClaudeProfileRoutes } from './routes/claudeProfiles'
+import { mountProviderSetupRoutes } from './routes/claudeProfiles'
 import { createTeamGroupRoutes } from './routes/teamGroups'
 import { createArchivedChatRoutes } from './routes/archivedChats'
 import { createChatSearchRoutes } from './routes/chatSearch'
@@ -452,7 +452,14 @@ export function startServer(): void {
     migration: () => credentialMigration,
     ...(credentialsReady ? { ready: credentialsReady } : {}),
   })
-  app.route('/api/chat/profiles', createClaudeProfileRoutes())
+  // The profiles payload and the relay setup surface (relay-setup-flow).
+  mountProviderSetupRoutes(app, {
+    catalogEdit: () => ({
+      ctx: { homeDir: process.env.HOME ?? os.homedir() },
+      setCredential: (name, value) => credentials.store.set(name, value, 'secret-source'),
+    }),
+    ...(credentialsReady ? { ready: credentialsReady } : {}),
+  })
   app.route('/api/chat/groups', createTeamGroupRoutes({
     groupProfileCounts: (teamId, groupId) => chatSessionManager.groupProfileCounts(teamId, groupId),
     approvalDefault: teamId => chatSessionManager.teamApprovalDefault(teamId),
