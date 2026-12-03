@@ -5,10 +5,13 @@
 // spawn, a fake CLI executable on a loopback relay. SFW3 compares the fake's
 // recorded argv and environment with what the same manager hands a created
 // session for the same profile and path. PT1 runs seeded relay outcomes
-// (every D9 status family, limit-shaped ones included) and checks that the
-// database's row counts, the chat events, and the wire-log directory are
-// unchanged — the mutant it kills is a test path that calls the live limit
-// recorder or persists anything. SFW5 reads the picker marks through the
+// over every D9 outcome family the test context reaches (limit-shaped
+// statuses, the other statuses, timeout, cancellation, a missing declared
+// token, a refused header, a transport failure), asserts each one's class,
+// and checks that the database's row counts, the chat events, the manager's
+// wire-log directory, its live limit recorder, and the provider's cooldown
+// are unchanged — the mutant it kills is a test path that calls the live
+// limit recorder or persists anything. SFW5 reads the picker marks through the
 // availability route over the same composition: a complete list lacking the
 // wire model marks it, and a credential store change misses the cache (the
 // mutant: a cache keyed by provider id only).
@@ -17,23 +20,28 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Hono } from 'hono'
-import type { ConnectionTestResult } from '../../shared/providerSetup'
+import type { ConnectionTestResult, DiagnosticClass } from '../../shared/providerSetup'
+import { ChatWireLogs } from '../chat/ChatWireLogs'
 import { ModelAvailability } from '../chat/modelsList'
 import type { SessionDatabase } from '../db'
 import { freshTestDatabase } from './helpers/testDatabase'
 import { SessionRegistry } from '../SessionRegistry'
+import type { SessionMailbox } from '../team/sessionMailbox'
 import { createClaudeProfileRoutes } from '../routes/claudeProfiles'
-import { anyDirectory, type FakeHandle, fakeQueryFactory, flush, initMessage, installManagerCleanup, managedManager, spawned } from './helpers/chatSessionManagerHarness'
+import { anyDirectory, type FakeHandle, fakeQueryFactory, flush, initMessage, installManagerCleanup, managedManager, spawned, waitForCondition } from './helpers/chatSessionManagerHarness'
 import { propertyCases } from './helpers/propertyCases'
 
 installManagerCleanup()
 
 type Route = (request: Request) => Response | Promise<Response>
 let route: Route = () => Response.json({ id: 'msg', content: [{ type: 'text', text: 'OK' }] })
+let hits = 0
 let server: ReturnType<typeof Bun.serve>
 let base: string
+/** Nothing listens here: a connection is refused. */
+const deadBase = 'http://127.0.0.1:1'
 beforeAll(() => {
-  server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => route(request) })
+  server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => { hits++; return route(request) } })
   base = `http://127.0.0.1:${server.port}`
 })
 afterAll(() => server.stop(true))
@@ -56,9 +64,7 @@ beforeEach(() => {
   process.env.HOME = home
   cli = path.join(tempDir, 'claude')
   fs.writeFileSync(cli, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.resolve(import.meta.dir, 'fixtures/fakeRelayCli.ts'))} "$@"\n`, { mode: 0o755 })
-  fs.writeFileSync(path.join(home, '.kawai', 'providers.json'), JSON.stringify({
-    relay: { label: 'Relay', authTokenEnv: 'RELAY_TOKEN', headers: { 'x-bf-vk': 'RELAY_VK' }, env: { ANTHROPIC_BASE_URL: base }, models: { 'relay-a': { model: 'relay-model-1' } } },
-  }))
+  writeRelayCatalog(base)
   db = freshTestDatabase(path.join(tempDir, 'test.db'))
   events.length = 0
   env = { RELAY_TOKEN: 'tok-composed-1931', RELAY_VK: 'vk-composed-2207' }
@@ -71,10 +77,17 @@ afterEach(() => {
   fs.rmSync(tempDir, { recursive: true, force: true })
 })
 
+function writeRelayCatalog(baseUrl: string) {
+  fs.writeFileSync(path.join(home, '.kawai', 'providers.json'), JSON.stringify({
+    relay: { label: 'Relay', authTokenEnv: 'RELAY_TOKEN', headers: { 'x-bf-vk': 'RELAY_VK' }, env: { ANTHROPIC_BASE_URL: baseUrl }, models: { 'relay-a': { model: 'relay-model-1' } } },
+  }))
+}
+
 async function composed() {
   const handles: FakeHandle[] = []
   const manager = await managedManager({
     isDirectory: anyDirectory,
+    wireLogs: new ChatWireLogs({ dir: path.join(tempDir, 'chat-wire') }),
     db, registry: new SessionRegistry(), onEvent: (_id, event) => events.push(event),
     queryFactory: fakeQueryFactory(handles),
     executableCheck: async () => ({ path: cli, identity: 'fake-cli' }),
@@ -85,12 +98,21 @@ async function composed() {
   const spawnInput = (profileId: string, projectPath: string) => manager.setupSpawnInput(profileId, projectPath)
   const app = new Hono()
   app.route('/api/chat/profiles', createClaudeProfileRoutes({ spawnInput, models: new ModelAvailability({ spawnInput }) }))
-  const runTest = async () => {
-    const response = await app.request('/api/chat/profiles/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profileId: 'relay-a', projectPath: project }) })
+  // The same composition with a short budget, for the timeout family.
+  const short = new Hono()
+  short.route('/api/chat/profiles', createClaudeProfileRoutes({ spawnInput, models: new ModelAvailability({ spawnInput }), testBudgetMs: 1500 }))
+  const runTest = async (options: { short?: boolean; signal?: AbortSignal } = {}) => {
+    const response = await (options.short ? short : app).request('/api/chat/profiles/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profileId: 'relay-a', projectPath: project }), ...(options.signal ? { signal: options.signal } : {}) })
     return await response.json() as ConnectionTestResult
   }
   const absent = async () => (await (await app.request(`/api/chat/profiles/availability?projectPath=${encodeURIComponent(project)}`)).json()) as { absent: string[] }
-  return { manager, handles, runTest, absent }
+  // The live limit recorder the manager's sessions call: counted, still recording.
+  const limits = (manager as unknown as { teamMail: SessionMailbox }).teamMail.limits
+  const recorded: unknown[] = []
+  const record = limits.record.bind(limits)
+  limits.record = ((input: Parameters<typeof record>[0]) => { recorded.push(input); return record(input) }) as typeof limits.record
+  const cooldown = () => limits.cooldownFor('relay-a', 'relay').until
+  return { manager, handles, runTest, absent, recorded, cooldown }
 }
 
 const record = () => JSON.parse(fs.readFileSync(path.join(project, '.fake-cli-record.json'), 'utf8')) as { argv: string[]; env: Record<string, string> }
@@ -164,33 +186,78 @@ function rng(seed: number) {
   }
 }
 
-const OUTCOMES: Array<{ label: string; respond: () => Response }> = [
-  { label: 'ok', respond: () => Response.json({ id: 'm', content: [{ type: 'text', text: 'OK' }] }) },
-  { label: '429 with reset', respond: () => new Response('{"type":"error","error":{"type":"rate_limit_error"}}', { status: 429, headers: { 'x-reset-epoch': String(Math.floor(Date.now() / 1000) + 3600) } }) },
-  { label: '402', respond: () => new Response('{"type":"error","error":{"type":"billing_error"}}', { status: 402 }) },
-  { label: '403 rate_limit', respond: () => new Response('{"type":"error","error":{"type":"rate_limit_error","message":"rate_limit"}}', { status: 403 }) },
-  { label: '403 documented', respond: () => new Response('{"type":"error","error":{"type":"key_model_access_denied"}}', { status: 403 }) },
-  { label: '401 prose', respond: () => new Response('Failed to authenticate', { status: 401 }) },
-  { label: '404', respond: () => new Response('{"type":"error","error":{"type":"not_found_error"}}', { status: 404 }) },
-  { label: '422', respond: () => new Response('{"type":"error","error":{"type":"invalid_request_error"}}', { status: 422 }) },
-  { label: '502', respond: () => new Response('bad gateway', { status: 502 }) },
+type Family = { label: string; cls: DiagnosticClass; arrange: () => void; short?: boolean; cancel?: boolean }
+
+const resetEpoch = () => String(Math.floor(Date.now() / 1000) + 3600)
+const answer = (make: () => Response) => () => { route = make }
+const hold = () => { route = () => new Promise<Response>(() => {}) }
+/** Every D9 outcome family the test context reaches, with the class it must report. */
+const FAMILIES: Family[] = [
+  { label: 'D9-2 ok', cls: 'success', arrange: answer(() => Response.json({ id: 'm', content: [{ type: 'text', text: 'OK' }] })) },
+  { label: 'D9-0 429 with reset', cls: 'limit', arrange: answer(() => new Response('{"type":"error","error":{"type":"rate_limit_error"}}', { status: 429, headers: { 'x-reset-epoch': resetEpoch() } })) },
+  { label: 'D9-0 402', cls: 'limit', arrange: answer(() => new Response('{"type":"error","error":{"type":"billing_error"}}', { status: 402 })) },
+  { label: 'D9-0 403 rate_limit', cls: 'limit', arrange: answer(() => new Response('{"type":"error","error":{"type":"rate_limit_error","message":"rate_limit"}}', { status: 403 })) },
+  { label: 'D9-7 403 documented restriction', cls: 'virtual-key-restriction', arrange: answer(() => new Response('{"type":"error","error":{"type":"model_blocked"}}', { status: 403 })) },
+  { label: 'D9-8 401 prose', cls: 'auth-unknown', arrange: answer(() => new Response('Failed to authenticate', { status: 401 })) },
+  { label: 'D9-5 404', cls: 'model-catalog-failure', arrange: answer(() => new Response('{"type":"error","error":{"type":"not_found_error"}}', { status: 404 })) },
+  { label: 'D9-9 422', cls: 'relay-error', arrange: answer(() => new Response('{"type":"error","error":{"type":"invalid_request_error"}}', { status: 422 })) },
+  { label: 'D9-10 502', cls: 'relay-error', arrange: answer(() => new Response('bad gateway', { status: 502 })) },
+  { label: 'D9-1 missing declared token', cls: 'missing-credential', arrange: () => { env = { RELAY_VK: 'vk-composed-2207' } } },
+  { label: 'D9-11 refused header value', cls: 'header-config-error', arrange: () => { env = { RELAY_TOKEN: 'tok-composed-1931', RELAY_VK: 'vk-line\nX-Injected: 1' } } },
+  { label: 'D9-4 transport failure', cls: 'network-failure', arrange: () => writeRelayCatalog(deadBase) },
+  { label: 'D9-3 timeout', cls: 'timeout', arrange: hold, short: true },
+  { label: 'D9-12 cancelled', cls: 'cancelled', arrange: hold, cancel: true },
 ]
 
 describe('PT1 test purity', () => {
   const CASES = 100
   test('seeded outcomes leave rows, events, and wire logs unchanged (100 cases)', async () => {
-    const { runTest } = await composed()
+    const { runTest, recorded, cooldown } = await composed()
     const next = rng(0x7e57)
     const before = rowCounts()
     const wireDir = path.join(tempDir, 'chat-wire')
+    const wireFiles = () => (fs.existsSync(wireDir) ? fs.readdirSync(wireDir, { recursive: true }) : [])
+    const seen = new Set<string>()
     for (let i = 0; i < propertyCases(CASES); i++) {
-      const outcome = OUTCOMES[Math.floor(next() * OUTCOMES.length)]!
-      route = () => outcome.respond()
-      const result = await runTest()
-      expect(result.kind).toBe('result')
-      expect(rowCounts()).toEqual(before)
-      expect(events).toEqual([])
-      expect(fs.existsSync(wireDir)).toBe(false)
+      // Every family runs once before the seeded draws.
+      const family = i < FAMILIES.length ? FAMILIES[i]! : FAMILIES[Math.floor(next() * FAMILIES.length)]!
+      env = { RELAY_TOKEN: 'tok-composed-1931', RELAY_VK: 'vk-composed-2207' }
+      writeRelayCatalog(base)
+      family.arrange()
+      let result: ConnectionTestResult
+      if (family.cancel) {
+        const controller = new AbortController()
+        const pending = runTest({ signal: controller.signal })
+        const at = hits
+        const started = Date.now()
+        while (hits === at && Date.now() - started < 10_000) await Bun.sleep(10)
+        controller.abort()
+        result = await pending
+      } else {
+        result = await runTest({ short: family.short === true })
+      }
+      seen.add(family.label)
+      expect({ i, family: family.label, kind: result.kind, cls: result.kind === 'result' ? result.diagnostic.class : null }).toEqual({ i, family: family.label, kind: 'result', cls: family.cls })
+      expect({ i, rows: rowCounts() }).toEqual({ i, rows: before })
+      expect({ i, events }).toEqual({ i, events: [] })
+      expect({ i, wire: wireFiles() }).toEqual({ i, wire: [] })
+      expect({ i, recorded }).toEqual({ i, recorded: [] })
+      expect({ i, cooldown: cooldown() }).toEqual({ i, cooldown: null })
     }
+    expect(seen.size).toBe(FAMILIES.length)
   }, 600_000)
+
+  test('the recorder spy observes the live recorder: a session\'s limit failure on the same manager records once', async () => {
+    const { manager, handles, recorded, cooldown } = await composed()
+    const created = await manager.createAvailableSession({ projectPath: project, claudeProfileId: 'relay-a' })
+    if (!created.ok) throw new Error(created.error)
+    expect((await manager.send(created.session.id, 'hello')).ok).toBe(true)
+    await spawned(handles)
+    handles[0]!.push(initMessage('sdk-pt1'))
+    handles[0]!.push({ type: 'assistant', uuid: crypto.randomUUID(), parent_tool_use_id: null, session_id: 'sdk-pt1', error: 'rate_limit', message: { id: 'm-limit', model: 'relay-model-1', role: 'assistant', content: [{ type: 'text', text: 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}' }], usage: { input_tokens: 0, output_tokens: 0 } } } as never)
+    handles[0]!.push({ type: 'result', uuid: crypto.randomUUID(), subtype: 'error_during_execution', is_error: true, num_turns: 1, total_cost_usd: 0, result: '', duration_ms: 1, duration_api_ms: 1, usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: {}, permission_denials: [], stop_reason: null, session_id: 'sdk-pt1' } as never)
+    await waitForCondition(() => recorded.length > 0)
+    expect(recorded.length).toBeGreaterThan(0)
+    expect(cooldown()).not.toBeNull()
+  })
 })

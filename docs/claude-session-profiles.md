@@ -367,7 +367,8 @@ holds a credential value outside the credential store.
   - It writes nothing: no session, transcript, wire log, row, limit event,
     or cooldown.
   - Output is redacted with the exact credential snapshot before it leaves
-    the server.
+    the server. A text holding a credential value shorter than four
+    characters is withheld whole behind a fixed notice.
   - The result is one class: limit, missing credential, success, timeout,
     network failure, model not in the catalog, gateway auth failure,
     virtual-key restriction, unknown refusal, relay error, header

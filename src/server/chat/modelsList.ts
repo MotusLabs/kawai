@@ -81,6 +81,8 @@ export async function fetchModelsList(input: {
         ids.add(item.id)
         if (ids.size > MODELS_LIST_MAX_IDS) return { state: 'unknown', reason: `the list exceeds ${MODELS_LIST_MAX_IDS} ids` }
       }
+      // An absent flag ends the list; any other non-boolean is malformed, never complete.
+      if (body.has_more !== undefined && typeof body.has_more !== 'boolean') return { state: 'unknown', reason: 'the list pagination flag is not a boolean' }
       if (body.has_more !== true) return { state: 'listed', ids }
       const last = typeof body.last_id === 'string' && body.last_id !== '' ? body.last_id : null
       if (!last || last === after) return { state: 'unknown', reason: 'the list says it has more but names no next page' }

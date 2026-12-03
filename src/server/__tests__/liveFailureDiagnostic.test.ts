@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ChatLimitSignal } from '../chat/limitSignals'
+import { WITHHELD } from '../chat/connectionRedactor'
 import { cleanupHarnesses, createHarness, flush, result } from './fixtures/chatDriverHarness'
 
 afterEach(cleanupHarnesses)
@@ -24,17 +25,17 @@ const failedAssistant = (error: string, text: string): SDKMessage => ({
   message: { id: `m-${crypto.randomUUID()}`, model: 'relay-model', role: 'assistant', content: [{ type: 'text', text }], usage: { input_tokens: 0, output_tokens: 0 } },
 }) as unknown as SDKMessage
 
-async function failedTurn(frames: SDKMessage[]) {
+async function failedTurn(frames: SDKMessage[], env: Record<string, string> = { ANTHROPIC_AUTH_TOKEN: SECRET }, resultErrors?: string[]) {
   const limits: ChatLimitSignal[] = []
   const harness = createHarness({
     onLimitEvent: (signal: ChatLimitSignal) => limits.push(signal),
-    getProviderEnvSnapshot: () => ({ env: { ANTHROPIC_AUTH_TOKEN: SECRET }, storeSourced: new Set(['ANTHROPIC_AUTH_TOKEN']) }),
+    getProviderEnvSnapshot: () => ({ env, storeSourced: new Set(Object.keys(env)) }),
   } as never)
   harness.driver.send('go')
   await harness.nextWrite()
   const fake = harness.fakes[0]!
   for (const frame of frames) fake.push(frame)
-  fake.push(result('error_during_execution', { is_error: true }))
+  fake.push(result('error_during_execution', { is_error: true, ...(resultErrors ? { errors: resultErrors } : {}) }))
   await flush()
   const errors = harness.events.filter(e => e.type === 'error')
   return { errors, limits }
@@ -56,6 +57,16 @@ describe('SFW4 live failed turns carry the class on the error row', () => {
     expect(errors[0]).toMatchObject({ diagnostic: { class: 'auth-unknown' } })
     expect(JSON.stringify(errors)).not.toContain(SECRET)
     expect(limits).toEqual([])
+  })
+
+  test('a short credential value (1-3 characters) in the failure text withholds the row\'s message whole', async () => {
+    for (const value of ['Zq', 'k', 'p7w']) {
+      const text = `API Error: 403 Failed to authenticate with vk ${value}`
+      const { errors } = await failedTurn([failedAssistant('authentication_failed', text)], { ANTHROPIC_AUTH_TOKEN: SECRET, RELAY_VK: value }, [text])
+      expect(errors).toHaveLength(1)
+      const row = errors[0] as unknown as { message: string; diagnostic: { class: string } }
+      expect({ value, cls: row.diagnostic.class, message: row.message }).toEqual({ value, cls: 'auth-unknown', message: WITHHELD })
+    }
   })
 
   test('a limit-shaped 403 keeps its limit event and carries no class', async () => {

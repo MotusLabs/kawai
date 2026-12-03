@@ -3,8 +3,8 @@
 // REAL ChatSessionManager's setup inputs and compares it with the options
 // the same manager's creation hands the runtime for the same profile and
 // path — the mutant it kills is a preview that builds its own environment.
-// P5 runs seeded catalog fixtures × profiles × project paths against the
-// production composition (claudeSpawnLaunch + launchFields).
+// P5 runs seeded catalog fixtures × profiles × project paths through the
+// same SFW2 composition: the mounted route against the manager's creation.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -12,9 +12,8 @@ import path from 'node:path'
 import { Hono } from 'hono'
 import type { ProfilePreview } from '../../shared/providerSetup'
 import { ModelAvailability } from '../chat/modelsList'
-import { previewProfile } from '../chat/profilePreview'
 import { resolveProfileCatalog } from '../chat/profileCatalog'
-import { claudeSpawnLaunch, launchFields, type ClaudeSpawnInput } from '../chat/provider/claudeRuntimeLaunch'
+import type { ClaudeSpawnInput } from '../chat/provider/claudeRuntimeLaunch'
 import type { SessionDatabase } from '../db'
 import { freshTestDatabase } from './helpers/testDatabase'
 import { SessionRegistry } from '../SessionRegistry'
@@ -182,9 +181,23 @@ const MODELS = ['sonnet', 'opus', 'haiku', 'sonnet[1m]', 'relay-native-1', undef
 
 describe('P5 preview equals launch', () => {
   const CASES = 100
-  test('seeded catalogs × profiles × paths: every non-credential field equals the production composition (100 cases)', () => {
+  test('seeded catalogs × profiles × paths: every non-credential field equals the production composition (100 cases)', async () => {
     const next = rng(0x5e7)
     const pick = <T,>(list: readonly T[]): T => list[Math.floor(next() * list.length)]!
+    // Two project paths: one may carry a project layer, the other never does.
+    const bare = path.join(tempDir, 'project-bare')
+    fs.mkdirSync(bare, { recursive: true })
+    // A host login, so the project layer's uncredentialed profiles create too
+    // (the runner points CLAUDE_CONFIG_DIR elsewhere; this test owns its own).
+    const configDir = path.join(tempDir, 'claude-config')
+    fs.mkdirSync(configDir, { recursive: true })
+    fs.writeFileSync(path.join(configDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'host-login-fixture' } }))
+    const originalConfigDir = process.env.CLAUDE_CONFIG_DIR
+    process.env.CLAUDE_CONFIG_DIR = configDir
+    // SFW2 for every case: the mounted route over the REAL manager's setup
+    // inputs, against the options the same manager's creation hands the runtime.
+    const { m, handles } = await manager()
+    const app = routes((p, pp) => m.setupSpawnInput(p, pp))
     for (let i = 0; i < propertyCases(CASES); i++) {
       fs.rmSync(path.join(project, '.kawai'), { recursive: true, force: true })
       const userEnv: Record<string, string> = { ANTHROPIC_BASE_URL: `https://u${i}.example.test` }
@@ -193,23 +206,32 @@ describe('P5 preview equals launch', () => {
       const headers = next() < 0.5 ? { 'x-vk': 'RELAY_VK' } : undefined
       userProviders({ relay: { authTokenEnv: 'RELAY_TOKEN', ...(headers ? { headers } : {}), env: userEnv, models: { 'relay-a': model ? { model } : {}, 'relay-b': {} } } })
       if (next() < 0.5) projectProviders({ proj: { env: { ANTHROPIC_BASE_URL: `https://p${i}.example.test`, ...(next() < 0.5 ? { ANTHROPIC_MODEL: `pm-${i}` } : {}) }, models: { 'proj-a': {} } } })
-      const ids = [...resolveProfileCatalog({ projectPath: project, homeDir: home }).profiles.keys()].filter(id => id !== 'default')
+      const projectPath = next() < 0.75 ? project : bare
+      const ids = [...resolveProfileCatalog({ projectPath, homeDir: home }).profiles.keys()].filter(id => id !== 'default')
       const profileId = pick(ids)
-      const spawnInput: ClaudeSpawnInput = {
-        claudeProfileId: profileId, projectPath: project, profileCatalogHome: home, claudeExecutablePath: '/opt/claude', injected: false,
-        getProviderEnvSnapshot: () => ({ env: { RELAY_TOKEN: `tok-${i}-secret`, RELAY_VK: `vk-${i}-secret` }, storeSourced: new Set(['RELAY_TOKEN']) }),
-      }
-      const preview = previewProfile({ profileId, projectPath: project, spawn: spawnInput })
-      const launch = claudeSpawnLaunch(spawnInput)
-      const fixed = launchFields({ sessionId: 'p5' }, launch)
-      const controlled = Object.keys(launch.launch.childEnv).filter(name => FIELDS.includes(name) || name === 'ANTHROPIC_BASE_URL').sort()
-      expect(preview.fields.map(f => f.name).filter(name => controlled.includes(name) || FIELDS.includes(name))).toEqual(controlled)
-      for (const field of preview.fields) expect(launch.launch.childEnv[field.name]).toBe(field.value)
-      expect(preview.model).toBe(launch.model)
-      expect(preview.cwd).toBe(launch.launch.cwd)
-      expect(preview.executable).toBe(launch.launch.executablePath)
-      expect(preview.settingSources).toEqual([...fixed.settingSources])
-      expect(JSON.stringify(preview)).not.toContain(`-${i}-secret`)
+      env = { RELAY_TOKEN: `tok-${i}-secret`, RELAY_VK: `vk-${i}-secret` }
+      const text = await (await app.request(`/api/chat/profiles/preview?profileId=${profileId}&projectPath=${encodeURIComponent(projectPath)}`)).text()
+      expect(text).not.toContain(`-${i}-secret`)
+      const preview = JSON.parse(text) as ProfilePreview
+      const created = await m.createAvailableSession({ projectPath, claudeProfileId: profileId })
+      if (!created.ok) throw new Error(`case ${i}: ${created.error}`)
+      expect((await m.send(created.session.id, 'hello')).ok).toBe(true)
+      const handle = await spawned(handles, i)
+      handle.push(initMessage(`sdk-p5-${i}`))
+      await flush()
+      const options = handle.options as Record<string, unknown> & { env?: Record<string, string | undefined> }
+      const childEnv = options.env ?? {}
+      const controlled = Object.keys(childEnv).filter(name => (FIELDS.includes(name) || name === 'ANTHROPIC_BASE_URL') && childEnv[name] !== undefined).sort()
+      const shown = preview.fields.map(f => f.name).filter(name => controlled.includes(name) || FIELDS.includes(name)).sort()
+      expect({ i, shown }).toEqual({ i, shown: controlled })
+      for (const field of preview.fields) expect({ i, name: field.name, value: childEnv[field.name] }).toEqual({ i, name: field.name, value: field.value })
+      expect({ i, model: preview.model }).toEqual({ i, model: options.model as string })
+      expect(preview.cwd).toBe(options.cwd as string)
+      expect(preview.executable).toBe(options.pathToClaudeCodeExecutable as string)
+      expect(preview.settingSources).toEqual(options.settingSources as string[])
+      m.kill(created.session.id)
     }
-  })
+    if (originalConfigDir !== undefined) process.env.CLAUDE_CONFIG_DIR = originalConfigDir
+    else delete process.env.CLAUDE_CONFIG_DIR
+  }, 180_000)
 })

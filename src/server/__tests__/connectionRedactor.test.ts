@@ -1,9 +1,10 @@
 // Redaction before every sink (relay-setup-flow 3.5): exact-value plus
 // pattern redaction, safe across stream chunks, overlapping values removed as
 // one span, buffers bounded by the longest value. PR1 runs seeded unshaped
-// sentinels split across chunk boundaries and overlapping each other.
+// sentinels split across chunk boundaries and overlapping each other, short
+// (1-3 character) values included: a text holding one is withheld whole.
 import { describe, expect, test } from 'bun:test'
-import { ConnectionRedactor, MIN_SECRET_LENGTH, snapshotSecrets, tailCap } from '../chat/connectionRedactor'
+import { ConnectionRedactor, MIN_SPAN_LENGTH, snapshotSecrets, tailCap, WITHHELD } from '../chat/connectionRedactor'
 import { REDACTED } from '../outbound/redact'
 import { propertyCases } from './helpers/propertyCases'
 
@@ -19,16 +20,43 @@ describe('exact-value redaction', () => {
     expect(out).toBe(`xx${REDACTED}yy`)
   })
 
-  test('the snapshot holds store values, the composed token, and each composed header value', () => {
+  test('the snapshot holds every nonempty store value, the composed token, and each composed header value', () => {
     const secrets = snapshotSecrets({
-      snapshotEnv: { RELAY_TOKEN: 'tok-value-1', SHORT: 'ab' },
-      childEnv: { ANTHROPIC_AUTH_TOKEN: 'tok-value-1', ANTHROPIC_CUSTOM_HEADERS: 'x-bf-vk: vk-value-2\nx-org: org-value-3' },
+      snapshotEnv: { RELAY_TOKEN: 'tok-value-1', SHORT: 'ab', EMPTY: '' },
+      childEnv: { ANTHROPIC_AUTH_TOKEN: 'tok-value-1', ANTHROPIC_CUSTOM_HEADERS: 'x-bf-vk: vk-value-2\nx-org: org-value-3\nx-k: Q7' },
     })
     expect(secrets).toContain('tok-value-1')
     expect(secrets).toContain('vk-value-2')
     expect(secrets).toContain('org-value-3')
-    expect(secrets).not.toContain('ab')
-    expect(MIN_SECRET_LENGTH).toBe(4)
+    expect(secrets).toContain('ab')
+    expect(secrets).toContain('Q7')
+    expect(secrets).not.toContain('')
+  })
+
+  // @covers: provider-setup › Diagnostic output is redacted before any sink › Echoed secret is redacted
+  test('a short value (1-3 characters) withholds the whole text; the notice is the same for every value', () => {
+    for (const value of ['x', 'Q7', 'k9z']) {
+      const r = new ConnectionRedactor([value, 'long-value-123'])
+      for (const text of [`relay said: ${value} is invalid`, `${value}`, `prefix-${value}-suffix and long-value-123`]) {
+        expect({ value, text, out: r.redact(text) }).toEqual({ value, text, out: WITHHELD })
+      }
+      // A text without the short value is redacted as before.
+      expect(r.redact('relay said: long-value-123 is invalid')).toBe('relay said: ‹redacted› is invalid')
+    }
+    expect(MIN_SPAN_LENGTH).toBe(4)
+  })
+
+  test('the stream withholds at the first buffer holding a short value, even split across chunks, and emits nothing after', () => {
+    const r = new ConnectionRedactor(['k9z'])
+    const stream = r.stream()
+    let out = stream.push('safe text then k')
+    out += stream.push('9')
+    out += stream.push('z and more text after it')
+    out += stream.flush()
+    expect(out.endsWith(WITHHELD)).toBe(true)
+    expect(out.slice(0, out.length - WITHHELD.length)).not.toContain('k9')
+    expect(out.split(WITHHELD)).toHaveLength(2)
+    expect(out).not.toContain('more text')
   })
 
   test('pattern redaction still applies after the exact pass', () => {
@@ -67,14 +95,15 @@ describe('PR1 — redaction before every sink', () => {
   test('seeded unshaped sentinels split across chunks and overlapping never survive (200 cases)', () => {
     const next = rng(0x9e1)
     for (let i = 0; i < propertyCases(CASES); i++) {
-      const secrets = Array.from({ length: 1 + Math.floor(next() * 3) }, () => word(next, MIN_SECRET_LENGTH, 24).replace(/ /g, 'q'))
+      const secrets = Array.from({ length: 1 + Math.floor(next() * 3) }, () => word(next, next() < 0.25 ? 1 : MIN_SPAN_LENGTH, 24).replace(/ /g, 'q'))
       // An overlap: a secret built from the tail of another plus new text.
       if (next() < 0.5) secrets.push(secrets[0]!.slice(Math.floor(secrets[0]!.length / 2)) + word(next, 2, 8).replace(/ /g, 'z'))
-      const valid = secrets.filter(s => s.length >= MIN_SECRET_LENGTH)
+      const valid = secrets.filter(s => s.length >= MIN_SPAN_LENGTH)
+      const short = secrets.filter(s => s.length < MIN_SPAN_LENGTH)
       let text = ''
-      for (let k = 0; k < 6; k++) text += word(next, 0, 30) + (next() < 0.6 ? valid[Math.floor(next() * valid.length)]! : '')
+      for (let k = 0; k < 6; k++) text += word(next, 0, 30) + (next() < 0.6 ? secrets[Math.floor(next() * secrets.length)]! : '')
       if (next() < 0.5) text += secrets[0]!.slice(0, 2) + secrets[secrets.length - 1]!
-      const r = new ConnectionRedactor(valid)
+      const r = new ConnectionRedactor(secrets)
       // Whole-text sink.
       const whole = r.redact(text)
       // Stream sink: random chunk boundaries, every split position possible.
@@ -87,11 +116,20 @@ describe('PR1 — redaction before every sink', () => {
         at += size
       }
       streamed += stream.flush()
+      if (short.some(value => text.includes(value))) {
+        // Withheld: the whole text is the fixed notice; the stream ends in it
+        // and what it emitted before holds no value, short or long.
+        expect({ i, whole }).toEqual({ i, whole: WITHHELD })
+        expect({ i, ends: streamed.endsWith(WITHHELD) }).toEqual({ i, ends: true })
+        const before = streamed.slice(0, streamed.length - WITHHELD.length)
+        for (const secret of secrets) expect({ i, leaked: before.includes(secret) }).toEqual({ i, leaked: false })
+        continue
+      }
       for (const sink of [whole, streamed]) {
         for (const secret of valid) expect({ i, leaked: sink.includes(secret) }).toEqual({ i, leaked: false })
       }
       // Stream and whole-text agree on the exact pass (the stream adds no pattern pass).
-      expect(streamed.split(REDACTED).join('')).not.toContain(valid[0]!)
+      if (valid[0]) expect(streamed.split(REDACTED).join('')).not.toContain(valid[0])
     }
   })
 

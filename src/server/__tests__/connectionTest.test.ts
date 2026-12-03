@@ -221,6 +221,25 @@ describe('table CT', () => {
     expect((result as { output?: string }).output).toContain('‹redacted›')
   })
 
+  // @covers: provider-setup › Diagnostic output is redacted before any sink › Echoed secret is redacted
+  test('CT9 short credential values (1-3 characters) echoed by the relay never reach the card', async () => {
+    route = (request) => new Response(JSON.stringify({ error: { message: `bad key vk=${request.headers.get('x-bf-vk')}` } }), { status: 403 })
+    store.RELAY_VK = 'Q7z'
+    const three = await tester().t.test('relay-a', project)
+    expect(three).toMatchObject({ kind: 'result', diagnostic: { class: 'auth-unknown' } })
+    expect(JSON.stringify(three)).not.toContain('Q7z')
+    // One-character values: the card is the same whichever value was bound
+    // (only the timing differs), so it says nothing about the value.
+    const card = async (value: string) => {
+      store.RELAY_VK = value
+      const result = await tester().t.test('relay-a', project)
+      return { ...result, durationMs: 0 }
+    }
+    const [q, j] = [await card('Q'), await card('J')]
+    expect(q).toMatchObject({ kind: 'result', diagnostic: { class: 'auth-unknown' } })
+    expect(q).toEqual(j)
+  })
+
   // @covers: provider-setup › Diagnostic output is redacted before any sink › Spawn exception is redacted
   test('CT9 a spawn exception embedding the environment carries no credential value', async () => {
     const { t } = tester({ spawn: (request) => spawnOwned({ ...request, command: `/nonexistent/claude-${request.launch.childEnv.ANTHROPIC_AUTH_TOKEN}` }) })

@@ -6,11 +6,18 @@
 // the union of their spans, so no fragment of either survives. The stream
 // form is chunk-safe: it holds back the last (longest value − 1) characters,
 // so a value split across reads is still whole when it is matched, and its
-// buffer stays bounded by that carry.
+// buffer stays bounded by that carry. Every nonempty value counts: a value
+// shorter than MIN_SPAN_LENGTH cannot be cut out of prose without leaving it
+// inferable from what surrounds the gap, so a text holding one is withheld
+// whole: the stream emits the notice once and nothing after it, and its
+// `withheld()` tells the consumer to replace what it already emitted.
 import { redact as redactShapes, REDACTED } from '../outbound/redact'
 
-/** Values shorter than this are not treated as secrets (they would erase ordinary text). */
-export const MIN_SECRET_LENGTH = 4
+/** Values at least this long are cut out exactly; a shorter one withholds the whole text. */
+export const MIN_SPAN_LENGTH = 4
+
+/** What a withheld text reads as: fixed, so it says nothing about the value. */
+export const WITHHELD = '‹output withheld: it contains a short credential value›'
 
 /** The secret values of one launch: snapshot values plus the composed token and header values. */
 export function snapshotSecrets(input: {
@@ -19,7 +26,7 @@ export function snapshotSecrets(input: {
 }): string[] {
   const values = new Set<string>()
   const add = (value: string | undefined) => {
-    if (typeof value === 'string' && value.length >= MIN_SECRET_LENGTH) values.add(value)
+    if (typeof value === 'string' && value !== '') values.add(value)
   }
   for (const value of Object.values(input.snapshotEnv ?? {})) add(value)
   const child = input.childEnv ?? {}
@@ -63,26 +70,47 @@ function redactExact(text: string, values: readonly string[]): { text: string; s
 }
 
 export class ConnectionRedactor {
+  /** Values cut out as spans, longest first. */
   private readonly values: string[]
+  /** Values too short to cut: any occurrence withholds the text. */
+  private readonly short: string[]
   readonly maxLength: number
 
   constructor(secrets: Iterable<string>) {
-    this.values = [...new Set([...secrets].filter(v => v.length >= MIN_SECRET_LENGTH))].sort((a, b) => b.length - a.length)
-    this.maxLength = this.values[0]?.length ?? 0
+    const all = [...new Set([...secrets].filter(v => typeof v === 'string' && v !== ''))].sort((a, b) => b.length - a.length)
+    this.values = all.filter(v => v.length >= MIN_SPAN_LENGTH)
+    this.short = all.filter(v => v.length < MIN_SPAN_LENGTH)
+    this.maxLength = all[0]?.length ?? 0
   }
 
-  /** Redact one complete text: exact values, then the outbound shape patterns. */
+  private withholds(text: string): boolean {
+    return this.short.some(value => text.includes(value))
+  }
+
+  /** Redact one complete text: withheld whole if it holds a short value, else exact values then the outbound shape patterns. */
   redact(text: string): string {
+    if (this.withholds(text)) return WITHHELD
     return redactShapes(redactExact(text, this.values).text)
   }
 
   /** A chunk-safe stream: push chunks, read safe output, flush at the end. */
-  stream(): { push(chunk: string): string; flush(): string } {
+  stream(): { push(chunk: string): string; flush(): string; withheld(): boolean } {
     let carry = ''
+    let withheld = false
+    // The carry covers every value's length, short ones included, so a
+    // value split across chunks is whole in some buffer before any of it is emitted.
     const hold = Math.max(0, this.maxLength - 1)
+    const withhold = () => {
+      carry = ''
+      if (withheld) return ''
+      withheld = true
+      return WITHHELD
+    }
     return {
       push: (chunk: string) => {
+        if (withheld) return ''
         const buffer = carry + chunk
+        if (this.withholds(buffer)) return withhold()
         let cut = Math.max(0, buffer.length - hold)
         // A span starting before the cut ends inside the buffer; emit through its end.
         const { spans } = redactExact(buffer, this.values)
@@ -91,10 +119,15 @@ export class ConnectionRedactor {
         return redactExact(buffer.slice(0, cut), this.values).text
       },
       flush: () => {
+        if (withheld) return ''
+        if (this.withholds(carry)) return withhold()
         const rest = redactExact(carry, this.values).text
         carry = ''
         return rest
       },
+      // What was emitted before a withholding still shows where the value was
+      // not: a consumer replaces its whole output with the notice.
+      withheld: () => withheld,
     }
   }
 }

@@ -424,7 +424,11 @@ frame, client payload, stderr echo, non-JSON output fragment, spawn
 exception message, or result card. Exact-value redaction must be safe across
 stream chunks (values split across reads) — an implementation obligation
 with its own tests (D12), covering unshaped sentinels, overlapping values,
-and bounded buffers.
+and bounded buffers. Every nonempty value counts. A value shorter than four
+characters cannot be cut out of prose without leaving it inferable from the
+gap, so a text holding one is withheld whole behind a fixed notice (a
+stream that meets one replaces its whole output with the notice); the class
+still shows, since it comes from structured evidence.
 
 The test is **transient**: no session, no transcript, no wire log, no
 database row; the result is held in memory per profile and delivered to the

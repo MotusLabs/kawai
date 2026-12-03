@@ -22,7 +22,7 @@ import { spawnOwned, type OwnedProcess, type OwnedSpawnRequest } from '../../../
 import { hasClaudeAuthIn } from './chatAuth'
 import { credentialGateRefusal, HeaderValueRefusal, resolveClaudeProfileDetail } from './ClaudeProfiles'
 import { classifyConnection, failureOutcome, type ListEvidence, type RequestOutcome } from './connectionDiagnostics'
-import { ConnectionRedactor, snapshotSecrets, tailCap } from './connectionRedactor'
+import { ConnectionRedactor, snapshotSecrets, tailCap, WITHHELD } from './connectionRedactor'
 import { resolveProfileCatalog, type ProfileCatalogContext } from './profileCatalog'
 import { claudeSpawnLaunch, launchFields, type ClaudeSpawnInput, type ClaudeSpawnLaunch } from './provider/claudeRuntimeLaunch'
 
@@ -204,7 +204,8 @@ export class ConnectionTester {
       ])
       lines.end()
       tail = tailCap(tail + out.flush(), OUTPUT_TAIL)
-      const output = tailCap(`${tail}${owned.stderrTail() ? `\n${owned.stderrTail()}` : ''}`, OUTPUT_TAIL)
+      // A withheld stream withholds the whole output (I2: a short credential value).
+      const output = out.withheld() ? WITHHELD : tailCap(`${tail}${owned.stderrTail() ? `\n${owned.stderrTail()}` : ''}`, OUTPUT_TAIL)
       if (ended === 'aborted') return finish(signal?.aborted ? { kind: 'cancelled' } : { kind: 'timeout', boundMs: budgetMs }, { list, output })
       const structured = seen.evidence && (seen.evidence.type !== null || seen.evidence.code !== null) ? { type: seen.evidence.type, code: seen.evidence.code } : null
       // A reply wins: a retry the CLI recovered from is not the outcome.

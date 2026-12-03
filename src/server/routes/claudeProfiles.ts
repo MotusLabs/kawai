@@ -34,6 +34,8 @@ export interface ProfileSetupDeps {
   /** Test seams. */
   tester?: ConnectionTester
   models?: ModelAvailability
+  /** The connection test's budget (default CONNECTION_TEST_BUDGET_MS); a test seam. */
+  testBudgetMs?: number
 }
 
 export function createClaudeProfileRoutes(setup?: ProfileSetupDeps) {
@@ -50,6 +52,7 @@ export function createClaudeProfileRoutes(setup?: ProfileSetupDeps) {
   registerLiveAvailability(models)
   const tester = setup.tester ?? new ConnectionTester({
     spawnInput: setup.spawnInput,
+    ...(setup.testBudgetMs !== undefined ? { budgetMs: setup.testBudgetMs } : {}),
     listEvidence: async ({ profileId, projectPath, signal }) => {
       const target = await models.targetFor(profileId, projectPath)
       if (!target) return { evidence: null, generation: null }

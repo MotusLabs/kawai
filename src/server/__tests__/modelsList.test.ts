@@ -65,6 +65,11 @@ describe('table MA', () => {
       () => Response.json({ models: [] }),
       () => Response.json({ data: [{ name: 'no-id' }] }),
       () => Response.json({ data: [{ id: 'a' }], has_more: true }),
+      // A wrong-type pagination flag never reads as the last page.
+      () => Response.json({ data: [{ id: 'a' }], has_more: 'true', last_id: 'a' }),
+      () => Response.json({ data: [{ id: 'a' }], has_more: 1, last_id: 'a' }),
+      () => Response.json({ data: [{ id: 'a' }], has_more: null, last_id: 'a' }),
+      () => Response.json({ data: [{ id: 'a' }], has_more: 'false' }),
       (/* more than 10 pages */) => Response.json({ data: [{ id: `m-${Math.random()}` }], has_more: true, last_id: `m-${Math.random()}` }),
       () => Response.json({ data: Array.from({ length: 10_001 }, (_, i) => ({ id: `m${i}` })) }),
     ]
@@ -153,6 +158,16 @@ describe('availability cache (MA1, MA6, MA7) through the composed launch', () =>
   test('MA2 an unretrievable list marks nothing', async () => {
     route = () => new Response('down', { status: 503 })
     expect(await availability().absentProfiles(project, home)).toEqual([])
+  })
+
+  // @covers: provider-setup › Model availability is checked against the provider's catalog › Partial list reads unknown
+  test('MA3 a page whose pagination flag is not a boolean marks nothing in the picker', async () => {
+    for (const hasMore of ['true', 1, null, 'false']) {
+      route = () => Response.json({ data: [{ id: 'unrelated-model' }], has_more: hasMore, last_id: 'unrelated-model' })
+      const a = availability()
+      expect({ hasMore, absent: await a.absentProfiles(project, home) }).toEqual({ hasMore, absent: [] })
+      expect((await a.availability('relay-gone', project)).state).toBe('unknown')
+    }
   })
 
   test('MA6 a store change and a catalog (header) change each miss the cache', async () => {
