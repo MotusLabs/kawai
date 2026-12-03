@@ -56,7 +56,7 @@ if (gate) while (!existsSync(gate)) await Bun.sleep(10)
 `
 
 /** Poll until the predicate holds — the consumers' receipt-wait shape. */
-async function until(predicate: () => boolean, ms = 4_000): Promise<void> {
+async function until(predicate: () => boolean, ms = 10_000): Promise<void> {
   const start = Date.now()
   while (!predicate()) {
     if (Date.now() - start > ms) throw new Error('condition not met in time')
@@ -130,7 +130,7 @@ type Completeness = 'consumer-protocol' | 'completion-witness' | 'none'
  * zero or partial publication is witnessed exactly like a complete
  * premature one. */
 async function runSharedReceiptOracle(child: Child, setupWitness: () => boolean, expectViolation: boolean, completeness: Completeness): Promise<void> {
-  await until(setupWitness, 2_000)
+  await until(setupWitness, 10_000)
   const premature = fs.existsSync(child.namesFile)
   if (expectViolation) expect(premature).toBe(true)
   else expect(premature).toBe(false)

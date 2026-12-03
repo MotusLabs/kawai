@@ -6,17 +6,15 @@ import path from 'node:path'
 import { isProcDead } from './fixtures/runnerProbe/procState'
 import { buildBunTestArgs, planBatches, type PlannedBatch } from '../planBatches'
 import { hasTestNameFilter, planRun, runBatchesAndPublish } from '../runPlan'
+import { collectFiles, parseRunArgs, refuseBatchAfterSignal } from '../test-runner'
 import {
-  collectFiles,
   forwardSignalAndReap,
   isOwnerAlive,
-  parseRunArgs,
   readOwnerMarker,
   readProcStartTime,
-  refuseBatchAfterSignal,
   sweepStaleRoots,
   writeOwnerMarker,
-} from '../test-runner'
+} from '../lib/runRoot'
 import { defaultWorkers, parseCpuQuota, workersFromEnv } from '../lib/workerCount'
 
 describe('refuseBatchAfterSignal', () => {
@@ -159,6 +157,18 @@ describe('planRun', () => {
     const scheduled = planBatches(withSharedTier.batchOptions).flatMap((batch) => batch.cmd)
     expect(scheduled).not.toContain('./src/shared/__tests__/chatTime.integration.test.ts')
     expect(scheduled).toContain('./src/shared/__tests__/chatTime.test.ts')
+  })
+
+  test('recorded timings order the main batch unless Bun randomizes it', () => {
+    const slower = collected.packageTests[0]!
+    const seedText = JSON.stringify({ version: 1, files: { [`./${slower}`]: 100 } })
+    const input = { ...base, workers: 1, seedTimings: () => '/run-root/timings.json' }
+    const unordered = planRun({ ...input, args: parseRunArgs([]) }).batchOptions.mainFiles
+    const ordered = planRun({ ...input, seedText, args: parseRunArgs([]) }).batchOptions.mainFiles
+    expect(ordered).toEqual([slower, ...unordered.slice(0, -1)])
+    for (const flags of [['--randomize'], ['--seed', '42'], ['--seed=42']]) {
+      expect(planRun({ ...input, seedText, args: parseRunArgs(flags) }).batchOptions.mainFiles).toEqual(unordered)
+    }
   })
 
   test('collectFiles enumerates every source tree as files (follow-up)', async () => {

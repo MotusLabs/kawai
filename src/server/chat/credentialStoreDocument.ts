@@ -22,9 +22,15 @@ export type CredentialFsDeps = Pick<
 
 // Local duplicates of the pinned admission patterns (catalogParse.ts keeps the
 // catalog pattern module-private; chatProviderEnv.ts ENV_NAME is the legacy
-// shape); neither is exported and no shared source is edited. Each duplicate
-// is pinned by its own separated equivalence test in credentialStore.test.ts.
-export const STORE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+// shape); no shared source is edited. Each duplicate is pinned by its own
+// separated equivalence test in credentialStore.test.ts.
+// __proto__ is not a variable name (refuse-proto-env-name): it names the
+// prototype accessor, so a map that holds it as an own entry loses it at the
+// first plain copy. The store refuses it everywhere a name is admitted — set,
+// clear, reclassify, import — and a document holding it reads as malformed.
+// The exclusion is for the exact spelling; __PROTO__ and every other name
+// keep their admission.
+export const STORE_NAME = /^(?!__proto__$)[A-Za-z_][A-Za-z0-9_]*$/
 export const CATALOG_NAME = /^[A-Z_][A-Z0-9_]*$/
 export const KINDS: readonly string[] = ['secret-source', 'launch-env']
 

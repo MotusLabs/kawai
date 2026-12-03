@@ -255,13 +255,14 @@ function rng(seed: number): () => number {
 
 describe('names keep their own entry', () => {
   // findings F1 / decision-145e46be: plain assignment hit the inherited
-  // __proto__ setter, so that valid name vanished; each prototype-shaped name
-  // stays an own entry at every layer.
-  const PROTO_NAMES = ['__proto__', 'constructor', 'prototype'] as const
+  // __proto__ setter, so that name vanished; constructor and prototype stay
+  // own entries at every layer. __proto__ is no longer a name: every layer
+  // refuses it (refuse-proto-env-name; the table is credentialProtoName.test.ts).
+  const PROTO_NAMES = ['constructor', 'prototype'] as const
   const own = (env: Record<string, unknown> | undefined, name: string) =>
     env && Object.hasOwn(env, name) ? Object.getOwnPropertyDescriptor(env, name)?.value : 'missing'
 
-  test('prototype-shaped names (__proto__, constructor, prototype) stay own entries at the store, snapshot, resolution, delivery projection, Claude launches, listing, seed parse, and the legacy validator', () => {
+  test('prototype-shaped names (constructor, prototype) stay own entries at the store, snapshot, resolution, delivery projection, Claude launches, listing, seed parse, and the legacy validator', () => {
     for (const name of PROTO_NAMES) {
       const file = path.join(home, '.kawai', 'credentials.json')
       writeStore(Object.fromEntries([[name, { kind: 'launch-env', value: `zq-${name}-store` }], [VAR, { kind: 'launch-env', value: 'zq-sibling' }]]))
@@ -299,7 +300,9 @@ describe('PC1 — composition equals the table', () => {
   test('PC1: seeded (process, seed, store, registry) tuples project exactly table C at the gate and every launch (200 cases)', () => {
     const next = rng(SEED)
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!
-    // Prototype-shaped names too (F1); process.env can never hold __proto__.
+    // Prototype-shaped names too (F1). __proto__ is refused at every source
+    // (refuse-proto-env-name), so its row is constant: no source holds it
+    // here, and nothing resolves or delivers it.
     const names = ['PCS_P_A', 'PCS_P_B', 'PCS_P_C', 'pcs_p_mixed', '__proto__', 'constructor', 'prototype']
     const own = (env: Record<string, string | undefined> | undefined, name: string) =>
       env && Object.hasOwn(env, name) ? Object.getOwnPropertyDescriptor(env, name)?.value as string | undefined : undefined
@@ -313,11 +316,13 @@ describe('PC1 — composition equals the table', () => {
       const retained: string[] = []
       const processEnv: Record<string, string | undefined> = Object.create(null)
       for (const name of names) {
+        // No source can hold __proto__: a test process cannot put it in its
+        // own process.env, and the seed and the store refuse the name.
         const proc = name === '__proto__' ? undefined : pick([undefined, `p-${i}-${name}`])
         processEnv[name] = proc
-        const seedValue = pick([undefined, `s-${i}-${name}`, ''])
+        const seedValue = name === '__proto__' ? undefined : pick([undefined, `s-${i}-${name}`, ''])
         if (seedValue !== undefined) seed[name] = seedValue
-        const store = pick([null, 'launch-env', 'launch-blank', 'secret-source'] as const)
+        const store = name === '__proto__' ? null : pick([null, 'launch-env', 'launch-blank', 'secret-source'] as const)
         if (store === 'launch-env') entries[name] = { kind: 'launch-env', value: `v-${i}-${name}` }
         if (store === 'launch-blank') entries[name] = { kind: 'launch-env', value: '' }
         if (store === 'secret-source' && /^[A-Z_][A-Z0-9_]*$/.test(name)) entries[name] = { kind: 'secret-source', value: `x-${i}-${name}` }
@@ -339,6 +344,13 @@ describe('PC1 — composition equals the table', () => {
       const codex = codexSpawnEnv(process.env, path.join(root, 'codex'), withheldCredentialNamesAt(ctx, registry))
       if (claude.runtime !== 'claude') throw new Error('expected a Claude launch')
       for (const name of names) {
+        // __proto__: refused at each source, so absent from every projection.
+        if (name === '__proto__') {
+          const absent = own(overrides, name) === undefined && own(claude.env, name) === undefined && own(codex, name) === undefined
+            && own(effectiveChatEnv(overrides), name) === undefined && !composition.listing(new Set(), { state: 'none', text: null, skipped: [], ignored: [] }).rows.some(row => row.name === name)
+          if (!absent) failures.push(`case ${i} ${name} reached a projection`)
+          continue
+        }
         // The reference model: table C's columns, row by row.
         const entry = health === 'ok' ? entries[name] : undefined
         const registered = retained.includes(name) || entry?.kind === 'secret-source'

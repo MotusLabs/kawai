@@ -7,9 +7,12 @@
 // real-tmux files. A full run records per-file durations to
 // <git-common-dir>/kawai-checks/timings.json, feeds them back with --timings
 // (slowest first), and reports files over 5 s outside the slow tier.
-// check-time-optimization: real-tmux files run when affected (D6); up to two
-// failed ones rerun once, alone, after the last (D2; `--no-retry` off); every
-// child gets KAWAI_TEST_DB_TEMPLATE, one migrated database (D5). Stale run
+// Eligible main failures rerun alone before real-tmux, up to two unchanged
+// files, with an exact test match against the first attempt. Real-tmux files
+// run when affected and have their own two-file retry cap. Both tiers obey
+// --no-retry and caller reporters. A retry is planned in the check's report
+// manifest before spawn. A retried main batch publishes only fresh timings
+// from its first attempt. Every child gets KAWAI_TEST_DB_TEMPLATE. Stale run
 // roots are swept at startup; SIGINT/SIGTERM reach the child's whole process
 // group before the root is removed after a bounded kill, and a finished
 // batch's leftover processes die before the next batch starts (decision D-g).
@@ -22,13 +25,15 @@ import {
   REAL_TMUX_FILES,
   UNIT_TEST_GLOBS,
   isRealTmuxFile,
+  hasCallerReporter,
   isSlowTierFile,
   planBatches,
 } from './planBatches'
-import { BatchRefusedError, planRun, runBatchesAndPublish } from './runPlan'
+import { BatchFailedError, BatchRefusedError, planRun, runBatchesAndPublish, type BatchResult } from './runPlan'
 import {
   formatMisplacedReport,
   misplacedFromRecords,
+  parseTimingsRecord,
   publishTimingsSnapshot,
   readTimingsSeed,
   seedTimingsSnapshot,
@@ -36,31 +41,30 @@ import {
 import { workersFromEnv } from './lib/workerCount'
 import { spawnTemplateBuild, TEMPLATE_ENV } from './lib/testDbTemplatePaths'
 import { plannedReportNames, writePlannedReports } from './lib/junitReports'
-import { writeRetriesRecord } from './lib/realTmuxRetries'
 import { retryWiring } from './lib/retryWiring'
 import { planRealTmuxSelection, writeSelectionRecord, type SelectionRecord } from './lib/realTmuxSelection'
-
-const RUN_ROOT_PREFIX = 'agentboard-tests-'
-const OWNER_MARKER = 'owner.json'
-const KILL_GRACE_MS = 10_000
-const UNMARKED_ROOT_MAX_AGE_MS = 24 * 60 * 60 * 1000
-
-interface RunnerChild {
-  pid: number
-  kill(signal: NodeJS.Signals): unknown
-  exited: Promise<number>
-}
+import {
+  forwardSignalAndReap,
+  groupHasMembers,
+  killGroup,
+  RUN_ROOT_PREFIX,
+  sweepStaleRoots,
+  writeOwnerMarker,
+  type RunnerChild,
+} from './lib/runRoot'
 
 interface RunArgs {
   skipRealTmux: boolean
   skipSlowTier: boolean
   /** Bypass real-tmux selection (check-time-optimization D6). */
   allRealTmux: boolean
-  /** Rerun no failed real-tmux file (check-time-optimization D2). */
+  /** Rerun no failed file in either tier. */
   noRetry: boolean
   fileArgs: string[]
   passthrough: string[]
 }
+
+const PASSTHROUGH_WITH_VALUE = new Set(['-t', '--test-name-pattern', '--reporter', '--reporter-outfile', '--timings'])
 
 // Positional arguments ending in .test.ts/.tsx are explicit test files: the
 // runner runs exactly those files (task 2.4's per-entry verification uses
@@ -74,12 +78,15 @@ export function parseRunArgs(args: string[]): RunArgs {
     fileArgs: [],
     passthrough: [],
   }
-  for (const arg of args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!
     if (arg === '--skip-real-tmux') parsed.skipRealTmux = true
     else if (arg === '--skip-slow') parsed.skipSlowTier = true
     else if (arg === '--all-real-tmux') parsed.allRealTmux = true
     else if (arg === '--no-retry') parsed.noRetry = true
-    else if (arg.endsWith('.test.ts') || arg.endsWith('.test.tsx')) parsed.fileArgs.push(arg)
+    else if (PASSTHROUGH_WITH_VALUE.has(arg) && args[index + 1] !== undefined && !args[index + 1]!.startsWith('-')) {
+      parsed.passthrough.push(arg, args[++index]!)
+    } else if (!arg.startsWith('-') && (arg.endsWith('.test.ts') || arg.endsWith('.test.tsx'))) parsed.fileArgs.push(arg)
     else parsed.passthrough.push(arg)
   }
   return parsed
@@ -97,144 +104,6 @@ export interface CollectedFiles {
 
 // The worker-count decision (2.3) lives in lib/workerCount.ts (file-size
 // cap, K7); the runner consumes it like any caller.
-
-// --- run-root ownership (decision D-b) ---
-
-// Field 22 of proc(5) stat is the start time; after the comm field's closing
-// paren it lands at index 19. Returns null when /proc is missing (macOS) or
-// unreadable — callers must then keep the root rather than guess.
-export function readProcStartTime(pid: number | 'self'): string | null {
-  try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8')
-    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-    return fields[19] ?? null
-  } catch {
-    return null
-  }
-}
-
-export function isOwnerAlive(pid: number, starttime: string | null): boolean {
-  try {
-    process.kill(pid, 0)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
-    return true // EPERM: exists under another user — never remove on a guess
-  }
-  if (starttime === null) return true
-  const actual = readProcStartTime(pid)
-  if (actual === null) return true
-  return actual === starttime
-}
-
-export function writeOwnerMarker(
-  runRoot: string,
-  owner = { pid: process.pid, starttime: readProcStartTime('self') }
-): void {
-  fs.writeFileSync(path.join(runRoot, OWNER_MARKER), JSON.stringify(owner))
-}
-
-export function readOwnerMarker(runRoot: string): { pid: number; starttime: string | null } | null {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(runRoot, OWNER_MARKER), 'utf8')) as {
-      pid?: unknown
-      starttime?: unknown
-    }
-    if (typeof parsed.pid !== 'number') return null
-    if (parsed.starttime !== null && typeof parsed.starttime !== 'string') return null
-    return {
-      pid: parsed.pid,
-      starttime: typeof parsed.starttime === 'string' ? parsed.starttime : null,
-    }
-  } catch {
-    return null
-  }
-}
-
-// Removes only stale run roots (decision D-b): a marked root whose owner is
-// dead — pid gone, or start time differs (pid reuse) — or an unmarked root
-// older than 24 h. Live concurrent runs (the other suite-run slots and
-// worktrees) are never touched.
-export function sweepStaleRoots(tmpDir: string = os.tmpdir(), now: number = Date.now()): string[] {
-  const removed: string[] = []
-  let names: string[]
-  try {
-    names = fs.readdirSync(tmpDir)
-  } catch {
-    return removed
-  }
-  for (const name of names) {
-    if (!name.startsWith(RUN_ROOT_PREFIX)) continue
-    const root = path.join(tmpDir, name)
-    let stat: fs.Stats
-    try {
-      stat = fs.statSync(root)
-    } catch {
-      continue
-    }
-    if (!stat.isDirectory()) continue
-    const marker = readOwnerMarker(root)
-    const stale =
-      marker === null
-        ? now - stat.mtimeMs > UNMARKED_ROOT_MAX_AGE_MS
-        : !isOwnerAlive(marker.pid, marker.starttime)
-    if (stale) {
-      fs.rmSync(root, { recursive: true, force: true })
-      removed.push(root)
-    }
-  }
-  return removed
-}
-
-// --- child handling ---
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
-// Sends a signal to the child's whole process group: every bun test worker
-// and every process a test spawned is a member and dies with it (decision
-// D-g). ESRCH means the group is already gone.
-function killGroup(pgid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-pgid, signal)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-  }
-}
-
-function groupHasMembers(pgid: number): boolean {
-  try {
-    process.kill(-pgid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
-// Forwards the signal to the child and its whole process group, escalates to
-// a group SIGKILL once the grace passes, then removes the run root (decision
-// D-g). The detached child no longer receives anything sent to the runner's
-// own group, so the runner forwards it. The caller picks the exit code
-// (130 for SIGINT, 143 for SIGTERM).
-export async function forwardSignalAndReap(
-  child: RunnerChild | null,
-  signal: NodeJS.Signals,
-  runRoot: string | null,
-  graceMs: number = KILL_GRACE_MS
-): Promise<void> {
-  if (child !== null) {
-    child.kill(signal)
-    killGroup(child.pid, signal)
-    const outcome = await Promise.race([
-      child.exited.then(() => 'exited' as const),
-      sleep(graceMs).then(() => 'timeout' as const),
-    ])
-    if (outcome === 'timeout') {
-      child.kill('SIGKILL')
-      killGroup(child.pid, 'SIGKILL')
-      await child.exited
-    }
-  }
-  if (runRoot !== null) fs.rmSync(runRoot, { recursive: true, force: true })
-}
 
 // --- file collection ---
 
@@ -311,7 +180,35 @@ export function refuseBatchAfterSignal(signalHandled: boolean, batch: string): v
   }
 }
 
-async function runCommand(cmd: string[], env: NodeJS.ProcessEnv, batch: string) {
+/** The kept tail of each child stream (test-runner-main-batch-retry D3):
+ * enough for Bun's final summary, which the outcome function reads. */
+export const KEPT_OUTPUT_BYTES = 64 * 1024
+
+/** Copy a child stream to `sink` byte for byte, keeping its last
+ * KEPT_OUTPUT_BYTES. */
+export async function teeStream(
+  stream: ReadableStream<Uint8Array>,
+  sink: (chunk: Uint8Array) => void | Promise<void>
+): Promise<Buffer> {
+  let kept = Buffer.alloc(0)
+  for await (const chunk of stream) {
+    await sink(chunk)
+    const tail = chunk.subarray(Math.max(0, chunk.length - KEPT_OUTPUT_BYTES))
+    kept = Buffer.concat([kept.subarray(Math.max(0, kept.length + tail.length - KEPT_OUTPUT_BYTES)), tail])
+  }
+  return kept
+}
+
+function forwardOutput(stream: NodeJS.WriteStream, chunk: Uint8Array): Promise<void> {
+  return new Promise((resolve, reject) => {
+    stream.write(chunk, (error) => {
+      if (error) reject(error)
+      else resolve()
+    })
+  })
+}
+
+async function runCommand(cmd: string[], env: NodeJS.ProcessEnv, batch: string): Promise<BatchResult> {
   // A handled signal owns the exit (decision D-g): its handler reaps the
   // current child and process.exit()s. Spawning a further batch first would
   // orphan it, so the loop stops here instead (review F5).
@@ -322,23 +219,59 @@ async function runCommand(cmd: string[], env: NodeJS.ProcessEnv, batch: string) 
   const proc = Bun.spawn({
     cmd,
     env,
-    stdout: 'inherit',
-    stderr: 'inherit',
+    stdout: 'pipe',
+    stderr: 'pipe',
     detached: true,
   })
   currentChild = proc
-  const exitCode = await proc.exited
-  currentChild = null
-  // A finished batch may leave processes behind (a fixture's server, a
-  // spawned tmux). Kill any group survivor before the next batch starts or
-  // the run root is removed: no live process of a batch may write into a
-  // removed root.
-  if (groupHasMembers(proc.pid)) {
-    killGroup(proc.pid, 'SIGKILL')
-    console.error(`[test-runner] killed leftover processes of batch: ${batch}`)
-  }
+  const [exited, stdout, stderr] = await Promise.all([
+    proc.exited.then((code) => {
+      // A surviving process can hold an output pipe open. Reap the group
+      // when the command exits so draining those pipes can finish.
+      if (groupHasMembers(proc.pid)) {
+        killGroup(proc.pid, 'SIGKILL')
+        console.error(`[test-runner] killed leftover processes of batch: ${batch}`)
+      }
+      currentChild = null
+      return code
+    }),
+    teeStream(proc.stdout, (chunk) => forwardOutput(process.stdout, chunk)),
+    teeStream(proc.stderr, (chunk) => forwardOutput(process.stderr, chunk)),
+  ])
+  refuseBatchAfterSignal(signalHandled, batch)
+  const exitCode = proc.signalCode === null ? exited : null
+  const result = { exitCode, signal: proc.signalCode, output: `${stdout.toString('utf8')}\n${stderr.toString('utf8')}` }
   if (exitCode !== 0) {
-    throw new Error(`Command failed (${exitCode}): ${cmd.join(' ')}`)
+    throw new BatchFailedError(`Command failed (${exitCode ?? proc.signalCode}): ${cmd.join(' ')}`, result)
+  }
+  return result
+}
+
+/** The main-batch snapshot's freshness after a retry (D6): captured just
+ * before the main batch spawns; fresh when it parses, was written at or
+ * after the spawn, and differs from the seed's bytes. */
+export function snapshotFreshness(snapshotPath: string): { capture: () => void; fresh: () => boolean } {
+  let seed: Buffer | null = null
+  let spawnedAt = 0
+  return {
+    capture: () => {
+      try {
+        seed = fs.readFileSync(snapshotPath)
+      } catch {
+        seed = null
+      }
+      spawnedAt = Date.now()
+    },
+    fresh: () => {
+      try {
+        const bytes = fs.readFileSync(snapshotPath)
+        if (fs.statSync(snapshotPath).mtimeMs < spawnedAt) return false
+        if (seed !== null && bytes.equals(seed)) return false
+        return parseTimingsRecord(bytes.toString('utf8')) !== null
+      } catch {
+        return false
+      }
+    },
   }
 }
 
@@ -417,8 +350,7 @@ async function main() {
     // planRun seeds the snapshot through this callback — a records directory
     // that cannot be resolved only costs the scheduling order, never the run.
     // A full check exports KAWAI_TEST_JUNIT_DIR (independent-verification
-    // D7); the runner gives every batch its own report inside it. Unset, no
-    // report is written and nothing else changes.
+    // D7). The runner owns the manifest for that invocation.
     const junitReportDir = process.env.KAWAI_TEST_JUNIT_DIR || undefined
     // Consumed here, never inherited (D7): the batches get their report paths
     // as explicit --reporter-outfile arguments, so a runner spawned by a test
@@ -449,26 +381,19 @@ async function main() {
     // path is the only publish gate (F5) — null for a filtered run or a
     // failed seed — so the closure runs only with a snapshot to publish and
     // has no gate of its own.
-    const privateReportDir = path.join(runRoot, 'reports') // real-tmux reports outside a check (D2)
+    const privateReportDir = path.join(runRoot, 'reports')
     fs.mkdirSync(privateReportDir, { recursive: true })
     const batches = planBatches({ ...plan.batchOptions, privateReportDir })
-    // The planned-report manifest (C2 advisor point on the all-or-nothing
-    // leak): written at plan time, before the first batch, so the check's
-    // merge can require the reports on disk to be exactly this run's planned
-    // set — a batch report that never landed must not silently shrink the
-    // list into fabricated `not-in-run` answers, and an unlisted report must
-    // not sneak in. Written only when this run actually plans reports into
-    // the directory: a caller carrying its own --reporter-outfile (the
-    // hook's affected-tests pass) writes nothing here, manifest included —
-    // the directory stays untouched for the run that owns it.
+    // Write the planned set before the first batch so the check can compare
+    // it with the reports on disk. A caller's reporter plans an empty set.
     const planned = plannedReportNames(batches)
-    if (junitReportDir !== undefined && planned.length > 0) {
+    if (junitReportDir !== undefined) {
       writePlannedReports(junitReportDir, planned)
       // The check copies the selection into its record (skipped files and
       // the merge-base); the merge reads only *.junit.xml, never this file.
-      if (selection !== null) writeSelectionRecord(junitReportDir, selection)
+      if (selection !== null && planned.length > 0) writeSelectionRecord(junitReportDir, selection)
     }
-    const outcome = await runBatchesAndPublish({
+    await runBatchesAndPublish({
       batches,
       env,
       publishTimingsPath: plan.batchOptions.timingsPath ?? null,
@@ -490,10 +415,21 @@ async function main() {
         }
       },
       runCommand,
-      retry: retryWiring({ enabled: !args.noRetry, junitReportDir, privateReportDir, firstIndex: batches.length }),
+      // --no-retry and KAWAI_TEST_NO_RETRY=1 turn off both tiers (D9); a
+      // caller's reporter too (D5). The check derives the retries from the
+      // manifest, so the outcome needs no file of its own.
+      retry: retryWiring({
+        enabled: !args.noRetry && process.env.KAWAI_TEST_NO_RETRY !== '1',
+        ownsReports: !hasCallerReporter(args.passthrough),
+        junitReportDir,
+        privateReportDir,
+        firstIndex: batches.length,
+        cwd: process.cwd(),
+        ci: process.env.CI === 'true',
+        fullRun: plan.fullRun,
+      }),
+      timings: plan.batchOptions.timingsPath === undefined ? undefined : snapshotFreshness(plan.batchOptions.timingsPath),
     })
-    // The check copies any retries into its record (D3); none, no file.
-    if (junitReportDir !== undefined && planned.length > 0 && outcome.retries.length > 0) writeRetriesRecord(junitReportDir, outcome.retries)
   } finally {
     fs.rmSync(runRoot, { recursive: true, force: true })
   }

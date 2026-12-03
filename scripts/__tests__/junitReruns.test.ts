@@ -62,7 +62,7 @@ describe('a retried file in the merge', () => {
     writePlannedReports(dir, ['0-parallel-a.junit.xml', '1-real-tmux-a.junit.xml'])
     report('0-parallel-a.junit.xml', MAIN)
     report('1-real-tmux-a.junit.xml', FIRST_ATTEMPT)
-    appendPlannedRerun(dir, { report: '2-real-tmux-rerun-a.junit.xml', replaces: '1-real-tmux-a.junit.xml' })
+    appendPlannedRerun(dir, { tier: 'real-tmux', file: 'src/tmux.integration.test.ts', report: '2-real-tmux-rerun-a.junit.xml', replaces: '1-real-tmux-a.junit.xml' })
     report('2-real-tmux-rerun-a.junit.xml', RERUN)
     const entries = mergeJUnitReports(dir)
     expect(entries?.map((entry) => [entry.file, entry.path, entry.name, entry.status])).toEqual([
@@ -83,37 +83,63 @@ describe('a retried file in the merge', () => {
     writePlannedReports(dir, ['0-parallel-a.junit.xml', '1-real-tmux-a.junit.xml'])
     report('0-parallel-a.junit.xml', MAIN)
     report('1-real-tmux-a.junit.xml', FIRST_ATTEMPT)
-    appendPlannedRerun(dir, { report: '2-real-tmux-rerun-a.junit.xml', replaces: '1-real-tmux-a.junit.xml' })
+    appendPlannedRerun(dir, { tier: 'real-tmux', file: 'src/tmux.integration.test.ts', report: '2-real-tmux-rerun-a.junit.xml', replaces: '1-real-tmux-a.junit.xml' })
     expect(mergeJUnitReports(dir)).toBeNull()
   })
 
-  test('the plan fails closed on a rerun that replaces an unplanned, a reused, or its own report', () => {
+  test('the plan fails closed on a rerun that replaces an unplanned, a reused, or its own report, or names no tier or file', () => {
     const write = (reruns: unknown) =>
       fs.writeFileSync(
         path.join(dir, PLANNED_REPORTS_NAME),
         JSON.stringify({ reports: ['1-a.junit.xml', '2-b.junit.xml', '3-c.junit.xml'], reruns })
       )
-    write([{ report: '2-b.junit.xml', replaces: '9-x.junit.xml' }])
+    const tmux = (report: string, replaces: string, file = 'src/t.test.ts') => ({ tier: 'real-tmux', file, report, replaces })
+    write([tmux('2-b.junit.xml', '9-x.junit.xml')])
     expect(readPlan(dir)).toBeNull()
-    write([{ report: '2-b.junit.xml', replaces: '2-b.junit.xml' }])
+    write([tmux('2-b.junit.xml', '2-b.junit.xml')])
     expect(readPlan(dir)).toBeNull()
-    write([
-      { report: '2-b.junit.xml', replaces: '1-a.junit.xml' },
-      { report: '3-c.junit.xml', replaces: '1-a.junit.xml' },
-    ])
+    write([tmux('2-b.junit.xml', '1-a.junit.xml'), tmux('3-c.junit.xml', '1-a.junit.xml', 'src/u.test.ts')])
     expect(readPlan(dir)).toBeNull()
     write('not a list')
     expect(readPlan(dir)).toBeNull()
-    write([{ report: '2-b.junit.xml', replaces: '1-a.junit.xml' }])
+    // EV4: no tier, an unknown tier, no file; one tier and file twice.
+    write([{ file: 'src/t.test.ts', report: '2-b.junit.xml', replaces: '1-a.junit.xml' }])
+    expect(readPlan(dir)).toBeNull()
+    write([{ ...tmux('2-b.junit.xml', '1-a.junit.xml'), tier: 'other' }])
+    expect(readPlan(dir)).toBeNull()
+    write([{ tier: 'main', report: '2-b.junit.xml', replaces: '1-a.junit.xml' }])
+    expect(readPlan(dir)).toBeNull()
+    write([
+      { tier: 'main', file: 'src/a.test.ts', report: '2-b.junit.xml', replaces: '1-a.junit.xml' },
+      { tier: 'main', file: 'src/a.test.ts', report: '3-c.junit.xml', replaces: '1-a.junit.xml' },
+    ])
+    expect(readPlan(dir)).toBeNull()
+    write([tmux('2-b.junit.xml', '1-a.junit.xml')])
     expect(readPlan(dir)).toEqual({
       reports: ['1-a.junit.xml', '2-b.junit.xml', '3-c.junit.xml'],
-      reruns: [{ report: '2-b.junit.xml', replaces: '1-a.junit.xml' }],
+      reruns: [tmux('2-b.junit.xml', '1-a.junit.xml')],
     })
+    // RC8: two main reruns of different files may replace the one main report.
+    const twoMain = [
+      { tier: 'main', file: 'src/a.test.ts', report: '2-b.junit.xml', replaces: '1-a.junit.xml' },
+      { tier: 'main', file: 'src/b.test.ts', report: '3-c.junit.xml', replaces: '1-a.junit.xml' },
+    ]
+    write(twoMain)
+    expect(readPlan(dir)?.reruns).toEqual(twoMain as never)
   })
 
-  test('appending to an unreadable plan leaves it unreadable', () => {
-    appendPlannedRerun(dir, { report: '2-b.junit.xml', replaces: '1-a.junit.xml' })
+  test('appending to an unreadable plan throws and writes nothing', () => {
+    expect(() => appendPlannedRerun(dir, { tier: 'real-tmux', file: 'src/t.test.ts', report: '2-b.junit.xml', replaces: '1-a.junit.xml' })).toThrow(
+      'unreadable'
+    )
     expect(fs.existsSync(path.join(dir, PLANNED_REPORTS_NAME))).toBe(false)
+  })
+
+  test('EV13: reruns stay in append order, never sorted (index 9 before index 10)', () => {
+    writePlannedReports(dir, ['0-parallel-x.junit.xml', '8-real-tmux-x.junit.xml'])
+    appendPlannedRerun(dir, { tier: 'main', file: 'src/a.test.ts', report: '9-main-rerun-x.junit.xml', replaces: '0-parallel-x.junit.xml' })
+    appendPlannedRerun(dir, { tier: 'real-tmux', file: 'src/t.test.ts', report: '10-real-tmux-rerun-x.junit.xml', replaces: '8-real-tmux-x.junit.xml' })
+    expect(readPlan(dir)?.reruns.map((rerun) => rerun.report)).toEqual(['9-main-rerun-x.junit.xml', '10-real-tmux-rerun-x.junit.xml'])
   })
 })
 
@@ -167,7 +193,9 @@ describe('rerunBatch', () => {
       skipRealTmux: false,
       privateReportDir: dir,
     })
-    expect(batches[0]!.reportPath).toBeUndefined()
+    // test-runner-main-batch-retry 1.4: the main batch reports privately too.
+    expect(path.dirname(batches[0]!.reportPath!)).toBe(dir)
+    expect(batches[0]!.report).toBeUndefined()
     expect(batches[1]!.report).toBeUndefined()
     expect(path.dirname(batches[1]!.reportPath!)).toBe(dir)
     // A caller's own reporter wins: no private report either.
@@ -180,5 +208,53 @@ describe('rerunBatch', () => {
       privateReportDir: dir,
     })
     expect(own[0]!.reportPath).toBeUndefined()
+  })
+})
+
+const MAIN_WITH_FAILURE = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="4" failures="2">
+  <testsuite name="src/a.test.ts" file="./src/a.test.ts">
+    <testcase name="a1" file="./src/a.test.ts"><failure type="Error" message="x"/></testcase>
+    <testcase name="a2" file="./src/a.test.ts"/>
+  </testsuite>
+  <testsuite name="src/b.test.ts" file="./src/b.test.ts">
+    <testcase name="b1" file="./src/b.test.ts"><failure type="Error" message="x"/></testcase>
+  </testsuite>
+  <testsuite name="src/c.test.ts" file="./src/c.test.ts">
+    <testcase name="c1" file="./src/c.test.ts"/>
+  </testsuite>
+</testsuites>`
+
+const rerunOf = (file: string, names: string[]) => `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="${names.length}" failures="0">
+  <testsuite name="${file}" file="./${file}">
+${names.map((name) => `    <testcase name="${name}" file="./${file}"/>`).join('\n')}
+  </testsuite>
+</testsuites>`
+
+describe('a main rerun in the merge (test-runner-main-batch-retry D5)', () => {
+  const mainEntry = (file: string, report: string) => ({ tier: 'main' as const, file, report, replaces: '0-parallel-x.junit.xml' })
+
+  test('RC8: two main reruns replace only their own files\' cases of the one main report', () => {
+    writePlannedReports(dir, ['0-parallel-x.junit.xml'])
+    report('0-parallel-x.junit.xml', MAIN_WITH_FAILURE)
+    appendPlannedRerun(dir, mainEntry('src/a.test.ts', '1-main-rerun-x.junit.xml'))
+    report('1-main-rerun-x.junit.xml', rerunOf('src/a.test.ts', ['a1', 'a2']))
+    appendPlannedRerun(dir, mainEntry('src/b.test.ts', '2-main-rerun-x.junit.xml'))
+    report('2-main-rerun-x.junit.xml', rerunOf('src/b.test.ts', ['b1']))
+    expect(mergeJUnitReports(dir)?.map((entry) => [entry.file, entry.name, entry.status])).toEqual([
+      ['src/a.test.ts', 'a1', 'passed'],
+      ['src/a.test.ts', 'a2', 'passed'],
+      ['src/b.test.ts', 'b1', 'passed'],
+      ['src/c.test.ts', 'c1', 'passed'],
+    ])
+  })
+
+  test('RC9: a main replacement while another file\'s failure remains leaves no list', () => {
+    writePlannedReports(dir, ['0-parallel-x.junit.xml'])
+    report('0-parallel-x.junit.xml', MAIN_WITH_FAILURE)
+    appendPlannedRerun(dir, mainEntry('src/a.test.ts', '1-main-rerun-x.junit.xml'))
+    report('1-main-rerun-x.junit.xml', rerunOf('src/a.test.ts', ['a1', 'a2']))
+    expect(mergeJUnitReports(dir)).toBeNull()
   })
 })

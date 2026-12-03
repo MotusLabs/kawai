@@ -92,6 +92,9 @@ async function generate(next: () => number, i: number): Promise<Case> {
   const home = path.join(root, `case-${i}`)
   fs.mkdirSync(home, { recursive: true })
   // Null-prototype records: the generator itself must keep __proto__ (F1).
+  // __proto__ is an invalid name since refuse-proto-env-name: a case may
+  // still find it in a legacy map, where the migration skips it by name, but
+  // the store cannot hold it, so no case seeds or registers it.
   const map: Record<string, string> = Object.create(null)
   const prior: Case['prior'] = Object.create(null)
   const values: string[] = []
@@ -100,6 +103,7 @@ async function generate(next: () => number, i: number): Promise<Case> {
     const name = pick(next, [`PM_UPPER_${n}`, `pm_lower_${n}`, `Pm_Mixed${n}`, '__proto__', 'constructor', 'prototype'])
     map[name] = next() < 0.1 ? '' : sentinel(next)
     if (map[name]) values.push(map[name])
+    if (name === '__proto__') continue
     const relation = pick(next, ['absent', 'absent', 'same', 'different'] as const)
     // A secret-source needs a catalog-shaped name; launch-env takes either.
     const kind = (): CredentialKind => (name === name.toUpperCase() ? pick(next, ['launch-env', 'secret-source'] as const) : 'launch-env')
@@ -144,14 +148,19 @@ function checkPairing(c: Case, label: string, failures: string[]): void {
 
 /** PM1 at quiescence: every map entry is in the store with its map value
  * (an equal prior keeps its kind), or skipped where the store held a
- * different value — which stands. */
+ * different value — which stands — or skipped by name as __proto__, which
+ * the store never holds. */
 function checkQuiescent(c: Case, label: string, failures: string[]): void {
   const store = storeAt(c.home)
   const stamp = JSON.parse(db.getAppSetting(MIGRATION_STAMP_KEY) ?? '{"skipped":null}') as { skipped: string[] | null }
-  const expectedSkips = Object.keys(c.map).filter(name => c.prior[name] && c.prior[name].value !== c.map[name]).sort()
+  const expectedSkips = Object.keys(c.map).filter(name => name === '__proto__' || (c.prior[name] && c.prior[name].value !== c.map[name])).sort()
   if (JSON.stringify(stamp.skipped) !== JSON.stringify(expectedSkips)) failures.push(`${label}: skipped ${JSON.stringify(stamp.skipped)} != ${JSON.stringify(expectedSkips)}`)
   const kinds = new Map(store.list().entries.map(entry => [entry.name, entry.kind]))
   for (const [name, value] of Object.entries(c.map)) {
+    if (name === '__proto__') {
+      if (store.resolve(name) !== undefined || kinds.has(name)) failures.push(`${label}: __proto__ reached the store`)
+      continue
+    }
     const expected = c.prior[name] ?? { value, kind: 'launch-env' as const }
     if (store.resolve(name) !== expected.value || kinds.get(name) !== expected.kind) failures.push(`${label}: ${name} lost or changed`)
   }
@@ -189,10 +198,14 @@ describe('PM1/PM2 — the migration under seeded faults and restarts', () => {
       const c = await generate(next, i)
       for (let n = Math.floor(next() * 3); n > 0; n--) await startOnce(c, pick(next, FAULTS))
       await startOnce(c, 'none')
-      const before = { bytes: fs.readFileSync(storeFileOf(c.home), 'utf8'), mtime: fs.statSync(storeFileOf(c.home)).mtimeMs, rows: settingsRows() }
+      // A map holding only __proto__ imports nothing, so no store file may exist.
+      const snapshot = () => (fs.existsSync(storeFileOf(c.home))
+        ? { bytes: fs.readFileSync(storeFileOf(c.home), 'utf8'), mtime: fs.statSync(storeFileOf(c.home)).mtimeMs, rows: settingsRows() }
+        : { bytes: null, mtime: null, rows: settingsRows() })
+      const before = snapshot()
       for (let restart = 1 + Math.floor(next() * 3); restart > 0; restart--) {
         await startOnce(c, 'none')
-        const after = { bytes: fs.readFileSync(storeFileOf(c.home), 'utf8'), mtime: fs.statSync(storeFileOf(c.home)).mtimeMs, rows: settingsRows() }
+        const after = snapshot()
         if (JSON.stringify(after) !== JSON.stringify(before)) failures.push(`case ${i}: a restart after quiescence wrote`)
       }
       if (failures.length > 0) break

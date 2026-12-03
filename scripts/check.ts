@@ -3,21 +3,23 @@
 // (see scripts/lib/checkRun.ts). Failures are never recorded, and a pass
 // records only when the tree is unchanged since the run started; --force
 // runs every step regardless of records. `bun run test` stays the raw,
-// uncached runner. `--no-retry` reaches the unit runner, which then reruns no
-// failed real-tmux file; `--full-properties` runs every property test's
-// declared case count and reuses only a pass that did (check-time-optimization
-// D2–D4).
+// uncached runner. `--no-retry` disables both retry tiers and reuses only
+// retry-free passes. `--full-properties` requests the declared case count.
 
 import { runGit } from '../src/server/git/gitCommand'
-import { DEFAULT_STEPS, runCheck } from './lib/checkRun'
+import type { RecordRetry } from '../src/server/checks/checkRecords'
+import { runCheck } from './lib/checkRun'
 
 const argv = process.argv.slice(2)
 const force = argv.includes('--force')
 const fullProperties = argv.includes('--full-properties')
 const noRetry = argv.includes('--no-retry')
-const steps = noRetry
-  ? DEFAULT_STEPS.map((step) => (step.name === 'test' ? { ...step, command: [...step.command, '--no-retry'] } : step))
-  : DEFAULT_STEPS
+
+function printRetries(retries: RecordRetry[] = []): void {
+  for (const { tier, file, failures } of retries) {
+    console.log(`check: retried ${tier} ${file} — first attempt: ${failures.length ? failures.join(', ') : 'unknown'}`)
+  }
+}
 
 // The hook (and any caller) may sit in a subdirectory; every step and every
 // git call runs from the repository root.
@@ -33,13 +35,14 @@ const cwd = root.stdout.trim()
 // stat cache — the key is always the working tree's), while the steps run
 // with every GIT_* variable stripped.
 const hookIndex = process.env.GIT_INDEX_FILE || undefined
-const outcome = await runCheck({ cwd, force, indexFile: hookIndex, steps, fullProperties })
+const outcome = await runCheck({ cwd, force, indexFile: hookIndex, fullProperties, noRetry })
 
 if (outcome.kind === 'recorded') {
   console.log(`check: recorded pass ${outcome.record.at} in ${outcome.record.worktree}`)
   for (const step of outcome.record.steps) {
     console.log(`check:   ${step.name} ${step.ms}ms (from record)`)
   }
+  printRetries(outcome.record.retries)
   process.exit(0)
 }
 
@@ -49,6 +52,7 @@ if (outcome.kind === 'passed') {
   }
   if (outcome.recorded) {
     console.log(`check: pass recorded ${outcome.key.slice(0, 12)}…`)
+    printRetries(outcome.retries)
   } else {
     console.log(`check: ${outcome.unrecordedBecause}; nothing recorded`)
   }
@@ -56,6 +60,7 @@ if (outcome.kind === 'passed') {
 }
 
 if (outcome.kind === 'failed') {
+  if (outcome.detail) console.error(`check: ${outcome.detail}`)
   console.error(`check: ${outcome.step} failed (exit ${outcome.exitCode ?? 'signal'})`)
   process.exit(1)
 }
