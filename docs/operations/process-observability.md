@@ -2,9 +2,9 @@
 
 Kawai records managed chats and team tasks in its own SQLite database. External
 terminal sessions are excluded. Recording, replay recovery, and existing Metrics
-views work without Prometheus. This foundation does not yet provide incident
-recommendations, daily digests, model experiments, canonical stage measurements,
-or account-scoped provider alternatives; these remain pending OpenSpec tasks.
+views work without Prometheus. Incident advice, human decisions, daily system
+digests, recorded experiments and canonical stage measurements are described in
+"Process workflow" below.
 The optimization target is time to an accepted result, with tokens and review
 quality as guardrails. No recommendation here changes a model or starts work.
 
@@ -177,6 +177,43 @@ lists the advice from the snapshot (no Prometheus); agents read it through
 approves or applies it. The export's `provider-quota` capability stays 0 until
 its export family lands.
 
+## Process workflow
+
+Process-workflow-observability adds read-time measurements and human-decided
+records on top of the foundation. Nothing here starts, switches, compacts or
+interrupts a chat, dispatches mail, or edits a file.
+
+- Acceptance cohorts and stages: acceptance-time, first-pass and rework
+  metrics count tasks at their first acceptance. Elapsed task time is
+  partitioned by one primary cause at each instant (Table P: hold >
+  dependency > review queued > review running > fix > execution > unknown);
+  accumulated agent time may exceed it. A plan hold, or a pause until the
+  owner decides its target, is a named wait; a stall alert is not a wait and
+  changes no cause. `plan_stall_episodes` counts each episode once (stop and
+  P0 alerts excluded), and `plan_revisions_applied` counts applied plan
+  revisions after an execution's start. Plan fact sources the build lacks are
+  reported `absent` (`planCapabilities`), never zero.
+- Bottleneck rules read the window's stage time; an insufficient sample says
+  so.
+- Advice decisions: the human accepts, rejects or defers one assessment
+  version of an incident recommendation and may link an intervention. A newer
+  version marks earlier decisions superseded; accepting dispatches and edits
+  nothing. Agents read the same records through the read-only
+  `process_workflow_get`.
+- Daily digests: at the team's configured local time (time zone and hour in
+  the workflow settings), Kawai writes one system digest per date due while it
+  runs. After downtime it writes one catch-up digest for the latest due date
+  and a missed-interval record naming the skipped dates; skipped dates are
+  never backfilled. A digest is typed `system`, generated without a lead, and
+  shown beside agent reports, which keep their own freshness.
+- Experiments: the human records a comparison of arms (for example a model or
+  a compaction threshold) and links tasks; outcomes are observational, report
+  insufficient samples, and flag confounded tasks. A compaction suggestion is
+  advice only.
+- Retention: the workflow settings may lengthen detail and usage retention
+  for a team; pruning keeps those rows. Per-turn usage rows in
+  `chat_turn_usage` keep their fixed 90 days.
+
 ## Optional Prometheus endpoint
 
 Set both server environment variables and restart:
@@ -207,7 +244,10 @@ Metric names start with `kawai_`. The version-2 registry is
 | `agent_compactions_total`, `agent_compaction_duration_seconds` | Boundary count and known duration histogram; start-only records do not count as completed compactions |
 | `agent_context_tokens`, `agent_context_threshold_tokens` | Sampled token histograms with explicit approximation label |
 | `task_results_total`, `review_findings_total`, `task_reopens_total` | Result, verdict and reopen counters; no cohort-quality inference |
-| `tasks_open`, `tasks_oldest_age_seconds`, `tasks_blocked`, `mail_queued` | Current count/oldest age; canonical task stage/blocker is unknown |
+| `tasks_open`, `tasks_oldest_age_seconds`, `tasks_blocked`, `mail_queued` | Current count/oldest age by each open task's current Table P cause (`stage`); blocked by `hold`, `dependency` or `unknown` |
+| `task_stage_duration_seconds` | At a first acceptance, the task's elapsed time per primary cause, by team/stage/state (`accepted`) |
+| `provider_quota_used_ratio`, `provider_quota_observed_timestamp_seconds`, `provider_quota_reset_timestamp_seconds`, `provider_quota_fresh` | One series per account alias/provider/window, never per team |
+| `limit_incidents_total` | One per incident recommendation (episode), by team/provider/kind |
 | `measurement_source_available`, `measurement_source_last_observed_timestamp_seconds` | Installed collector capability and latest actual source observation; no timestamp sample before evidence exists |
 | `observation_errors_total`, `observations_last_success_timestamp_seconds`, `observation_gap` | Collection health; errors persist after successful storage recovery |
 | `measurement_definition_info`, `observation_recording_start_timestamp_seconds`, `observation_detail_retained_since_timestamp_seconds` | Definition and coverage |
@@ -233,12 +273,16 @@ account, 10,000 labelsets per family and 250,000 expanded series across all
 families. Reserved overflow sets and bounded diagnostics count toward the budget.
 Counters/histograms are observation-based, never repeated rolling summaries.
 
-`task`, `managed-turn` and `structured-context` collectors are available.
-`canonical-stage`, `provider-quota` and `canonical-incident` report capability 0.
-Their registered stage/wait, account quota and incident families have no samples
-until the actual integration contracts land. Raw profile retry/limit records do
-not establish account quota or canonical incident counts. An availability zero
-means missing integration, not zero usage or an idle service.
+`task`, `managed-turn`, `structured-context`, `canonical-stage`,
+`provider-quota` and `canonical-incident` collectors are available. A family
+without data has no sample; availability 1 never fabricates one. Quota series
+are one per account alias, provider and window: an observation fanned out to
+several teams is exported once, a routed account wins over a host login under
+the same alias, then the window's newest observation, and a status-only or
+failed report neither replaces a value nor freshens it (`provider_quota_fresh`
+is the window's own age against the ten-minute headroom bound). The account
+scope is never a label. An availability zero means missing integration, not
+zero usage or an idle service.
 
 ## Tool measurement
 

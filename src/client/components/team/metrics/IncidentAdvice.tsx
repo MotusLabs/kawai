@@ -7,10 +7,15 @@
 // the snapshot only: it needs no Prometheus, and nothing here approves,
 // applies or routes anything. An attention item's advice link (D6) arrives as
 // `reveal`: once listed, that recommendation opens and scrolls into view.
+// With the process workflow (process-workflow-observability 6.4) an opened
+// recommendation also shows the human's decision panel and intervention links.
 import { useEffect, useState } from 'react'
 import {
   ADVICE_CHOICE_LABELS, EXCLUSION_LABELS, type FrozenAlternative, type ProcessAssessment, type ProcessRecommendationDetail,
 } from '@shared/processRecommendations'
+import type { RecommendationWorkflow } from '@shared/processRecommendations'
+import type { SendClientMessage } from '@shared/types'
+import AdviceDecisions from './AdviceDecisions'
 import { timeLabel } from './reportLabels'
 
 const minutes = (ms: number) => `${Math.max(0, Math.round(ms / 60_000))} min`
@@ -57,8 +62,17 @@ function AssessmentDetail({ assessment }: { assessment: ProcessAssessment }) {
   </div>
 }
 
-export default function IncidentAdvice({ recommendations, reveal = null, onRevealed }: {
+export interface AdviceDecisionProps {
+  teamPath: string
+  workflows: readonly RecommendationWorkflow[]
+  sendMessage: SendClientMessage
+  connected: boolean
+}
+
+export default function IncidentAdvice({ recommendations, reveal = null, onRevealed, decisions }: {
   recommendations: readonly ProcessRecommendationDetail[]
+  /** The workflow's decision panel; absent without the workflow service. */
+  decisions?: AdviceDecisionProps
   /** A recommendation an attention item's advice link asked to open; taken once it is listed. */
   reveal?: string | null
   onRevealed?: () => void
@@ -90,6 +104,8 @@ export default function IncidentAdvice({ recommendations, reveal = null, onRevea
     {opened && <div className="mt-2 flex flex-col gap-2 border-t border-border pt-2" data-testid="advice-detail">
       {opened.attentionId && <p className="text-chat-meta text-secondary" data-testid="advice-attention">Attached to {opened.attentionId}</p>}
       {opened.snapshotBasis === 'reconstructed' && <p className="text-chat-meta text-secondary">Routing facts reconstructed at startup.</p>}
+      {decisions && <AdviceDecisions teamPath={decisions.teamPath} recommendation={opened} sendMessage={decisions.sendMessage}
+        connected={decisions.connected} workflow={decisions.workflows.find(w => w.recommendationId === opened.id)} />}
       {[...opened.assessments].reverse().map(assessment => <div key={assessment.id}>
         <p className="text-chat-meta text-secondary">Version {assessment.version} · {assessment.state}</p>
         <AssessmentDetail assessment={assessment} />

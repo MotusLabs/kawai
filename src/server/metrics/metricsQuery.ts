@@ -28,6 +28,7 @@ import { LIMIT_EVENT_READ_WINDOW_MS } from '../team/routing/limitEvents'
 import { mapStart, type AgentStartRow } from './provenanceRecorder'
 import { mapTurnUsage, TURN_USAGE_RETENTION_MS, type TurnUsageRow } from '../chat/chatTurnUsageStore'
 import { acceptanceMechanism, LANDING_OF_RESULT } from './observations/reconcile'
+import { loadPlanFacts, type PlanFacts } from './stages/planFacts'
 import { loadStageRows, type StageRows } from './stages/stageFacts'
 
 export interface MetricTask {
@@ -118,6 +119,8 @@ export interface MetricsInputs {
   acceptanceMechanisms?: Map<string, string>
   /** Canonical stage rows of every loaded task (D2), for the Table P partition. */
   stageRows?: StageRows
+  /** Plan stall episodes, applied revisions and capabilities over [loadFrom, end) (10.1). */
+  planFacts?: PlanFacts
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -282,6 +285,7 @@ export function loadMetricsInputs(db: Database, teamId: string, loadFrom: number
 
     return {
       toolInputs,toolMeasurement:readToolMeasurementStatus(db),teamId, loadFrom, end, tasks, statusEvents, results, findings, messages, messageEvents, usage,
-      usageHorizon, starts, manifests, limitEvents, providerIds, sessionProfiles, acceptanceMechanisms, stageRows }
+      usageHorizon, starts, manifests, limitEvents, providerIds, sessionProfiles, acceptanceMechanisms, stageRows,
+      planFacts: loadPlanFacts(db, teamId, iso(loadFrom), to) }
   })()
 }

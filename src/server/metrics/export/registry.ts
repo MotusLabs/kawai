@@ -1,8 +1,11 @@
 // Export metric registry (process-observability D8): version 2 definitions
 // of every exported family — type, help, label set, histogram buckets — plus
 // the enumerated label values and each definition's expanded series cost.
-// Incompatible semantics require a new metric name, never a replay.
+// Incompatible semantics require a new metric name, never a replay. The
+// stage, quota and incident families carry real values since
+// process-workflow-observability D7: stages are the Table P primary causes.
 import { PUBLIC_BUILT_IN_LABELS } from '../observations/toolCalls'
+import { PRIMARY_CAUSES } from '../stages/partition'
 export const DEFINITION_VERSION = 2
 export const TOOL_FAMILIES = ['agent_tool_calls_total','agent_tool_failure_streaks_total','agent_tool_failure_streak_length'] as const
 export const TOOL_STREAK_BUCKETS = [1,2,3,4,6,10,Infinity]
@@ -37,7 +40,7 @@ export const REGISTRY: Record<string, MetricDefinition> = {
     'team',
     'mechanism',
   ]),
-  task_stage_duration_seconds: histogram('Canonical task stage duration in seconds.', ['team', 'stage', 'state']),
+  task_stage_duration_seconds: histogram('Canonical task stage (primary cause) duration in seconds from creation to first acceptance.', ['team', 'stage', 'state']),
   agent_turn_duration_seconds: histogram(
     'Observed managed turn duration in seconds; partial turns excluded.',
     [...turn, 'outcome'],
@@ -74,12 +77,12 @@ export const REGISTRY: Record<string, MetricDefinition> = {
   task_results_total: counter('Submitted task results.', ['team']),
   review_findings_total: counter('Review findings by recorded verdict.', ['team', 'verdict']),
   task_reopens_total: counter('Task transitions out of done.', ['team']),
-  tasks_open: gauge('Current unfinished task count; canonical stage unknown until adapter installed.', [
+  tasks_open: gauge('Current unfinished task count by current primary cause.', [
     'team',
     'stage',
   ]),
-  tasks_oldest_age_seconds: gauge('Age of oldest unfinished task in seconds.', ['team', 'stage']),
-  tasks_blocked: gauge('Current blocked tasks; blocker unknown without canonical adapter.', ['team', 'reason']),
+  tasks_oldest_age_seconds: gauge('Age of oldest unfinished task in seconds, by current primary cause.', ['team', 'stage']),
+  tasks_blocked: gauge('Current blocked tasks by known blocker (hold, dependency) else unknown.', ['team', 'reason']),
   mail_queued: gauge('Current queued or scheduled mail by stored queue state.', ['team', 'reason']),
   provider_quota_used_ratio: gauge('Observed account quota used ratio.', quota),
   provider_quota_observed_timestamp_seconds: gauge('Original quota observation timestamp.', quota),
@@ -112,9 +115,9 @@ export const ENUMS: Record<string, readonly string[]> = {
   kind: ['input', 'output', 'cacheRead', 'cacheCreation', 'quota', 'context'],
   approximate: ['true', 'false'],
   verdict: ['pass', 'fail', 'approve', 'request-changes', 'comment'],
-  reason: ['unknown', 'queued', 'scheduled', 'awaiting-request', 'spawning'],
-  stage: ['unknown'],
-  state: ['unknown'],
+  reason: ['unknown', 'queued', 'scheduled', 'awaiting-request', 'spawning', 'hold', 'dependency'],
+  stage: [...PRIMARY_CAUSES],
+  state: ['unknown', 'accepted'],
   collector: ['observations'],
   source: [
     'task',

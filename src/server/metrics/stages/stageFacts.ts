@@ -4,12 +4,15 @@
 // inference:
 // - hold: a revision-control hold naming the task's plan change (from its
 //   creation to the change's or the hold's release) and a pause targeting
-//   it (creation to close) — intentional waiting;
+//   it (creation to the owner's decision on that target, else the pause's
+//   close; a withdrawn target never waited) — intentional waiting. A stall
+//   alert is not a wait and changes no cause (`planFacts.ts`);
 // - dependency: the task's `blocked` status spans;
 // - review-queued / review-running: a review or QA handoff from its creation
 //   until its instruction mail is delivered (else claimed), then running
-//   until its own findings, its supersession, or the task's first acceptance
-//   or close;
+//   until its own findings (matched by handoff id), its supersession, the
+//   next result superseding the result it reviews, or the task's first
+//   acceptance or close;
 // - fix / execution: a fix handoff, or any other assignment, running from
 //   delivery until the next result after it (else supersession, acceptance
 //   or close); its queue before delivery is not a known cause.
@@ -26,6 +29,8 @@ export interface StageAssignment {
   /** The instruction mail's delivery, else the claim; null while queued. */
   startedAt: string | null
   supersededAt: string | null
+  /** For a review of a named result: the next result's submission, which supersedes the one under review. */
+  resultSupersededAt?: string | null
 }
 
 export interface StageTaskRows {
@@ -72,14 +77,16 @@ export function loadStageRows(db: Database, taskIds: Iterable<string>): StageRow
       tasks.set(row.id!, { taskId: row.id!, createdAt: row.created_at!, status: row.status!, planId: row.plan_id, planChange: row.plan_change })
     }
     for (const row of db.prepare(`SELECT a.id, a.task_id, a.handoff_kind, a.created_at,
-        COALESCE(m.delivered_at, a.claimed_at) AS started_at, s.created_at AS superseded_at
+        COALESCE(m.delivered_at, a.claimed_at) AS started_at, s.created_at AS superseded_at,
+        (SELECT MIN(n.created_at) FROM team_task_results n WHERE n.task_id = a.task_id AND n.created_at > r.created_at) AS result_superseded_at
       FROM team_task_assignments a
       LEFT JOIN team_messages m ON m.id = a.message_id
       LEFT JOIN team_task_assignments s ON s.id = a.superseded_by
+      LEFT JOIN team_task_results r ON r.id = a.result_id
       WHERE a.task_id IN (${p}) ORDER BY a.created_at, a.id`).all(...chunk) as Array<Record<string, string | null>>) {
       assignments.push({
         id: row.id!, taskId: row.task_id!, handoffKind: row.handoff_kind, createdAt: row.created_at!,
-        startedAt: row.started_at, supersededAt: row.superseded_at,
+        startedAt: row.started_at, supersededAt: row.superseded_at, resultSupersededAt: row.result_superseded_at,
       })
     }
     for (const row of db.prepare(`SELECT handoff_id, task_id, created_at FROM team_task_findings WHERE task_id IN (${p})`)
@@ -94,8 +101,10 @@ export function loadStageRows(db: Database, taskIds: Iterable<string>): StageRow
     const spans = (db.prepare(`SELECT h.created_at AS start, COALESCE(c.released_at, h.released_at) AS end
       FROM plan_hold_changes c JOIN plan_holds h ON h.id = c.hold_id WHERE h.plan_id = ? AND c.change = ?`)
       .all(planId, change) as Array<{ start: string; end: string | null }>)
-    for (const row of db.prepare(`SELECT p.created_at AS start, p.closed_at AS end FROM plan_pause_targets t
-      JOIN plan_pauses p ON p.id = t.pause_id WHERE p.plan_id = ? AND t.change = ?`).all(planId, change) as Array<{ start: string; end: string | null }>) {
+    for (const row of db.prepare(`SELECT p.created_at AS start,
+        CASE WHEN t.decided_at IS NULL THEN p.closed_at WHEN p.closed_at IS NULL OR t.decided_at < p.closed_at THEN t.decided_at ELSE p.closed_at END AS end
+      FROM plan_pause_targets t JOIN plan_pauses p ON p.id = t.pause_id WHERE p.plan_id = ? AND t.change = ? AND t.withdrawn = 0`)
+      .all(planId, change) as Array<{ start: string; end: string | null }>) {
       spans.push(row)
     }
     holds.set(key, spans)
@@ -139,7 +148,8 @@ export function stageIntervals(rows: StageRows, taskId: string, task: StageTask,
     const started = a.startedAt ? ms(a.startedAt) : null
     if (REVIEW_KINDS.has(a.handoffKind ?? '')) {
       const finding = rows.findings.filter(f => f.assignmentId === a.id).map(f => ms(f.at)).sort((x, y) => x - y)[0] ?? Infinity
-      const stop = Math.min(finding, superseded, settled)
+      const reviewedSuperseded = a.resultSupersededAt ? ms(a.resultSupersededAt) : Infinity
+      const stop = Math.min(finding, superseded, reviewedSuperseded, settled)
       push('review-queued', created, Math.min(started ?? Infinity, stop))
       if (started !== null) push('review-running', started, stop)
       continue

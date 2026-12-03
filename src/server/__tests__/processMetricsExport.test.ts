@@ -83,6 +83,8 @@ test('renderer escapes labels and produces HELP, TYPE, cumulative buckets, count
 // @covers: prometheus-export › Supported metrics can be exported before dependent integrations › Quota adapter has not landed
 test('snapshot is cached for five seconds and unavailable adapters emit availability without fabricated samples', () => {
   const h = harness(), snapshot = new MetricsSnapshot(h.service);
+  // A build without the adapters (process-workflow-observability D7 installs all three).
+  for (const source of ['provider-quota', 'canonical-stage', 'canonical-incident'] as const) h.service.sources[source] = 'awaiting-integration';
   h.record('one');
   const before = snapshot.read();
   h.record('two');
@@ -94,6 +96,16 @@ test('snapshot is cached for five seconds and unavailable adapters emit availabi
     expect(after).toContain(`kawai_measurement_source_available{source="${source}"} 0`);
   for (const name of ['provider_quota_used_ratio', 'limit_incidents_total', 'task_stage_duration_seconds'])
     expect(after).not.toContain(`kawai_${name}`);
+  h.db.close();
+});
+test('the installed quota, stage and incident sources read available and still fabricate no sample without data', () => {
+  const h = harness(), snapshot = new MetricsSnapshot(h.service);
+  h.record('one');
+  const text = snapshot.read();
+  for (const source of ['provider-quota', 'canonical-stage', 'canonical-incident'])
+    expect(text).toContain(`kawai_measurement_source_available{source="${source}"} 1`);
+  for (const name of ['provider_quota_used_ratio', 'limit_incidents_total', 'task_stage_duration_seconds'])
+    expect(text).not.toContain(`kawai_${name}`);
   h.db.close();
 });
 // @covers: prometheus-export › Prometheus integration is optional › No Prometheus

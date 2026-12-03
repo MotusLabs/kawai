@@ -95,7 +95,7 @@ describe('ChatSessionManager', () => {
     const snapshot=new MetricsSnapshot(h.manager.observations).read()
     expect(snapshot).toContain('kawai_task_acceptance_duration_seconds_count')
     expect(snapshot).toContain('kawai_agent_compactions_total')
-    expect(snapshot).toContain('source="provider-quota"} 0')
+    expect(snapshot).toContain('source="provider-quota"} 1')
     writeTranscript('sdk-observability','[]')
     h.manager.shutdown()
     const restarted=await createHarness(db)

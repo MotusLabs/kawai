@@ -4,7 +4,8 @@
 // tools, (durable-plans) the plan tools, (plan-validation) the validation
 // tools, (plan-supervision) the decision tools, and (team-process-metrics) the read-only metrics tool and the
 // process report tools, (dispatch-worker-choice) the read-only capacity tool, and (process-quota-history-and-incident-advice)
-// the read-only recommendation tools. Handlers bind the actual session id and strip
+// the read-only recommendation tools, and (process-workflow-observability) the
+// read-only process workflow tool. Handlers bind the actual session id and strip
 // unknown arguments before passing content to the mailbox, task, release,
 // strategy, impact, plan, validation, decision, metrics, or report service.
 import { z } from 'zod'
@@ -29,6 +30,7 @@ import type { MailboxManagement } from './mailboxManagement'
 import { METRICS_TOOL_NAMES, metricsDescriptions, metricsHandlers, metricsSchemas, type MetricsToolDeps } from '../metrics/metricsTools'
 import { REPORT_TOOL_NAMES, reportDescriptions, reportHandlers, reportSchemas, type ReportToolDeps } from '../metrics/reportTools'
 import { RECOMMENDATION_TOOL_NAMES, recommendationDescriptions, recommendationHandlers, recommendationSchemas, type RecommendationToolDeps } from '../metrics/recommendations/tools'
+import { WORKFLOW_TOOL_NAMES, workflowDescriptions, workflowHandlers, workflowSchemas, type WorkflowToolDeps } from '../metrics/workflow/workflowTools'
 import { CAPACITY_TOOL_NAMES, capacityDescriptions, capacityHandlers, capacitySchemas } from './capacityTools'
 import type { TeamCapacity } from './teamCapacity'
 import { TEAM_MCP_SERVER } from './teamPrompt'
@@ -38,7 +40,7 @@ export const RELEASE_TOOL_NAMES = ['release_member'] as const
 /** Mailbox management (team-mailbox-management): always registered, refused by right. */
 export const MANAGEMENT_TOOL_NAMES = ['list_mailbox', 'cancel_message', 'discard_message'] as const
 /** Every team tool, allowed without approval cards under either policy. */
-export const TEAM_ALLOWED_TOOLS = [...MAILBOX_TOOL_NAMES, ...MANAGEMENT_TOOL_NAMES, ...RELEASE_TOOL_NAMES, ...TASK_TOOL_NAMES, ...STRATEGY_TOOL_NAMES, ...IMPACT_TOOL_NAMES, ...PLAN_TOOL_NAMES, ...VALIDATION_TOOL_NAMES, ...DECISION_TOOL_NAMES, ...METRICS_TOOL_NAMES, ...REPORT_TOOL_NAMES, ...RECOMMENDATION_TOOL_NAMES, ...CHECKPOINT_TOOL_NAMES, ...CAPACITY_TOOL_NAMES].map(name => `mcp__${TEAM_MCP_SERVER}__${name}`)
+export const TEAM_ALLOWED_TOOLS = [...MAILBOX_TOOL_NAMES, ...MANAGEMENT_TOOL_NAMES, ...RELEASE_TOOL_NAMES, ...TASK_TOOL_NAMES, ...STRATEGY_TOOL_NAMES, ...IMPACT_TOOL_NAMES, ...PLAN_TOOL_NAMES, ...VALIDATION_TOOL_NAMES, ...DECISION_TOOL_NAMES, ...METRICS_TOOL_NAMES, ...REPORT_TOOL_NAMES, ...RECOMMENDATION_TOOL_NAMES, ...WORKFLOW_TOOL_NAMES, ...CHECKPOINT_TOOL_NAMES, ...CAPACITY_TOOL_NAMES].map(name => `mcp__${TEAM_MCP_SERVER}__${name}`)
 
 const content = { body: z.string().min(1), urgent: z.boolean().optional(), tags: z.array(z.string()).optional(), task_id: z.string().min(1).optional() }
 // `human` is accepted so the service can refuse it with the reply path,
@@ -126,6 +128,7 @@ export interface MailboxServerServices {
   metrics?: MetricsToolDeps
   /** Incident advice list/get (process-quota-history-and-incident-advice D6); never approve or apply. */
   recommendations?: RecommendationToolDeps
+  workflow?: WorkflowToolDeps
   /** Process report submit/list/get/link (team-process-metrics D6); never decide or unlink. */
   reports?: ReportToolDeps
   /** The `task_checkpoint` tool (revision-control D7); registered only when the team runs plan executions. */
@@ -155,7 +158,7 @@ export function teamToolTable(
   sessionId: string,
   services: MailboxServerServices = {}
 ): TeamToolSpec[] {
-  const { tasks, results, strategies, plans, validation, decisions, impact, releases, management, metrics, reports, checkpoints, capacity, recommendations } = services
+  const { tasks, results, strategies, plans, validation, decisions, impact, releases, management, metrics, reports, checkpoints, capacity, recommendations, workflow } = services
   const handlers: Record<string, (input: unknown) => Promise<unknown> | unknown> = {
     ...mailboxHandlers(mailbox, sessionId),
     ...(management ? managementHandlers(management, sessionId) : {}),
@@ -180,6 +183,7 @@ export function teamToolTable(
     ...(reports ? reportHandlers(reports, sessionId) : {}),
     // Recommendations: read-only, bound to the caller's team; no approve or apply tool (R8).
     ...(recommendations ? recommendationHandlers(recommendations, sessionId) : {}),
+    ...(workflow ? workflowHandlers(workflow, sessionId) : {}),
     // Checkpoints: the Pausing holder records where work stands; Kawai pushes (revision-control D7).
     ...(checkpoints ? checkpointHandlers(checkpoints, sessionId) : {}),
     // Capacity: read-only, bound to the caller's team (dispatch-worker-choice D6).
@@ -189,7 +193,7 @@ export function teamToolTable(
     ...mailboxSchemas, ...(management ? managementSchemas : {}), ...(tasks ? taskSchemas : {}),
     ...(releases ? releaseSchemas : {}), ...(strategies ? strategySchemas : {}), ...(impact ? impactSchemas : {}), ...(plans ? planSchemas : {}),
     ...(validation ? validationSchemas : {}), ...(decisions ? decisionSchemas : {}), ...(metrics ? metricsSchemas : {}), ...(reports ? reportSchemas : {}),
-    ...(checkpoints ? checkpointSchemas : {}), ...(capacity ? capacitySchemas : {}), ...(recommendations ? recommendationSchemas : {}),
+    ...(checkpoints ? checkpointSchemas : {}), ...(capacity ? capacitySchemas : {}), ...(recommendations ? recommendationSchemas : {}), ...(workflow ? workflowSchemas : {}),
   }
   const descriptions: Record<string, string> = {
     send_message: 'Send to a team group or session. Returns immediately with the message id. Optional task_id puts the message under a team task. Optional worker (group mail only) limits who may take it to one provider (e.g. zai), one model (provider/model, or a bare model key), of the group\'s workers; it waits for that worker\'s cooldown and caps rather than going elsewhere. Mail to the human is refused: reply to a message they sent instead.',
@@ -207,6 +211,7 @@ export function teamToolTable(
     ...(metrics ? metricsDescriptions : {}),
     ...(reports ? reportDescriptions : {}),
     ...(recommendations ? recommendationDescriptions : {}),
+    ...(workflow ? workflowDescriptions : {}),
     ...(checkpoints ? checkpointDescriptions : {}),
     ...(capacity ? capacityDescriptions : {}),
   }

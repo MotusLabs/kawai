@@ -50,6 +50,8 @@ export const METRIC_IDS = [
   'acceptance_time_p50', 'acceptance_time_p90', 'accepted_first_pass_yield', 'accepted_fix_iterations',
   'tokens_per_accepted_task', 'post_acceptance_rework', 'closed_without_acceptance',
   'stage_elapsed_hours', 'agent_execution_hours', 'unfinished_tasks', 'unfinished_age_p50', 'unfinished_age_p90',
+  // 10.1 adapters: plan facts.
+  'plan_stall_episodes', 'plan_revisions_applied',
 ] as const
 export type MetricId = (typeof METRIC_IDS)[number]
 
@@ -108,6 +110,8 @@ export const METRIC_DEFS: readonly MetricDef[] = [
   def({ id: 'unfinished_tasks', label: 'Unaccepted open tasks', family: 'stages', unit: 'count', side: 'team', role: 'context', guard: null, aggregation: 'sum', breakdown: 'stageCause', higherIsBetter: false }),
   def({ id: 'unfinished_age_p50', label: 'Unaccepted open task age (p50)', family: 'stages', unit: 'hours', side: 'team', role: 'context', guard: null, aggregation: 'p50', breakdown: null, higherIsBetter: false }),
   def({ id: 'unfinished_age_p90', label: 'Unaccepted open task age (p90)', family: 'stages', unit: 'hours', side: 'team', role: 'context', guard: null, aggregation: 'p90', breakdown: null, higherIsBetter: false }),
+  def({ id: 'plan_stall_episodes', label: 'Plan stall episodes (alerts, not waits)', family: 'stages', unit: 'count', side: 'team', role: 'context', guard: null, aggregation: 'sum', breakdown: null, higherIsBetter: false }),
+  def({ id: 'plan_revisions_applied', label: 'Plan revisions applied to running executions', family: 'stages', unit: 'count', side: 'team', role: 'context', guard: null, aggregation: 'sum', breakdown: null, higherIsBetter: null }),
 ]
 
 export const METRIC_DEF_BY_ID: ReadonlyMap<MetricId, MetricDef> = new Map(METRIC_DEFS.map(d => [d.id, d]))
@@ -223,6 +227,22 @@ export interface ProcessMetrics {
   metrics: MetricValue[]
   usageCaveat: string
   coverageCaveat: string
+  /** The definition version the values were computed with; absent in snapshots before version 2 (read as 1). */
+  definitionVersion?: number
+  /** Bottleneck rule outcomes over the window's Table P elapsed time (5.4); absent in older snapshots. */
+  bottlenecks?: BottleneckAssessment[]
+  /** Which plan fact sources the installed schema provides (10.1); absent in older snapshots. */
+  planCapabilities?: PlanCapabilities
+}
+
+/** The plan fact sources the stage metrics read (10.1): `absent` when the build lacks the capability, never read as zero. */
+export const PLAN_CAPABILITIES = ['holds', 'pauses', 'checkpoints', 'stalls', 'landings', 'integration', 'revisionApply'] as const
+export type PlanCapability = (typeof PLAN_CAPABILITIES)[number]
+export type PlanCapabilities = Record<PlanCapability, 'available' | 'absent'>
+
+/** A snapshot's definition version: stored snapshots from before versioning read as 1. */
+export function definitionVersionOf(metrics: Pick<ProcessMetrics, 'definitionVersion'>): number {
+  return metrics.definitionVersion ?? 1
 }
 
 export const USAGE_CAVEAT = 'Token counts cover completed chat turns only: usage spent by Task subagents and by turns that never completed is not counted. Tokens only, never currency.'
@@ -234,4 +254,28 @@ export function nearestRank(values: readonly number[], p: number): number | null
   const sorted = [...values].sort((a, b) => a - b)
   const rank = Math.max(1, Math.ceil((p / 100) * sorted.length))
   return sorted[rank - 1]!
+}
+
+/** The shared observation definition version (process-workflow-observability, 6.3); snapshots without it are version 1. */
+export const METRIC_DEFINITION_VERSION = 2
+
+/** A bottleneck rule's outcome over the window's Table P elapsed time (5.4). */
+export interface BottleneckAssessment {
+  rule: 'queue-investigation' | 'intentional-wait' | 'execution' | 'insufficient-coverage'
+  causes: string[]
+  /** The causes' share of known elapsed time (of all elapsed time for coverage). */
+  share: number
+  hours: number
+  tasks: number
+  insufficient: boolean
+  advice: string
+  /** `none`: no faster-model advice follows; `guarded`: only on acceptance time with its guards. */
+  fasterModel: 'none' | 'guarded'
+}
+
+export interface ModelComparison {
+  current: string
+  alternative: string
+  verdict: 'improvement' | 'not-an-improvement' | 'undetermined'
+  reason: string
 }

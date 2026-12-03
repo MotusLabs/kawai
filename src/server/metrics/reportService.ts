@@ -16,13 +16,14 @@ import { METRIC_WINDOWS, isMetricId, isMetricWindow, type MetricWindow } from '.
 import {
   WINDOW_PROPOSAL_KINDS, WINDOW_RULES,
   type ExpectedEffect, type ProcessProposal, type ProcessReport, type ProposalActor, type ProposalDecision,
-  type ProposalLinkEvent, type ReportFreshness, type VersionChange,
+  type ProposalLinkEvent, type ReportFreshness, type ReportReferenceInput, type VersionChange,
 } from '../../shared/processReports'
 import type { GroupDefinition } from '../team/groupFile'
 import type { MetricsReader } from './computeMetrics'
 import { changesOf, readProposal, readReport, reportFreshness, reportReadContext, unproposedChanges } from './reportRead'
 import { ReportStore, type ProposalInsert, type StoredProposal } from './reportStore'
 import { latestHash, targetStarts } from './versionChanges'
+import { parseReferences } from './workflow/reportReferences'
 
 /** An agent caller as its current files define it, read at each call. */
 export interface ReportCaller {
@@ -47,6 +48,7 @@ export interface ReportSubmitInput {
   window: string
   summary: string
   proposals?: ProposalInput[]
+  references?: ReportReferenceInput[]
 }
 
 export interface ReportList {
@@ -102,11 +104,12 @@ export class ProcessReportService {
     const window = input.window
     if (!input.summary.trim()) throw new Error('A report needs a summary.')
     const proposals = (input.proposals ?? []).map((proposal, index) => this.parseProposal(caller, window, proposal, index + 1))
+    const references = parseReferences(this.db, caller.teamId, input.references)
     // The snapshot and period are Kawai's: computed now, never taken from arguments.
     const snapshot = this.reader.read(caller.teamId, window, null, { fresh: true })
     const stored = this.store.insertReport({
       teamId: caller.teamId, authorSession: caller.sessionId, window, periodStart: snapshot.periodStart,
-      periodEnd: snapshot.periodEnd, summary: input.summary.trim(), snapshot, proposals,
+      periodEnd: snapshot.periodEnd, summary: input.summary.trim(), snapshot, proposals, references,
     }, new Date(this.now()).toISOString())
     this.options.onCommit?.(caller.teamId)
     return this.report(caller.teamId, stored.id)!

@@ -12,6 +12,7 @@ import type { ProcessProposal, ProcessReport, ReportFreshness, VersionChange } f
 import type { StoredProposal, StoredReport } from './reportStore'
 import { loadTargetStarts, targetKey, versionChanges, type TargetStart } from './versionChanges'
 import { proposalOutcome } from './reportOutcomes'
+import { readReferences } from './workflow/reportReferences'
 
 const HOUR_MS = 60 * 60 * 1000
 
@@ -62,7 +63,11 @@ export function readProposal(context: ReportReadContext, proposal: StoredProposa
 }
 
 export function readReport(context: ReportReadContext, report: StoredReport): ProcessReport {
-  return { ...report, snapshot:{...report.snapshot,toolMeasurement:readToolMeasurementStatus(context.db)}, proposals: report.proposals.map(proposal => readProposal(context, proposal)) }
+  const references = readReferences(context.db, context.teamId, report.id, id => {
+    const cited = context.proposals.find(p => p.id === id)
+    return cited ? readProposal(context, cited) : null
+  })
+  return { ...report, snapshot:{...report.snapshot,toolMeasurement:readToolMeasurementStatus(context.db)}, proposals: report.proposals.map(proposal => readProposal(context, proposal)), references }
 }
 
 /** The newest report per window and its age in hours at `now`. */
