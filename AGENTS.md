@@ -16,7 +16,19 @@ bun run check      # lint + typecheck + tests, cached by content
 `bun run test` gives each test file fresh temporary database, log, config, and
 home directories (HOME points into the run root, so no test reads the real
 ~/.kawai, ~/.agentboard, or ~/.claude) and runs files with per-file isolation;
-a bare `bun test` keeps the old shared-process mode. The suite includes each
+a bare `bun test` keeps the old shared-process mode. The preload
+(`scripts/test-preload.ts`) also removes the launching shell's provider
+variables from every child's `process.env`, so a local run sees what CI sees
+(CI exports none): every `ANTHROPIC_*` and `OPENROUTER_*` name,
+`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `AGENTBOARD_CHAT_ENV`, and every
+credential or env name `config/providers.default.json` declares. It goes by
+name only, never reading or printing a value. The transport variables
+(`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`,
+`NODE_EXTRA_CA_CERTS`) and every other variable pass through unchanged, a
+test may set any of these itself, and a bare `bun test` removes nothing. The
+removal reaches `process.env` alone: a `Bun.spawn` with no `env` option hands
+its child the process's startup environment, so a test that spawns passes
+`env`. The suite includes each
 workspace package's `packages/*/__tests__/*.test.ts`, and the `@reads` and
 `@covers` guards scan them. Non-tmux files run in one parallel `bun test`
 step, and the real-tmux files serially after it (`--skip-real-tmux` skips
