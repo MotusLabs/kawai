@@ -43,7 +43,7 @@ const UNKEYED_ACCEPTANCES = `SELECT r.*,t.created_at AS task_created FROM team_t
   ORDER BY r.accepted_at,r.id LIMIT ${BATCH}`
 const TASK_ACCEPTANCES = `SELECT r.*, t.created_at AS task_created FROM team_task_results r JOIN team_tasks t ON t.id=r.task_id
   WHERE r.task_id=? AND r.accepted_at IS NOT NULL ORDER BY r.accepted_at,r.id LIMIT ${BATCH}`
-const LANDING_OF_RESULT = `SELECT l.mechanism FROM plan_change_landings l
+export const LANDING_OF_RESULT = `SELECT l.mechanism FROM plan_change_landings l
   JOIN plan_execution_changes c ON c.execution_id=l.execution_id AND c.change=l.change
   JOIN plan_execution_rounds r ON r.execution_id=l.execution_id AND r.change=l.change AND r.commit_sha=l.head_sha
   WHERE c.task_id=? AND r.result_id=? LIMIT 1`
@@ -52,7 +52,7 @@ const str = (value: unknown): string | null => (value === null || value === unde
 const time = (value: unknown) =>
   typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null
 
-function acceptanceMechanism(landing: Row | null, acceptedBy: unknown): string {
+export function acceptanceMechanism(landing: Row | null, acceptedBy: unknown): string {
   if (landing?.mechanism === 'integration-branch') return 'integration-landing'
   if (landing) return 'direct-landing'
   if (acceptedBy === 'human') return 'manual'

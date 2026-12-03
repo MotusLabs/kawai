@@ -24,12 +24,15 @@ import { loadMetricsInputs, type MetricsInputs } from './metricsQuery'
 import { overheadObservations } from './overhead'
 import { coverageObservations, qualityObservations } from './quality'
 import { StartResolver, aggregate, rows, sliceKey, type Observation } from './slices'
+import { acceptanceObservations, stageObservations, taskHistories } from './stages/workflowFamilies'
 
 export const METRICS_CACHE_MS = 30_000
 
 export function observations(ctx: MetricsContext,toolData=toolWindow(ctx)): Map<string, Observation[]> {
   const byMetric = new Map<string, Observation[]>()
+  const histories = taskHistories(ctx)
   for (const o of [
+    ...acceptanceObservations(ctx, histories), ...stageObservations(ctx, histories),
     ...flowObservations(ctx), ...qualityObservations(ctx), ...coverageObservations(ctx),
     ...overheadObservations(ctx), ...capacityObservations(ctx), ...toolData.observations,
   ]) byMetric.set(o.metric, [...(byMetric.get(o.metric) ?? []), o])

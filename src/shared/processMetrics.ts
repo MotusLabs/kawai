@@ -14,8 +14,8 @@ export const WINDOW_MS: Record<MetricWindow, number> = { '1d': DAY_MS, '3d': 3 *
 /** Below this `n` a value is flagged insufficient. */
 export const MIN_SAMPLE = 10
 
-export type MetricFamily = 'flow' | 'quality' | 'coverage' | 'overhead' | 'capacity' | 'tools'
-export const METRIC_FAMILIES: readonly MetricFamily[] = ['flow', 'quality', 'coverage', 'overhead', 'capacity', 'tools']
+export type MetricFamily = 'flow' | 'quality' | 'coverage' | 'overhead' | 'capacity' | 'tools' | 'stages'
+export const METRIC_FAMILIES: readonly MetricFamily[] = ['flow', 'quality', 'coverage', 'overhead', 'capacity', 'tools', 'stages']
 
 /** Whose work a metric measures (D4): slicing is allowed only on that side. */
 export type MetricSide = 'author' | 'reviewer' | 'sender' | 'turn' | 'team'
@@ -33,6 +33,7 @@ export type MetricAggregation = 'p50' | 'p90' | 'mean' | 'sum' | 'ratio' | 'shar
 
 /** A fixed per-metric breakdown shown whatever slice is chosen. */
 export type MetricBreakdown = 'senderGroup' | 'frictionKind' | 'profile' | 'groupProfile' | 'tool' | 'toolClass'
+  | 'acceptanceMechanism' | 'stageCause' | 'closeStatus'
 
 /** `efficiency` metrics always carry a guard; `guard` metrics are someone's guard; `context` metrics neither. */
 export type MetricRole = 'efficiency' | 'guard' | 'context'
@@ -45,6 +46,10 @@ export const METRIC_IDS = [
   'mail_share', 'task_mail_per_task', 'friction_total', 'friction_per_task',
   'limit_tax_hours', 'tokens_total', 'tokens_per_task',
   'tool_failure_rate', 'tool_first_attempt_success', 'tool_abandoned_streaks', 'tool_mean_failures_before_recovery',
+  // process-workflow-observability D1/D2 (5.1–5.3): appended; the ids above keep their definitions.
+  'acceptance_time_p50', 'acceptance_time_p90', 'accepted_first_pass_yield', 'accepted_fix_iterations',
+  'tokens_per_accepted_task', 'post_acceptance_rework', 'closed_without_acceptance',
+  'stage_elapsed_hours', 'agent_execution_hours', 'unfinished_tasks', 'unfinished_age_p50', 'unfinished_age_p90',
 ] as const
 export type MetricId = (typeof METRIC_IDS)[number]
 
@@ -89,6 +94,20 @@ export const METRIC_DEFS: readonly MetricDef[] = [
   def({id:'tool_first_attempt_success',label:'Team tool first-attempt success',family:'tools',unit:'share',side:'turn',role:'context',guard:null,aggregation:'mean',breakdown:'tool',higherIsBetter:true}),
   def({id:'tool_abandoned_streaks',label:'Abandoned tool failure streaks',family:'tools',unit:'count',side:'turn',role:'context',guard:null,aggregation:'sum',breakdown:'tool',higherIsBetter:false}),
   def({id:'tool_mean_failures_before_recovery',label:'Mean failures before tool recovery',family:'tools',unit:'count',side:'turn',role:'context',guard:null,aggregation:'mean',breakdown:'tool',higherIsBetter:false}),
+  // First-acceptance cohort (D1): tasks whose first recorded acceptance falls in the window.
+  def({ id: 'acceptance_time_p50', label: 'Time to first acceptance (p50)', family: 'flow', unit: 'hours', side: 'team', role: 'efficiency', guard: 'accepted_first_pass_yield', aggregation: 'p50', breakdown: 'acceptanceMechanism', higherIsBetter: false }),
+  def({ id: 'acceptance_time_p90', label: 'Time to first acceptance (p90)', family: 'flow', unit: 'hours', side: 'team', role: 'efficiency', guard: 'accepted_first_pass_yield', aggregation: 'p90', breakdown: 'acceptanceMechanism', higherIsBetter: false }),
+  def({ id: 'accepted_first_pass_yield', label: 'First-pass yield of accepted tasks', family: 'quality', unit: 'share', side: 'author', role: 'guard', guard: null, aggregation: 'mean', breakdown: null, higherIsBetter: true }),
+  def({ id: 'accepted_fix_iterations', label: 'Fix iterations per accepted task', family: 'quality', unit: 'count', side: 'author', role: 'efficiency', guard: 'post_acceptance_rework', aggregation: 'mean', breakdown: null, higherIsBetter: false }),
+  def({ id: 'tokens_per_accepted_task', label: 'Tokens per accepted task', family: 'capacity', unit: 'tokens', side: 'author', role: 'efficiency', guard: 'accepted_first_pass_yield', aggregation: 'mean', breakdown: null, higherIsBetter: false }),
+  def({ id: 'post_acceptance_rework', label: 'Rework after first acceptance', family: 'quality', unit: 'count', side: 'team', role: 'guard', guard: null, aggregation: 'sum', breakdown: null, higherIsBetter: false }),
+  def({ id: 'closed_without_acceptance', label: 'Closed without acceptance', family: 'coverage', unit: 'count', side: 'team', role: 'context', guard: null, aggregation: 'sum', breakdown: 'closeStatus', higherIsBetter: false }),
+  // Stage and wait partition (D2, Table P) and unfinished work (5.3).
+  def({ id: 'stage_elapsed_hours', label: 'Elapsed task time by primary cause', family: 'stages', unit: 'hours', side: 'team', role: 'context', guard: null, aggregation: 'sum', breakdown: 'stageCause', higherIsBetter: null }),
+  def({ id: 'agent_execution_hours', label: 'Accumulated agent execution', family: 'stages', unit: 'hours', side: 'team', role: 'context', guard: null, aggregation: 'sum', breakdown: 'stageCause', higherIsBetter: null }),
+  def({ id: 'unfinished_tasks', label: 'Unaccepted open tasks', family: 'stages', unit: 'count', side: 'team', role: 'context', guard: null, aggregation: 'sum', breakdown: 'stageCause', higherIsBetter: false }),
+  def({ id: 'unfinished_age_p50', label: 'Unaccepted open task age (p50)', family: 'stages', unit: 'hours', side: 'team', role: 'context', guard: null, aggregation: 'p50', breakdown: null, higherIsBetter: false }),
+  def({ id: 'unfinished_age_p90', label: 'Unaccepted open task age (p90)', family: 'stages', unit: 'hours', side: 'team', role: 'context', guard: null, aggregation: 'p90', breakdown: null, higherIsBetter: false }),
 ]
 
 export const METRIC_DEF_BY_ID: ReadonlyMap<MetricId, MetricDef> = new Map(METRIC_DEFS.map(d => [d.id, d]))
