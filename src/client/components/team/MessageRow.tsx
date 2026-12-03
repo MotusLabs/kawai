@@ -1,5 +1,7 @@
 // One message row (team-message-threads 5.2, D3/D7): sender → current
-// recipient with named participants, delivery-state and priority badges, the
+// recipient with named participants, the delivery state in words
+// (team-workspace-redesign D6, CV1: Delivered, Pending, Uncertain, Dead
+// letter, …; the raw state stays on a hidden node) and priority badges, the
 // body, the task revision it carried at delivery, and its hold reason. Shared
 // by the Messages list, the thread detail, and task detail's Messages section,
 // so every surface names people the same way — including killed sessions as
@@ -8,6 +10,7 @@ import { useState } from 'react'
 import type { SessionDirectoryEntry, TeamMessage } from '@shared/team'
 import type { LiveParticipant } from '@shared/participants'
 import ParticipantName from '../chat/ParticipantName'
+import { deliveryLabel } from './deliveryState'
 
 export default function MessageRow({ row, sessions, names, onOpenSession, clamp = false }: {
   row: TeamMessage
@@ -27,7 +30,8 @@ export default function MessageRow({ row, sessions, names, onOpenSession, clamp 
       <Recipient row={row} sessions={sessions} names={names} onOpenSession={onOpenSession} />
     </p>
     <p className="text-chat-meta text-secondary">
-      <span data-testid="message-state">{row.state}</span>
+      <span data-testid="message-delivery" data-state={row.state}>{deliveryLabel(row.state)}</span>
+      <span data-testid="message-state" hidden>{row.state}</span>
       {' · '}
       <span data-testid="message-priority">{row.priority}</span>
       {' · '}

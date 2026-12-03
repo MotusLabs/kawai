@@ -5,6 +5,7 @@
 // and the kill confirmation (Cancel, Escape, confirm).
 import { expect, test, type Page } from '@playwright/test'
 import { killChat, openSessionMenu } from './support/chatHeader'
+import { ensureSessions } from './support/teamAreas'
 
 // Serial: every client selects each newly created session (App.tsx
 // session-created), so parallel creations would yank each other's view.
@@ -14,6 +15,7 @@ test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development
 
 async function createChat(page: Page, name: string) {
   await page.goto('/')
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Session kind').selectOption('chat')
@@ -68,9 +70,10 @@ test('the Team button opens the Team page; Debug from the menu is the only side-
   await createChat(page, 'Header debug')
   const team = page.getByTestId('chat-team-button')
   await team.click()
-  // The Team page replaces the chat pane; the chat stays selected.
+  // Team mode opens on Today the first time; the chat stays selected.
   await expect(page.getByTestId('team-workspace')).toBeVisible()
-  await expect(page.getByTestId('team-tasks')).toBeVisible()
+  await expect(page.getByTestId('team-area-body-today')).toBeVisible()
+  await ensureSessions(page)
   await page.locator('[data-session-id^="chat-"]').filter({ hasText: 'Header debug' }).click()
   await expect(page.getByTestId('chat-view')).toBeVisible()
 

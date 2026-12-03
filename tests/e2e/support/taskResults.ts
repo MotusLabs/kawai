@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanGitEnv } from '../../../src/server/git/gitCommand'
+import { clickTeamTab, ensureSessions, ensureTeam, openSession } from './teamAreas'
 
 function git(args: string[], cwd?: string) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf-8', env: cleanGitEnv() })
@@ -30,6 +31,7 @@ export function resultsTeam() {
 }
 
 export async function createChat(page: Page, root: string, name: string, group: string, observeAtSelection?: () => Promise<void>) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)
@@ -55,13 +57,20 @@ export async function createChat(page: Page, root: string, name: string, group: 
 }
 
 export async function say(page: Page, session: string, text: string) {
-  await page.locator(`[data-session-id="${session}"]`).first().click()
+  await openSession(page, session)
   await page.getByLabel('Message Claude').fill(text)
   await page.getByRole('button', { name: 'Send', exact: true }).click()
 }
 
-/** Open the Team page on a tab (team-workspace-pages 4.1): the chat header's Team button when a chat shows, else the navigator's Team entry. */
+/** Open the Team page on a tab (team-workspace-pages 4.1): the chat header's Team button when a chat shows, else the navigator's Team entry; in Team mode on that team, only the area changes. */
 export async function openTeamView(page: Page, tab: 'tasks' | 'mailbox' | 'messages' | 'strategy' | 'members', teamKey?: string) {
+  // Already in Team mode on this team: only the area changes.
+  const shown = await page.getByTestId('team-workspace').getAttribute('data-team-key', { timeout: 1_000 }).catch(() => null)
+  if (shown !== null && (teamKey === undefined || shown === teamKey)) {
+    await clickTeamTab(page, tab)
+    return
+  }
+  await ensureSessions(page)
   const button = page.getByTestId('chat-team-button')
   if (await button.isVisible().catch(() => false)) await button.click()
   else {
@@ -70,7 +79,7 @@ export async function openTeamView(page: Page, tab: 'tasks' | 'mailbox' | 'messa
       : page.getByTestId('team-entry').first()
     await entry.click()
   }
-  await page.getByTestId(`team-tab-${tab}`).click()
+  await clickTeamTab(page, tab)
   await expect(page.getByTestId('team-workspace')).toBeVisible()
 }
 
@@ -181,8 +190,13 @@ export function seedResult(taskId: string, session: string, worktree: string | n
 
 /** The live spawned developer's session id in `worktree` (earlier tests' members stay live in the shared database). */
 export async function spawnedSession(page: Page, worktree: string) {
+  // Spawn badges are navigator rows (Sessions mode); a caller in Team mode gets it back where it was.
+  const fromTeam = await page.getByTestId('team-shell').isVisible().catch(() => false)
+  await ensureSessions(page)
   const row = page.locator('[data-session-id^="chat-"]').filter({ has: page.getByTestId('session-spawned-badge') })
     .filter({ has: page.getByTitle(worktree, { exact: true }) }).filter({ hasText: 'Developers' }).first()
   await expect(row).toBeVisible({ timeout: 30_000 })
-  return (await row.getAttribute('data-session-id'))!
+  const id = (await row.getAttribute('data-session-id'))!
+  if (fromTeam) await ensureTeam(page)
+  return id
 }

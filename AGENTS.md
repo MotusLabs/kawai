@@ -157,9 +157,11 @@ build info under `node_modules/`, never committed).
   - `src/client/App.tsx` - main UI, keyboard shortcuts
   - `src/client/components/Terminal.tsx` - xterm.js wrapper
   - `src/client/components/chat/` - transcript, approvals, questions, and composer
-  - `src/client/components/team/ProductStrategyView.tsx`, `StrategyDraftEditor.tsx`, `StrategyRevisionHistory.tsx` - strategy view (the Team page's Strategy tab), draft editor, and revision history
-  - `src/client/components/team/StrategyImpactReview.tsx`, `ImpactDialogs.tsx`, `PlanImpactBadge.tsx` - the Strategy tab's impact sub-view, its Decide and Ask to assess dialogs, and the Plans view's impact badge
-  - `src/client/components/team/TeamPlansView.tsx` (the Team page's Plans tab), `Plan*Section.tsx`, `PlanCommandDialog.tsx`, `PlanLifecycleControls.tsx`, `planLabels.ts`, `usePlanTargetsRefresh.ts` (the task form's plan pickers); `src/client/stores/teamPlanStore.ts` - Plans view and its store
+  - `src/client/components/team/shell/` (`TopBar`, `ModeSwitch`, `TeamSwitcher`, `TeamRail`, `CommandPalette`, `AreaLayout`), `TeamWorkspaceView.tsx` - the Team mode shell and its area host (team-workspace-redesign)
+  - `src/client/components/team/today/`, `flow/`, `ConversationsView.tsx`, `MailboxActions.tsx`, `TaskBoard.tsx`, `AgentsView.tsx`, `StrategyBanner.tsx` - Today and its inline controls, the task flow strip and rework controls, Conversations (Threads and Delivery), the Tasks Board, the Agents area, and the Strategy banner
+  - `src/client/components/team/ProductStrategyView.tsx`, `StrategyDraftEditor.tsx`, `StrategyRevisionHistory.tsx` - strategy view (the Team page's Strategy area), draft editor, and revision history
+  - `src/client/components/team/StrategyImpactReview.tsx`, `ImpactDialogs.tsx`, `PlanImpactBadge.tsx` - the Strategy area's impact sub-view, its Decide and Ask to assess dialogs, and the Plans view's impact badge
+  - `src/client/components/team/TeamPlansView.tsx` (the Team page's Plans area), `Plan*Section.tsx`, `PlanCommandDialog.tsx`, `PlanLifecycleControls.tsx`, `planLabels.ts`, `usePlanTargetsRefresh.ts` (the task form's plan pickers); `src/client/stores/teamPlanStore.ts` - Plans view and its store
   - `src/client/stores/chatStore.ts` - ordered transcript and pending requests
   - `src/client/components/chat/ChatDebugPanel.tsx`, `src/client/stores/chatDebugStore.ts` - protocol-frame panel behind the session menu's Debug toggle
 - src/shared/     Shared types

@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
 import { ServerProcess } from './fixtures/serverProcess'
+import { ensureSessions } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development fixture')
 
@@ -77,7 +78,8 @@ test('from the New Session notice to the Members tab, Set up team writes the thr
     // The path was undiscovered: the page turns known once discovery answers.
     const workspace = page.getByTestId('team-workspace')
     await expect(workspace).toHaveAttribute('data-team-key', repo)
-    await expect(page).toHaveURL(/\/members$/)
+    // The Members tab is the Agents area now (team-workspace-redesign D2).
+    await expect(page).toHaveURL(/\/agents$/)
 
     // A user-level group appears under the app's HOME; the reload reopens the Members tab over it.
     const userBytes = '---\nlabel: Home Lead\ndescription: Plans from the user level.\n---\nPlan the work.'
@@ -90,6 +92,8 @@ test('from the New Session notice to the Members tab, Set up team writes the thr
     const setupOpen = page.getByTestId('team-setup-open')
     await expect(setupOpen).toBeVisible()
 
+    // The navigator lives in Sessions mode; Back returns to the Agents area afterwards.
+    await ensureSessions(page)
     await page.getByRole('button', { name: 'New session', exact: true }).first().click()
     await projectPath.fill(repo)
     // The user-level group is the picker's option, and with a group to choose the notice is gone.
@@ -98,6 +102,8 @@ test('from the New Session notice to the Members tab, Set up team writes the thr
     await page.screenshot({ path: info.outputPath('new-session-user-group.png') })
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(dialog).toHaveCount(0)
+    await page.goBack()
+    await expect(page).toHaveURL(/\/agents$/)
 
     await expect(setupOpen).toBeVisible()
     await setupOpen.click()

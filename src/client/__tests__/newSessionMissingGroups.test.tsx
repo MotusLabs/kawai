@@ -128,7 +128,7 @@ test('the link closes the dialog and opens the main checkout team on the Members
   await shown.setPath('/repo/.worktrees/feat')
   act(() => shown.renderer.root.findByProps({ 'data-testid': 'missing-groups-link' }).props.onClick())
   expect(shown.closes).toEqual(['close', 'dismiss:false'])
-  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'members' })
+  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'agents' })
   expect(shown.created).toEqual([])
   act(() => shown.renderer.unmount())
 })

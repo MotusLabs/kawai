@@ -103,6 +103,46 @@
   --search-match-fg: #fef3c7;
 }
 
+/* Team mode tokens (team-workspace-redesign D8): declared on the TeamShell
+   root, so Team mode keeps its own dark look whatever the Sessions theme is.
+   Amber needs a human, blue is agents working, green done, red stopped or
+   failed — always beside a text label. Every text token meets 4.5:1 on both
+   surfaces (teamTokens.test.ts reads this block). */
+.team-shell {
+  color-scheme: dark;
+  --team-bg: #0d1117;
+  --team-panel: #161b22;
+  --team-border: #30363d;
+  --team-text: #e6edf3;
+  --team-text-2: #9da7b3;
+  --team-attention: #f5a524;
+  --team-agent: #58a6ff;
+  --team-done: #3fb950;
+  --team-stopped: #ff6b61;
+  --team-focus: #7aa2ff;
+}
+
+/* Visible focus on every Team mode control (team-workspace-redesign AX1):
+   keyboard focus draws the focus token's ring, not the browser default. */
+.team-shell :focus-visible {
+  outline: 2px solid var(--team-focus);
+  outline-offset: 2px;
+}
+
+/* Phone action targets (team-workspace-redesign N1): an item expanded on the
+   phone inbox mounts the desktop control, so every target in it is held to
+   44 by 44 px here, whatever that control's own sizing. A radio or checkbox
+   is tapped through its enclosing label, so the label is the target; a text
+   field is one too. */
+.phone-targets :is(button, select, summary, a[href], textarea, label:has(input),
+  input:not([type="radio"], [type="checkbox"], [type="hidden"])) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.phone-targets label:has(input) {
+  align-items: center;
+}
+
 /* Light theme */
 [data-theme="light"] {
   color-scheme: light;
@@ -815,8 +855,14 @@ details[open] > .chat-summary::before {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* The Sessions shell's top bar (TopBar.tsx, a whole 40 px) sits above the
+   terminal, so the overlay takes the visual viewport less that bar. */
+.sessions-shell {
+  --shell-top-bar-height: 40px;
+}
+
 .ios .terminal-mobile-overlay {
-  height: var(--visual-viewport-height, 100dvh);
+  height: calc(var(--visual-viewport-height, 100dvh) - var(--shell-top-bar-height, 0px));
 }
 
 .ios-pwa .terminal-mobile-overlay {

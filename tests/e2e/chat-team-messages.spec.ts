@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
 import { killChat } from './support/chatHeader'
 import { ServerProcess } from './fixtures/serverProcess'
+import { clickTeamTab, ensureSessions, openSession } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -50,6 +51,7 @@ function duplicateRoot() {
 }
 
 async function createChat(page: Page, root: string, name: string, group: string, observeAtSelection?: () => Promise<void>) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)
@@ -224,7 +226,7 @@ test('E06: named senders, chronological threads, task filtering, and a killed se
     // Task detail embeds the task-filtered subset: its own two rows, never
     // the unrelated ping. Reach it through the chat header's Team button.
     await page.getByTestId('chat-team-button').click()
-    await page.getByTestId('team-tab-tasks').click()
+    await clickTeamTab(page, 'tasks')
     await expect(page.getByTestId('team-tasks')).toBeVisible()
     await page.locator('[data-task-id]').getByRole('button', { name: 'Export CSV' }).click()
     const detail = page.getByTestId('task-detail')
@@ -240,10 +242,10 @@ test('E06: named senders, chronological threads, task filtering, and a killed se
     // In-memory expansion does not survive the reload; expand again.
     await expandThread(page, ids.first)
     await expect(row(page, ids.first)).toBeVisible()
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await killChat(page)
     await expect(page.locator(`[data-session-id="${lead}"]`)).toHaveCount(0)
-    await page.locator(`[data-session-id="${dev}"]`).click()
+    await openSession(page, dev)
     const revived = await openTeamMessages(page, root)
     await expandThread(page, ids.first)
     await expect(row(page, ids.first)).toBeVisible()
@@ -310,9 +312,9 @@ test('createChat binds to the session created for the requested root, not a reta
     // chats into its team view must find it there (the stale first-match
     // helper would open the old team, whose task list has no Export CSV).
     const ids = seed({ dbPath: process.env.AGENTBOARD_DB_PATH!, team: freshRoot, lead, dev })
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await page.getByTestId('chat-team-button').click()
-    await page.getByTestId('team-tab-tasks').click()
+    await clickTeamTab(page, 'tasks')
     await expect(page.getByTestId('team-tasks')).toBeVisible()
     await page.locator('[data-task-id]').getByRole('button', { name: 'Export CSV' }).click()
     const detail = page.getByTestId('task-detail')

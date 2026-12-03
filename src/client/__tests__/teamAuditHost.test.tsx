@@ -63,7 +63,7 @@ describe('the tab', () => {
 
   test('the strip labels it Audit', () => {
     const page = mountPage({ teamKey: '/repo', tab: 'audit' })
-    expect(textOf(page.renderer.root.findByProps({ 'data-testid': 'team-tab-audit' }))).toBe('Audit')
+    expect(textOf(page.renderer.root.findByProps({ 'data-testid': 'team-area-audit' }))).toBe('Outbound audit')
   })
 
   test('an unknown team mounts no audit view and sends nothing', () => {

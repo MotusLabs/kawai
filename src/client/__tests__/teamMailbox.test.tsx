@@ -60,8 +60,9 @@ function mountView(view: Record<string, unknown>, props: { sent?: ClientMessage[
   act(() => {
     useTeamWorkspaceStore.setState({
       views: { dev: {
-        open: true, tab: 'mailbox',
+        open: true, tab: 'conversations',
         tabs: {
+          today: { search: '', filters: {}, expanded: [], collapsedSections: [] },
           strategy: { search: '', filters: {}, expanded: [], collapsedSections: [] },
           tasks: { search: '', filters: {}, expanded: [], collapsedSections: [] },
           messages: { search: '', filters: {}, expanded: [], collapsedSections: [] },
@@ -149,6 +150,7 @@ test('the action sections start expanded and the rest collapsed until expanded',
   act(() => renderer.unmount())
 })
 
+// @covers: team-workspace › Mailbox rows collapse to one line and can be searched › Expand a row
 test('a row collapses to one line and expands to the full body, constraints, and handoff detail', () => {
   const long = Array.from({ length: 20 }, (_, line) => `line ${line + 1}`).join('\n')
   const row = { ...mail('queued', 'queued'), body: long }
@@ -171,6 +173,7 @@ test('a row collapses to one line and expands to the full body, constraints, and
   act(() => renderer.unmount())
 })
 
+// @covers: team-workspace › Mailbox rows collapse to one line and can be searched › Search narrows the sections
 test('search narrows every section and each count reflects the match', () => {
   const messages = [
     { ...mail('held-strategy', 'uncertain'), body: 'strategy-ui question' },
@@ -191,6 +194,7 @@ test('search narrows every section and each count reflects the match', () => {
   act(() => renderer.unmount())
 })
 
+// @covers: team-workspace › Mailbox rows collapse to one line and can be searched › Hide empty sections
 test('hiding empty sections removes them', () => {
   const view = { open: true, loading: false, messages: [mail('held', 'uncertain')] }
   const { renderer } = mountView(view, { collapsedSections: [] })
@@ -318,6 +322,7 @@ test('a spawning row shows Starting agent with its reservation facts, then Recei
   act(() => { renderer.unmount(); moved.renderer.unmount() })
 })
 
+// @covers: team-workspace › Mailbox rows collapse to one line and can be searched › Expand a row
 test('a waiting row shows its blocker and expands to the other constraints with links', () => {
   const opened: string[] = []
   const waiting = { blocked: reason(

@@ -254,28 +254,41 @@ function PlanDetailPane({ teamPath, planId, detail, sessions, sendMessage, subsc
     {!shown && <p className="mt-2 text-chat-meta text-secondary">No revision has been submitted yet; the author's draft is listed under Revisions.</p>}
     {shown && <>
       {shown !== approved && <p className="mt-2 text-chat-meta text-approval" data-testid="plan-not-approved">Showing revision {shown.revision}, in review — not approved, so not yet the direction.</p>}
+      <PlanSectionLinks hasUsage={detail.usage != null} />
+      {/* The detail leads with the open decisions, then the change pipeline
+          (team-workspace-redesign D7); cards with a change stay inline in it. */}
+      <div id="plan-section-decisions">
+        <PlanDecisionsList teamPath={teamPath} planId={detail.plan.id} cards={listedCards}
+          sessions={sessions} connected={connected} busy={busy} onSend={sendMessage} onOpenTask={onOpenTask ?? (() => undefined)}
+          revealAnchor={revealAnchor} />
+      </div>
+      <div id="plan-section-pipeline">
+        <PlanExecutionSection teamPath={teamPath} plan={detail.plan} detail={detail} connected={connected} onSend={sendMessage} onOpenTask={onOpenTask}
+          sessions={sessions} busy={busy} revealAnchor={revealAnchor} />
+        {approved && <PlanHoldsSection teamPath={teamPath} planId={plan.id} changes={approved.content.changes.map(entry => entry.change)}
+          connected={connected} busy={busy} onSend={sendMessage} />}
+      </div>
       <PlanIntentSection content={shown.content} pin={shown.pin} />
-      <PlanChangesSection content={shown.content} progress={shown === approved ? detail.progress : null} onOpenTask={onOpenTask} />
+      <div id="plan-section-changes">
+        <PlanChangesSection content={shown.content} progress={shown === approved ? detail.progress : null} onOpenTask={onOpenTask} />
+      </div>
       <PlanPolicySection content={shown.content} />
-      <PlanExecutionSection teamPath={teamPath} plan={detail.plan} detail={detail} connected={connected} onSend={sendMessage} onOpenTask={onOpenTask}
-        sessions={sessions} busy={busy} revealAnchor={revealAnchor} />
-      {approved && <PlanHoldsSection teamPath={teamPath} planId={plan.id} changes={approved.content.changes.map(entry => entry.change)}
-        connected={connected} busy={busy} onSend={sendMessage} />}
-      {/* Supervision (plan-supervision D15): the report, the plan-level Decisions list, and the usage totals,
-          each only when the detail carries it. */}
+      {/* Supervision (plan-supervision D15): the report and the usage by
+          provider, each only when the detail carries it. */}
       {detail.supervision && <PlanReportSection view={detail.supervision} sessions={sessions} onOpenImpactReview={onOpenImpactReview} />}
-      <PlanDecisionsList teamPath={teamPath} planId={detail.plan.id} cards={listedCards}
-        sessions={sessions} connected={connected} busy={busy} onSend={sendMessage} onOpenTask={onOpenTask ?? (() => undefined)}
-        revealAnchor={revealAnchor} />
-      {detail.usage && <PlanUsageSection view={detail.usage} />}
+      {detail.usage && <div id="plan-section-usage"><PlanUsageSection view={detail.usage} /></div>}
     </>}
     {/* The dependency workspace (plan-workspace 5.1): map, documents, and health
         beside the sections above — which it never replaces or gates. */}
-    <PlanWorkspaceSection teamPath={teamPath} detail={detail} sessions={sessions} connected={connected}
-      connectionEpoch={connectionEpoch} sendMessage={sendMessage}
-      subscribe={subscribe} onOpenNewSession={onOpenNewSession} />
-    <PlanRevisionsSection teamPath={teamPath} detail={detail} sessions={sessions} sendMessage={sendMessage} connected={connected} busy={busy}
-      validation={validation} onCaptureStrategy={onCaptureStrategy} />
+    <div id="plan-section-workspace">
+      <PlanWorkspaceSection teamPath={teamPath} detail={detail} sessions={sessions} connected={connected}
+        connectionEpoch={connectionEpoch} sendMessage={sendMessage}
+        subscribe={subscribe} onOpenNewSession={onOpenNewSession} />
+    </div>
+    <div id="plan-section-revisions">
+      <PlanRevisionsSection teamPath={teamPath} detail={detail} sessions={sessions} sendMessage={sendMessage} connected={connected} busy={busy}
+        validation={validation} onCaptureStrategy={onCaptureStrategy} />
+    </div>
     <PlanLifecycleControls teamPath={teamPath} detail={detail} sendMessage={sendMessage} connected={connected} busy={busy} />
   </article>
 }
@@ -296,4 +309,14 @@ function revealTargetRendered(anchor: string, detail: PlanDetail): boolean {
     return (detail.decisions ?? []).some(entry => entry.card.id === id)
   }
   return false
+}
+
+/** In-page links to the detail's sections (D7): buttons, since the hash is the Team page's route. */
+function PlanSectionLinks({ hasUsage }: { hasUsage: boolean }) {
+  const links: [string, string][] = [['decisions', 'Decisions'], ['pipeline', 'Pipeline'], ['changes', 'Changes'],
+    ...(hasUsage ? [['usage', 'Usage'] as [string, string]] : []), ['workspace', 'Workspace'], ['revisions', 'Revisions']]
+  return <nav aria-label="Plan sections" className="mt-2 flex flex-wrap gap-1" data-testid="plan-section-links">
+    {links.map(([key, label]) => <button key={key} type="button" className="btn text-chat-meta" data-testid={`plan-section-link-${key}`}
+      onClick={() => scrollWithinContainer(document.getElementById(`plan-section-${key}`), 'start')}>{label}</button>)}
+  </nav>
 }

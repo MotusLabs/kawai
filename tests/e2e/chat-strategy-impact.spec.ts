@@ -16,10 +16,12 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { clickTeamTab, ensureSessions } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 async function createChat(page: Page, root: string, name: string, group: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)
@@ -140,7 +142,7 @@ test('approve a revision, open the review from Plans, decide twice, a stale seco
     await page.screenshot({ path: info.outputPath('impact-needs-decisions.png') })
 
     // 2. The Plans badge marks the plan and its link opens the review.
-    await page.getByTestId('team-tab-plans').click()
+    await clickTeamTab(page, 'plans')
     const plans = page.getByTestId('team-plans')
     await expect(plans.getByTestId('plan-list')).toContainText('Strategy impact: Decision required')
     await plans.getByRole('button', { name: 'Open review: impact review of strategy revision 2' }).click()
@@ -183,7 +185,7 @@ test('approve a revision, open the review from Plans, decide twice, a stale seco
     await expect(ask.getByTestId('impact-ask-group')).toHaveValue('lead')
     await ask.getByTestId('impact-ask-confirm').click()
     await expect(review.getByTestId('impact-notice')).toContainText('Assessment request sent')
-    await page.getByTestId('team-tab-messages').click()
+    await clickTeamTab(page, 'messages')
     await expect(page.getByTestId('team-messages')).toContainText('Please assess the strategy impact review for Kawai')
     await page.screenshot({ path: info.outputPath('impact-assessment-request.png') })
   } finally { rmSync(root, { recursive: true, force: true }) }

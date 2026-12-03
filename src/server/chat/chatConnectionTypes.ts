@@ -91,6 +91,8 @@ export const CHAT_CONNECTION_TYPES = [
   'team-workspace-open',
   'team-workspace-close',
   'team-workspace-approval-default-set',
+  'team-workspace-rework-threshold-set',
+  'team-workspace-rework-ack',
   'team-workspace-setup-preview',
   'team-workspace-setup-run',
   'team-plans-open',

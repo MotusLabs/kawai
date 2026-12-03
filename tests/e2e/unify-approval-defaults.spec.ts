@@ -10,6 +10,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createChat, resultsTeam } from './support/taskResults'
+import { ensureSessions } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -19,6 +20,7 @@ async function openTab(page: Page, teamKey: string, tab: string) {
 }
 
 async function openNewSession(page: Page, projectPath: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(projectPath)

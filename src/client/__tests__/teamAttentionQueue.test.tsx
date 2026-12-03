@@ -1,17 +1,18 @@
-// The attention queue, morning summary, and bands (team-workspace 6.2/6.4):
-// human-required items apart from agent waits, an unrecognized kind rendered
-// not dropped, links that go to their source, eleven summary buckets with the
-// runtime-only label, and bands that collapse per team.
+// The attention queue and morning summary (team-workspace 6.2/6.4), now on
+// Today (team-workspace-redesign 2.2): human-required items apart from agent
+// waits, an unrecognized kind rendered not dropped, links that go to their
+// source, eleven summary buckets with the runtime-only label, and Today's
+// queue open with Waiting on agents folded.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { AttentionItem, MorningSummary, TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import TeamAttentionQueue, { attentionKindLabel, focusAfterRemoval } from '../components/team/TeamAttentionQueue'
 import TeamMorningSummary from '../components/team/TeamMorningSummary'
-import TeamWorkspaceBands from '../components/team/TeamWorkspaceBands'
+import TodayView from '../components/team/today/TodayView'
 import { attentionLinkLabel, openAttentionLink } from '../components/team/attentionLinks'
 // Server-built shapes (S2): the items and summary rows below are the server
 // functions' own output, never hand-written copies of server shapes.
-import { decisionQuestionItems, planStopItems, planSummaryRows, type PlanAttentionFact } from '../../server/team/planAttention'
+import { planSummaryRows, type PlanAttentionFact } from '../../server/team/planAttention'
 import { attentionItems, type AttentionInput } from '../../server/team/workspaceRead'
 import { morningSummary } from '../../server/team/workspaceSummary'
 import type { ChangeSupervision } from '../../shared/planSupervision'
@@ -89,6 +90,7 @@ test('before the first snapshot the queue says loading, not empty', () => {
   expect(byId(renderer, 'attention-empty')).toHaveLength(0)
 })
 
+// @covers: team-workspace › The attention queue lists exhausted sessions › Item with a dropped message
 test('links go to their source: a task, a mailbox row, a chat', () => {
   const navigated: TeamLocation[] = []
   const navigate = (location: TeamLocation) => navigated.push(location)
@@ -96,7 +98,7 @@ test('links go to their source: a task, a mailbox row, a chat', () => {
   openAttentionLink('/repo', { kind: 'message', id: 'm-1' }, navigate)
   openAttentionLink('/repo', { kind: 'chat', id: 'chat-9' }, navigate)
   openAttentionLink('/repo', { kind: 'card', id: 'chat-8' }, navigate)
-  expect(navigated).toEqual([{ teamKey: '/repo', tab: 'tasks', id: 't-1' }, { teamKey: '/repo', tab: 'mailbox' }])
+  expect(navigated).toEqual([{ teamKey: '/repo', tab: 'tasks', id: 't-1' }, { teamKey: '/repo', tab: 'conversations', sub: 'delivery' }])
   expect(useTeamWorkspaceStore.getState().views['/repo']?.tabs.mailbox.expanded).toEqual(['m-1'])
   // A chat link selects the chat (which leaves the Team page).
   expect(useSessionStore.getState().selectedSessionId).toBe('chat-8')
@@ -136,21 +138,29 @@ test('the summary shows all eleven buckets, the runtime-only label, and links', 
   expect(opened).toEqual(['w'])
 })
 
-test('bands collapse per team: attention starts open, the summary collapsed', () => {
-  const element = (key: string) => <TeamWorkspaceBands teamKey={key} navigate={() => {}} snapshot={snapshotOf([item('approval:a')])} />
+test('Today shows the queue open, Waiting on agents folded, and the last 24 hours as counts', () => {
+  const sent: unknown[] = []
+  const element = (key: string) => <TodayView teamKey={key} navigate={() => {}} sendMessage={message => { sent.push(message) }}
+    connected connectionEpoch={0} sessions={[]} groups={[]}
+    snapshot={snapshotOf([item('approval:a'), item('staffing-wait:m', { requiresHuman: false })], {
+      completedResults: { items: [{ id: 'r', label: 'Result r', link: { kind: 'task', id: 't-1' } }] },
+    })} />
   let renderer!: TestRenderer.ReactTestRenderer
   act(() => { renderer = TestRenderer.create(element('/repo')) })
   expect(byId(renderer, 'team-attention-queue')).toHaveLength(1)
-  expect(byId(renderer, 'team-morning-summary')).toHaveLength(0)
-  expect(byId(renderer, 'band-toggle-attention')[0]!.props['aria-expanded']).toBe(true)
-  act(() => { byId(renderer, 'band-toggle-summary')[0]!.props.onClick() })
-  expect(byId(renderer, 'team-morning-summary')).toHaveLength(1)
-  act(() => { byId(renderer, 'band-toggle-attention')[0]!.props.onClick() })
-  expect(byId(renderer, 'team-attention-queue')).toHaveLength(0)
-  // Another team keeps its own defaults.
-  act(() => { renderer.update(element('/other')) })
-  expect(byId(renderer, 'team-attention-queue')).toHaveLength(1)
-  expect(byId(renderer, 'team-morning-summary')).toHaveLength(0)
+  expect(byId(renderer, 'attention-human')[0]!.findAll(node => node.props['data-testid'] === 'attention-item')).toHaveLength(1)
+  // Waiting on agents is folded until opened.
+  expect(byId(renderer, 'attention-agent')[0]!.findAll(node => node.props['data-testid'] === 'attention-item')).toHaveLength(0)
+  act(() => { byId(renderer, 'attention-agent-toggle')[0]!.props.onClick() })
+  expect(byId(renderer, 'attention-agent')[0]!.findAll(node => node.props['data-testid'] === 'attention-item')).toHaveLength(1)
+  const completed = renderer.root.findAll(node => node.props['data-bucket'] === 'completedResults' && typeof node.type === 'string')[0]!
+  expect(textOf(completed)).toBe('Completed results: 1')
+  act(() => { completed.findAll(node => node.props['data-testid'] === 'today-bucket')[0]!.props.onClick() })
+  expect(textOf(completed)).toContain('Result r')
+  // Today holds the plan list subscription for Plans in flight.
+  expect(sent).toEqual([{ type: 'team-plans-open', teamPath: '/repo' }])
+  act(() => { renderer.unmount() })
+  expect(sent.at(-1)).toEqual({ type: 'team-plans-close', teamPath: '/repo' })
 })
 
 test('focus after a resolved item goes to the item now in its place, else the heading', () => {
@@ -170,6 +180,7 @@ test('the counts line is a polite status region and every action has a name', ()
   expect(String(byId(renderer, 'attention-action')[0]!.props['aria-label'])).toContain('Answer approval')
 })
 
+// @covers: team-workspace › The workspace supports one-handed list and detail navigation › Opening a chat preserves workspace state (E14)
 test('opening a chat from an item leaves the Tasks tab’s selection and filters in place', () => {
   const store = useTeamWorkspaceStore.getState()
   store.setFilters('/repo', 'tasks', { worktree: '/repo/.wt', awaitingHuman: true })

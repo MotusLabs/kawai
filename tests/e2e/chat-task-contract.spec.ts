@@ -9,6 +9,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { clickTeamTab, ensureSessions } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -23,6 +24,7 @@ function teamRoot() {
 }
 
 async function createChat(page: Page, root: string, name: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)
@@ -36,7 +38,7 @@ async function createChat(page: Page, root: string, name: string) {
 async function openTasks(page: Page) {
   const button = page.getByTestId('chat-team-button')
   if (await button.isVisible().catch(() => false)) await button.click()
-  await page.getByTestId('team-tab-tasks').click()
+  await clickTeamTab(page, 'tasks')
   await expect(page.getByTestId('team-tasks')).toBeVisible()
 }
 

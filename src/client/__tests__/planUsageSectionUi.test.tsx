@@ -33,7 +33,7 @@ const mount = (usage: ReturnType<typeof planUsage>) => {
   return { text: () => textOf(renderer.root), root: renderer.root }
 }
 
-test('usage totals, group × profile rows, and per-change and fix-task rows render', () => {
+test('usage by provider, group × profile rows, and per-change and fix-task rows render', () => {
   const usage = planUsage([
     turn({ taskId: 'task-1', usage: { inputTokens: 1000, outputTokens: 200, cacheReadTokens: 400, cacheCreationTokens: 50 }, numTurns: 3 }),
     turn({ taskId: 'task-1', usage: { inputTokens: 500, outputTokens: 100, cacheReadTokens: 0, cacheCreationTokens: 0 }, numTurns: 2 }),
@@ -43,7 +43,13 @@ test('usage totals, group × profile rows, and per-change and fix-task rows rend
       usage: { inputTokens: 300, outputTokens: 40, cacheReadTokens: 10, cacheCreationTokens: 0 }, numTurns: 1 }),
   ], ['api', 'ui'])
   const ui = mount(usage)
-  expect(ui.text()).toContain('All roles and profiles: 4 turns · 11 steps · in 3,800 · out 1,140 · cache read 9,410 · cache write 750')
+  // By provider (team-workspace-redesign AH2): one row per profile, never a total across them.
+  expect(ui.root.findAllByProps({ 'data-testid': 'plan-usage-provider' }).map(node => textOf(node))).toEqual([
+    'glm: 3 turns · 6 steps · in 1,800 · out 340 · cache read 410 · cache write 50',
+    'opus: 1 turn · 5 steps · in 2,000 · out 800 · cache read 9,000 · cache write 700',
+  ])
+  expect(ui.text()).not.toContain('All roles and profiles')
+  expect(ui.root.findAllByProps({ 'data-testid': 'plan-usage-total' })).toHaveLength(0)
   expect(ui.text()).toContain('middle-devs · glm')
   expect(ui.text()).toContain('senior-devs · opus')
   expect(ui.text()).toContain('2 turns · 5 steps · in 1,500 · out 300 · cache read 400 · cache write 50')
