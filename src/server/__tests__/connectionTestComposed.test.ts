@@ -5,9 +5,10 @@
 // spawn, a fake CLI executable on a loopback relay. SFW3 compares the fake's
 // recorded argv and environment with what the same manager hands a created
 // session for the same profile and path. PT1 runs seeded relay outcomes
-// over every D9 outcome family the test context reaches (limit-shaped
-// statuses, the other statuses, timeout, cancellation, a missing declared
-// token, a refused header, a transport failure), asserts each one's class,
+// over every D9 row (limit-shaped statuses, documented key refusals and
+// restrictions, the other statuses, timeout, cancellation, a missing declared
+// token, a refused header, a transport failure), asserts each one's class and
+// that the exercised rows equal the design's D9 row set,
 // and checks that the database's row counts, the chat events, the manager's
 // wire-log directory, its live limit recorder, and the provider's cooldown
 // are unchanged — the mutant it kills is a test path that calls the live
@@ -197,6 +198,8 @@ const FAMILIES: Family[] = [
   { label: 'D9-0 429 with reset', cls: 'limit', arrange: answer(() => new Response('{"type":"error","error":{"type":"rate_limit_error"}}', { status: 429, headers: { 'x-reset-epoch': resetEpoch() } })) },
   { label: 'D9-0 402', cls: 'limit', arrange: answer(() => new Response('{"type":"error","error":{"type":"billing_error"}}', { status: 402 })) },
   { label: 'D9-0 403 rate_limit', cls: 'limit', arrange: answer(() => new Response('{"type":"error","error":{"type":"rate_limit_error","message":"rate_limit"}}', { status: 403 })) },
+  { label: 'D9-6 401 documented key refusal', cls: 'gateway-auth-failure', arrange: answer(() => new Response('{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}', { status: 401 })) },
+  { label: 'D9-6 403 documented key refusal', cls: 'gateway-auth-failure', arrange: answer(() => new Response('{"type":"error","error":{"type":"access_blocked","message":"blocked"}}', { status: 403 })) },
   { label: 'D9-7 403 documented restriction', cls: 'virtual-key-restriction', arrange: answer(() => new Response('{"type":"error","error":{"type":"model_blocked"}}', { status: 403 })) },
   { label: 'D9-8 401 prose', cls: 'auth-unknown', arrange: answer(() => new Response('Failed to authenticate', { status: 401 })) },
   { label: 'D9-5 404', cls: 'model-catalog-failure', arrange: answer(() => new Response('{"type":"error","error":{"type":"not_found_error"}}', { status: 404 })) },
@@ -209,6 +212,13 @@ const FAMILIES: Family[] = [
   { label: 'D9-12 cancelled', cls: 'cancelled', arrange: hold, cancel: true },
 ]
 
+/**
+ * The D9 rows of design.md, written out apart from FAMILIES: every row is a
+ * test-context outcome, so PT1 must exercise each one.
+ */
+const D9_ROWS = ['D9-0', 'D9-1', 'D9-2', 'D9-3', 'D9-4', 'D9-5', 'D9-6', 'D9-7', 'D9-8', 'D9-9', 'D9-10', 'D9-11', 'D9-12']
+const rowOf = (family: Family) => family.label.split(' ')[0]!
+
 describe('PT1 test purity', () => {
   const CASES = 100
   test('seeded outcomes leave rows, events, and wire logs unchanged (100 cases)', async () => {
@@ -218,6 +228,7 @@ describe('PT1 test purity', () => {
     const wireDir = path.join(tempDir, 'chat-wire')
     const wireFiles = () => (fs.existsSync(wireDir) ? fs.readdirSync(wireDir, { recursive: true }) : [])
     const seen = new Set<string>()
+    const rows = new Set<string>()
     for (let i = 0; i < propertyCases(CASES); i++) {
       // Every family runs once before the seeded draws.
       const family = i < FAMILIES.length ? FAMILIES[i]! : FAMILIES[Math.floor(next() * FAMILIES.length)]!
@@ -237,6 +248,7 @@ describe('PT1 test purity', () => {
         result = await runTest({ short: family.short === true })
       }
       seen.add(family.label)
+      rows.add(rowOf(family))
       expect({ i, family: family.label, kind: result.kind, cls: result.kind === 'result' ? result.diagnostic.class : null }).toEqual({ i, family: family.label, kind: 'result', cls: family.cls })
       expect({ i, rows: rowCounts() }).toEqual({ i, rows: before })
       expect({ i, events }).toEqual({ i, events: [] })
@@ -245,6 +257,7 @@ describe('PT1 test purity', () => {
       expect({ i, cooldown: cooldown() }).toEqual({ i, cooldown: null })
     }
     expect(seen.size).toBe(FAMILIES.length)
+    expect([...rows].sort()).toEqual([...D9_ROWS].sort())
   }, 600_000)
 
   test('the recorder spy observes the live recorder: a session\'s limit failure on the same manager records once', async () => {
