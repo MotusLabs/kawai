@@ -6,12 +6,18 @@ import { ExecutionRevisionStore } from '../plans/revisionControl/executionRevisi
 import { PauseStore } from '../plans/revisionControl/pauseStore'
 import { HUMAN } from './helpers/decisionPublicationBench'
 import { askInput, beginAfterCheck, bind, ordinary, prepare, prepared, type ApprovalCommand, type PublicationRuntime } from './helpers/decisionPublicationCommands'
-import { publicationRuntime } from './helpers/decisionPublicationRuntime'
+import { publicationRuntime, waitFor } from './helpers/decisionPublicationRuntime'
 import { propertyCases } from './helpers/propertyCases'
 
-async function refuseStale(runtime: PublicationRuntime, approve: ApprovalCommand, reason: string) {
+/**
+ * Refuse `approve` as stale and prove the refusal wrote nothing: the result
+ * names `reason`, and the decision tables read the same before and after.
+ * `land`, when given, runs inside that window, after the `before` snapshot.
+ */
+async function refuseStale(runtime: PublicationRuntime, approve: ApprovalCommand, reason: string, land?: () => Promise<void>) {
   await runtime.settleDelivery()
   const before = runtime.snapshot()
+  await land?.()
   const failed = await runtime.routed('team-plan-result', approve)
   expect(failed).toMatchObject({ reason: 'stale', error: expect.stringContaining(reason) })
   expect(failed.publication).toBeUndefined()
@@ -352,23 +358,64 @@ test('W04 unrelated pauses and a standing hold preserve publication and executio
 })
 
 const DISPOSITIONS = ['closed', 'stale', 'superseded', 'declined', 'withdrawn', 'published'] as const
+
+/** End the exact handoff as `state`, then refuse its approval: `cancelled` runs once a cancellation is answered, `land` inside refuseStale's snapshot window. */
+async function refuseSubstitute(runtime: PublicationRuntime, state: (typeof DISPOSITIONS)[number], hooks: { cancelled?: () => Promise<void>; land?: () => Promise<void> } = {}) {
+  const { task, teamPath, routed, manager } = runtime
+  const handoff = await prepare(runtime)
+  const { approve, read } = await bind(runtime, handoff)
+  if (state === 'closed') {
+    expect((await routed('team-task-result', { type: 'team-task-status', teamPath,
+      taskId: task.id, requestId: 'close', status: 'cancelled' })).error).toBeUndefined()
+    await hooks.cancelled?.()
+    // The executor stops the change at once; one debounced sweep later the monitor raises its plan-stop mail.
+    await runtime.settleExecution()
+  }
+  if (state === 'stale') expect((await routed('team-task-result', ordinary(runtime))).error).toBeUndefined()
+  if (state === 'superseded') await prepare(runtime, task.id, 1, 'successor')
+  if (state === 'declined') expect((await routed('team-task-result', { type: 'team-task-handoff-decline', teamPath,
+    taskId: task.id, handoffId: handoff.id, requestId: 'decline', requestKey: 'decline', reason: 'Decline the prepared edit' })).error).toBeUndefined()
+  if (state === 'withdrawn') await runtime.leadTool('task_settle_publication', { handoff_id: handoff.id, action: 'withdraw', reason: 'Withdraw the prepared edit' })
+  if (state === 'published') expect((await routed('team-task-result', prepared(runtime, handoff))).error).toBeUndefined()
+  expect(manager.tasks.handoffs.store.get(handoff.id)?.state).toBe(state)
+  await refuseStale(runtime, approve, state === 'stale' || state === 'published' ? 'base moved' : state, hooks.land)
+  expect(await read()).toMatchObject({ state: 'open', publication: { handoffId: handoff.id, receipt: null } })
+}
+
 // @covers: plan-decisions › Fresh approval publishes only the reviewed handoff › A moved base or scope refuses approval
 test.each(DISPOSITIONS)('W02 ending the exact handoff as %s cannot substitute another handoff', async (state) => {
   const runtime = await publicationRuntime()
   try {
-    const { task, teamPath, routed, manager } = runtime
-    const handoff = await prepare(runtime)
-    const { approve, read } = await bind(runtime, handoff)
-    if (state === 'closed') expect((await routed('team-task-result', { type: 'team-task-status', teamPath,
-      taskId: task.id, requestId: 'close', status: 'cancelled' })).error).toBeUndefined()
-    if (state === 'stale') expect((await routed('team-task-result', ordinary(runtime))).error).toBeUndefined()
-    if (state === 'superseded') await prepare(runtime, task.id, 1, 'successor')
-    if (state === 'declined') expect((await routed('team-task-result', { type: 'team-task-handoff-decline', teamPath,
-      taskId: task.id, handoffId: handoff.id, requestId: 'decline', requestKey: 'decline', reason: 'Decline the prepared edit' })).error).toBeUndefined()
-    if (state === 'withdrawn') await runtime.leadTool('task_settle_publication', { handoff_id: handoff.id, action: 'withdraw', reason: 'Withdraw the prepared edit' })
-    if (state === 'published') expect((await routed('team-task-result', prepared(runtime, handoff))).error).toBeUndefined()
-    expect(manager.tasks.handoffs.store.get(handoff.id)?.state).toBe(state)
-    await refuseStale(runtime, approve, state === 'stale' || state === 'published' ? 'base moved' : state)
-    expect(await read()).toMatchObject({ state: 'open', publication: { handoffId: handoff.id, receipt: null } })
+    await refuseSubstitute(runtime, state)
+  } finally { await runtime.teardown() }
+})
+
+/** The plan-stop mail the supervision sweep raises for a change that stopped. */
+const stopMail = (runtime: PublicationRuntime) =>
+  runtime.db.db.prepare("SELECT id FROM team_messages WHERE tags LIKE '%\"plan-stop\"%' ORDER BY rowid").all()
+
+// @covers: plan-decisions › Fresh approval publishes only the reviewed handoff › A moved base or scope refuses approval
+test("W02 a closed task refuses approval after the executor's stop mail has landed", async () => {
+  const runtime = await publicationRuntime()
+  try {
+    // The sweep that raises the stop mail is held: once due, it waits and raises nothing until the
+    // monitor's idle() lets it go. The 'closed' branch's settle is that idle, so the mail is in
+    // `before`; with no settle it is let go inside the refusal's window, and the refusal is seen
+    // to write.
+    const sweep = runtime.holdSweeps()
+    await refuseSubstitute(runtime, 'closed', {
+      cancelled: async () => {
+        await runtime.manager['executionRuntime']?.idle()
+        await waitFor(() => sweep.waiting > 0, 'the due sweep at the hold')
+        expect(stopMail(runtime)).toHaveLength(0)
+      },
+      land: async () => {
+        // `land` starts in the tick `before` was taken: the stop mail is in `before` exactly when the settle let the sweep go.
+        expect(stopMail(runtime)).toHaveLength(sweep.admitted ? 1 : 0)
+        await runtime.manager['supervisionMonitor']!.idle()
+        expect(stopMail(runtime)).toHaveLength(1)
+      },
+    })
+    expect(stopMail(runtime)).toHaveLength(1)
   } finally { await runtime.teardown() }
 })

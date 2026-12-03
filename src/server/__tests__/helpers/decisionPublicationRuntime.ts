@@ -129,7 +129,11 @@ export async function publicationRuntime() {
     const cwd = db.getChatSession(sessionId)?.projectPath
     return [...(filesByWorktree.get(cwd ?? '') ?? [])].map(file => fs.readFileSync(file, 'utf8')).join('\n')
   }
+  let releaseHeldSweep: ((state: 'admitted' | 'discarded') => void) | null = null
   const stop = async () => {
+    // A supervision sweep still held by a test is let go without running.
+    releaseHeldSweep?.('discarded')
+    releaseHeldSweep = null
     manager.shutdown()
     await manager['executionRuntime']?.idle()
     await manager.retiredSettled()
@@ -237,6 +241,54 @@ export async function publicationRuntime() {
       await waitFor(() => !db.db.prepare("SELECT 1 FROM team_messages WHERE state = 'delivered' AND claim_commit IS NULL LIMIT 1").get(),
         'claim-time revision pins')
     }
+    // Test control of the supervision sweep: a sweep that comes due while held waits there and
+    // raises nothing. The monitor's next idle() lets it go and then waits for it, so the settle
+    // below lets go the sweep it settles, and a test's idle() does the same when nothing settled it.
+    const holdSweeps = () => {
+      const monitor = manager['supervisionMonitor']
+      if (!monitor || releaseHeldSweep) throw new Error('The fixture has no supervision monitor, or its sweep is held already')
+      const sweep = monitor['sweep'].bind(monitor)
+      const idle = monitor.idle.bind(monitor)
+      const waiting = new Set<() => void>()
+      const held = { state: 'held' as 'held' | 'admitted' | 'discarded' }
+      const release = (state: 'admitted' | 'discarded') => {
+        held.state = state
+        for (const go of waiting) go()
+        waiting.clear()
+      }
+      releaseHeldSweep = release
+      monitor['sweep'] = async (...args: Parameters<typeof sweep>) => {
+        if (held.state === 'held') await new Promise<void>(resolve => { waiting.add(resolve) })
+        if (held.state === 'discarded') return
+        await sweep(...args)
+      }
+      monitor.idle = async () => {
+        if (held.state === 'held') release('admitted')
+        await idle()
+      }
+      return {
+        /** Whether the monitor's idle() let the held sweep go. */
+        get admitted() { return held.state === 'admitted' },
+        /** Sweeps that came due and wait at the hold. */
+        get waiting() { return waiting.size },
+      }
+    }
+    // The plan executor and the supervision monitor react to writes of their own: a cancelled
+    // task's change stops in the executor's tick, and one debounced sweep later the monitor
+    // raises its plan-stop mail. Rounds of executor, monitor and delivery settle once a whole
+    // round leaves the decision tables as `snapshot` reads them unchanged.
+    const settleExecution = async () => {
+      let previous: string | undefined
+      for (let round = 0; round < 8; round++) {
+        await manager['executionRuntime']?.idle()
+        await manager['supervisionMonitor']?.idle()
+        await settleDelivery()
+        const current = JSON.stringify(decisionWriteSnapshot(db.db))
+        if (current === previous) return
+        previous = current
+      }
+      throw new Error('The plan executor did not settle')
+    }
     return {
       get db() { return db }, get manager() { return manager }, frames, route, routed, teamPath, lead, holder, task, plan, approved, attempt,
       execution, initialMessageId: messageId, team, feature, repo,
@@ -245,7 +297,7 @@ export async function publicationRuntime() {
       advanceApproval: () => addRevision(plan.planId, manager.plans.store.get(plan.planId)!.currentApprovedRevision!),
       loseReply: (requestId: string) => { lostReplies.add(requestId) },
       pauseDelivery: async () => { await manager['dispatcher'].settled(); manager['dispatcher'].close() },
-      settleDelivery,
+      settleDelivery, settleExecution, holdSweeps,
       tools: () => Object.keys(registry(repo)),
       leadTool: <T>(name: string, input: unknown) => tool<T>(repo, name, input),
       holderTool: <T>(name: string, input: unknown) => tool<T>(feature, name, input),
