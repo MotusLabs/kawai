@@ -24,6 +24,11 @@ export type ChatConnectionMessage = Extract<
       | `process-proposal-${string}`
       | `process-report-${string}`
       | 'process-tool-drill-page'
+      // process-workflow-observability (I4): the human workflow commands.
+      | 'process-advice-decide'
+      | 'process-intervention-link'
+      | 'process-workflow-settings'
+      | 'process-experiment'
   }
 >
 
@@ -147,6 +152,10 @@ export const CHAT_CONNECTION_TYPES = [
   'process-report-open',
   'process-report-close',
   'process-tool-drill-page',
+  'process-advice-decide',
+  'process-intervention-link',
+  'process-workflow-settings',
+  'process-experiment',
 ] as const satisfies readonly ChatConnectionMessage['type'][]
 
 // Compile-time completeness: every handled type is listed above. The alias

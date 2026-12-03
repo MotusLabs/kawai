@@ -6,9 +6,19 @@
 // republishes the Metrics snapshot. Nothing here dispatches work, edits a
 // file, or touches a chat (I1).
 import type { WorkflowClientMessage, WorkflowCommandKind } from '../../../shared/metricsMessages'
+import type { ClientMessage } from '../../../shared/types'
 import type { ProcessWorkflow } from './processWorkflow'
 
 export type WorkflowCommands = Pick<ProcessWorkflow, 'decisions' | 'settings' | 'experiments'>
+
+/** The four human workflow command types the chat connection routes to `MetricsConnections.handleWorkflow` (I4). */
+export const WORKFLOW_MESSAGE_TYPES: ReadonlySet<string> = new Set<WorkflowClientMessage['type']>([
+  'process-advice-decide', 'process-intervention-link', 'process-workflow-settings', 'process-experiment',
+])
+
+export function isWorkflowCommand(message: ClientMessage): message is WorkflowClientMessage {
+  return WORKFLOW_MESSAGE_TYPES.has(message.type)
+}
 
 export function workflowCommandKind(message: WorkflowClientMessage): WorkflowCommandKind {
   switch (message.type) {

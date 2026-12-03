@@ -26,12 +26,22 @@ export interface ProcessWorkflowDeps {
   metrics: Pick<MetricsReader, 'readAt'>
   /** The incident advice store; absent leaves decisions with nothing to decide. */
   advice: () => Pick<RecommendationStore, 'list' | 'get'> | null
-  teams: () => string[]
+  /** The teams digests are due for; defaults to every team with a recorded session or task (`knownWorkflowTeams`). */
+  teams?: () => string[]
   now?: () => number
   onChange?: (teamId: string) => void
 }
 
 export const RECOMMENDATIONS_IN_DIGEST = 50
+
+/**
+ * Every team Kawai has durable rows for — a directory session or a task — so
+ * a digest is due whether or not any of its chats is running (Table D DG-1).
+ */
+export function knownWorkflowTeams(db: Database): string[] {
+  return (db.prepare(`SELECT team_id FROM team_session_directory UNION SELECT team_id FROM team_tasks ORDER BY 1`).all() as Array<{ team_id: string }>)
+    .map(row => row.team_id)
+}
 
 export class ProcessWorkflow {
   readonly settings: WorkflowSettingsStore
@@ -46,7 +56,7 @@ export class ProcessWorkflow {
     this.decisions = new AdviceDecisionService(deps.db, (teamId, id) => deps.advice()?.get(teamId, id) ?? null, { now, onCommit })
     this.experiments = new ExperimentService(deps.db, { now, onCommit })
     this.digests = new DigestScheduler({
-      db: deps.db, settings: this.settings, teams: deps.teams, now, onDigest: onCommit,
+      db: deps.db, settings: this.settings, teams: deps.teams ?? (() => knownWorkflowTeams(deps.db)), now, onDigest: onCommit,
       compose: (teamId, date, at) => composeDigest({
         store: this.digests.store,
         recommendations: id => this.recommendations(id),

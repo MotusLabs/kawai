@@ -47,10 +47,15 @@ export class DigestScheduler {
 
   private now() { return (this.deps.now ?? Date.now)() }
 
-  /** Startup catch-up, then a tick every minute. */
+  /**
+   * Startup catch-up, then a tick every minute. Neither may escape: a failure
+   * outside one team's write (the team list, the heartbeat, a closed
+   * database) is logged and leaves the heartbeat where it was, so the next
+   * tick or startup still sees the dates as owed.
+   */
   start(): void {
-    this.startup()
-    this.timer = setInterval(() => this.tick(), DIGEST_TICK_MS)
+    this.guarded('startup', () => this.startup())
+    this.timer = setInterval(() => this.guarded('tick', () => this.tick()), DIGEST_TICK_MS)
     this.timer.unref?.()
   }
 
@@ -58,7 +63,15 @@ export class DigestScheduler {
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
-    this.store.setState('heartbeat', String(this.now()))
+    this.guarded('stop', () => this.store.setState('heartbeat', String(this.now())))
+  }
+
+  private guarded(phase: string, work: () => void): void {
+    try {
+      work()
+    } catch (error) {
+      logger.warn('process_digest_scheduler_failed', { phase, error: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   startup(): void {
