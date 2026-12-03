@@ -3,14 +3,34 @@
 // runBatchesAndPublish with an injected runCommand: which files rerun, the
 // step result (a throw fails the unit step), and the retries the record
 // would carry. A signal-refused batch is never collected as a failure.
+// test-runner-main-batch-retry re-titled the RT1 rows: their main batch
+// fails with no summary or report, so with retries on it is MB8
+// (incomplete: C-b) and with retries off MB9; the outcome is unchanged.
 import { describe, expect, test } from 'bun:test'
+import { propertyCases } from '../../src/server/__tests__/helpers/propertyCases'
+import { judgeAttempt } from '../lib/attemptOutcome'
 import type { PlannedBatch } from '../planBatches'
-import { BatchRefusedError, runBatchesAndPublish, type BatchRunOutcome } from '../runPlan'
+import { BatchFailedError, BatchRefusedError, runBatchesAndPublish, type BatchRunOutcome, type MainRetryWiring } from '../runPlan'
+import { expectedRetries, MAIN_FILES, runScenario, TMUX_FILES, type Scenario } from './helpers/mainRetryHarness'
 
 const TMUX = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => `src/server/__tests__/${name}.integration.test.ts`)
 
 function main(): PlannedBatch {
-  return { kind: 'parallel', label: 'main batch', cmd: ['bun', 'test', 'main'] }
+  return { kind: 'parallel', label: 'main batch', cmd: ['bun', 'test', 'main'], files: ['src/main.test.ts'] }
+}
+
+// The production outcome function over a batch with no report: a main
+// failure without a summary is incomplete (C-b), so nothing reruns.
+const MAIN_WIRING: MainRetryWiring = {
+  ci: false,
+  fullRun: true,
+  judge: (role, batch, result, first) =>
+    judgeAttempt({ role, exitCode: result.exitCode, output: result.output, reportXml: null, scheduled: batch.files ?? [], first }),
+  mergeBase: () => 'base',
+  changed: () => [],
+  planRerun: () => {
+    throw new Error('no main rerun is planned in the RT rows')
+  },
 }
 
 function tmux(file: string): PlannedBatch {
@@ -38,8 +58,9 @@ const failuresOf = (file: string, attempt: 'first' | 'rerun') => [`${file} › $
 
 const ROWS: Row[] = [
   // RT1: main fails → no real-tmux file runs, nothing reruns, step fails.
-  { id: 'RT1', main: 'fail', failing: [TMUX[0]!], retries: true, rerunFails: [], reruns: [], step: 'fail', message: ['main failed'] },
-  { id: 'RT1', main: 'fail', failing: [], retries: false, rerunFails: [], reruns: [], step: 'fail', message: ['main failed'] },
+  // Re-titled MB8 (retries on: incomplete, C-b) and MB9 (retries off).
+  { id: 'MB8 (was RT1)', main: 'fail', failing: [TMUX[0]!], retries: true, rerunFails: [], reruns: [], step: 'fail', message: ['main failed', 'incomplete: C-b'] },
+  { id: 'MB9 (was RT1)', main: 'fail', failing: [], retries: false, rerunFails: [], reruns: [], step: 'fail', message: ['main failed', 'retries off'] },
   // RT2: F = 0 → no rerun, pass, no retries.
   { id: 'RT2', main: 'pass', failing: [], retries: true, rerunFails: [], reruns: [], step: 'pass', recorded: [] },
   { id: 'RT2', main: 'pass', failing: [], retries: false, rerunFails: [], reruns: [], step: 'pass', recorded: [] },
@@ -48,13 +69,13 @@ const ROWS: Row[] = [
   // first-attempt failures.
   {
     id: 'RT3', main: 'pass', failing: [TMUX[2]!], retries: true, rerunFails: [], reruns: [TMUX[2]!], step: 'pass',
-    recorded: [{ file: TMUX[2]!, failures: failuresOf(TMUX[2]!, 'first') }],
+    recorded: [{ tier: 'real-tmux', file: TMUX[2]!, failures: failuresOf(TMUX[2]!, 'first') }],
   },
   {
     id: 'RT3', main: 'pass', failing: [TMUX[0]!, TMUX[6]!], retries: true, rerunFails: [], reruns: [TMUX[0]!, TMUX[6]!], step: 'pass',
     recorded: [
-      { file: TMUX[0]!, failures: failuresOf(TMUX[0]!, 'first') },
-      { file: TMUX[6]!, failures: failuresOf(TMUX[6]!, 'first') },
+      { tier: 'real-tmux', file: TMUX[0]!, failures: failuresOf(TMUX[0]!, 'first') },
+      { tier: 'real-tmux', file: TMUX[6]!, failures: failuresOf(TMUX[6]!, 'first') },
     ],
   },
   // RT4: F = 1–2, retries on, a rerun fails → each failed file reruns once;
@@ -92,7 +113,7 @@ async function runRow(row: Row) {
       runCommand: async (_cmd, _env, label) => {
         ran.push(label)
         if (label === 'main batch') {
-          if (row.main === 'fail') throw new Error('main failed')
+          if (row.main === 'fail') throw new BatchFailedError('main failed', { exitCode: 1, output: '' })
           return
         }
         const rerun = label.startsWith('real-tmux rerun: ')
@@ -106,6 +127,8 @@ async function runRow(row: Row) {
       },
       retry: {
         enabled: row.retries,
+        ownsReports: true,
+        main: MAIN_WIRING,
         planRerun: (batch) => ({ ...batch, label: `real-tmux rerun: ${batch.file}`, report: 'rerun' }),
         failingTests: (batch) => failuresOf(batch.file!, batch.report === 'rerun' ? 'rerun' : 'first'),
       },
@@ -147,12 +170,12 @@ describe('real-tmux retry decision table (check-time-optimization D2)', () => {
   }
 
   // @covers: dev-checks › A failed real-tmux file is retried once › A main-batch failure
-  test('RT1: main fail, F=1, retries on, reruns pass → fail', async () => {
+  test('MB8 (was RT1): main fail, F=1, retries on, reruns pass → fail', async () => {
     await expectRow(ROWS[0]!)
   })
 
   // @covers: dev-checks › A failed real-tmux file is retried once › A main-batch failure
-  test('RT1: main fail, F=0, retries off, reruns pass → fail', async () => {
+  test('MB9 (was RT1): main fail, F=0, retries off, reruns pass → fail', async () => {
     await expectRow(ROWS[1]!)
   })
 
@@ -222,7 +245,7 @@ describe('real-tmux retry decision table (check-time-optimization D2)', () => {
           ran.push(label)
           if (label !== 'main batch') throw new BatchRefusedError(`Signal handled; not starting batch: ${label}`)
         },
-        retry: { enabled: true, planRerun: (batch) => batch, failingTests: () => [] },
+        retry: { enabled: true, ownsReports: true, main: MAIN_WIRING, planRerun: (batch) => batch, failingTests: () => [] },
       })
     } catch (error) {
       thrown = error
@@ -230,4 +253,119 @@ describe('real-tmux retry decision table (check-time-optimization D2)', () => {
     expect(thrown).toBeInstanceOf(BatchRefusedError)
     expect(ran).toEqual(['main batch', `real-tmux: ${TMUX[0]}`])
   })
+})
+
+// P1 uses Tables MB, OR and CT plus the preserved RT rows as its model.
+const CASES = 400
+const SEED = 0x5eed7a1b
+
+function lcg(seed: number) {
+  let state = seed >>> 0
+  const next = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state
+  }
+  const int = (n: number) => Math.floor(next() / 0x1_0000_0000 * n)
+  return {
+    int,
+    bool: (percent = 50) => int(100) < percent,
+    pick: <T>(items: readonly T[]) => items[int(items.length)]!,
+  }
+}
+
+const CONDITIONS = ['C-a', 'C-b', 'C-c', 'C-d', 'C-e', 'C-f', 'C-g', 'C-h'] as const
+// The failure conditions of OR2–OR11. OR1 is the passing default.
+const RERUN_FAILURES = ['C-h', 'C-e', 'C-h', 'C-h', 'C-h', 'C-a', 'C-h', 'C-c', 'C-h', 'C-d'] as const
+
+function draw(random: ReturnType<typeof lcg>): Scenario {
+  const mainFailed = MAIN_FILES.slice(0, random.int(5))
+  const failures = Object.fromEntries(mainFailed.map((file) => [file, 1 + random.int(3)]))
+  const tmuxFailing = TMUX_FILES.slice(0, random.int(4))
+  return {
+    main: random.bool(15)
+      ? null
+      : {
+          first: mainFailed.length === 0 ? 'pass' : mainFailed,
+          failures,
+          incomplete: random.bool(20) ? random.pick(CONDITIONS) : undefined,
+          rerunFailures: Object.fromEntries(
+            mainFailed.filter(() => random.bool(25)).map((file) => [file, random.pick(RERUN_FAILURES)])
+          ),
+        },
+    off: random.bool(15),
+    ci: random.bool(15),
+    full: !random.bool(15),
+    own: !random.bool(15),
+    mergeBase: !random.bool(15),
+    changed: mainFailed.filter(() => random.bool(15)),
+    tmux: random.bool(20) ? null : { failing: tmuxFailing, rerunFails: tmuxFailing.filter(() => random.bool(25)) },
+  }
+}
+
+/** The model: which reruns each tier attempts, and whether the step passes. */
+function model(scenario: Scenario) {
+  const main = scenario.main
+  let mainState: 'absent' | 'passed' | 'retried' | 'failed' = 'absent'
+  let mainReruns: string[] = []
+  if (main !== null && main.first === 'pass') mainState = 'passed'
+  else if (main !== null && main.first !== 'pass') {
+    const eligible =
+      !scenario.off && !scenario.ci && scenario.full !== false && scenario.own !== false &&
+      main.incomplete === undefined && main.first.length <= 2 && scenario.mergeBase !== false &&
+      (scenario.changed ?? []).length === 0
+    mainReruns = eligible ? main.first : []
+    mainState = eligible && Object.keys(main.rerunFailures ?? {}).length === 0 ? 'retried' : 'failed'
+  }
+  let tmuxReruns: string[] = []
+  let tmuxFailed = false
+  if (mainState !== 'failed' && scenario.tmux !== null && scenario.tmux.failing.length > 0) {
+    const eligible = !scenario.off && scenario.own !== false && scenario.tmux.failing.length <= 2
+    tmuxReruns = eligible ? scenario.tmux.failing : []
+    tmuxFailed = !eligible || (scenario.tmux.rerunFails ?? []).length > 0
+  }
+  return { mainReruns, tmuxReruns, pass: mainState !== 'failed' && !tmuxFailed, mainRetried: mainState === 'retried' }
+}
+
+test('P1: attempted versus recorded retries over 400 seeded scenarios of both tiers (seed 0x5EED7A1B)', async () => {
+  const random = lcg(SEED)
+  for (let index = 0; index < propertyCases(CASES); index++) {
+    const scenario = draw(random)
+    const expected = model(scenario)
+    const run = await runScenario(scenario)
+    const label = `case ${index}: ${JSON.stringify(scenario)}`
+    try {
+      // (a) at most one rerun per file, and at most two per tier.
+      expect(new Set(run.mainReruns).size).toBe(run.mainReruns.length)
+      expect(new Set(run.tmuxReruns).size).toBe(run.tmuxReruns.length)
+      expect(run.mainReruns.length).toBeLessThanOrEqual(2)
+      expect(run.tmuxReruns.length).toBeLessThanOrEqual(2)
+      expect(run.mainReruns).toEqual(expected.mainReruns)
+      expect(run.tmuxReruns).toEqual(expected.tmuxReruns)
+      // (b) the step passes exactly when the model says so.
+      expect(run.thrown === undefined).toBe(expected.pass)
+      if (expected.pass) {
+        // (c) the recorded retries are the attempted reruns, main first, and
+        // no main retry has empty failures.
+        const failures = scenario.main?.failures ?? {}
+        expect(run.outcome?.retries).toEqual(
+          expectedRetries(expected.mainRetried ? run.mainReruns : [], run.tmuxReruns, failures)
+        )
+        for (const retry of run.outcome!.retries) {
+          if (retry.tier === 'main') expect(retry.failures.length).toBeGreaterThan(0)
+        }
+      } else {
+        // (d) nothing is returned, and the message names every attempted rerun.
+        expect(run.outcome).toBeUndefined()
+        for (const file of [...run.mainReruns, ...run.tmuxReruns]) expect(run.thrown!.message).toContain(file)
+      }
+      // (e) retries off: no rerun of either tier.
+      if (scenario.off) expect([...run.mainReruns, ...run.tmuxReruns]).toEqual([])
+      // (f) CI, not full, a caller reporter, or incomplete: no main rerun.
+      if (scenario.ci || scenario.full === false || scenario.own === false || scenario.main?.incomplete !== undefined) {
+        expect(run.mainReruns).toEqual([])
+      }
+    } catch (error) {
+      throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
 })

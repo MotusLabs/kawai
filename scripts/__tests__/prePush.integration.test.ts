@@ -67,6 +67,35 @@ describe('the push hook in a temporary repository', () => {
     expect(remoteRef('refs/heads/main')).toBe(head)
   }, 60_000)
 
+  // @covers: dev-checks › A recorded pass names its retries and case profile › Pushing a pass with a main-batch retry
+  test('RC7: the hook accepts a readable pass with a main retry without running check', () => {
+    const head = setUpCommit('src/shared/lone.ts', 'export const lone = 2\n')
+    recordCheck()
+    editRecord((record) => JSON.stringify({
+      ...record, retries: [{ tier: 'main', file: 'src/shared/__tests__/leaf.test.ts', failures: ['leaf'] }],
+    }))
+    const result = fixture.push(['origin', 'main'])
+    expect(result.code, result.output).toBe(0)
+    expect(result.output).toContain('recorded full pass')
+    expect(fixture.takeLog()).toEqual([])
+    expect(remoteRef('refs/heads/main')).toBe(head)
+  }, 60_000)
+
+  test('RC3: the hook treats malformed retries in a stored record as no pass', () => {
+    setUpCommit('src/shared/lone.ts', 'export const lone = 2\n')
+    recordCheck()
+    fixture.write('scratch.txt', 'wip\n')
+    const file = 'src/shared/__tests__/leaf.test.ts'
+    for (const retries of ['not a list', [{ tier: 'other', file, failures: ['leaf'] }], [{ tier: 'main', file, failures: [1] }]]) {
+      editRecord((record) => JSON.stringify({ ...record, retries }))
+      const result = fixture.push(['origin', 'main'])
+      expect(result.code).not.toBe(0)
+      expect(result.output).toContain('no full-check pass')
+      expect(fixture.takeLog()).toEqual([])
+      expect(remoteRef('refs/heads/main')).toBeNull()
+    }
+  }, 60_000)
+
   test('an unchecked clean HEAD runs the full check, records its tree, and pushes (I2)', () => {
     const head = setUpCommit('src/shared/lone.ts', 'export const lone = 3\n')
     const result = fixture.push(['origin', 'main'])

@@ -5,6 +5,7 @@ import {
   isIntegrationFile,
   isRealTmuxFile,
   isSlowTierFile,
+  mainRerunBatch,
   planBatches,
   toTestFilePath,
 } from '../planBatches'
@@ -213,5 +214,74 @@ describe('junit report wiring (independent-verification D7, task 4.2)', () => {
         '--reporter-outfile=/hook/dir/changed.junit.xml',
       ])
     }
+  })
+})
+
+describe('the main batch report and its rerun (test-runner-main-batch-retry 1.4, 2.4)', () => {
+  const reportArgs = (cmd: string[]) => cmd.filter((arg) => arg.startsWith('--reporter'))
+
+  test('a full run with no check directory gives the main batch a private report', () => {
+    const [main] = planBatches({ ...BASE, privateReportDir: '/run/root/reports' })
+    expect(main!.reportPath?.startsWith('/run/root/reports/')).toBe(true)
+    expect(main!.reportPath).toContain('-parallel-')
+    expect(main!.report).toBeUndefined() // planned nowhere: no check directory
+    expect(reportArgs(main!.cmd)).toEqual(['--reporter=junit', `--reporter-outfile=${main!.reportPath}`])
+  })
+
+  test('a caller reporter still wins over the private report', () => {
+    const [main] = planBatches({
+      ...BASE,
+      privateReportDir: '/run/root/reports',
+      passthrough: ['--reporter=junit', '--reporter-outfile=/caller.junit.xml'],
+    })
+    expect(main!.reportPath).toBeUndefined()
+    expect(reportArgs(main!.cmd)).toEqual(['--reporter=junit', '--reporter-outfile=/caller.junit.xml'])
+  })
+
+  test('an explicit-file run with no directory plans no report', () => {
+    const [main] = planBatches({ ...BASE, fullRun: false, mainLabel: 'explicit files', privateReportDir: '/run/root/reports' })
+    expect(main!.reportPath).toBeUndefined()
+    expect(reportArgs(main!.cmd)).toEqual([])
+  })
+
+  test('a check directory takes precedence: the main report is planned there', () => {
+    const [main] = planBatches({ ...BASE, privateReportDir: '/run/root/reports', junitReportDir: '/run/check' })
+    expect(main!.reportPath?.startsWith('/run/check/')).toBe(true)
+    expect(main!.report).toBe(main!.reportPath!.slice('/run/check/'.length))
+  })
+
+  test('a main rerun is --parallel=1 over its one file, with the run\'s timeout, preload and passthrough, its own report, and no timings flags', () => {
+    const [main] = planBatches({
+      ...BASE,
+      passthrough: ['--bail=5', '--timings=/caller/seed.json', '--update-timings', '--parallel=2'],
+      timingsPath: '/run/root/timings.json',
+      updateTimings: true,
+      junitReportDir: '/run/check',
+    })
+    expect(main!.cmd.some((arg) => arg.startsWith('--timings='))).toBe(true)
+    const rerun = mainRerunBatch(main!, BASE.mainFiles[1]!, '/run/check/9-main-rerun-x.junit.xml', true)
+    expect(rerun.cmd).toEqual([
+      'bun',
+      'test',
+      '--parallel=1',
+      '--timeout=20000',
+      '--preload',
+      'scripts/test-preload.ts',
+      '--bail=5',
+      `./${BASE.mainFiles[1]}`,
+      '--reporter=junit',
+      '--reporter-outfile=/run/check/9-main-rerun-x.junit.xml',
+    ])
+    expect(rerun).toMatchObject({ kind: 'parallel', label: `main rerun: ${BASE.mainFiles[1]}`, file: BASE.mainFiles[1], report: '9-main-rerun-x.junit.xml' })
+    // A private report belongs to no manifest.
+    expect(mainRerunBatch(main!, BASE.mainFiles[1]!, '/run/root/reports/9-main-rerun-x.junit.xml', false).report).toBeUndefined()
+  })
+
+  test('the rerun drops split timings and worker options as well', () => {
+    const [main] = planBatches({ ...BASE, passthrough: ['--timings', '/caller/seed.json', '--parallel', '2', '--bail=5'] })
+    expect(mainRerunBatch(main!, BASE.mainFiles[0]!, undefined, false).cmd).toEqual([
+      'bun', 'test', '--parallel=1', '--timeout=20000', '--preload', 'scripts/test-preload.ts',
+      '--bail=5', `./${BASE.mainFiles[0]}`,
+    ])
   })
 })

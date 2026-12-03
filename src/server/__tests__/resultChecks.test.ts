@@ -215,6 +215,22 @@ test('no recorded pass: the check says so, as a warning', async () => {
   expect(facts.recorded?.recordBun).toBeNull()
 })
 
+test('RC3: the recorded-pass fact warns when the matching record has malformed retries', async () => {
+  const repo = makeRepo()
+  const sha = repo.commit('.bun-version', `${BUN}\n`, 'pin bun')
+  writePass(repo, treeOf(repo, sha))
+  const dir = recordsDir(repo.root)
+  const [name] = fs.readdirSync(dir)
+  const recordPath = path.join(dir, name!)
+  const pass = JSON.parse(fs.readFileSync(recordPath, 'utf8')) as Record<string, unknown>
+  const file = 'src/a.test.ts'
+  for (const retries of [null, [{ tier: 'other', file, failures: ['A1'] }], [{ tier: 'main', file, failures: [1] }]]) {
+    fs.writeFileSync(recordPath, JSON.stringify({ ...pass, retries }))
+    const facts = await check(repo, { given: sha, worktree: repo.root })
+    expect(facts.recorded).toMatchObject({ status: 'warn', note: "the record's retries are unreadable" })
+  }
+})
+
 // @covers: task-results › Kawai checks a result's commit › Pass under another Bun version
 test('pass under another Bun version: both versions shown, marked as a warning', async () => {
   const repo = makeRepo()

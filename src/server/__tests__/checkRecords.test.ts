@@ -110,6 +110,29 @@ afterEach(() => {
   fs.rmSync(tempRoot, { recursive: true, force: true })
 })
 
+// @covers: dev-checks › A recorded pass names its retries and case profile › A retry entry without a tier
+test('RC2: a legacy retry entry reads as real-tmux', () => {
+  const pass = record()
+  const legacy = { file: 'src/t.integration.test.ts', failures: ['T1'] }
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, `${pass.key}.json`), JSON.stringify({ ...pass, retries: [legacy] }))
+  expect(readRecord(dir, pass.key)?.retries).toEqual([{ ...legacy, tier: 'real-tmux' }])
+})
+
+test('RC3: malformed retries on disk invalidate the pass', () => {
+  const pass = record()
+  const file = 'src/a.test.ts'
+  fs.mkdirSync(dir, { recursive: true })
+  for (const retries of [
+    null, 'not a list', [{ tier: 'other', file, failures: ['A1'] }],
+    [{ tier: 'main', file, failures: [1] }], [{ tier: 'main', file, failures: [] }],
+  ]) {
+    fs.writeFileSync(path.join(dir, `${pass.key}.json`), JSON.stringify({ ...pass, retries }))
+    expect(readRecord(dir, pass.key)).toBeNull()
+    expect(recordsForTree(dir, pass.treeId)).toEqual([])
+  }
+})
+
 describe('recordsDir', () => {
   test('resolves under the repository git directory', () => {
     expect(dir).toBe(path.join(repo, '.git', 'kawai-checks'))

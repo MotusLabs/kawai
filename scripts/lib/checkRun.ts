@@ -16,22 +16,25 @@ import os from 'node:os'
 import path from 'node:path'
 import { computeContentKey } from '../../src/server/checks/checkKey'
 import {
-  readRecord,
+  inspectCheckRecord,
   recordsDir,
   removeRecord,
+  UNREADABLE_RETRIES_NOTE,
   writeRecord,
   type CaseProfile,
   type CheckRecord,
   type CheckStep,
+  type RecordRetry,
 } from '../../src/server/checks/checkRecords'
 import {
   testListName,
   writeTestList,
   type RecordTestList,
+  type TestListEntry,
 } from '../../src/server/checks/testLists'
-import { mergeJUnitReports, trustworthyEntries } from './junitReports'
+import { trustworthyEntries } from './junitReports'
 import { readSelectionRecord } from './realTmuxSelection'
-import { readRetriesRecord } from './realTmuxRetries'
+import { readRetryEvidence } from './retryEvidence'
 
 export interface CheckStepSpec {
   name: string
@@ -55,8 +58,9 @@ export type CheckOutcome =
        * mix of contents and no key owns this pass. */
       recorded: boolean
       unrecordedBecause?: string
+      retries?: RecordRetry[]
     }
-  | { kind: 'failed'; step: string; exitCode: number | null }
+  | { kind: 'failed'; step: string; exitCode: number | null; detail?: string }
   | { kind: 'error'; message: string }
 
 export interface SpawnRequest {
@@ -83,7 +87,7 @@ export function stepEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * JUnit reports. */
 export interface JunitOptions {
   dirParent: string
-  merge?: (dir: string) => ReturnType<typeof mergeJUnitReports>
+  merge?: (dir: string) => TestListEntry[] | null
 }
 
 export interface CheckRunOptions {
@@ -104,6 +108,8 @@ export interface CheckRunOptions {
    * KAWAI_FULL_PROPERTIES=1, the pass records `caseProfile: 'full'`, and a
    * recorded pass is reused only when its profile is `full` or unknown. */
   fullProperties?: boolean
+  /** Forward --no-retry to the unit step and reuse only a retry-free pass. */
+  noRetry?: boolean
 }
 
 /** The case profile a run executes (D4): `full` under --full-properties,
@@ -113,12 +119,10 @@ export function caseProfileFor(fullProperties: boolean, env: NodeJS.ProcessEnv):
   return fullProperties || env.CI === 'true' || env.KAWAI_FULL_PROPERTIES === '1' ? 'full' : 'reduced'
 }
 
-/** Whether a recorded pass answers this request (reuse table RU1–RU5): the
- * default request reuses any pass; --full-properties only one whose profile
- * is `full` or unknown, since every pass before profiles existed ran the
- * declared counts. --force never reaches here. */
-export function recordAnswers(record: CheckRecord, fullProperties: boolean): boolean {
-  return !fullProperties || record.caseProfile !== 'reduced'
+/** A reuse request can require a full profile, no retries, or both. Before
+ * profiles existed, every pass ran the declared property counts. */
+export function recordAnswers(record: CheckRecord, fullProperties: boolean, noRetry = false): boolean {
+  return (!fullProperties || record.caseProfile !== 'reduced') && (!noRetry || !record.retries?.length)
 }
 
 function defaultSpawn(request: SpawnRequest): Promise<number | null> {
@@ -140,7 +144,7 @@ function defaultSpawn(request: SpawnRequest): Promise<number | null> {
 
 /** Run the check for the working tree behind `options.cwd`. */
 export async function runCheck(options: CheckRunOptions): Promise<CheckOutcome> {
-  const { cwd, force = false, indexFile } = options
+  const { cwd, force = false, fullProperties = false, noRetry = false, indexFile } = options
   const steps = options.steps ?? DEFAULT_STEPS
   const spawn = options.spawn ?? defaultSpawn
   const now = options.now ?? (() => new Date())
@@ -159,16 +163,15 @@ export async function runCheck(options: CheckRunOptions): Promise<CheckOutcome> 
     return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
   }
 
+  const stored = inspectCheckRecord(dir, contentKey.key)
+  if (stored?.kind === 'unreadable-retries') console.error(`check: ${UNREADABLE_RETRIES_NOTE}`)
   if (force) {
     // A forced run reruns everything, so its key's earlier pass must not
     // outlive it: dropping it up front means even a run killed mid-step
     // (SIGINT, SIGTERM, a crash) leaves no stale pass behind.
     removeRecord(dir, contentKey.key)
-  } else {
-    const recorded = readRecord(dir, contentKey.key)
-    if (recorded && recordAnswers(recorded, options.fullProperties === true)) {
-      return { kind: 'recorded', record: recorded }
-    }
+  } else if (stored?.kind === 'pass' && recordAnswers(stored.record, fullProperties, noRetry)) {
+    return { kind: 'recorded', record: stored.record }
   }
 
   const junit = options.junit !== undefined
@@ -178,20 +181,24 @@ export async function runCheck(options: CheckRunOptions): Promise<CheckOutcome> 
       : null
 
   const env = stepEnv(options.env ?? { ...process.env })
-  const caseProfile = caseProfileFor(options.fullProperties === true, env)
-  if (options.fullProperties === true) env.KAWAI_FULL_PROPERTIES = '1'
+  const caseProfile = caseProfileFor(fullProperties, env)
+  if (fullProperties) env.KAWAI_FULL_PROPERTIES = '1'
   // A failed or interrupted run writes neither a list nor a record (K3):
   // the reports live in a per-run directory removed in the finally below,
   // so nothing of this run survives its failure.
   const reportDir = junit === null ? null : fs.mkdtempSync(path.join(junit.dirParent, 'kawai-check-reports-'))
   try {
-    if (reportDir !== null && junit !== null) {
+    if (reportDir === null) {
+      delete env.KAWAI_TEST_JUNIT_DIR
+      env.KAWAI_TEST_NO_RETRY = '1'
+    } else {
       env.KAWAI_TEST_JUNIT_DIR = reportDir
     }
     const stepDurations: CheckStep[] = []
     for (const step of steps) {
       const started = performance.now()
-      const exitCode = await spawn({ command: step.command, cwd, env })
+      const command = noRetry && step.name === 'test' ? [...step.command, '--no-retry'] : step.command
+      const exitCode = await spawn({ command, cwd, env })
       stepDurations.push({ name: step.name, ms: Math.round(performance.now() - started) })
       if (exitCode !== 0) {
         // A failed or interrupted run leaves no pass record for its key — the
@@ -201,6 +208,12 @@ export async function runCheck(options: CheckRunOptions): Promise<CheckOutcome> 
         removeRecord(dir, contentKey.key)
         return { kind: 'failed', step: step.name, exitCode }
       }
+    }
+
+    const evidence = reportDir === null ? null : readRetryEvidence(reportDir)
+    if (evidence !== null && !evidence.ok) {
+      removeRecord(dir, contentKey.key)
+      return { kind: 'failed', step: 'test', exitCode: 1, detail: evidence.reason }
     }
 
     // The record must name only content the steps actually checked: a step or
@@ -243,37 +256,30 @@ export async function runCheck(options: CheckRunOptions): Promise<CheckOutcome> 
     // full run skipped, and the merge-base it judged them against.
     const realTmux = reportDir === null ? null : readSelectionRecord(reportDir)
     if (realTmux !== null) record.realTmux = realTmux
-    // So do its retries (D3): each real-tmux file that passed only on its
-    // rerun, with the first attempt's failing tests.
-    if (reportDir !== null) {
-      const retries = readRetriesRecord(reportDir)
-      if (retries === null) {
-        console.error('check: the runner\'s retries file is unreadable; recording the pass without retries')
-      } else if (retries.length > 0) {
-        record.retries = retries
-      }
-    }
+    if (evidence?.retries.length) record.retries = evidence.retries
     // The test list is written before its record (K1) and only when the run's
     // every report merged (all-or-nothing); anything less records the pass
     // without a list — loudly, so a reader bug that list-less-ifies every
     // record is visible instead of silently scoring every citation
     // `run-unknown` (C1 advisor point 9). A list-less record is never a
     // failed check: the certificate outlives the list.
-    if (reportDir !== null && junit !== null) {
-      const merge = junit.merge ?? mergeJUnitReports
-      const entries = trustworthyEntries(merge(reportDir))
+    if (reportDir !== null && evidence !== null) {
+      const entries = trustworthyEntries(junit?.merge ? junit.merge(reportDir) : evidence.entries)
       if (entries !== null) {
         writeTestList(dir, record.key, entries)
         const tests: RecordTestList = { file: testListName(record.key), count: entries.length }
-        writeRecord(dir, { ...record, tests })
-        return { kind: 'passed', key: contentKey.key, steps: stepDurations, recorded: true }
+        record.tests = tests
+      } else {
+        console.error(
+          'check: the run passed but its JUnit reports could not be merged; recording without a test list (citations will read run unknown)'
+        )
       }
-      console.error(
-        'check: the run passed but its JUnit reports could not be merged; recording without a test list (citations will read run unknown)'
-      )
     }
     writeRecord(dir, record)
-    return { kind: 'passed', key: contentKey.key, steps: stepDurations, recorded: true }
+    return {
+      kind: 'passed', key: contentKey.key, steps: stepDurations, recorded: true,
+      ...(record.retries ? { retries: record.retries } : {}),
+    }
   } finally {
     if (reportDir !== null) fs.rmSync(reportDir, { recursive: true, force: true })
   }
