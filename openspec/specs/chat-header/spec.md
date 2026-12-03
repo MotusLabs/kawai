@@ -109,15 +109,15 @@ Every header control SHALL have an accessible name, including the icon-only Team
 - **THEN** it is announced as `Team`
 
 ### Requirement: Team views open from one Team button
-The header SHALL offer one **Team** button that opens the Team page for the chat's team, on the tab last used for that team, or on Tasks the first time. The header SHALL NOT offer Tasks, Mailbox, Messages, or Strategy panels, and those views SHALL NOT open in the chat's side slot. The button SHALL be present for archived chats and for chats whose team is a plain directory.
+The header SHALL offer one **Team** button that switches to Team mode for the chat's team, on the area last used for that team, or on Today the first time. The header SHALL NOT offer Tasks, Mailbox, Messages, or Strategy panels, and those views SHALL NOT open in the chat's side slot. The button SHALL be present for archived chats and for chats whose team is a plain directory. When the chat was opened from Team mode, the header SHALL also show **Back to Team**.
 
 #### Scenario: Team opens the team's page
-- **WHEN** the user chooses Team in a chat of repository `kawai` after last leaving that team's page on Mailbox
-- **THEN** the Team page for `kawai`'s team opens on its Mailbox tab and the chat stays selected in the navigator
+- **WHEN** the user chooses Team in a chat of repository `kawai` after last leaving that team on Conversations
+- **THEN** Team mode for `kawai`'s team opens on Conversations and the chat stays the selected chat
 
 #### Scenario: First open lands on Tasks
-- **WHEN** the user chooses Team for a team whose page has not been opened in this browser tab
-- **THEN** the Team page opens on its Tasks tab
+- **WHEN** the user chooses Team for a team not yet opened in this browser tab
+- **THEN** Team mode opens on Today
 
 #### Scenario: No team panels in the side slot
 - **WHEN** a chat view is open
@@ -125,7 +125,11 @@ The header SHALL offer one **Team** button that opens the Team page for the chat
 
 #### Scenario: Plain-directory team
 - **WHEN** the chat runs in a directory that is not a git repository
-- **THEN** the Team button opens the Team page for that directory's team
+- **THEN** the Team button opens Team mode for that directory's team
+
+#### Scenario: Back to Team after opening a chat from Team
+- **WHEN** the user opened this chat from an agent row in Team mode
+- **THEN** the header shows **Back to Team**, which returns to that Team location
 
 ### Requirement: Header reflow preserves session controls and supporting information
 Header reflow SHALL preserve Team and task navigation, inline rename, approval policy, context readings, lifecycle actions, and connection status. Existing usage meters and notifications SHALL remain below the header. Archived Chats SHALL retain their stored metadata and context, hide Auto-approve, and keep their Restore bar below the transcript.
