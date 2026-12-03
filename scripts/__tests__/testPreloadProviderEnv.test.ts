@@ -242,7 +242,7 @@ describe("scripts/test-preload.ts: the launching shell's provider variables", ()
   }, 30_000)
 
   // r1#9f8ea555d0d8 › I2
-  test('a bare `bun test` without a run root removes nothing', async () => {
+  test('a bare bun test without a run root removes nothing', async () => {
     const snap = await runProbe(null)
     expect(snap.runRoot).toBeNull()
     expect([...snap.seen].sort()).toEqual(snap.candidates)
