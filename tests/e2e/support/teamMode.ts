@@ -30,10 +30,20 @@ export function seedTask(input: { repo: string; session: string; title?: string;
   return seed<{ taskId: string }>('tests/e2e/fixtures/teamTaskSeed.ts', 'TEAM_TASK_SEED', input).taskId
 }
 
-/** Press Tab until `target` holds focus — the keyboard-only way there. */
-export async function tabTo(page: Page, target: Locator, limit = 200) {
+/** Every element that can take part in the Tab order (a superset of it). */
+const FOCUSABLE = 'a[href], area[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]'
+
+/**
+ * Press Tab until `target` holds focus — the keyboard-only way there. By
+ * default the walk may take one full cycle through the page's focusable
+ * elements (plus slack for rows that arrive meanwhile), so a long navigator —
+ * CI's fixture step shares one server, and its chats, across specs — cannot
+ * cut it short, while a target Tab never reaches still fails.
+ */
+export async function tabTo(page: Page, target: Locator, limit?: number) {
   await expect(target).toBeVisible()
-  for (let step = 0; step < limit; step++) {
+  const steps = limit ?? await page.evaluate(selector => document.querySelectorAll(selector).length, FOCUSABLE) + 20
+  for (let step = 0; step < steps; step++) {
     if (await target.evaluate(el => el === document.activeElement).catch(() => false)) return
     await page.keyboard.press('Tab')
   }
