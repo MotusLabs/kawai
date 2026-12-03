@@ -204,8 +204,12 @@ export class ConnectionTester {
       ])
       lines.end()
       tail = tailCap(tail + out.flush(), OUTPUT_TAIL)
-      // A withheld stream withholds the whole output (I2: a short credential value).
-      const output = out.withheld() ? WITHHELD : tailCap(`${tail}${owned.stderrTail() ? `\n${owned.stderrTail()}` : ''}`, OUTPUT_TAIL)
+      // Each part is redacted before the cap (I2): a cap that cut a value
+      // would leave a fragment no exact match finds. The owned stderr tail is
+      // itself a bounded raw buffer, so its front may begin mid-value.
+      const stderr = owned.stderrTail() ? redactor.redactTail(owned.stderrTail()) : ''
+      // A withheld part withholds the whole output (I2: a short credential value).
+      const output = out.withheld() || stderr === WITHHELD ? WITHHELD : tailCap(`${tail}${stderr ? `\n${stderr}` : ''}`, OUTPUT_TAIL)
       if (ended === 'aborted') return finish(signal?.aborted ? { kind: 'cancelled' } : { kind: 'timeout', boundMs: budgetMs }, { list, output })
       const structured = seen.evidence && (seen.evidence.type !== null || seen.evidence.code !== null) ? { type: seen.evidence.type, code: seen.evidence.code } : null
       // A reply wins: a retry the CLI recovered from is not the outcome.

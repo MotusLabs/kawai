@@ -413,7 +413,10 @@ fetch, spawn, request, cancellation, and cleanup. One test at a time per
 provider; a second concurrent request is reported **busy** (no queue). The
 process group is killed and reaped on **every** exit path — timeout, error,
 cancel, and after success — never only on timeout. Captured output is
-bounded (tail cap) before storage.
+bounded (tail cap) before storage, and every part is redacted before the cap
+cuts it: a cut inside a value would leave a fragment no exact match finds. A
+bounded raw buffer (the owned stderr tail) may already begin mid-value, so a
+leading proper suffix of any credential value is dropped before its redaction.
 
 **Redaction before every sink.** The classifier's redactor holds the full
 credential snapshot — every store value, the composed token, every composed

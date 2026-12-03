@@ -8,7 +8,8 @@
 // CLI's: a reply and a success result, or a failed assistant message
 // (`API Error: NNN <body>`) with its error class and an error result. With
 // `FAKE_CLI_PRELUDE=retry` it first prints a 429 retry frame and a subagent's
-// failed message, both of which the final outcome must outrank.
+// failed message, both of which the final outcome must outrank. Its last
+// stderr line echoes the token (its first, with `FAKE_CLI_STDERR_PAD`).
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -25,6 +26,10 @@ fs.writeFileSync(path.join(process.cwd(), '.fake-cli-record.json'), JSON.stringi
   env: Object.fromEntries(Object.entries(env).filter(([name]) => name.startsWith('ANTHROPIC_') || name.startsWith('CLAUDE_') || name === 'HOME')),
 }))
 
+// `FAKE_CLI_STDERR_PAD=<n>`: the token line comes first, before any frame
+// (so the tail holds it when the result frame is read), followed by n padding
+// characters, so a bounded tail's front cut lands inside the token.
+if (env.FAKE_CLI_STDERR_PAD) process.stderr.write(`fake cli start; token was ${env.ANTHROPIC_AUTH_TOKEN ?? ''}\n${'.'.repeat(Number(env.FAKE_CLI_STDERR_PAD))}`)
 const emit = (frame: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(frame)}\n`)
 const classOf = (status: number, body: string): string => {
   if (/rate_limit/.test(body) || status === 429) return 'rate_limit'
@@ -67,4 +72,4 @@ try {
   emit({ type: 'assistant', uuid: crypto.randomUUID(), error: 'unknown', message: { id: 'm1', role: 'assistant', model, content: [{ type: 'text', text }] } })
   emit({ type: 'result', subtype: 'success', is_error: true, result: text, uuid: crypto.randomUUID() })
 }
-process.stderr.write(`fake cli done; token was ${env.ANTHROPIC_AUTH_TOKEN ?? ''}\n`)
+if (!env.FAKE_CLI_STDERR_PAD) process.stderr.write(`fake cli done; token was ${env.ANTHROPIC_AUTH_TOKEN ?? ''}\n`)

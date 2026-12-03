@@ -240,6 +240,27 @@ describe('table CT', () => {
     expect(q).toEqual(j)
   })
 
+  test('CT9 the output cap never leaves a fragment of a token echoed on stderr, at every cut offset', async () => {
+    const token = store.RELAY_TOKEN!
+    // The fake's stderr is `… token\n` + pad; the old combined cap (4096) cut
+    // the raw text `L + 1 + pad - c` characters before its end, at offset c of the token.
+    for (let c = 1; c < token.length; c++) {
+      process.env.FAKE_CLI_STDERR_PAD = String(4095 - token.length + c)
+      try {
+        const result = await tester().t.test('relay-a', project)
+        expect(result).toMatchObject({ kind: 'result', diagnostic: { class: 'success' } })
+        const output = (result as { output?: string }).output ?? ''
+        // The stderr echo reached the output: the case exercises the cap.
+        expect({ c, padded: output.endsWith(`\n${'.'.repeat(4095 - token.length + c)}`) }).toEqual({ c, padded: true })
+        const head = output.replace(/\n\.+$/, '')
+        for (let k = 1; k <= token.length; k++) expect({ c, k, fragmentAtCut: head.endsWith(token.slice(token.length - k)) }).toEqual({ c, k, fragmentAtCut: false })
+        expect(JSON.stringify(result)).not.toContain(token)
+      } finally {
+        delete process.env.FAKE_CLI_STDERR_PAD
+      }
+    }
+  }, 60_000)
+
   // @covers: provider-setup › Diagnostic output is redacted before any sink › Spawn exception is redacted
   test('CT9 a spawn exception embedding the environment carries no credential value', async () => {
     const { t } = tester({ spawn: (request) => spawnOwned({ ...request, command: `/nonexistent/claude-${request.launch.childEnv.ANTHROPIC_AUTH_TOKEN}` }) })

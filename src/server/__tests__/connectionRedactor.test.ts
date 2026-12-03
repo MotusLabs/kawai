@@ -64,6 +64,20 @@ describe('exact-value redaction', () => {
     expect(r.redact('Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789')).not.toContain('sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789')
   })
 
+  test('a tail whose front cut lands inside a value drops the fragment, for every value and cut offset', () => {
+    const values = ['tok-secret-123', 'vk-composed-2207', 'Q7z', 'ab']
+    const r = new ConnectionRedactor(values)
+    for (const value of values) {
+      for (let k = 1; k < value.length; k++) {
+        const fragment = value.slice(k)
+        expect({ value, k, out: r.redactTail(`${fragment} rest of stderr`) }).toEqual({ value, k, out: ' rest of stderr' })
+      }
+    }
+    // A whole value at the front is redacted, not dropped; a text without a fragment is redact's.
+    expect(r.redactTail('tok-secret-123 rest')).toBe(`${REDACTED} rest`)
+    expect(r.redactTail('plain stderr')).toBe(r.redact('plain stderr'))
+  })
+
   test('the tail cap keeps the last characters', () => {
     expect(tailCap('0123456789', 4)).toBe('6789')
     expect(tailCap('ab', 4)).toBe('ab')

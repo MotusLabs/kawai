@@ -93,6 +93,24 @@ export class ConnectionRedactor {
     return redactShapes(redactExact(text, this.values).text)
   }
 
+  /**
+   * Redact a tail that may begin mid-value (a bounded buffer cut its front):
+   * a leading proper suffix of any value is that value's fragment, which no
+   * exact match can find, so it is dropped first; the rest is redacted whole.
+   */
+  redactTail(text: string): string {
+    let drop = 0
+    for (const value of [...this.values, ...this.short]) {
+      for (let k = Math.min(value.length - 1, text.length); k > drop; k--) {
+        if (text.startsWith(value.slice(value.length - k))) {
+          drop = k
+          break
+        }
+      }
+    }
+    return this.redact(text.slice(drop))
+  }
+
   /** A chunk-safe stream: push chunks, read safe output, flush at the end. */
   stream(): { push(chunk: string): string; flush(): string; withheld(): boolean } {
     let carry = ''
