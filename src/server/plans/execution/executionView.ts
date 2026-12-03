@@ -65,7 +65,7 @@ function waitingOf(store: ExecutionStore, reads: ExecutionViewReads, row: { exec
   if (row.step === 'reviewing') return { kind: 'review', claimant: null }
   if (row.state === 'gating' && row.step === null) {
     const round = store.rounds(row.executionId, row.change).at(-1) ?? null
-    if (round === null) return null
+    if (round === null || round.preReviewConflict?.kind === 'update') return null
     if (round.pushedAt === null) return { kind: 'effect', effect: 'push', state: 'pending', nextAt: null }
     if (round.reviewAssignmentId === null) {
       const pending = (round.ci ?? []).filter(check => PENDING_CI.includes(check.conclusion.toLowerCase())).map(check => check.name)

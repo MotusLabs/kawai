@@ -13,9 +13,12 @@ import { dispatchRevisionAttempt, openPrAdapter, pushAdapter, rerunAdapter, roun
 import { dispatchUpdateAttempt, type DispatchDeps } from './executionDispatch'
 import type { GhCommandOptions } from '../landing/ghCommand'
 import type { ExecutorDeps } from './executor'
+import type { ConflictTick } from './executionCi'
+import { holdGate } from '../revisionControl/holdGate'
 
 /** The round pipeline's deps (D9-D11), over the executor's. */
-export function roundDeps(deps: ExecutorDeps, team: TeamIdentity, repo: string, gate?: (change: string) => boolean): RoundDeps {
+export function roundDeps(deps: ExecutorDeps, team: TeamIdentity, repo: string, gate?: (change: string) => boolean, conflictTick?: ConflictTick): RoundDeps {
+  const adapters = deps.roundAdapters ?? roundAdapters
   return {
     team,
     repo,
@@ -24,7 +27,8 @@ export function roundDeps(deps: ExecutorDeps, team: TeamIdentity, repo: string, 
     tasks: deps.tasks,
     results: deps.results,
     assignments: deps.assignments,
-    adapters: deps.roundAdapters ?? roundAdapters,
+    adapters,
+    ...(adapters.conflicts && conflictTick ? { ciConflict: { reads: adapters.conflicts, tick: conflictTick } } : {}),
     records: deps.records,
     ...(deps.ghOptions ? { ghOptions: deps.ghOptions } : {}),
     releases: deps.releases,
@@ -61,7 +65,12 @@ export function updateMergeTrailersOf(settings: NonNullable<ExecutorDeps['settin
 
 /** The dispatch deps (D7/D8, D12). */
 export function dispatchDeps(deps: ExecutorDeps, team: TeamIdentity): DispatchDeps {
-  return { team, executions: deps.store, plans: deps.plans, tasks: deps.tasks, assignments: deps.assignments, results: deps.results, ...(deps.showFile ? { showFile: deps.showFile } : {}) }
+  return {
+    team, executions: deps.store, plans: deps.plans, tasks: deps.tasks, assignments: deps.assignments, results: deps.results,
+    ...(deps.showFile ? { showFile: deps.showFile } : {}),
+    covered: (execution, change) => holdGate(deps.holds?.active(team.teamId, execution.planId) ?? [],
+      deps.holds?.openTargets(team.teamId, execution.planId) ?? [], change) !== null,
+  }
 }
 
 /** The effect outcomes' deps (D14): the store, the live task statuses, the mechanism. */

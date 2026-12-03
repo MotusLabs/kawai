@@ -18,7 +18,7 @@ import type { TaskResultService } from '../../team/TaskResultService'
 import { runGitAsync } from '../../git/gitCommand'
 import { dispatchOwedFix, dispatchOwedUpdate } from './owedFix'
 import { attemptStatus } from './attemptStatus'
-import type { RoundRow } from './executionRows'
+import type { AttemptRow, ExecutionRow, RoundRow } from './executionRows'
 import type { ExecutionStore } from './executionStore'
 import type { PlanStore } from '../planStore'
 import { fixInstruction, implementInstruction, updateInstruction } from './instructions'
@@ -44,6 +44,8 @@ export interface DispatchDeps {
   results: TaskResultService
   /** The contract snapshot's git read (implementation-contract D4); the real `git show` by default. */
   showFile?: ShowFile
+  /** Re-read both gates inside a conflict handoff's transaction. */
+  covered?: (execution: ExecutionRow, change: string) => boolean
 }
 
 /** sha256 of `git show <startCommit>:<path>` for each validated file (D8's digest). */
@@ -317,13 +319,42 @@ export async function dispatchUpdateAttempt(deps: DispatchDeps, input: {
     update: input.update,
   })
   if (attempt === null) return
-  const caller = kawaiCaller(deps.team, input.executionId)
   // The conflict is rendered from the persisted row, as the owed re-send renders it (AL3).
-  await refusable('update', async () => commitAttemptSend(sendDeps(deps), input, attempt.id, context => fixHandoffWithin(
-    { assignments: deps.assignments, store: deps.tasks.store }, caller, context.change.taskId, {
-      resultId: input.round.resultId, group: context.group, requestKey: context.requestKey, ...context.profiles,
-      instructions: updateInstruction(context.attempt.manifest.update ?? { base: '', files: [] }, { revision: context.execution.revision, manifestHash: context.attempt.manifestHash }),
-    }).id))
+  await refusable('update', async () => commitAttemptSend(sendDeps(deps), input, attempt.id, updateSend(deps, input.executionId, input.round.resultId)))
+}
+
+function updateSend(deps: DispatchDeps, executionId: string, resultId: string): (context: SendContext) => string {
+  const caller = kawaiCaller(deps.team, executionId)
+  return context => fixHandoffWithin({ assignments: deps.assignments, store: deps.tasks.store }, caller, context.change.taskId, {
+    resultId, group: context.group, requestKey: context.requestKey, ...context.profiles,
+    instructions: updateInstruction(context.attempt.manifest.update ?? { base: '', files: [] }, { revision: context.execution.revision, manifestHash: context.attempt.manifestHash }),
+  }).id
+}
+
+/** D3: send only the current owed update. Re-pin preserved work and stamp the keyed handoff in the same write. */
+function sendPreReviewUpdate(deps: DispatchDeps, input: { executionId: string; change: string; group: string }, owed: AttemptRow): void {
+  const { executions, tasks } = deps
+  executions.atomically(() => {
+    const execution = executions.execution(input.executionId)
+    const row = executions.change(input.executionId, input.change)
+    if (execution?.state !== 'running' || row?.owns !== true || row.state !== 'gating' || row.step !== null || row.passedAt !== null
+      || row.taskId === null || deps.covered?.(execution, input.change)) return
+    const task = tasks.store.get(row.taskId)
+    if (!task || task.status === 'done' || task.status === 'cancelled' || owed.manifest.task.id !== task.id) return
+    const rounds = executions.rounds(input.executionId, input.change)
+    const round = rounds.at(-1)
+    if (round?.preReviewConflict?.kind !== 'update' || round.outcome !== 'superseded' || owed.manifest.update === undefined
+      || owed.manifest.answers?.roundId !== round.id || owed.manifest.answers.resultId !== round.resultId
+      || tasks.store.results.listByTask(task.id)[0]?.id !== round.resultId
+      || executions.latestAttemptForChange(input.executionId, input.change)?.id !== owed.id
+      || attemptStatus(owed, tasks.store.assignmentsOf(task.id), rounds) !== 'owed') return
+    const current = currentOwedRow({ executions, plans: deps.plans, taskRevisionOf: id => tasks.store.get(id)?.revision ?? null }, input, owed, true)
+    if (current === null) return
+    const send = updateSend(deps, input.executionId, round.resultId)
+    commitAttemptSend(sendDeps(deps), input, current.id, context => {
+      try { return send(context) } catch (error) { throw refusalOf('update', error) }
+    })
+  })
 }
 
 /**
@@ -341,6 +372,10 @@ export async function dispatchUpdateAttempt(deps: DispatchDeps, input: {
 export async function dispatchOwedAttempt(deps: DispatchDeps, input: { executionId: string; change: string; group: string }): Promise<void> {
   const owedRow = deps.executions.attempts(input.executionId, input.change).at(-1)
   if (owedRow === undefined) return
+  if (owedRow.kind === 'update' && owedRow.manifest.answers !== undefined
+    && deps.executions.round(owedRow.manifest.answers.roundId)?.preReviewConflict?.kind === 'update') {
+    return sendPreReviewUpdate(deps, input, owedRow)
+  }
   // DC1: a row whose pins went stale (an Apply moved the execution on, or its route's profiles moved) is never sent; its successor is.
   const newest = currentOwedRow({ executions: deps.executions, plans: deps.plans, taskRevisionOf: taskId => deps.tasks.store.get(taskId)?.revision ?? null }, input, owedRow)
   if (newest === null) return

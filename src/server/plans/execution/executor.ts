@@ -49,6 +49,7 @@ import { fixRoundOutcome } from '../../../shared/planExecutionProgress'
 import { applyRoundStage, releaseFinishedReviewers, type ReleaseSeam, roundAdapters } from './executionRounds'
 import { dispatchDeps as dispatchDepsOf, effectRunner, landingDeps as landingDepsOf, outcomeDeps as outcomeDepsOf, roundDeps as roundDepsOf } from './executorDeps'
 import { runPauseTick } from '../revisionControl/pauseTick'
+import type { ConflictTick } from './executionCi'
 
 /** D5's polling interval while a team has a running execution. */
 export const EXECUTOR_TICK_MS = 60_000
@@ -197,6 +198,7 @@ export class ExecutionExecutor {
     // pause still settles here, and the owed mail goes out on the wake the
     // pause command fired (revision-control D8).
     if (this.deps.pauses !== undefined) runPauseTick(this.deps.pauses, teamId, team.groupsRoot)
+    const conflictTick: ConflictTick = { active: () => !this.closed, observations: new Map() }
     // A settled step makes the next due: the tick loops until a pass owes
     // nothing, bounded so a pathological loop cannot spin forever.
     for (let pass = 0; pass < 10; pass++) {
@@ -258,7 +260,7 @@ export class ExecutionExecutor {
           if (stage.kind === 'redispatch') return redispatchStage(this.dispatchDeps(team), row)
           if (stage.kind === 'diagnosis') return applyDiagnosisStage(this.diagnosisStageDeps(team, gate), row, gate)
           if (stage.kind === 'landing-outcome') return this.applyLandingFollowOn(team, row, stage.effectId ?? '', gate)
-          return applyRoundStage(this.roundDeps(team, gate), row, stage)
+          return applyRoundStage(this.roundDeps(team, gate, conflictTick), row, stage)
         })
       }
       for (const fix of steps.fixes) {
@@ -271,8 +273,8 @@ export class ExecutionExecutor {
     }
   }
 
-  private roundDeps(team: TeamIdentity, gate?: (change: string) => boolean): import('./executionRounds').RoundDeps {
-    return roundDepsOf(this.deps, team, this.repoOf(team), gate)
+  private roundDeps(team: TeamIdentity, gate?: (change: string) => boolean, conflictTick?: ConflictTick): import('./executionRounds').RoundDeps {
+    return roundDepsOf(this.deps, team, this.repoOf(team), gate, conflictTick)
   }
 
   /**
