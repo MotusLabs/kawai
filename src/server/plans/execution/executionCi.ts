@@ -7,6 +7,8 @@ import { proveConflict, type ConflictPin, type ConflictReads } from './conflictP
 import type { RoundDeps } from './executionRounds'
 import type { RoundRow } from './executionRows'
 import { mintPreReviewUpdate } from './preReviewUpdate'
+import { conflictDisposition, governingUpdate, sameGoverningUpdate } from './conflictLineage'
+import { failPreReviewRound } from './conflictFailure'
 
 export interface ConflictTick {
   active: () => boolean
@@ -17,6 +19,7 @@ export interface ConflictTick {
 export interface CiConflictDeps {
   reads: ConflictReads
   tick: ConflictTick
+  sendUpdate: (change: Pick<CiAuthority['change'], 'executionId' | 'change'>) => void
 }
 
 function conflictPin(repo: string, read: CiAuthority): ConflictPin | null {
@@ -40,10 +43,18 @@ async function tryPreReviewConflict(deps: RoundDeps, reads: CiAuthorityReads, re
   const proof = await proveConflict(conflict.reads, pin, deps.ghOptions)
   if (proof === null) return false
   if (!conflict.tick.active() || !currentCiAuthority(reads, read)) return true
-  // The first update has no earlier named base. D4 also classifies update answers.
-  if (read.attempt.kind !== 'implement') return false
+  const governing = governingUpdate(reads.executions, read)
+  const disposition = await conflictDisposition(conflict.reads, pin.cwd, proof, governing)
+  if (disposition === 'ordinary') return false
   conflict.tick.observations.set(key, 'defer')
-  await mintPreReviewUpdate({ ...reads, plans: deps.plans, now: deps.now }, read, proof, checks, rerunAt, conflict.tick.active)
+  if (disposition === 'omitted-base' && governing.kind === 'pre-review') {
+    failPreReviewRound(reads, read, { proof, governing, checks, rerunAt, now: deps.now, active: conflict.tick.active })
+  } else if (disposition === 'update') {
+    const current = () => conflict.tick.active() && sameGoverningUpdate(governing, governingUpdate(reads.executions, read))
+    const minted = await mintPreReviewUpdate({ ...reads, plans: deps.plans, now: deps.now }, read, proof, checks, rerunAt, current)
+    // The CI read can finish on the tick's last planner pass.
+    if (minted && conflict.tick.active()) conflict.sendUpdate(read.change)
+  }
   return true
 }
 

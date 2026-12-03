@@ -65,7 +65,7 @@ function waitingOf(store: ExecutionStore, reads: ExecutionViewReads, row: { exec
   if (row.step === 'reviewing') return { kind: 'review', claimant: null }
   if (row.state === 'gating' && row.step === null) {
     const round = store.rounds(row.executionId, row.change).at(-1) ?? null
-    if (round === null || round.preReviewConflict?.kind === 'update') return null
+    if (round === null || round.preReviewConflict !== undefined) return null
     if (round.pushedAt === null) return { kind: 'effect', effect: 'push', state: 'pending', nextAt: null }
     if (round.reviewAssignmentId === null) {
       const pending = (round.ci ?? []).filter(check => PENDING_CI.includes(check.conclusion.toLowerCase())).map(check => check.name)
@@ -84,7 +84,7 @@ function waitingOf(store: ExecutionStore, reads: ExecutionViewReads, row: { exec
 function ciOf(round: RoundRow, change: { state: string; stopReason: string | null }): RoundCiView | null {
   if (round.ci === null) return null
   const state: RoundCiView['state'] = round.reviewAssignmentId !== null || (round.carriedFrom !== null && round.outcome === 'pass') ? 'pass'
-    : round.outcome === 'fail' ? 'fail'
+    : round.outcome === 'fail' && round.preReviewConflict?.kind !== 'omitted-base' ? 'fail'
       : round.outcome === null && change.state === 'stopped' && (change.stopReason === 'ci-missing' || change.stopReason === 'ci-timeout') ? 'stopped'
         : 'pending'
   return { checks: round.ci, flaky: state === 'pass' ? flakyChecks(round.ci) : [], rerunAt: round.rerunAt, state }

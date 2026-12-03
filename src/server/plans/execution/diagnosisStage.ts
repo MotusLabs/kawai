@@ -112,7 +112,7 @@ export async function applyDiagnosisStage(deps: DiagnosisStageDeps, row: ChangeR
     const ciPasses = execution !== null && evaluateCi(round.ci ?? [], execution.floor.map, {
       windowFrom: round.ciWindowFrom ?? round.pushedAt ?? deps.round.now(), now: deps.round.now(), rerun: null,
     }).kind === 'pass'
-    if (passes && round.blockingIds !== null && ciPasses) {
+    if (passes && round.blockingIds !== null && ciPasses && round.preReviewConflict?.kind !== 'omitted-base') {
       regatePassed(deps, row, round, close('reject', decision.id, `Diagnosis ${diagnosis.id}: decision ${decision.id} rejected ${outcome.ids.join(', ')}; nothing blocks, so result ${round.resultId} passes again`))
       return
     }

@@ -18,7 +18,7 @@ import type { TaskResultService } from '../../team/TaskResultService'
 import { runGitAsync } from '../../git/gitCommand'
 import { dispatchOwedFix, dispatchOwedUpdate } from './owedFix'
 import { attemptStatus } from './attemptStatus'
-import type { AttemptRow, ExecutionRow, RoundRow } from './executionRows'
+import type { ExecutionRow, RoundRow } from './executionRows'
 import type { ExecutionStore } from './executionStore'
 import type { PlanStore } from '../planStore'
 import { fixInstruction, implementInstruction, updateInstruction } from './instructions'
@@ -279,6 +279,7 @@ function fixSend(deps: DispatchDeps, caller: SystemCaller, input: FixAttemptInpu
   const instruction = fixInstruction({
     ...context.base(input.continueFrom),
     failingChecks: input.failingChecks,
+    preReviewConflict: context.round?.preReviewConflict,
     findings: typeof input.findings === 'function' ? input.findings() : input.findings,
     fixRounds: input.fixRounds,
     fixRoundLimit: context.execution.maxFailedFixRounds,
@@ -332,13 +333,15 @@ function updateSend(deps: DispatchDeps, executionId: string, resultId: string): 
 }
 
 /** D3: send only the current owed update. Re-pin preserved work and stamp the keyed handoff in the same write. */
-function sendPreReviewUpdate(deps: DispatchDeps, input: { executionId: string; change: string; group: string }, owed: AttemptRow): void {
+export function sendPreReviewUpdate(deps: DispatchDeps, input: { executionId: string; change: string; group?: string }): void {
   const { executions, tasks } = deps
-  executions.atomically(() => {
+  const write = () => {
     const execution = executions.execution(input.executionId)
     const row = executions.change(input.executionId, input.change)
     if (execution?.state !== 'running' || row?.owns !== true || row.state !== 'gating' || row.step !== null || row.passedAt !== null
       || row.taskId === null || deps.covered?.(execution, input.change)) return
+    const owed = executions.latestAttemptForChange(input.executionId, input.change)
+    if (owed?.kind !== 'update') return
     const task = tasks.store.get(row.taskId)
     if (!task || task.status === 'done' || task.status === 'cancelled' || owed.manifest.task.id !== task.id) return
     const rounds = executions.rounds(input.executionId, input.change)
@@ -346,7 +349,6 @@ function sendPreReviewUpdate(deps: DispatchDeps, input: { executionId: string; c
     if (round?.preReviewConflict?.kind !== 'update' || round.outcome !== 'superseded' || owed.manifest.update === undefined
       || owed.manifest.answers?.roundId !== round.id || owed.manifest.answers.resultId !== round.resultId
       || tasks.store.results.listByTask(task.id)[0]?.id !== round.resultId
-      || executions.latestAttemptForChange(input.executionId, input.change)?.id !== owed.id
       || attemptStatus(owed, tasks.store.assignmentsOf(task.id), rounds) !== 'owed') return
     const current = currentOwedRow({ executions, plans: deps.plans, taskRevisionOf: id => tasks.store.get(id)?.revision ?? null }, input, owed, true)
     if (current === null) return
@@ -354,7 +356,11 @@ function sendPreReviewUpdate(deps: DispatchDeps, input: { executionId: string; c
     commitAttemptSend(sendDeps(deps), input, current.id, context => {
       try { return send(context) } catch (error) { throw refusalOf('update', error) }
     })
-  })
+  }
+  // A rolled-back stamp leaves neither mail nor a notification of that mail.
+  const mail = tasks.store.mail
+  if (mail !== undefined) mail.writeWithCommittedObservations(write)
+  else executions.atomically(write)
 }
 
 /**
@@ -374,7 +380,7 @@ export async function dispatchOwedAttempt(deps: DispatchDeps, input: { execution
   if (owedRow === undefined) return
   if (owedRow.kind === 'update' && owedRow.manifest.answers !== undefined
     && deps.executions.round(owedRow.manifest.answers.roundId)?.preReviewConflict?.kind === 'update') {
-    return sendPreReviewUpdate(deps, input, owedRow)
+    return sendPreReviewUpdate(deps, input)
   }
   // DC1: a row whose pins went stale (an Apply moved the execution on, or its route's profiles moved) is never sent; its successor is.
   const newest = currentOwedRow({ executions: deps.executions, plans: deps.plans, taskRevisionOf: taskId => deps.tasks.store.get(taskId)?.revision ?? null }, input, owedRow)

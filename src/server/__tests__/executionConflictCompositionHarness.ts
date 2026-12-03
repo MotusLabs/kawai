@@ -25,6 +25,7 @@ const PR = 474
 const PR_URL = `https://github.com/${REPO}/pull/${PR}`
 const FLOOR = { lint: ['ci'], typecheck: ['ci'], 'unit-tests': ['ci'], 'ci-e2e': ['e2e'] }
 const PR_FIELDS = 'number,state,headRepository,headRepositoryOwner,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid'
+export const isPrRead = (args: string[]): boolean => args[0] === 'pr' && args[1] === 'view'
 
 function head(cwd: string, ref = 'HEAD'): string {
   return git(['rev-parse', ref], cwd).trim()
@@ -38,7 +39,13 @@ export function commitFile(cwd: string, file: string, contents: string, message:
   return head(cwd)
 }
 
-interface Reply { args: string[]; body: unknown; unavailable?: boolean; raw?: string }
+interface Reply {
+  args: string[]
+  body: unknown
+  unavailable?: boolean
+  raw?: string
+  createRef?: { origin: string; ref: string; sha: string }
+}
 
 function makeGh(bin: string) {
   fs.mkdirSync(bin, { recursive: true })
@@ -50,6 +57,7 @@ function makeGh(bin: string) {
   fs.writeFileSync(path.join(bin, 'gh'), String.raw`#!/usr/bin/env python3
 import json
 import os
+import subprocess
 import sys
 
 args = sys.argv[1:]
@@ -63,6 +71,9 @@ if reply is None:
     sys.exit(1)
 if reply.get('unavailable'):
     sys.exit(1)
+if 'createRef' in reply:
+    create = reply['createRef']
+    subprocess.run(['git', '--git-dir', create['origin'], 'update-ref', create['ref'], create['sha'], '0' * 40], check=True)
 sys.stdout.write(reply.get('raw', json.dumps(reply.get('body'))))
 `, { mode: 0o755 })
   return {
@@ -107,7 +118,9 @@ export async function conflictComposition(input: { baseBranch?: string; limit?: 
       { args: ['api', `repos/${REPO}/git/trees/${tree}?recursive=1`], body: { tree: files } },
     )
     if (baseBranch !== 'master') {
-      probe.push({ args: ['api', '-X', 'POST', `repos/${REPO}/git/refs`, '-f', `ref=refs/heads/${baseBranch}`, '-f', `sha=${startBase}`], body: {} })
+      const ref = `refs/heads/${baseBranch}`
+      probe.push({ args: ['api', '-X', 'POST', `repos/${REPO}/git/refs`, '-f', `ref=${ref}`, '-f', `sha=${startBase}`],
+        body: {}, createRef: { origin, ref, sha: startBase } })
     }
     gh.script(probe)
 
@@ -189,7 +202,7 @@ export async function conflictComposition(input: { baseBranch?: string; limit?: 
         return base
       }
       const originHead = (ref: string) => head(origin, `refs/heads/${ref}`)
-      const setPull = (h: string, b: string, options: {
+      const setPull = (h: string, options: {
         checks?: 'green' | 'empty' | 'pending' | 'failing'
         mergeable?: string
         initial?: Record<string, unknown>
@@ -199,8 +212,9 @@ export async function conflictComposition(input: { baseBranch?: string; limit?: 
         const statusByCheck = { green: 'success', empty: 'pending', pending: 'pending', failing: 'failure' } as const
         const state = statusByCheck[options.checks ?? 'empty']
         const statuses = options.checks === undefined || options.checks === 'empty' ? [] : ['ci', 'e2e'].map(context => ({ context, state }))
+        // The PR-associated SHA is the base recorded at its last synchronization.
         const pull = { number: PR, state: 'OPEN', headRepository: { name: 'app' }, headRepositoryOwner: { login: 'acme' },
-          isCrossRepository: false, headRefName: branch, headRefOid: h, baseRefName: baseBranch, baseRefOid: b }
+          isCrossRepository: false, headRefName: branch, headRefOid: h, baseRefName: baseBranch, baseRefOid: startBase }
         gh.script([
           ...probe,
           { args: ['pr', 'list', '-R', REPO, '--head', branch, '--base', baseBranch, '--state', 'all', '--json', 'number,url,state,headRefOid'],

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { StallAlertStore } from '../plans/supervision/stallAlertStore'
-import { commitFile, CONFLICT_FILE, conflictComposition } from './executionConflictCompositionHarness'
+import { commitFile, CONFLICT_FILE, conflictComposition, isPrRead } from './executionConflictCompositionHarness'
 import { git } from './planHarness'
 import { structuredReview } from './structuredReview'
 
@@ -13,7 +13,7 @@ test('P1 M3 H4: PR #474 with empty CI returns one update and reviews the resolve
   const { bench, store, mail, world, worktree, taskId, planId, executionId, branch } = fixture
   try {
     const head = commitFile(worktree, CONFLICT_FILE, 'workspace migration\n', 'implement workspace redesign')
-    fixture.setPull(head, fixture.startBase, { mergeable: 'MERGEABLE' })
+    fixture.setPull(head, { mergeable: 'MERGEABLE' })
     const first = await fixture.submit(head)
     await fixture.runtime().idle()
     fixture.gh.assertExpectedCalls()
@@ -21,8 +21,9 @@ test('P1 M3 H4: PR #474 with empty CI returns one update and reviews the resolve
     expect(fixture.round()).toMatchObject({ outcome: null, ci: [], reviewAssignmentId: null })
 
     const base = fixture.publishBase()
+    expect(base).not.toBe(fixture.startBase)
     const earlierCalls = fixture.gh.calls().length
-    fixture.setPull(head, base)
+    fixture.setPull(head)
     await fixture.wake()
 
     const oldRound = fixture.round()
@@ -38,7 +39,7 @@ test('P1 M3 H4: PR #474 with empty CI returns one update and reviews the resolve
     expect(handoff).toMatchObject({ id: update.assignmentId, targetId: 'middle-devs', handoffKind: 'fix', resultId: first.id })
     expect(mail.get(handoff!.messageId!)).toMatchObject({ toKind: 'group', toId: 'middle-devs', body: expect.stringContaining(base) })
     expect(mail.get(handoff!.messageId!)?.body).toContain(CONFLICT_FILE)
-    expect(fixture.gh.calls().slice(earlierCalls).filter(args => args[0] === 'pr' && args[1] === 'view')).toHaveLength(2)
+    expect(fixture.gh.calls().slice(earlierCalls).filter(isPrRead)).toHaveLength(2)
     expect(store.slot(world.team.teamId)).toBeNull()
     expect(store.effectsOf(executionId).map(effect => effect.kind)).toEqual(['provision', 'push', 'open-pr'])
     expect(store.landings(planId)).toEqual([])
@@ -55,7 +56,7 @@ test('P1 M3 H4: PR #474 with empty CI returns one update and reviews the resolve
     expect(git(['ls-files', '-u', '--', CONFLICT_FILE], worktree)).toContain(CONFLICT_FILE)
     const resolved = commitFile(worktree, CONFLICT_FILE, 'base migration\nworkspace migration\n', 'resolve the workspace migration')
     expect(git(['rev-parse', `${resolved}^2`], worktree).trim()).toBe(base)
-    fixture.setPull(resolved, base, { mergeable: 'MERGEABLE' })
+    fixture.setPull(resolved, { mergeable: 'MERGEABLE' })
     const answer = await fixture.submit(resolved, 'resolved the conflict')
     await fixture.runtime().idle()
     expect(fixture.originHead(branch)).toBe(resolved)
@@ -63,7 +64,7 @@ test('P1 M3 H4: PR #474 with empty CI returns one update and reviews the resolve
     expect(fixture.round()).toMatchObject({ number: 2, resultId: answer.id, commitSha: resolved, outcome: null, fixRound: true,
       attemptId: update.id, carriedFrom: null, ci: [], reviewAssignmentId: null, verdictFindingsId: null })
 
-    fixture.setPull(resolved, base, { mergeable: 'MERGEABLE', checks: 'green' })
+    fixture.setPull(resolved, { mergeable: 'MERGEABLE', checks: 'green' })
     await fixture.wake()
     const current = fixture.round()
     expect(fixture.row()).toMatchObject({ state: 'gating', step: 'reviewing', stopReason: null, stopDetail: null })

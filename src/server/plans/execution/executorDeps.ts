@@ -10,7 +10,7 @@ import type { LandingDeps } from './executionLanding'
 import type { LandingMechanism } from '../landing/landingMechanisms'
 import { EffectRunner } from './effects'
 import { dispatchRevisionAttempt, openPrAdapter, pushAdapter, rerunAdapter, roundAdapters, type RoundDeps } from './executionRounds'
-import { dispatchUpdateAttempt, type DispatchDeps } from './executionDispatch'
+import { dispatchUpdateAttempt, sendPreReviewUpdate, type DispatchDeps } from './executionDispatch'
 import type { GhCommandOptions } from '../landing/ghCommand'
 import type { ExecutorDeps } from './executor'
 import type { ConflictTick } from './executionCi'
@@ -28,7 +28,9 @@ export function roundDeps(deps: ExecutorDeps, team: TeamIdentity, repo: string, 
     results: deps.results,
     assignments: deps.assignments,
     adapters,
-    ...(adapters.conflicts && conflictTick ? { ciConflict: { reads: adapters.conflicts, tick: conflictTick } } : {}),
+    ...(adapters.conflicts && conflictTick ? { ciConflict: {
+      reads: adapters.conflicts, tick: conflictTick, sendUpdate: change => sendPreReviewUpdate(dispatchDeps(deps, team), change),
+    } } : {}),
     records: deps.records,
     ...(deps.ghOptions ? { ghOptions: deps.ghOptions } : {}),
     releases: deps.releases,

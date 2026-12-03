@@ -274,6 +274,12 @@ export function planSteps(snapshot: ExecutionSnapshot, _now: string): PlanSteps 
         continue
       }
       if (change.task === null) continue
+      // D4 committed the failure before D12 could account for it. A task
+      // submission can appear in this snapshot before the fix or diagnosis.
+      if (change.state === 'gating' && change.round?.outcome === 'fail' && change.round.preReviewConflict?.kind === 'omitted-base') {
+        steps.fixes.push({ executionId: change.executionId, change: change.change, roundId: change.round.id })
+        continue
+      }
       // The round pipeline (D9-D11): a result becomes a round, a round is
       // pushed, PR'd, CI-read, reviewed, and decided. A landing change holds
       // the slot for its base merge, so no newer result supersedes its round;
