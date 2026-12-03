@@ -78,11 +78,25 @@ test('AX1: Team mode draws a 2 px focus-visible outline in --team-focus on every
 
 // N1's rule for expanded phone items (round-2 F1): the desktop control an item
 // expands to keeps its own sizing, so the `phone-targets` container holds each
-// button, select, summary, and link in it to 44 by 44 px (the browser walk in
-// tests/e2e/team-mode.spec.ts measures today-approve and today-deny).
+// button, select, summary, link, text field, and the label a radio or
+// checkbox is tapped through to 44 by 44 px (round-5 F4; the browser walk in
+// tests/e2e/team-mode.spec.ts measures today-approve, today-deny, and a
+// question's Left and Right labels).
+const topLevel = (list: string) => {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '(') depth++
+    else if (list[i] === ')') depth--
+    else if (list[i] === ',' && depth === 0) { parts.push(list.slice(start, i).trim()); start = i + 1 }
+  }
+  return [...parts, list.slice(start).trim()].map(part => part.replace(/\s+/g, ' '))
+}
 test('N1: the phone-targets rule holds every action target in an expanded item to 44×44 px', () => {
-  const match = /\.phone-targets\s+:is\(([^)]*)\)\s*\{([^}]*)\}/.exec(css)
-  expect(match?.[1]?.split(',').map(part => part.trim())).toEqual(['button', 'select', 'summary', 'a[href]'])
+  const match = /\.phone-targets\s+:is\(([\s\S]*?)\)\s*\{([^}]*)\}/.exec(css)
+  expect(topLevel(match?.[1] ?? '')).toEqual(['button', 'select', 'summary', 'a[href]', 'textarea', 'label:has(input)',
+    'input:not([type="radio"], [type="checkbox"], [type="hidden"])'])
   expect(match?.[2]).toMatch(/min-height:\s*44px\s*;/)
   expect(match?.[2]).toMatch(/min-width:\s*44px\s*;/)
 })

@@ -131,10 +131,16 @@
 
 /* Phone action targets (team-workspace-redesign N1): an item expanded on the
    phone inbox mounts the desktop control, so every target in it is held to
-   44 by 44 px here, whatever that control's own sizing. */
-.phone-targets :is(button, select, summary, a[href]) {
+   44 by 44 px here, whatever that control's own sizing. A radio or checkbox
+   is tapped through its enclosing label, so the label is the target; a text
+   field is one too. */
+.phone-targets :is(button, select, summary, a[href], textarea, label:has(input),
+  input:not([type="radio"], [type="checkbox"], [type="hidden"])) {
   min-height: 44px;
   min-width: 44px;
+}
+.phone-targets label:has(input) {
+  align-items: center;
 }
 
 /* Light theme */

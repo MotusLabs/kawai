@@ -26,6 +26,7 @@ import { rmSync } from 'node:fs'
 import { createChat, resultsTeam, say } from './support/taskResults'
 import { discardMail, seedMail } from './support/workspaceSeed'
 import { openSession, openToday } from './support/teamAreas'
+import type { AttentionItem } from '../../src/shared/teamWorkspace'
 import { expectFocusRing, go, recordSent, seedDecision, seedTask, tabTo } from './support/teamMode'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
@@ -193,9 +194,15 @@ test('Checkpoint 5: at 390×844 a decision is sent once after 10 s, also after l
   const team = resultsTeam()
   const second = await browser.newPage()
   try {
-    const decides = await recordSent(page, new Set(['team-plan-decide']))
+    // A question cannot be raised by the fixture, so it is appended to the server's own workspace frames.
+    const extra = { teamPath: team.root, items: [] as AttentionItem[] }
+    const decides = await recordSent(page, new Set(['team-plan-decide']), { extra })
     await page.goto('/')
     const lead = await createChat(page, team.root, 'TM phone lead', 'leads')
+    extra.items = [{ id: 'question:tm-phone-question', kind: 'question', cause: 'TM phone question', owner: { kind: 'human', id: null, label: 'Human' },
+      impact: {}, nextAction: 'Answer', link: { kind: 'chat', id: lead }, requiresHuman: true,
+      detail: { kind: 'question', sessionId: lead, requestId: 'tm-phone-question',
+        questions: [{ question: 'TM phone pick a side?', header: 'Side', multiSelect: false, options: [{ label: 'Left' }, { label: 'Right' }] }] } }]
     // An approval waits in Quick yes or no: its expanded control is measured too (N1).
     const approver = await createChat(page, team.root, 'TM phone approver', 'devs')
     await say(page, approver, 'approval')
@@ -214,22 +221,21 @@ test('Checkpoint 5: at 390×844 a decision is sent once after 10 s, also after l
     await expect(item(first.cardId)).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('phone-paused-banner')).toContainText('TM phone plan')
     // N1: every action target on the phone inbox and the bottom bar is at least 44×44 px,
-    // including the desktop control an approval expands to in place.
+    // including the desktop controls an approval and a question expand to in place
+    // (a radio is tapped through its label, so the label is measured).
     const approval = page.getByTestId('phone-quick').locator('[data-testid="phone-item"][data-item-id^="approval:"]')
     await expect(approval).toHaveCount(1, { timeout: 30_000 })
     await approval.getByRole('button').first().click()
     await expect(page.getByTestId('today-approve')).toBeVisible()
-    const targets = await page.locator('[data-testid="phone-today"] :is(button, select, summary, a[href]), [data-testid="team-bottom-bar"] button').all()
-    const measured = new Set<string>()
-    for (const target of targets) {
-      const box = (await target.boundingBox())!
-      const name = await target.getAttribute('data-testid') ?? await target.innerText()
-      measured.add(name)
-      expect([name, box.width >= 44, box.height >= 44]).toEqual([name, true, true])
-    }
-    expect([...measured]).toEqual(expect.arrayContaining(['today-approve', 'today-deny']))
+    expect(await measurePhoneTargets(page)).toEqual(expect.arrayContaining(['today-approve', 'today-deny']))
     await approval.getByRole('button').first().click()
     await expect(page.getByTestId('today-approve')).toHaveCount(0)
+    const question = phone.locator('[data-testid="phone-item"][data-item-id="question:tm-phone-question"]')
+    await question.getByRole('button').first().click()
+    await expect(question.getByRole('radio', { name: 'Left' })).toBeVisible()
+    expect(await measurePhoneTargets(page)).toEqual(expect.arrayContaining(['Left', 'Right', 'Submit answers']))
+    await question.getByRole('button').first().click()
+    await expect(question.getByRole('radio')).toHaveCount(0)
 
     // N2 + N4: Send schedules; leaving for another area keeps Undo; one send at 10 s with the scheduled command id.
     await item(first.cardId).getByRole('button').first().click()
@@ -271,3 +277,19 @@ test('Checkpoint 5: at 390×844 a decision is sent once after 10 s, also after l
     rmSync(team.root, { recursive: true, force: true })
   }
 })
+
+/** N1: measure every tap target on the phone inbox and the bottom bar (a
+ * radio or checkbox through its enclosing label) against 44×44 px; returns
+ * the names measured. */
+async function measurePhoneTargets(page: Page): Promise<string[]> {
+  const targets = await page.locator('[data-testid="phone-today"] :is(button, select, summary, a[href], textarea, label:has(input), '
+    + 'input:not([type="radio"], [type="checkbox"], [type="hidden"])), [data-testid="team-bottom-bar"] button').all()
+  const measured: string[] = []
+  for (const target of targets) {
+    const box = (await target.boundingBox())!
+    const name = await target.getAttribute('data-testid') ?? await target.getAttribute('aria-label') ?? (await target.innerText()).trim()
+    measured.push(name)
+    expect([name, box.width >= 44, box.height >= 44]).toEqual([name, true, true])
+  }
+  return measured
+}
