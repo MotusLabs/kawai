@@ -425,6 +425,7 @@ describe('the real runner publishes the timings record (B3)', () => {
     })
   }
 
+  // @covers: dev-checks › Slowest files start first › No record
   test('a full passing run publishes the record into its own repository', async () => {
     const repo = makeProbeRepo("import { test, expect } from 'bun:test'\ntest('passes', () => {\n  expect(1).toBe(1)\n})\n")
     const proc = spawnRunner(repo)

@@ -29,11 +29,18 @@ manifest, lockfile, runner, preload, server entry points, and
 decision, and a full check records the skipped files and the merge-base.
 Explicit file arguments and `--all-real-tmux` run what they name, and
 `.github/workflows/nightly-real-tmux.yml` runs every real-tmux file on master
-daily, filing failures on the open `nightly-real-tmux` issue. A failed
-real-tmux file does not stop the others: after the last one, one or two
-failed files rerun once each, alone, and the step passes when every rerun
-passes; three or more failures, a failed rerun, or `--no-retry` fail it, and
-a main-batch failure is never retried. Property, matrix, and model tests that
+daily, filing failures on the open `nightly-real-tmux` issue. The main batch
+can rerun one or two failed files, once each and alone, before real-tmux
+starts. It does so in a full run outside `CI=true`, with its own JUnit
+reporter, and only if every failed file is unchanged since the local
+merge-base with `origin/master`. The exit, Bun summary, and JUnit cases must
+agree, with no errors outside tests or ambiguous identities in a failed
+file. Each rerun must pass the same tests and keep the first attempt's skip
+and todo statuses. An unresolved main-batch failure stops the run before
+real-tmux starts. The real-tmux tier finishes every selected file before
+rerunning up to two failures, once each and alone. It judges its reruns by
+exit code. `--no-retry`, `KAWAI_TEST_NO_RETRY=1`, and a caller's JUnit
+reporter disable both retry tiers. Property, matrix, and model tests that
 declare 50 or more cases loop to `propertyCases(CASES)`
 (`src/server/__tests__/helpers/propertyCases.ts`): local and hook runs
 execute the first quarter of the same seeded cases, and CI (`CI=true`) and
@@ -50,7 +57,9 @@ records per-file durations to `<git-common-dir>/kawai-checks/timings.json`
 and the next full run reads that record with `--timings`,
 so the slowest files start first; a missing or malformed record runs
 unordered, and a filtered run (`bun run test <file…>` or `-t`) never
-overwrites the record. The misplaced-file report judges each file by its
+overwrites the record. After main-batch reruns, the runner publishes only
+from a fresh main-batch snapshot. Rerun durations never enter the timings
+record. The misplaced-file report judges each file by its
 shortest duration across the kept snapshots, so one load-inflated run does
 not name it. The default is 4 workers, overridable with `KAWAI_TEST_WORKERS` —
 measured as the largest count whose peak process-tree memory stayed within
@@ -64,13 +73,20 @@ process amortized); a bare `bun test` keeps Bun's 5 s default, and a later
 `bun run check` runs lint, typecheck, and the unit suite in order and records
 a full pass under `<git-common-dir>/kawai-checks/`, keyed by a content hash of
 the working tree (tracked and untracked non-ignored files) plus the Bun
-version and platform. A run whose key already passed reports the recorded
-pass — its time and worktree — and runs nothing; a failure or an interrupted
-run records nothing; `--force` reruns everything. A pass records each
-real-tmux file it retried, with that file's first-attempt failing tests, and
-its case profile (`reduced`, or `full` under CI or `--full-properties`);
-`--full-properties` reuses only a `full` pass or one recorded before profiles
-existed, and `--no-retry` reaches the unit runner. Records are shared by every
+version and platform. A qualifying recorded pass reports its time and
+worktree and runs nothing. A failed or interrupted run records nothing.
+`--force` reruns everything. The check reads retries in order from the
+runner's `planned.json` manifest and takes their first-attempt failures from
+the reports it names. Missing, orphaned or inconsistent evidence fails the
+check. A replaced real-tmux first report may be unreadable. The record then
+names that retry with unknown failures and omits the test list. Every retry
+records the file, tier (`main` or `real-tmux`), and first-attempt failures.
+Older retry entries without a tier read as `real-tmux`. The check prints
+each retry on fresh and reused passes. Malformed retries invalidate a stored
+pass. A full pass also records its case profile (`reduced`, or `full` under
+CI or `--full-properties`). `--full-properties` reuses only a `full` pass or
+one recorded before profiles existed. `--no-retry` reaches the unit runner
+and reuses only a retry-free pass. Records are shared by every
 linked worktree and pruned after 14 days or 500 records. The pre-commit hook
 (`scripts/pre-commit.ts`) is fast and never records a pass: a source commit
 runs lint, typecheck, and the affected fast-tier tests (`scripts/affected-tests.ts`:

@@ -93,7 +93,7 @@ test('RT3 through the real runner: one real-tmux file fails once, passes alone, 
   const outcome = await runCheck({ cwd: repo, steps: STEPS, env: LOCAL_ENV })
   expect(outcome).toMatchObject({ kind: 'passed', recorded: true })
   const record = readRecord(recordsDir(repo), (outcome as { key: string }).key)
-  expect(record?.retries).toEqual([{ file: FLAKY, failures: ['fails on its first run only'] }])
+  expect(record?.retries).toEqual([{ tier: 'real-tmux', file: FLAKY, failures: ['fails on its first run only'] }])
   // The test list holds the rerun's outcome for the retried file, once, and
   // every other real-tmux file ran.
   const entries = record === null ? null : readTestList(recordsDir(repo), record)

@@ -10,6 +10,7 @@ import type { PlannedBatch, planBatches } from './planBatches'
 import type { CollectedFiles, RunArgs } from './test-runner'
 import { caseTitle, type AttemptOutcome } from './lib/attemptOutcome'
 import type { ReportCase } from './lib/junitReports'
+import { parseTimingsRecord } from './testTimings'
 
 // A test-name filter selects a subset just like explicit file arguments do,
 // so a filtered run must not overwrite the timings record (D4): only the
@@ -51,19 +52,30 @@ export function planRun(input: {
 }): RunPlan {
   const fullRun = input.args.fileArgs.length === 0 && !hasTestNameFilter(input.args.passthrough)
   const timingsPath = fullRun ? input.seedTimings(input.seedText) : null
+  // Spell out files so the slow-tier filter can exclude them individually.
+  const mainFiles = [
+    ...input.collected.serverTests,
+    ...input.collected.runnerTests,
+    ...input.collected.sharedTests,
+    ...input.collected.clientTests,
+    ...input.collected.packageTests,
+  ]
+  const randomize = input.args.passthrough.some(
+    (arg) => arg === '--randomize' || arg === '--seed' || arg.startsWith('--seed=')
+  )
+  if (timingsPath !== null && input.seedText !== null && !randomize) {
+    const recorded = parseTimingsRecord(input.seedText)
+    if (recorded !== null) {
+      // Bun follows file argument order with one worker, skipping its timing sort.
+      const duration = (file: string) => recorded.files[file] ?? recorded.files[`./${file}`] ?? 0
+      mainFiles.sort((left, right) => duration(right) - duration(left))
+    }
+  }
   return {
     batchOptions: {
       workers: input.workers,
       fullRun,
-      // The main batch is the collected files, spelled as files: a directory
-      // entry would escape the slow tier's per-file filter (review follow-up).
-      mainFiles: [
-        ...input.collected.serverTests,
-        ...input.collected.runnerTests,
-        ...input.collected.sharedTests,
-        ...input.collected.clientTests,
-        ...input.collected.packageTests,
-      ],
+      mainFiles,
       serialFiles: input.serialFiles,
       passthrough: input.args.passthrough,
       skipRealTmux: input.args.skipRealTmux,

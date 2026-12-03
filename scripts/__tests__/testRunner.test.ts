@@ -159,6 +159,18 @@ describe('planRun', () => {
     expect(scheduled).toContain('./src/shared/__tests__/chatTime.test.ts')
   })
 
+  test('recorded timings order the main batch unless Bun randomizes it', () => {
+    const slower = collected.packageTests[0]!
+    const seedText = JSON.stringify({ version: 1, files: { [`./${slower}`]: 100 } })
+    const input = { ...base, workers: 1, seedTimings: () => '/run-root/timings.json' }
+    const unordered = planRun({ ...input, args: parseRunArgs([]) }).batchOptions.mainFiles
+    const ordered = planRun({ ...input, seedText, args: parseRunArgs([]) }).batchOptions.mainFiles
+    expect(ordered).toEqual([slower, ...unordered.slice(0, -1)])
+    for (const flags of [['--randomize'], ['--seed', '42'], ['--seed=42']]) {
+      expect(planRun({ ...input, seedText, args: parseRunArgs(flags) }).batchOptions.mainFiles).toEqual(unordered)
+    }
+  })
+
   test('collectFiles enumerates every source tree as files (follow-up)', async () => {
     const files = await collectFiles()
     const all = [...files.serverTests, ...files.clientTests, ...files.runnerTests, ...files.sharedTests, ...files.packageTests]

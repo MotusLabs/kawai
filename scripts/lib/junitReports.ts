@@ -9,17 +9,9 @@
 // grows to host this one. The two readers share one convention by comment:
 // an executed file is repo-relative with any leading `./` stripped.
 //
-// All-or-nothing (C1 advisor point 2, tightened by the C2 advisor review):
-// the merge returns entries only when the directory holds exactly the run's
-// planned reports and every one of them parses completely with at least one
-// testcase. The plan is a manifest the runner writes at plan time, before
-// the first batch; judging the reports against it closes the leak a plain
-// directory scan cannot see — a batch report that never landed would
-// silently shrink the list, and every test it dropped would read as a
-// fabricated `not-in-run`. A missing manifest, a report off the plan, a
-// missing planned report, a zero-entry planned report, or one carrying a
-// failure — none of which a full pass produces — yields no list at all,
-// never a partial one.
+// Lists are all-or-nothing. The manifest names the reports and their
+// replacements so a missing or unusable batch cannot shrink the list and
+// make its tests read as `not-in-run`.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -91,6 +83,11 @@ export interface PlannedRerun {
   replaces: string
 }
 
+export interface ReportPlan {
+  reports: string[]
+  reruns: PlannedRerun[]
+}
+
 /** Add a rerun to the plan before the rerun starts: its report joins the
  * planned set, after every earlier rerun. A plan that cannot be read or
  * written throws, and the caller abandons the retry (D5). */
@@ -122,21 +119,30 @@ function isReportName(entry: unknown): entry is string {
  * tier and file is retried once; and a real-tmux first report is replaced
  * once (two main reruns may replace the one main report). Anything else is
  * a malformed plan (null). */
-export function readPlan(dir: string): { reports: string[]; reruns: PlannedRerun[] } | null {
+export function readPlan(dir: string): ReportPlan | null {
+  const result = inspectReportPlan(dir)
+  return result.ok ? result.plan : null
+}
+
+export function inspectReportPlan(
+  dir: string
+): { ok: true; plan: ReportPlan } | { ok: false; reason: 'missing' | 'unreadable' | 'malformed' } {
   let text: string
   try {
     text = fs.readFileSync(path.join(dir, PLANNED_REPORTS_NAME), 'utf8')
-  } catch {
-    return null
+  } catch (error) {
+    return { ok: false, reason: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable' }
   }
   try {
-    return parsePlan(JSON.parse(text))
+    const plan = parsePlan(JSON.parse(text))
+    if (plan !== null) return { ok: true, plan }
   } catch {
-    return null
+    // A truncated or unparseable manifest fails the same way as a bad shape.
   }
+  return { ok: false, reason: 'malformed' }
 }
 
-function parsePlan(parsed: unknown): { reports: string[]; reruns: PlannedRerun[] } | null {
+function parsePlan(parsed: unknown): ReportPlan | null {
   const reports = (parsed as { reports?: unknown } | null)?.reports
   if (!Array.isArray(reports)) return null
   const names: string[] = []
@@ -369,6 +375,16 @@ export function parseJUnitReport(xml: string, inheritSuiteFile = false): ParsedR
   return { tests: count(root.tests), failures: count(root.failures), skipped: count(root.skipped), cases }
 }
 
+export function readJUnitReport(reportPath: string, inheritSuiteFile: boolean): ParsedReport | null {
+  let xml: string
+  try {
+    xml = fs.readFileSync(reportPath, 'utf8')
+  } catch {
+    return null
+  }
+  return parseJUnitReport(xml, inheritSuiteFile)
+}
+
 /** Convert one JUnit document into list entries, fail-closed: anything
  * parseJUnitReport rejects, a failed case, or a case with no file source —
  * none of which a full pass produces — makes the whole report unusable
@@ -384,56 +400,41 @@ export function parseJUnitTestEntries(xml: string): TestListEntry[] | null {
   return entries
 }
 
-/** Merge the run's planned reports into the sorted entry list,
- * all-or-nothing: the directory must hold the manifest and exactly the
- * planned reports, every one of them must parse (see
- * parseJUnitTestEntries) and hold at least one testcase, and the union must
- * be non-empty. Anything less — no plan, a vanished planned report (a plain
- * directory scan would merge the rest and fabricate `not-in-run` for the
- * dropped batch, C2 advisor review), an unlisted report (a foreign
- * writer's), a truncated one, a zero-entry planned report, a report from a
- * failed child — is `null`, and the caller records the pass without a list
- * (K1: a partial or empty list would fabricate `not-in-run` for the tests
- * it drops; `null` reads as run unknown instead). */
+/** Merge only an exact set of planned reports. A missing, unreadable,
+ * empty or still-failing report leaves no list (independent-verification D7). */
 export function mergeJUnitReports(dir: string): TestListEntry[] | null {
   const plan = readPlan(dir)
   if (plan === null) return null
-  const planned = plan.reports
-  // A retried real-tmux file's first report holds its failure; the rerun's
-  // report stands for the file instead (check-time-optimization D2). A main
-  // rerun replaces only its file's cases of the main report
-  // (test-runner-main-batch-retry D5).
-  const replaced = new Set(plan.reruns.filter((rerun) => rerun.tier === 'real-tmux').map((rerun) => rerun.replaces))
-  const replacedFiles = new Map<string, Set<string>>()
-  for (const rerun of plan.reruns) {
-    if (rerun.tier !== 'main') continue
-    replacedFiles.set(rerun.replaces, (replacedFiles.get(rerun.replaces) ?? new Set()).add(rerun.file))
-  }
   let names: string[]
   try {
     names = fs.readdirSync(dir).filter((name) => name.endsWith(REPORT_SUFFIX)).sort()
   } catch {
     return null
   }
-  if (names.length === 0) return null
-  // Exactly the plan, no more and no less (both sides sorted).
-  if (
-    names.length !== planned.length ||
-    planned.some((name, index) => name !== names[index])
-  ) {
-    return null
+  if (names.length !== plan.reports.length || plan.reports.some((name, index) => name !== names[index])) return null
+  const reports = new Map(names.map((name) => [name, readJUnitReport(path.join(dir, name), true)]))
+  return mergeReportCases(plan, reports)
+}
+
+/** Build the list from the same parsed reports the check validated for
+ * retry evidence. A real-tmux rerun replaces its whole first report, and
+ * a main rerun replaces just its own file's cases (D5). */
+export function mergeReportCases(
+  plan: ReportPlan,
+  reports: ReadonlyMap<string, ParsedReport | null>
+): TestListEntry[] | null {
+  const replaced = new Set<string>()
+  const replacedFiles = new Map<string, Set<string>>()
+  for (const rerun of plan.reruns) {
+    if (rerun.tier === 'real-tmux') replaced.add(rerun.replaces)
+    else replacedFiles.set(rerun.replaces, (replacedFiles.get(rerun.replaces) ?? new Set()).add(rerun.file))
   }
   const entries: TestListEntry[] = []
-  for (const name of names) {
+  for (const name of plan.reports) {
+    const report = reports.get(name)
+    if (!report) return null
     if (replaced.has(name)) continue
-    let xml: string
-    try {
-      xml = fs.readFileSync(path.join(dir, name), 'utf8')
-    } catch {
-      return null
-    }
-    const report = parseJUnitReport(xml, true)
-    if (report === null || report.cases.length === 0) return null
+    if (report.cases.length === 0) return null
     const dropped = replacedFiles.get(name)
     for (const { file, describe, name: title, status } of report.cases) {
       if (dropped !== undefined && file !== null && dropped.has(file)) continue

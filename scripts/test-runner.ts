@@ -7,9 +7,12 @@
 // real-tmux files. A full run records per-file durations to
 // <git-common-dir>/kawai-checks/timings.json, feeds them back with --timings
 // (slowest first), and reports files over 5 s outside the slow tier.
-// check-time-optimization: real-tmux files run when affected (D6); up to two
-// failed ones rerun once, alone, after the last (D2; `--no-retry` off); every
-// child gets KAWAI_TEST_DB_TEMPLATE, one migrated database (D5). Stale run
+// Eligible main failures rerun alone before real-tmux, up to two unchanged
+// files, with an exact test match against the first attempt. Real-tmux files
+// run when affected and have their own two-file retry cap. Both tiers obey
+// --no-retry and caller reporters. A retry is planned in the check's report
+// manifest before spawn. A retried main batch publishes only fresh timings
+// from its first attempt. Every child gets KAWAI_TEST_DB_TEMPLATE. Stale run
 // roots are swept at startup; SIGINT/SIGTERM reach the child's whole process
 // group before the root is removed after a bounded kill, and a finished
 // batch's leftover processes die before the next batch starts (decision D-g).
@@ -38,7 +41,6 @@ import {
 import { workersFromEnv } from './lib/workerCount'
 import { spawnTemplateBuild, TEMPLATE_ENV } from './lib/testDbTemplatePaths'
 import { plannedReportNames, writePlannedReports } from './lib/junitReports'
-import { writeRetriesRecord } from './lib/realTmuxRetries'
 import { retryWiring } from './lib/retryWiring'
 import { planRealTmuxSelection, writeSelectionRecord, type SelectionRecord } from './lib/realTmuxSelection'
 import {
@@ -391,7 +393,7 @@ async function main() {
       // the merge-base); the merge reads only *.junit.xml, never this file.
       if (selection !== null && planned.length > 0) writeSelectionRecord(junitReportDir, selection)
     }
-    const outcome = await runBatchesAndPublish({
+    await runBatchesAndPublish({
       batches,
       env,
       publishTimingsPath: plan.batchOptions.timingsPath ?? null,
@@ -428,9 +430,6 @@ async function main() {
       }),
       timings: plan.batchOptions.timingsPath === undefined ? undefined : snapshotFreshness(plan.batchOptions.timingsPath),
     })
-    // Until the check derives retries from the manifest (task 3.1), the
-    // check still reads the runner's retries file.
-    if (junitReportDir !== undefined && planned.length > 0 && outcome.retries.length > 0) writeRetriesRecord(junitReportDir, outcome.retries)
   } finally {
     fs.rmSync(runRoot, { recursive: true, force: true })
   }

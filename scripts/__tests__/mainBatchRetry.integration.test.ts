@@ -1,4 +1,4 @@
-// mainBatchRetry.integration.test.ts - PC1 (a–c) of
+// mainBatchRetry.integration.test.ts - PC1 (a–c) and PC2 (a–e) of
 // test-runner-main-batch-retry design.md (hazard M1): the real unit-suite
 // runner, `bun scripts/test-runner.ts --skip-real-tmux` with no file
 // arguments, spawning real `bun test` children in a disposable git
@@ -6,18 +6,23 @@
 // copied, a local `origin/master` ref at the base commit, `CI` unset. One
 // main-batch file fails its first run and passes its second, keyed by a
 // marker in an ignored directory of the repository, which also counts its
-// runs.
-// @reads: scripts/test-preload.ts
+// runs. PC2 invokes the real check CLI over that runner.
+// @reads: scripts/test-preload.ts src/server/__tests__/helpers/propertyCases.ts
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { runGit } from '../../src/server/git/gitCommand'
+import { shellQuote } from '../../src/server/shellQuote'
 import { readPlan } from '../lib/junitReports'
 import { isRunSnapshotName, parseTimingsRecord, TIMINGS_FILE_NAME } from '../testTimings'
-import { recordsDir } from '../../src/server/checks/checkRecords'
+import { computeContentKey } from '../../src/server/checks/checkKey'
+import { readRecord, recordsDir } from '../../src/server/checks/checkRecords'
+import { readTestList } from '../../src/server/checks/testLists'
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..', '..')
 const RUNNER = path.join(REPO_ROOT, 'scripts', 'test-runner.ts')
+const CHECK = path.join(REPO_ROOT, 'scripts', 'check.ts')
+const PROPERTY_CASES = path.join(REPO_ROOT, 'src', 'server', '__tests__', 'helpers', 'propertyCases.ts')
 const COMMIT_ENV = {
   GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.com',
   GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.com',
@@ -94,9 +99,9 @@ afterEach(() => {
   }
 })
 
-async function runner(extraEnv: Record<string, string> = {}, args = ['--skip-real-tmux']) {
+async function runScript(script: string, args: string[], extraEnv: Record<string, string>) {
   const proc = Bun.spawn({
-    cmd: [process.execPath, RUNNER, ...args],
+    cmd: [process.execPath, script, ...args],
     cwd: repo,
     env: { ...LOCAL_ENV, ...extraEnv },
     stdout: 'pipe',
@@ -105,6 +110,21 @@ async function runner(extraEnv: Record<string, string> = {}, args = ['--skip-rea
   const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
   return { exitCode: await proc.exited, output: `${stdout}\n${stderr}` }
 }
+
+const runner = (env = {}, args = ['--skip-real-tmux']) => runScript(RUNNER, args, env)
+const check = (args: string[] = [], env = {}) => runScript(CHECK, args, env)
+
+function checkFixture(source = FLAKY_SOURCE.replace('fails on its first run only', 'A1')): void {
+  write(FLAKY, source.replace(JSON.stringify('REPO'), JSON.stringify(repo)))
+  write('package.json', JSON.stringify({ scripts: { lint: 'true', typecheck: 'true', test: `bun ${shellQuote(RUNNER)}` } }))
+  write('tsconfig.json', JSON.stringify({ compilerOptions: { baseUrl: '.' } }))
+  git('add', '--', FLAKY, 'package.json', 'tsconfig.json')
+  git('commit', '-q', '-m', 'check CLI fixture')
+  git('update-ref', 'refs/remotes/origin/master', git('rev-parse', 'HEAD'))
+}
+
+const recordedCheck = () => readRecord(recordsDir(repo), computeContentKey({ cwd: repo }).key)
+const retryLine = `check: retried main ${FLAKY} — first attempt: A1`
 
 describe('PC1: the real runner retries a load-failed main-batch file', () => {
   // @covers: dev-checks › A failed main-batch file is retried once in a full run › One load-failed file
@@ -151,6 +171,112 @@ describe('PC1: the real runner retries a load-failed main-batch file', () => {
     expect(output).toContain('incomplete: C-c')
   }, 180_000)
 })
+
+describe('PC2: the real check CLI over the real runner', () => {
+  // @covers: dev-checks › Checks and result facts show a pass's retries › A fresh pass with a retry
+  // @covers: dev-checks › A recorded pass names its retries and case profile › Pass after a main-batch retry
+  // @covers: dev-checks › A rerun passes only when it reruns the first attempt's tests › The test list after a retry
+  test('PC2 (a) RC1 and RC4: a fresh pass prints the main retry and records its exact list', async () => {
+    checkFixture()
+    const { exitCode, output } = await check()
+    expect(exitCode, output).toBe(0)
+    expect(output).toContain('check: pass recorded')
+    expect(output).toContain(retryLine)
+    expect(flakyRuns()).toBe(2)
+    const pass = recordedCheck()
+    expect(pass?.retries).toEqual([{ tier: 'main', file: FLAKY, failures: ['A1'] }])
+    expect(pass && readTestList(recordsDir(repo), pass)).toEqual([
+      { file: FLAKY, path: '', name: 'A1', status: 'passed' },
+      { file: PLAIN, path: '', name: 'plain', status: 'passed' },
+    ])
+  }, 180_000)
+
+  // @covers: dev-checks › Checks and result facts show a pass's retries › A reused pass with a retry
+  test('PC2 (b) RC5: the same retry line is printed on a recorded pass and no step runs', async () => {
+    checkFixture()
+    const first = await check()
+    expect(first.exitCode, first.output).toBe(0)
+    const { exitCode, output } = await check()
+    expect(exitCode, output).toBe(0)
+    expect(output).toContain('check: recorded pass')
+    expect(output).toContain(retryLine)
+    expect(output).not.toMatch(/^\$ /m)
+    expect(flakyRuns()).toBe(2)
+  }, 180_000)
+
+  test('PC2 (c) NR1: no-retry runs every step, skips the rerun, and removes the old pass on failure', async () => {
+    checkFixture()
+    const first = await check()
+    expect(first.exitCode, first.output).toBe(0)
+    expect(recordedCheck()?.retries).toHaveLength(1)
+    fs.unlinkSync(path.join(repo, '.runs', 'flaky'))
+    const { exitCode, output } = await check(['--no-retry'])
+    expect(exitCode, output).toBe(1)
+    expect(output.match(/^\$ true$/gm)).toHaveLength(2)
+    expect(output).toContain('retries off')
+    expect(flakyRuns()).toBe(1)
+    expect(recordedCheck()).toBeNull()
+  }, 180_000)
+
+  // @covers: dev-checks › `--no-retry` asks for a pass without retries › A check under CI
+  test('PC2 (d) NR6: CI=true leaves the complete unchanged failure without a rerun or record', async () => {
+    checkFixture()
+    const { exitCode, output } = await check([], { CI: 'true' })
+    expect(exitCode, output).toBe(1)
+    expect(output).toContain('Main batch failed, no rerun (CI)')
+    expect(flakyRuns()).toBe(1)
+    expect(recordedCheck()).toBeNull()
+  }, 180_000)
+
+  // @covers: dev-checks › A recorded pass names its retries and case profile › A full-profile rerun
+  test('PC2 (e): the full-profile main batch and its rerun both reach and fail declared case 40', async () => {
+    checkFixture(`import { test } from 'bun:test'
+import fs from 'node:fs'
+import path from 'node:path'
+import { propertyCases } from ${JSON.stringify(PROPERTY_CASES)}
+const runs = path.join(${JSON.stringify(repo)}, '.runs')
+test('declared cases', () => {
+  fs.mkdirSync(runs, { recursive: true })
+  const count = propertyCases(60)
+  for (let n = 1; n <= count; n++) {
+    if (n === count || n === 40) fs.appendFileSync(path.join(runs, 'cases'), n + '\\n')
+    if (n === 40) throw new Error('declared case 40 fails')
+  }
+})
+`)
+    const reduced = await check()
+    expect(reduced.exitCode, reduced.output).toBe(0)
+    expect(recordedCheck()?.caseProfile).toBe('reduced')
+    const full = await check(['--full-properties'])
+    expect(full.exitCode, full.output).toBe(1)
+    expect(full.output).toContain(`rerunning main-batch file ${FLAKY} once, alone`)
+    expect(fs.readFileSync(path.join(repo, '.runs', 'cases'), 'utf8')).toBe('15\n40\n40\n')
+    expect(recordedCheck()).toBeNull()
+  }, 180_000)
+})
+
+// @covers: dev-checks › Slowest files start first › Recorded timings
+test('a full run starts the slower recorded file first', async () => {
+  for (const file of [FLAKY, PLAIN]) {
+    write(file, `import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'bun:test'
+test('records order', () => {
+  const dir = path.join(${JSON.stringify(repo)}, '.runs')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.appendFileSync(path.join(dir, 'order'), ${JSON.stringify(file + '\n')})
+})
+`)
+  }
+  const records = recordsDir(repo)
+  fs.mkdirSync(records, { recursive: true })
+  fs.writeFileSync(path.join(records, TIMINGS_FILE_NAME), JSON.stringify({
+    version: 1, files: { [FLAKY]: 1, [PLAIN]: 10_000 },
+  }))
+  const { exitCode, output } = await runner({ KAWAI_TEST_WORKERS: '1' })
+  expect(exitCode, output).toBe(0)
+  expect(fs.readFileSync(path.join(repo, '.runs', 'order'), 'utf8')).toBe(`${PLAIN}\n${FLAKY}\n`)
+}, 180_000)
 
 test('MB9: KAWAI_TEST_NO_RETRY=1 turns off a complete main retry', async () => {
   const { exitCode, output } = await runner({ KAWAI_TEST_NO_RETRY: '1' })
