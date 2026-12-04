@@ -17,7 +17,7 @@ import type { ExecutionRow, ChangeRow } from './executionRows'
 import type { ExecutionStore } from './executionStore'
 import type { PlanChange, PlanContent } from '../../../shared/plans'
 import type { AttemptKind, AttemptManifest } from '../../../shared/planExecution'
-import { implementInstruction, type ImplementInstructionInput } from './instructions'
+import { implementInstruction, omittedBaseInstruction, type ImplementInstructionInput } from './instructions'
 import { effectiveExtraChecks } from '../../../shared/planExecutionGates'
 
 /** The integration branch an execution lands on (D12), named in its instructions; null under direct landing. Same rule as executionDispatch's private copy. */
@@ -55,7 +55,7 @@ export interface RestartedAttemptDispatchInput {
   startCommit: string
   /** The contained checkpoint (D5), or null when the restart starts from origin's branch head. */
   checkpoint: { id: string; commit: string } | null
-  executions: Pick<ExecutionStore, 'setAttemptAssignment'>
+  executions: Pick<ExecutionStore, 'round' | 'setAttemptAssignment'>
   assignments: Pick<AssignmentService, 'dispatchWithin'>
 }
 
@@ -72,6 +72,7 @@ export function dispatchRestartedAttemptWithin(input: RestartedAttemptDispatchIn
   if (group === null) return null
   if (changeRow.worktree === null || changeRow.branch === null || changeRow.baselineCommit === null) return null
   const roleProfiles = input.content.roles.find(role => role.group === group)?.profiles ?? []
+  const answered = input.manifest.answers === undefined ? null : input.executions.round(input.manifest.answers.roundId)
   const lines = [
     implementInstruction({
       planTitle: input.planTitle,
@@ -92,6 +93,7 @@ export function dispatchRestartedAttemptWithin(input: RestartedAttemptDispatchIn
     '',
     `Kawai restarted this work (attempt ${input.attempt.number}): the paused attempt's row was superseded and its holder stepped away from it. ${restartParagraph(input.checkpoint, input.startCommit)}`,
     input.manifest.update !== undefined ? updateLine(input.manifest.update) : null,
+    omittedBaseInstruction(answered?.preReviewConflict),
     input.kind === 'fix' && input.manifest.answers !== undefined && input.manifest.answers.failingChecks.length > 0
       ? `The fix this restart re-runs answered: ${input.manifest.answers.failingChecks.map(check => check.name).join(', ')}.`
       : null,
