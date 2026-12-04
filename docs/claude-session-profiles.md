@@ -368,7 +368,10 @@ holds a credential value outside the credential store.
     or cooldown.
   - Output is redacted with the exact credential snapshot before it leaves
     the server. A text holding a credential value shorter than four
-    characters is withheld whole behind a fixed notice.
+    characters is withheld whole behind a fixed notice. So is a text whose
+    JSON escapes, at any nesting level, spell a character of a credential
+    value (an echoed value with a backslash, quote, control, or non-ASCII
+    character), or one that a capture cut inside an escape.
   - The result is one class: limit, missing credential, success, timeout,
     network failure, model not in the catalog, gateway auth failure,
     virtual-key restriction, unknown refusal, relay error, header

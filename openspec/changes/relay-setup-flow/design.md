@@ -225,6 +225,12 @@ list evidence from a superseded credential generation (never consulted).
   and timeout ends. Stderr is cut short at any byte or front-cut. A
   character shows only when no occurrence covers it and the capture's end
   is decided; otherwise the card withholds it. Fixed seed, 200 cases.
+  A third seeded property echoes values that hold backslashes, quotes,
+  controls, and non-ASCII characters through zero to two relay JSON
+  encodings and the CLI's frame. The encodings are standard, ASCII-escaped
+  in either hex case, and HTML-safe. The stream, tail, and complete text
+  are split, cut, and ended anywhere. A test-side unescaper must find no
+  value character at any decode level. Fixed seed, 200 cases.
 - **PT1 — Test purity:** seeded test outcomes (all D9 rows) leave the
   database row counts and the limit/cooldown state unchanged. Fixed seed,
   100 cases.
@@ -448,6 +454,26 @@ The stderr tail is withheld whole when it cannot show its text is safe: it
 holds a short value; its front was cut while a short value exists or a value
 is longer than the tail; or a replacement character appears while a value is
 not ASCII. The outcome is selected apart from release.
+
+Release also reads what the card would display under a changed
+representation. The output is the CLI's stream-JSON, which may hold a relay's
+JSON body, so an echoed value with a backslash, quote, control, or non-ASCII
+character is not its literal spelling there. One check covers every card
+text, and live error rows too: a text is shown only when its literal
+characters are its only reading for the credentials. The check decodes JSON
+string escapes level by level, up to eight levels. A text is withheld whole
+behind the fixed notice when any of these holds:
+- a decoded escape is a character of any value;
+- escapes remain after eight levels;
+- an undecided end stops inside an escape.
+When the check passes, every value character of every reading is a literal
+character, which the exact pass already covers at every read, cut, and end.
+Each finished stdout line, and the unfinished one at its end, is checked
+before the tail cap, because an escape never spans a raw newline. The
+redacted stderr tail and every complete text are checked as displayed.
+A front-cut stderr tail shows only whole lines, because a cut inside an
+escape leaves remnants no reading can place. With no newline in it, the tail
+is withheld whole.
 
 **Redaction before every sink.** The classifier's redactor holds the full
 credential snapshot — every store value, the composed token, every composed
