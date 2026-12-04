@@ -83,17 +83,27 @@ const TABLE_W = [
   { id: 'W-4', window: '7d', kinds: ['change', 'revert'], today: 'accepted', after: 'accepted' },
 ] as const
 
-for (const row of TABLE_W) {
-  test(`Table W ${row.id}: a ${row.window} ${row.kinds.join('/')} proposal was ${row.today}, now ${row.after}`, async () => {
-    const { s, tool, rows } = setup()
-    const proposals = row.kinds.map(kind => (kind === 'change' ? change() : revert()))
-    const report = await tool().process_report_submit({ window: row.window, summary: 'S.', proposals })
-    expect(report.proposals.map(p => [p.kind, p.target, p.revertToHash, p.decision])).toEqual(
-      row.kinds.map(kind => [kind, 'reviewers', kind === 'revert' ? 'h-a' : null, null]))
-    expect(rows()).toEqual([1, row.kinds.length, 0])
-    s.db.close()
-  })
+// Each test's title is the literal expansion of its TABLE_W row (a citable
+// title, independent-verification D5); the body finds its row by that title.
+async function checkRow(title: string) {
+  const row = TABLE_W.find(r => `Table W ${r.id}: a ${r.window} ${r.kinds.join('/')} proposal was ${r.today}, now ${r.after}` === title)
+  if (!row) throw new Error(`No Table W row is titled ${title}`)
+  const { s, tool, rows } = setup()
+  const proposals = row.kinds.map(kind => (kind === 'change' ? change() : revert()))
+  const report = await tool().process_report_submit({ window: row.window, summary: 'S.', proposals })
+  expect(report.proposals.map(p => [p.kind, p.target, p.revertToHash, p.decision])).toEqual(
+    row.kinds.map(kind => [kind, 'reviewers', kind === 'revert' ? 'h-a' : null, null]))
+  expect(rows()).toEqual([1, row.kinds.length, 0])
+  s.db.close()
 }
+
+test('Table W W-1: a 1d change proposal was refused, now accepted', () => checkRow('Table W W-1: a 1d change proposal was refused, now accepted'))
+test('Table W W-2: a 3d change proposal was refused, now accepted', () => checkRow('Table W W-2: a 3d change proposal was refused, now accepted'))
+test('Table W W-3: a 3d revert proposal was accepted, now accepted', () => checkRow('Table W W-3: a 3d revert proposal was accepted, now accepted'))
+test('Table W W-4: a 7d change/revert proposal was accepted, now accepted', () => checkRow('Table W W-4: a 7d change/revert proposal was accepted, now accepted'))
+test('every Table W row has its literal test', () => {
+  expect(TABLE_W.map(row => row.id)).toEqual(['W-1', 'W-2', 'W-3', 'W-4'])
+})
 
 // @covers: process-reports › Report windows do not delay proposals › 1d report proposes a prompt edit
 test('a 1d change proposal is stored at once and the snapshot keeps its insufficient-sample flags', async () => {

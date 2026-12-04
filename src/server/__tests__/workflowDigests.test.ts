@@ -24,39 +24,46 @@ function harness(zone: string, time = '09:00', teams = ['team']) {
   return h
 }
 
+// DG-1, DG-4 and DG-6 run in each zone; each zone's test has its literal
+// title (a citable title, independent-verification D5).
+function dg1(zone: string) {
+  const h = harness(zone)
+  const due = modelInstant('2026-01-05', '09:00', zone)
+  h.run(due - HOUR, due + HOUR, [due - MIN, due + MIN, due + 2 * MIN])
+  expect(h.digests()).toEqual([{ date: '2026-01-05', kind: 'scheduled' }])
+  expect(h.misses()).toEqual([])
+}
+
+function dg4(zone: string) {
+  const h = harness(zone)
+  const first = modelInstant('2026-02-01', '09:00', zone)
+  h.run(first - 2 * HOUR, first - HOUR)
+  h.run(first + 2 * DAY + HOUR, first + 2 * DAY + 2 * HOUR)
+  expect(h.digests()).toEqual([{ date: '2026-02-03', kind: 'catch-up' }])
+  expect(h.misses().map(m => m.skipped)).toEqual([['2026-02-01', '2026-02-02']])
+}
+
+function dg6(zone: string) {
+  const h = harness(zone)
+  const due = modelInstant('2026-01-05', '09:00', zone)
+  h.run(due - HOUR, due + HOUR, [due])
+  const before = JSON.stringify(db.prepare('SELECT * FROM process_digests').all())
+  h.settings.update('team', { timeZone: 'America/New_York', localTime: '07:15', cadence: 'daily', usageRetentionDays: 120, detailRetentionDays: 30, commandId: 'edit' })
+  const next = modelInstant('2026-01-06', '07:15', 'America/New_York')
+  h.run(due + HOUR, next + HOUR, [next - MIN, next])
+  const rows = db.prepare('SELECT * FROM process_digests ORDER BY local_date').all() as Array<Record<string, string>>
+  expect(JSON.stringify(rows.slice(0, 1))).toBe(before)
+  expect(rows[1]).toMatchObject({ local_date: '2026-01-06', time_zone: 'America/New_York', local_time: '07:15' })
+}
+
 // | id | situation | → digests |
 describe('Table D — digests (time zone Europe/Berlin and UTC)', () => {
-  for (const zone of ['Europe/Berlin', 'UTC']) {
-    test(`DG-1 (${zone}): scheduled time passes → one for that local date`, () => {
-      const h = harness(zone)
-      const due = modelInstant('2026-01-05', '09:00', zone)
-      h.run(due - HOUR, due + HOUR, [due - MIN, due + MIN, due + 2 * MIN])
-      expect(h.digests()).toEqual([{ date: '2026-01-05', kind: 'scheduled' }])
-      expect(h.misses()).toEqual([])
-    })
-
-    test(`DG-4 (${zone}): server down for three due dates → one, for the latest due date; missed interval names the two earlier dates`, () => {
-      const h = harness(zone)
-      const first = modelInstant('2026-02-01', '09:00', zone)
-      h.run(first - 2 * HOUR, first - HOUR)
-      h.run(first + 2 * DAY + HOUR, first + 2 * DAY + 2 * HOUR)
-      expect(h.digests()).toEqual([{ date: '2026-02-03', kind: 'catch-up' }])
-      expect(h.misses().map(m => m.skipped)).toEqual([['2026-02-01', '2026-02-02']])
-    })
-
-    test(`DG-6 (${zone}): schedule edited after a digest → earlier digests unchanged`, () => {
-      const h = harness(zone)
-      const due = modelInstant('2026-01-05', '09:00', zone)
-      h.run(due - HOUR, due + HOUR, [due])
-      const before = JSON.stringify(db.prepare('SELECT * FROM process_digests').all())
-      h.settings.update('team', { timeZone: 'America/New_York', localTime: '07:15', cadence: 'daily', usageRetentionDays: 120, detailRetentionDays: 30, commandId: 'edit' })
-      const next = modelInstant('2026-01-06', '07:15', 'America/New_York')
-      h.run(due + HOUR, next + HOUR, [next - MIN, next])
-      const rows = db.prepare('SELECT * FROM process_digests ORDER BY local_date').all() as Array<Record<string, string>>
-      expect(JSON.stringify(rows.slice(0, 1))).toBe(before)
-      expect(rows[1]).toMatchObject({ local_date: '2026-01-06', time_zone: 'America/New_York', local_time: '07:15' })
-    })
-  }
+  test('DG-1 (Europe/Berlin): scheduled time passes → one for that local date', () => dg1('Europe/Berlin'))
+  test('DG-1 (UTC): scheduled time passes → one for that local date', () => dg1('UTC'))
+  test('DG-4 (Europe/Berlin): server down for three due dates → one, for the latest due date; missed interval names the two earlier dates', () => dg4('Europe/Berlin'))
+  test('DG-4 (UTC): server down for three due dates → one, for the latest due date; missed interval names the two earlier dates', () => dg4('UTC'))
+  test('DG-6 (Europe/Berlin): schedule edited after a digest → earlier digests unchanged', () => dg6('Europe/Berlin'))
+  test('DG-6 (UTC): schedule edited after a digest → earlier digests unchanged', () => dg6('UTC'))
 
   test('DG-2: DST fall-back repeats 02:00–03:00 with schedule 02:30 → one for that date', () => {
     const h = harness('Europe/Berlin', '02:30')

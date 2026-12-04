@@ -20,21 +20,35 @@ const TABLE_P: Array<{ id: string; facts: string; active: KnownCause[]; expected
   { id: 'P-7', facts: 'none known', active: [], expected: 'unknown (not zero)' },
 ]
 
+// Each test's title is the literal `id: facts → expected` of its TABLE_P row
+// (a citable title, independent-verification D5); the body finds its row by
+// that title, so a title drifting from the table fails.
+function checkRow(title: string) {
+  const row = TABLE_P.find(r => `${r.id}: ${r.facts} → ${r.expected}` === title)
+  if (!row) throw new Error(`No Table P row is titled ${title}`)
+  const cause = row.expected.split(' ')[0]
+  expect(primaryOf(row.active)).toBe(cause as never)
+  // The same facts as 10-minute intervals over one task: the whole span goes to that cause, once.
+  const intervals: CauseInterval[] = row.active.map(c => ({ cause: c, start: 0, end: 10 * MIN }))
+  const p = partitionTask(intervals, 0, 10 * MIN)
+  expect(p.segments).toHaveLength(1)
+  expect(p.segments[0]!.cause).toBe(cause as never)
+  expect(p.elapsed[cause as 'unknown']).toBe(10 * MIN)
+  expect(Object.values(p.elapsed).reduce((a, b) => a + b, 0)).toBe(10 * MIN)
+  if (row.id === 'P-7') expect(p.elapsed.unknown).toBeGreaterThan(0)
+}
+
 describe('Table P — primary cause of an instant', () => {
-  for (const row of TABLE_P) {
-    test(`${row.id}: ${row.facts} → ${row.expected}`, () => {
-      const cause = row.expected.split(' ')[0]
-      expect(primaryOf(row.active)).toBe(cause as never)
-      // The same facts as 10-minute intervals over one task: the whole span goes to that cause, once.
-      const intervals: CauseInterval[] = row.active.map(c => ({ cause: c, start: 0, end: 10 * MIN }))
-      const p = partitionTask(intervals, 0, 10 * MIN)
-      expect(p.segments).toHaveLength(1)
-      expect(p.segments[0]!.cause).toBe(cause as never)
-      expect(p.elapsed[cause as 'unknown']).toBe(10 * MIN)
-      expect(Object.values(p.elapsed).reduce((a, b) => a + b, 0)).toBe(10 * MIN)
-      if (row.id === 'P-7') expect(p.elapsed.unknown).toBeGreaterThan(0)
-    })
-  }
+  test('P-1: hold or pause (any other) → hold', () => checkRow('P-1: hold or pause (any other) → hold'))
+  test('P-2: dependency wait, review queued → dependency', () => checkRow('P-2: dependency wait, review queued → dependency'))
+  test('P-3: review queued, no reviewer running → review-queued', () => checkRow('P-3: review queued, no reviewer running → review-queued'))
+  test('P-4: two reviewers running → review-running (counted once)', () => checkRow('P-4: two reviewers running → review-running (counted once)'))
+  test('P-5: fix and execution both running → fix', () => checkRow('P-5: fix and execution both running → fix'))
+  test('P-6: execution only → execution', () => checkRow('P-6: execution only → execution'))
+  test('P-7: none known → unknown (not zero)', () => checkRow('P-7: none known → unknown (not zero)'))
+  test('every table row has its literal test', () => {
+    expect(TABLE_P.map(row => row.id)).toEqual(['P-1', 'P-2', 'P-3', 'P-4', 'P-5', 'P-6', 'P-7'])
+  })
 })
 
 describe('partition boundaries', () => {
