@@ -176,7 +176,7 @@ function restartAndPrune(teamId: string, at: number) {
 
 /** The export branch over a copy of the database: unauthorized scrapes, a scrape gap, one shared-account series. */
 function exportBranch(copy: string, teamId: string) {
-  return bunScript<{ missing: number; wrong: number; ok: number; quotaSeries: string[]; before: number; after: number }>(`${COMMON}
+  return bunScript<{ missing: number; wrong: number; ok: number; quotaBefore: string[]; quotaSeries: string[]; before: number; after: number }>(`${COMMON}
     import { Hono } from 'hono';
     import { registerMetricsRoute } from './src/server/metrics/export/route';
     import { ProcessObservationService } from './src/server/metrics/observations/service';
@@ -196,8 +196,10 @@ function exportBranch(copy: string, teamId: string) {
     let server = listen();
     const missing = (await scrape(server)).status;
     const wrong = (await scrape(server, 'Bearer nope')).status;
+    const quota = text => text.split('\\n').filter(l => l.startsWith('kawai_provider_quota_used_ratio{') && !l.includes('="other"'));
     const first = await scrape(server, 'Bearer walkthrough-token');
-    const before = total(await first.text());
+    const firstText = await first.text();
+    const before = total(firstText);
     // Scrape downtime: the listener is down while a second team's quota report and more reconciled work land.
     server.stop(true);
     now += 10 * 60_000;
@@ -212,7 +214,7 @@ function exportBranch(copy: string, teamId: string) {
     server.stop(true);
     process.stdout.write('@@out@@' + JSON.stringify({
       missing, wrong, ok: second.status, before, after: total(text),
-      quotaSeries: text.split('\\n').filter(l => l.startsWith('kawai_provider_quota_used_ratio{') && !l.includes('="other"')),
+      quotaBefore: quota(firstText), quotaSeries: quota(text),
     }) + '@@end@@');
     sessions.close();
   `, [copy, teamId])
@@ -299,9 +301,13 @@ test('walkthrough: dispatch, quota incident, human handoff, review, acceptance, 
     // The counters are lifetime totals: the gap neither loses nor recounts what was counted.
     expect(exported.before).toBeGreaterThan(0)
     expect(exported.after).toBe(exported.before)
-    expect(exported.quotaSeries).toHaveLength(1)
-    expect(exported.quotaSeries[0]).not.toContain('team')
-    expect(exported.quotaSeries[0]).toMatch(/ 0\.6$/)
+    // One series per account, never per team: the shared database holds other specs' accounts too, so
+    // the account's report fanned out to two teams adds no series and moves its own from 1 (100%) to 0.6.
+    const ending = (lines: string[], value: string) => lines.filter(l => l.endsWith(` ${value}`)).length
+    expect(exported.quotaSeries).toHaveLength(exported.quotaBefore.length)
+    expect(ending(exported.quotaBefore, '1') - ending(exported.quotaSeries, '1')).toBe(1)
+    expect(ending(exported.quotaSeries, '0.6') - ending(exported.quotaBefore, '0.6')).toBe(1)
+    for (const series of exported.quotaSeries) expect(series).not.toContain('team')
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(exportDir, { recursive: true, force: true })
