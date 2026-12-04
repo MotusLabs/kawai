@@ -18,8 +18,11 @@ import { WITHHELD } from '../chat/connectionRedactor'
 import type { ClaudeSpawnInput } from '../chat/provider/claudeRuntimeLaunch'
 import { REDACTED } from '../outbound/redact'
 
-// Synthetic values: the token's last three characters begin the header value.
-const TOKEN = 'QTOKsynthZZ9'
+// Synthetic values: the token's last three characters begin the header value,
+// and the token is the longest value (longer than the composed header line),
+// so a read ending at its end emits through its match at once: the
+// reviewer's shape, where only a raw lookbehind still finds the header value.
+const TOKEN = 'QTOKzqxj-vkpw-ZRQX-mfgh-ybtq-KWJD-xzqvZZ9'
 const VK = 'ZZ9vkSynthTail'
 let home: string
 let project: string
