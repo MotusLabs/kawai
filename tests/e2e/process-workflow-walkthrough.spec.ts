@@ -221,6 +221,7 @@ function exportBranch(copy: string, teamId: string) {
   `, [copy, teamId])
 }
 
+// @covers: prometheus-export › Prometheus integration is optional › No Prometheus
 test('walkthrough: dispatch, quota incident, human handoff, review, acceptance, restart catch-up and pruning, Prometheus disabled', async ({ page, request }, info) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kawai-workflow-walkthrough-')))
   const groups = join(root, '.kawai/groups')

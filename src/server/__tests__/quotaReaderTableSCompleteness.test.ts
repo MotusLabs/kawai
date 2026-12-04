@@ -1,4 +1,4 @@
-// @reads: openspec/changes/process-quota-history-and-incident-advice/design.md, src/server/__tests__/quota*.test.ts, src/server/__tests__/chatSessionManager.provider-usage-*.test.ts
+// @reads: openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md, src/server/__tests__/quota*.test.ts, src/server/__tests__/chatSessionManager.provider-usage-*.test.ts
 // Table S completeness (process-quota-history-and-incident-advice V1,
 // decision-ed5e5e77 option A). The domain is reasons × reader × in flight ×
 // event: 4 × 2 × 2 × 11 = 176 combinations. Every combination falls in
@@ -186,7 +186,7 @@ function titlesOf(file: string): Set<string> {
 describe('Table S completeness', () => {
   test('the domain is 4 reasons × 2 readers × 2 in-flight states × 11 events', () => {
     expect(combinations()).toHaveLength(176)
-    const design = fs.readFileSync(path.join(import.meta.dir, '../../../openspec/changes/process-quota-history-and-incident-advice/design.md'), 'utf8')
+    const design = fs.readFileSync(path.join(import.meta.dir, '../../../openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md'), 'utf8')
     const events = design.split('\n').filter(line => /^\| S\d+ \|/.test(line)).map(line => line.split('|')[5]!.trim())
     // Every event a row names is one of the eleven (S4 adds its bound; S13 its team count).
     for (const event of events) expect(EVENTS.some(known => event.startsWith(known))).toBe(true)

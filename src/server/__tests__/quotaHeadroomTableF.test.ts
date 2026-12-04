@@ -1,4 +1,4 @@
-// @reads: openspec/changes/process-quota-history-and-incident-advice/design.md
+// @reads: openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md
 // Table F (process-quota-history-and-incident-advice D3, bindings B7–B12):
 // may a quota value establish routed headroom at a cutoff? Each row writes
 // its history through the production path — a worker poll of the injected
@@ -16,7 +16,7 @@ import {
   serviceHarness, step, liveTrace, storedRows, sub, type ServiceHarness,
 } from './helpers/quotaServiceHarness'
 
-const DESIGN = path.join(import.meta.dir, '../../../openspec/changes/process-quota-history-and-incident-advice/design.md')
+const DESIGN = path.join(import.meta.dir, '../../../openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md')
 const MIN = 60_000
 
 let h!: ServiceHarness
@@ -160,6 +160,7 @@ describe('Table F through quota history', () => {
   test('F2: no (stale)', () => runRow('F2'))
   test('F3: no', () => runRow('F3'))
   test('F4: no', () => runRow('F4'))
+  // @covers: process-observations › Quota observations preserve identity and freshness › Host-login fallback
   test('F5: no', () => runRow('F5'))
   test('F6: no (window age kept)', () => runRow('F6'))
 })
