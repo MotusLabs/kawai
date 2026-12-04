@@ -10,6 +10,10 @@
 // `FAKE_CLI_PRELUDE=retry` it first prints a 429 retry frame and a subagent's
 // failed message, both of which the final outcome must outrank. Its last
 // stderr line echoes the token (its first, with `FAKE_CLI_STDERR_PAD`).
+// `FAKE_CLI_SCRIPT` (JSON steps) replaces all of that after the record: raw
+// stdout/stderr writes given as hex (so a write may split a UTF-8 character),
+// pauses that make the next write a separate read, a helper that holds stderr
+// open past the leader's exit, and a hang; the leader then exits 0.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -25,6 +29,19 @@ fs.writeFileSync(path.join(process.cwd(), '.fake-cli-record.json'), JSON.stringi
   grandchild: grandchild.pid,
   env: Object.fromEntries(Object.entries(env).filter(([name]) => name.startsWith('ANTHROPIC_') || name.startsWith('CLAUDE_') || name === 'HOME')),
 }))
+
+type Step = { out: string } | { err: string } | { sleep: number } | { helperHoldsStderr: true } | { hang: true }
+if (env.FAKE_CLI_SCRIPT) {
+  const write = (stream: NodeJS.WriteStream, hex: string) => new Promise<void>((resolve) => stream.write(Buffer.from(hex, 'hex'), () => resolve()))
+  for (const step of JSON.parse(env.FAKE_CLI_SCRIPT) as Step[]) {
+    if ('out' in step) await write(process.stdout, step.out)
+    else if ('err' in step) await write(process.stderr, step.err)
+    else if ('sleep' in step) await Bun.sleep(step.sleep)
+    else if ('helperHoldsStderr' in step) spawn('sleep', ['30'], { stdio: ['ignore', 'ignore', 'inherit'] })
+    else await new Promise(() => {})
+  }
+  process.exit(0)
+}
 
 // `FAKE_CLI_STDERR_PAD=<n>`: the token line comes first, before any frame
 // (so the tail holds it when the result frame is read), followed by n padding

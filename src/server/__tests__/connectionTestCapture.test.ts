@@ -1,0 +1,140 @@
+// @reads: src/server/__tests__/fixtures/fakeRelayCli.ts
+// The connection test's output release across the capture lifecycle (F1 of
+// relay-setup-flow round 6, I2), through the test module and the runtime
+// package's real owned spawn with a scripted fake CLI and synthetic values.
+// Each case asserts the complete public output and the diagnostic class:
+// two values sharing characters in one read and across reads, a UTF-8
+// character split between reads on stdout and on stderr, a short value
+// evicted by later benign output on either pipe, a timeout and a result frame
+// that stop capture mid-value, a helper holding stderr open past the leader's
+// exit, and a clean end of file that keeps its safe trailing text.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { ConnectionTestResult } from '../../shared/providerSetup'
+import { ConnectionTester } from '../chat/connectionTest'
+import { WITHHELD } from '../chat/connectionRedactor'
+import type { ClaudeSpawnInput } from '../chat/provider/claudeRuntimeLaunch'
+import { REDACTED } from '../outbound/redact'
+
+// Synthetic values: the token's last three characters begin the header value.
+const TOKEN = 'QTOKsynthZZ9'
+const VK = 'ZZ9vkSynthTail'
+let home: string
+let project: string
+let cli: string
+let store: Record<string, string>
+const originalHome = process.env.HOME
+beforeEach(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-ct-capture-'))
+  project = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-ct-capture-project-'))
+  process.env.HOME = home
+  fs.mkdirSync(path.join(home, '.kawai'))
+  cli = path.join(home, 'claude')
+  fs.writeFileSync(cli, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.resolve(import.meta.dir, 'fixtures/fakeRelayCli.ts'))} "$@"\n`, { mode: 0o755 })
+  fs.writeFileSync(path.join(home, '.kawai', 'providers.json'), JSON.stringify({
+    relay: { label: 'Relay', authTokenEnv: 'RELAY_TOKEN', headers: { 'x-bf-vk': 'RELAY_VK' }, env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:1' }, models: { 'relay-a': { model: 'relay-model-1' } } },
+  }))
+  store = { RELAY_TOKEN: TOKEN, RELAY_VK: VK }
+})
+afterEach(() => {
+  delete process.env.FAKE_CLI_SCRIPT
+  if (originalHome !== undefined) process.env.HOME = originalHome
+  fs.rmSync(home, { recursive: true, force: true })
+  fs.rmSync(project, { recursive: true, force: true })
+})
+
+type Step = { out: string } | { err: string } | { sleep: number } | { helperHoldsStderr: true } | { hang: true }
+const hex = (text: string | Buffer) => Buffer.from(text).toString('hex')
+const out = (text: string | Buffer): Step => ({ out: hex(text) })
+const err = (text: string | Buffer): Step => ({ err: hex(text) })
+const pause: Step = { sleep: 150 }
+const RESULT = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'OK' })
+
+async function run(steps: Step[], budgetMs = 20_000): Promise<{ output: string | undefined; class: string | undefined; text: string }> {
+  process.env.FAKE_CLI_SCRIPT = JSON.stringify(steps)
+  const spawnInput = async (profileId: string, projectPath: string): Promise<ClaudeSpawnInput> => ({
+    claudeProfileId: profileId,
+    projectPath,
+    profileCatalogHome: home,
+    claudeExecutablePath: cli,
+    injected: false,
+    getProviderEnvSnapshot: () => ({ env: { ...store }, storeSourced: new Set(Object.keys(store)) }),
+  })
+  const result: ConnectionTestResult = await new ConnectionTester({ spawnInput, budgetMs }).test('relay-a', project)
+  const card = result as { output?: string; diagnostic?: { class?: string } }
+  return { output: card.output, class: card.diagnostic?.class, text: JSON.stringify(result) }
+}
+
+/** Every run of `min` characters of a value that survives anywhere on the card. */
+function leaks(text: string, values: string[], min = 4): string[] {
+  const found: string[] = []
+  for (const value of values) for (let i = 0; i + min <= value.length; i++) if (text.includes(value.slice(i, i + min))) found.push(value.slice(i, i + min))
+  return found
+}
+
+describe('F1 the connection test releases output only where capture shows it safe', () => {
+  // The reviewer's split-read shape on the real pipe: the header value begins
+  // inside the token's match, and its remainder arrives in a later read.
+  test('two values sharing characters: one read and a split read give the same card, nothing of either value', async () => {
+    const chained = `${TOKEN}${VK.slice(3)}`
+    const oneRead = await run([out(`noise ${chained} warn\n${RESULT}\n`)])
+    const splitRead = await run([out(`noise ${TOKEN}`), pause, out(`${VK.slice(3)} warn\n`), pause, out(`${RESULT}\n`)])
+    expect(oneRead).toMatchObject({ class: 'success', output: `noise ${REDACTED} warn\n${RESULT}\n` })
+    expect(splitRead.output).toBe(oneRead.output)
+    expect(splitRead.class).toBe('success')
+    expect(leaks(splitRead.text, [TOKEN, VK])).toEqual([])
+  })
+
+  test('a UTF-8 character split between stdout reads still matches the value whole', async () => {
+    store.RELAY_TOKEN = 'QTOKключSynth'
+    const bytes = Buffer.from(`pre ${store.RELAY_TOKEN} post\n`)
+    const at = bytes.indexOf(Buffer.from('л')) + 1
+    const result = await run([out(bytes.subarray(0, at)), pause, out(bytes.subarray(at)), pause, out(`${RESULT}\n`)])
+    expect(result).toMatchObject({ class: 'success', output: `pre ${REDACTED} post\n${RESULT}\n` })
+    expect(leaks(result.text, [store.RELAY_TOKEN, VK])).toEqual([])
+  })
+
+  test('a UTF-8 character split between stderr reads withholds the whole output, stdout included', async () => {
+    store.RELAY_TOKEN = 'QTOKключSynth'
+    const bytes = Buffer.from(`warn ${store.RELAY_TOKEN} end\n`)
+    const at = bytes.indexOf(Buffer.from('л')) + 1
+    const result = await run([out('benign stdout\n'), err(bytes.subarray(0, at)), pause, err(bytes.subarray(at)), pause, out(`${RESULT}\n`)])
+    expect(result).toMatchObject({ class: 'success', output: WITHHELD })
+  })
+
+  test('a short value evicted by later benign output withholds the whole output, on either pipe', async () => {
+    store.RELAY_VK = 'Q7z'
+    const benign = 'b'.repeat(9_000)
+    const onStdout = await run([out(`early benign\nQ7z\n`), pause, out(`${benign}\n`), pause, out(`${RESULT}\n`)])
+    expect(onStdout).toMatchObject({ class: 'success', output: WITHHELD })
+    // The owned stderr tail keeps 8 KiB: the value is gone from it when it is read.
+    const onStderr = await run([out(`early benign stdout\n`), err('Q7z\n'), pause, err(benign), pause, out(`${RESULT}\n`)])
+    expect(onStderr).toMatchObject({ class: 'success', output: WITHHELD })
+    expect(onStderr.text).not.toContain('Q7z')
+  })
+
+  test('a timeout that stops capture mid-value withholds the value prefix; class timeout', async () => {
+    const result = await run([out(`partial ${TOKEN.slice(0, 6)}`), { hang: true }], 1_500)
+    expect(result).toMatchObject({ class: 'timeout', output: `partial ${REDACTED}` })
+    expect(leaks(result.text, [TOKEN])).toEqual([])
+  })
+
+  test('a result frame read before the end leaves the trailing value prefix undecided: withheld', async () => {
+    const result = await run([out(`${RESULT}\ntrailing ${VK.slice(0, 5)}`), { hang: true }], 5_000)
+    expect(result).toMatchObject({ class: 'success', output: `${RESULT}\ntrailing ${REDACTED}` })
+    expect(leaks(result.text, [VK])).toEqual([])
+  })
+
+  test('a helper holding stderr open past the leader exit and stdout EOF: the stderr value prefix is withheld', async () => {
+    const result = await run([{ helperHoldsStderr: true }, out('no frames\n'), err(`err ${TOKEN.slice(0, 7)}`)])
+    expect(result).toMatchObject({ class: 'relay-error', output: `no frames\n\nerr ${REDACTED}` })
+    expect(leaks(result.text, [TOKEN])).toEqual([])
+  })
+
+  test('the safe-output control: a clean end of file keeps trailing text that merely begins a value', async () => {
+    const result = await run([out(`done ${TOKEN.slice(0, 4)}`)])
+    expect(result).toMatchObject({ class: 'relay-error', output: `done ${TOKEN.slice(0, 4)}` })
+  })
+})

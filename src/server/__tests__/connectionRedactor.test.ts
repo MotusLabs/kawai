@@ -3,7 +3,8 @@
 // one span, buffers bounded by the longest value. PR1 runs seeded unshaped
 // sentinels split across chunk boundaries and overlapping each other, short
 // (1-3 character) values included: a text holding one is withheld whole.
-// The F7 property cuts a stderr tail at every front offset against a reference model.
+// The F7 property cuts a stderr tail at every front offset against a reference model;
+// the F1 property runs one raw-span model over stream chunkings, front cuts, and interrupted ends.
 import { describe, expect, test } from 'bun:test'
 import { ConnectionRedactor, MIN_SPAN_LENGTH, snapshotSecrets, tailCap, WITHHELD } from '../chat/connectionRedactor'
 import { REDACTED } from '../outbound/redact'
@@ -226,6 +227,131 @@ describe('F7 — a front-cut stderr tail against the reference model', () => {
         }
         // The reference model: every uppercase run removed, the filler kept whole.
         expect({ i, c, upper: /[A-Z]/.test(out), filler: out.split(REDACTED).join('') }).toEqual({ i, c, upper: false, filler: tail.replace(/[A-Z]+/g, '') })
+      }
+    }
+  })
+})
+
+describe('F1 — one raw-span model for the stream and the tail across every cut', () => {
+  test('the reviewer\'s split read: two values sharing one character, split right after the first match', () => {
+    const r = new ConnectionRedactor(['QWXYZ', 'ZJKLM'])
+    const one = r.stream()
+    const oneRead = one.push('QWXYZJKLM warn') + one.flush()
+    const split = r.stream()
+    const splitRead = split.push('QWXYZ') + split.push('JKLM warn') + split.flush()
+    expect(oneRead).toBe(`${REDACTED} warn`)
+    expect(splitRead).toBe(oneRead)
+  })
+
+  test('a value nested inside another is one span, in one read and across reads', () => {
+    const r = new ConnectionRedactor(['ABCDEFGH', 'CDEF'])
+    expect(r.redact('xx ABCDEFGH yy')).toBe(`xx ${REDACTED} yy`)
+    const s = r.stream()
+    expect(s.push('xx ABCDE') + s.push('FGH yy') + s.flush()).toBe(`xx ${REDACTED} yy`)
+  })
+
+  test('an interrupted end withholds a trailing value prefix; a clean end releases it', () => {
+    const r = new ConnectionRedactor(['QWXYZ-value'])
+    const cut = r.stream()
+    expect(cut.push('tail QWX') + cut.flush({ interrupted: true })).toBe(`tail ${REDACTED}`)
+    const clean = r.stream()
+    expect(clean.push('tail QWX') + clean.flush()).toBe('tail QWX')
+    expect(r.redactTail('tail QWX', { interrupted: true })).toBe(`tail ${REDACTED}`)
+    expect(r.redactTail('tail QWX')).toBe('tail QWX')
+  })
+
+  test('a retained window that cannot show its text is safe is withheld whole', () => {
+    const r = new ConnectionRedactor(['QWXYZ-value-long', 'Q7'])
+    // A cut front while a short value exists: an evicted occurrence decides nothing now.
+    expect(r.redactTail('benign text', { frontCut: true })).toBe(WITHHELD)
+    expect(r.redactTail('benign text')).toBe('benign text')
+    // An interior-only window of a value longer than the window.
+    const long = new ConnectionRedactor(['QWXYZ-value-long'])
+    expect(long.redactTail('Z-value', { frontCut: true })).toBe(WITHHELD)
+    // A per-chunk decode split a non-ASCII value: its parts match nothing.
+    const wide = new ConnectionRedactor(['QTOKключSynth'])
+    expect(wide.redactTail('warn QTOKк��ючSynth end')).toBe(WITHHELD)
+    expect(wide.redactTail('warn QTOKключSynth end')).toBe(`warn ${REDACTED} end`)
+  })
+
+  // Values use uppercase letters only (short ones E and F), filler lowercase
+  // letters that match no shape pattern, and every value is placed whole in
+  // the raw stream S (some chained by shared characters, some nested), so
+  // the raw-span model is exact: every uppercase run of S is credential text.
+  // Stream: for every 2-chunk split and random chunkings of S[0, e), the
+  // output equals S[0, e) with each uppercase run replaced by one marker, or
+  // is withheld exactly when S[0, e) holds a short value. Tail: for every
+  // front cut c and end e, the production order (redactTail, then the final
+  // redact) keeps every filler character and no uppercase one, or withholds
+  // exactly when the window cannot show its text is safe.
+  const CASES = 200
+  const letters = (next: () => number, min: number, max: number, from: string) => {
+    const length = min + Math.floor(next() * (max - min + 1))
+    let out = ''
+    for (let i = 0; i < length; i++) out += from[Math.floor(next() * from.length)]!
+    return out
+  }
+  test('seeded shared-character values never leak at any chunk split, front cut, or interrupted end (200 cases)', () => {
+    const next = rng(0xf1)
+    for (let i = 0; i < propertyCases(CASES); i++) {
+      const values = Array.from({ length: 1 + Math.floor(next() * 3) }, () => letters(next, MIN_SPAN_LENGTH, 12, 'ABCD'))
+      const base = values[0]!
+      if (next() < 0.7) values.push(base.slice(1 + Math.floor(next() * (base.length - 1))) + letters(next, 1, 6, 'ABCD'))
+      if (next() < 0.4 && base.length > MIN_SPAN_LENGTH) {
+        const from = Math.floor(next() * (base.length - MIN_SPAN_LENGTH))
+        values.push(base.slice(from, from + MIN_SPAN_LENGTH))
+      }
+      if (next() < 0.2) values.push(letters(next, 1, MIN_SPAN_LENGTH - 1, 'EF'))
+      let S = ''
+      for (let k = 0; k < 5; k++) {
+        S += letters(next, 0, 8, 'mnoqvwy ')
+        const value = values[Math.floor(next() * values.length)]!
+        const second = values.find(v => v !== value && [...value].some((_, j) => j > 0 && v.startsWith(value.slice(j))))
+        if (second && next() < 0.5) {
+          const j = [...value].findIndex((_, j) => j > 0 && second.startsWith(value.slice(j)))
+          S += value + second.slice(value.length - j)
+        } else if (next() < 0.8) S += value
+      }
+      const short = values.filter(v => v.length < MIN_SPAN_LENGTH)
+      const maxLength = Math.max(...values.map(v => v.length))
+      const r = new ConnectionRedactor(values)
+      for (const e of [S.length, Math.floor(next() * (S.length + 1))]) {
+        const prefix = S.slice(0, e)
+        const interrupted = e < S.length || next() < 0.5
+        const withheld = short.some(v => prefix.includes(v))
+        const model = prefix.replace(/[A-Z]+/g, REDACTED)
+        const chunkings: string[][] = []
+        for (let k = 0; k <= prefix.length; k++) chunkings.push([prefix.slice(0, k), prefix.slice(k)])
+        for (let t = 0; t < 5; t++) {
+          const parts: string[] = []
+          for (let at = 0; at < prefix.length;) {
+            const size = 1 + Math.floor(next() * 6)
+            parts.push(prefix.slice(at, at + size))
+            at += size
+          }
+          chunkings.push(parts)
+        }
+        for (const parts of chunkings) {
+          const stream = r.stream()
+          let out = ''
+          for (const part of parts) out += stream.push(part)
+          out += stream.flush({ interrupted })
+          if (withheld) {
+            expect({ i, e, parts, withheld: stream.withheld(), upper: /[A-Z]/.test(out) }).toEqual({ i, e, parts, withheld: true, upper: false })
+          } else {
+            expect({ i, e, parts, out }).toEqual({ i, e, parts, out: model })
+          }
+        }
+        for (let c = 0; c < e; c++) {
+          const window = S.slice(c, e)
+          const out = r.redact(r.redactTail(window, { frontCut: c > 0, interrupted }))
+          const lost = short.some(v => window.includes(v)) || (c > 0 && (short.length > 0 || maxLength >= window.length))
+          if (lost) {
+            expect({ i, c, e, out }).toEqual({ i, c, e, out: WITHHELD })
+            continue
+          }
+          expect({ i, c, e, upper: /[A-Z]/.test(out), filler: out.split(REDACTED).join('') }).toEqual({ i, c, e, upper: false, filler: window.replace(/[A-Z]+/g, '') })
+        }
       }
     }
   })
