@@ -42,9 +42,13 @@ export function snapshotSecrets(input: {
   return [...values]
 }
 
-/** Exact-value redaction over the union of every value's spans. */
-function redactExact(text: string, values: readonly string[]): { text: string; spans: Array<[number, number]> } {
-  const spans: Array<[number, number]> = []
+/**
+ * Exact-value redaction over the union of every value's spans. A `lead` span
+ * (a leading fragment) joins the union; when it stays a span of its own it is
+ * dropped without a marker.
+ */
+function redactExact(text: string, values: readonly string[], lead = 0): { text: string; spans: Array<[number, number]> } {
+  const spans: Array<[number, number]> = lead > 0 ? [[0, lead]] : []
   for (const value of values) {
     let at = text.indexOf(value)
     while (at >= 0) {
@@ -63,7 +67,7 @@ function redactExact(text: string, values: readonly string[]): { text: string; s
   let out = ''
   let cursor = 0
   for (const [start, end] of merged) {
-    out += text.slice(cursor, start) + REDACTED
+    out += text.slice(cursor, start) + (start === 0 && end === lead ? '' : REDACTED)
     cursor = end
   }
   return { text: out + text.slice(cursor), spans: merged }
@@ -96,9 +100,13 @@ export class ConnectionRedactor {
   /**
    * Redact a tail that may begin mid-value (a bounded buffer cut its front):
    * a leading proper suffix of any value is that value's fragment, which no
-   * exact match can find, so it is dropped first; the rest is redacted whole.
+   * exact match can find. Its span joins the complete-value spans found on the
+   * same original text, so a fragment that is also the front of another
+   * complete value never hides that value's remainder; short-value
+   * withholding reads the original text too.
    */
   redactTail(text: string): string {
+    if (this.withholds(text)) return WITHHELD
     let drop = 0
     for (const value of [...this.values, ...this.short]) {
       for (let k = Math.min(value.length - 1, text.length); k > drop; k--) {
@@ -108,7 +116,7 @@ export class ConnectionRedactor {
         }
       }
     }
-    return this.redact(text.slice(drop))
+    return redactShapes(redactExact(text, this.values, drop).text)
   }
 
   /** A chunk-safe stream: push chunks, read safe output, flush at the end. */

@@ -78,6 +78,24 @@ describe('exact-value redaction', () => {
     expect(r.redactTail('plain stderr')).toBe(r.redact('plain stderr'))
   })
 
+  test('a leading fragment that is also the front of a complete value never hides its remainder', () => {
+    // F7 round 5: a proper suffix of one value begins another complete value.
+    const r = new ConnectionRedactor(['other-FRONT-', 'FRONT-private-fixture-tail'])
+    expect(r.redactTail('FRONT-private-fixture-tail warning')).toBe(`${REDACTED} warning`)
+    // Every cut of the first value whose suffix overlaps the second's front, and the reverse order of values.
+    for (const values of [['other-FRONT-', 'FRONT-private-fixture-tail'], ['FRONT-private-fixture-tail', 'other-FRONT-']]) {
+      const red = new ConnectionRedactor(values)
+      for (let k = 1; k <= 'other-FRONT-'.length; k++) {
+        const text = `${'other-FRONT-'.slice(k)}FRONT-private-fixture-tail warning`
+        const out = red.redactTail(text)
+        expect({ k, leak: out.includes('private') || out.includes('tail') || out.includes('FRONT'), end: out.endsWith(' warning') }).toEqual({ k, leak: false, end: true })
+      }
+    }
+    // A short value is withheld on the original text, even inside a dropped fragment.
+    const short = new ConnectionRedactor(['long-Q7-value', 'Q7'])
+    expect(short.redactTail('Q7-value rest')).toBe(WITHHELD)
+  })
+
   test('the tail cap keeps the last characters', () => {
     expect(tailCap('0123456789', 4)).toBe('6789')
     expect(tailCap('ab', 4)).toBe('ab')

@@ -416,7 +416,10 @@ cancel, and after success — never only on timeout. Captured output is
 bounded (tail cap) before storage, and every part is redacted before the cap
 cuts it: a cut inside a value would leave a fragment no exact match finds. A
 bounded raw buffer (the owned stderr tail) may already begin mid-value, so a
-leading proper suffix of any credential value is dropped before its redaction.
+leading proper suffix of any credential value is removed as a span merged with
+the complete-value spans of the same original buffer (a fragment that also
+begins another complete value never hides its remainder), and short-value
+withholding reads that original buffer.
 
 **Redaction before every sink.** The classifier's redactor holds the full
 credential snapshot — every store value, the composed token, every composed
