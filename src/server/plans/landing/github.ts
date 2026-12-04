@@ -105,6 +105,48 @@ export async function ghPrView(repo: string, prNumber: number, options: GhComman
   return { ok: true, data: { ...parsed.data, mergeCommit: parsed.data.mergeCommit?.oid ?? null } }
 }
 
+export interface PrPins {
+  number: number
+  state: string
+  headRepository: string
+  isCrossRepository: boolean
+  headRefName: string
+  headRefOid: string
+  baseRefName: string
+  baseRefOid: string
+  mergeable: string | null
+}
+
+const PR_PIN_FIELDS = 'number,state,headRepository,headRepositoryOwner,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid'
+
+/** Read the numbered PR in its canonical repo. The final pin read needs only identity. */
+export async function ghPrPins(repo: string, prNumber: number, read: 'mergeability' | 'identity', options: GhCommandOptions = {}): Promise<GithubOutcome<PrPins>> {
+  const fields = read === 'mergeability' ? `${PR_PIN_FIELDS},mergeable` : PR_PIN_FIELDS
+  const args = ['pr', 'view', String(prNumber), '-R', repo, '--json', fields]
+  const result = await call(args, options)
+  if (!result.ok) return result
+  const parsed = json<Record<string, unknown> | null>(result.stdout)
+  const data = parsed.ok ? parsed.data : null
+  const owner = (data?.headRepositoryOwner as { login?: unknown } | null)?.login
+  const name = (data?.headRepository as { name?: unknown } | null)?.name
+  if (data == null || typeof data.number !== 'number' || !Number.isSafeInteger(data.number) || data.number < 1
+    || typeof data.state !== 'string' || typeof data.isCrossRepository !== 'boolean'
+    || typeof owner !== 'string' || owner === '' || typeof name !== 'string' || name === ''
+    || typeof data.headRefName !== 'string' || typeof data.baseRefName !== 'string'
+    || !isGithubCommitOid(data.headRefOid) || !isGithubCommitOid(data.baseRefOid)) {
+    return { ok: false, error: { argv: ['gh', ...args], exitCode: 0, httpStatus: null, message: 'the pull request response has incomplete identity' } }
+  }
+  return { ok: true, data: {
+    number: data.number, state: data.state, headRepository: `${owner}/${name}`, isCrossRepository: data.isCrossRepository,
+    headRefName: data.headRefName, headRefOid: data.headRefOid, baseRefName: data.baseRefName, baseRefOid: data.baseRefOid,
+    mergeable: typeof data.mergeable === 'string' ? data.mergeable : null,
+  } }
+}
+
+export function isGithubCommitOid(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 40 && /^[0-9a-f]+$/.test(value)
+}
+
 /** Rerun the failed jobs of one Actions workflow run (D10). */
 export async function ghRerunFailed(repo: string, runId: number, options: GhCommandOptions = {}): Promise<GithubOutcome<null>> {
   const result = await call(['run', 'rerun', String(runId), '--failed', '-R', repo], options)

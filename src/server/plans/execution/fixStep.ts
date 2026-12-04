@@ -21,6 +21,7 @@ import type { ChangePatch } from './executionPatch'
 import type { ChangeRow, RoundRow } from './executionRows'
 import type { ExecutionStore } from './executionStore'
 import { fixFindings } from './fixFindings'
+import { conflictCorrectionDue } from './conflictFailure'
 
 export interface FixStepDeps {
   store: ExecutionStore
@@ -67,12 +68,20 @@ export async function sendRoundFix(deps: FixStepDeps, row: ChangeRow, round: Rou
     fixRounds: options.fixRounds,
     ...(options.diagnosis ? { diagnosis: options.diagnosis } : {}),
   }
+  const attempt = await ensureFixAttempt(deps.dispatch, input)
+  const conflict = round.preReviewConflict?.kind === 'omitted-base'
+  const stillDue = () => attempt !== null && conflictCorrectionDue({ executions: deps.store, tasks: deps.tasks.store }, row, round, attempt.id)
+  // A raced or refused correction mint cannot account for a conflict failure.
+  if (conflict && !stillDue()) return false
   const leave = (): void => {
+    if (conflict && !stillDue()) throw new Error('The conflict correction moved before accounting')
     deps.store.transition(row.executionId, row.change, row, { state: 'implementing', step: null, fixRounds: options.fixRounds, ...options.patch })
     options.within?.()
   }
-  const attempt = await ensureFixAttempt(deps.dispatch, input)
-  const sent = attempt !== null && gate?.(row.change) !== true && await dispatchFix(deps.dispatch, input, attempt, leave)
+  const execution = conflict ? deps.store.execution(row.executionId) : null
+  const covered = execution !== null ? deps.dispatch.covered?.(execution, row.change) ?? gate?.(row.change) : gate?.(row.change)
+  const sent = attempt !== null && covered !== true && await dispatchFix(deps.dispatch, input, attempt, leave)
+  if (conflict && !sent && !stillDue()) return false
   // Held, yielded, or no row: nothing went out, and the transition and close commit alone.
   if (!sent) deps.store.db.transaction(leave)()
   return true

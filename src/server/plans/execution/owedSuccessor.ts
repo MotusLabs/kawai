@@ -32,19 +32,21 @@ export interface OwedSuccessorDeps {
  * with the route re-derived from the change row. Null when the execution is
  * gone. The planner's group is never read: the route is the change's.
  */
-export function currentOwedRow(deps: OwedSuccessorDeps, input: { executionId: string; change: string }, newest: AttemptRow): AttemptRow | null {
+export function currentOwedRow(deps: OwedSuccessorDeps, input: { executionId: string; change: string }, newest: AttemptRow, refreshTaskPin = false): AttemptRow | null {
   const execution = deps.executions.execution(input.executionId)
   const change = deps.executions.change(input.executionId, input.change)
   if (execution === null || change === null) return null
   const revision = deps.plans.revision(execution.planId, execution.revision)
   const route = revision === null ? null : routeOf(revision.content, change)
   const profiles = route?.profiles ?? newest.manifest.roleProfiles
+  const taskRevision = deps.taskRevisionOf(newest.manifest.task.id) ?? newest.manifest.task.revision
   const samePins = newest.manifest.plan.revision === execution.revision && newest.manifest.plan.contentHash === execution.contentHash
-  if (samePins && JSON.stringify(newest.manifest.roleProfiles) === JSON.stringify(profiles)) return newest
+  if (samePins && (!refreshTaskPin || taskRevision === newest.manifest.task.revision)
+    && JSON.stringify(newest.manifest.roleProfiles) === JSON.stringify(profiles)) return newest
   const manifest: AttemptManifest = {
     ...structuredClone(newest.manifest),
     plan: { id: execution.planId, revision: execution.revision, contentHash: execution.contentHash },
-    task: { id: newest.manifest.task.id, revision: deps.taskRevisionOf(newest.manifest.task.id) ?? newest.manifest.task.revision },
+    task: { id: newest.manifest.task.id, revision: taskRevision },
     validation: { reportId: execution.reportId, inputHash: execution.inputHash },
     roleProfiles: profiles,
   }

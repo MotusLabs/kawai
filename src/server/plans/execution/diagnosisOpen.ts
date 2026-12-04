@@ -102,7 +102,9 @@ export function openDiagnosisIfDue(deps: DiagnosisDeps, change: ChangeRow, round
       teamId: deps.team.teamId, planId: execution.planId, executionId: change.executionId, change: change.change, kind: 'convergence', episodeKey: diagnosis.id,
       detail: { stage: 'kawai', holder: null, progress: null, activity: null, stall }, messageId: card.messageId,
     })
-    deps.executions.transition(change.executionId, change.change, fresh, { state: 'gating', step: 'diagnosing' })
+    deps.executions.transition(change.executionId, change.change, fresh, { state: 'gating', step: 'diagnosing',
+      ...(round.preReviewConflict?.kind === 'omitted-base' && backstop.reached ? { fixRounds: backstop.count } : {}),
+    })
     deps.tasks.appendJournal(taskId, SYSTEM_ACTOR,
       `Round ${round.number} failed and opened diagnosis ${diagnosis.id} instead of a fix round (card ${card.id}): ${signals.map(signalLine).join('; ')}`)
     return diagnosis

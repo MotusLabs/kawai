@@ -155,6 +155,7 @@ describe('bringing the branch up to date (14.2)', () => {
     expect(h.gh.merges).toHaveLength(0)
   })
 
+  // @covers: plan-landing › A conflicting base merge returns the change as an update attempt › A conflict with a landed change
   test('a real conflict returns an update attempt naming the file, with no branch update', async () => {
     const executionId = await startedExecution(h, [{ change: 'up-e' }])
     await h.tick()
