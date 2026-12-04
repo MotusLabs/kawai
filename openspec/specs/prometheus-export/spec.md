@@ -6,11 +6,11 @@ Expose Kawai's process observations to an optional Prometheus scraper as bounded
 ## Requirements
 
 ### Requirement: Prometheus integration is optional
-Kawai SHALL operate chats, tasks, observation collection and reports without Prometheus configured or reachable. Metrics export SHALL be disabled by default. Invalid export configuration SHALL disable the endpoint with a diagnostic rather than prevent core operation.
+Kawai SHALL operate chats, tasks, observation collection, recommendations, reports and daily digests without Prometheus configured or reachable. Metrics export SHALL be disabled by default. Invalid export configuration SHALL disable the endpoint with a diagnostic rather than prevent core operation.
 
 #### Scenario: No Prometheus
 - **WHEN** no export configuration exists
-- **THEN** Kawai records observations and serves reports normally
+- **THEN** Kawai records observations and generates recommendations and digests normally
 
 #### Scenario: Scraper unavailable
 - **WHEN** Prometheus stops scraping
@@ -35,7 +35,7 @@ Exported metrics SHALL use a bounded label allowlist for team, group, provider, 
 - **THEN** freshness/availability measurements expose that condition and no gauge falsely reports zero usage as fresh
 
 ### Requirement: Export distinguishes counters histograms and current gauges
-Kawai SHALL export cumulative event/token counters, duration/token histograms, and current queue and collection-health gauges with documented units, scopes and coverage. Each histogram SHALL expose count and sum. Windowed percentiles SHALL NOT be exported as cumulative counters or used as observations in another histogram.
+Kawai SHALL export cumulative event/token counters, duration/token histograms, and current queue, blocked-work, open-age, quota and collection-health gauges with documented units, scopes and coverage. Each histogram SHALL expose count and sum. Windowed percentiles SHALL NOT be exported as cumulative counters or used as observations in another histogram.
 
 #### Scenario: Completion distribution
 - **WHEN** a task first accepts a result

@@ -1,4 +1,4 @@
-// @reads: openspec/changes/process-quota-history-and-incident-advice/design.md
+// @reads: openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md
 // Table E (process-quota-history-and-incident-advice D4): alternatives frozen
 // at an incident cutoff. Each row records its incident through the
 // production LimitEventStore (or the context flag hook), which ManagerAdvice
@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { adviceHarness, MIN, recommendations, T0, type AdviceHarness } from './helpers/adviceHarness'
 
-const DESIGN = path.join(import.meta.dir, '../../../openspec/changes/process-quota-history-and-incident-advice/design.md')
+const DESIGN = path.join(import.meta.dir, '../../../openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md')
 
 let h!: AdviceHarness
 let live = false

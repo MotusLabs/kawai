@@ -124,3 +124,50 @@ Kawai SHALL expose which observation sources are installed, available, unsupport
 #### Scenario: Independent foundation
 - **WHEN** managed turn/task observation sources are available but shared-provider or canonical incident adapters are not
 - **THEN** supported facts are recorded with their actual identity and coverage, unavailable sources are identified, and no account-capacity or canonical-incident facts are invented
+
+### Requirement: Quota observations preserve identity and freshness
+Quota history SHALL retain the effective provider/account identity, applicable model and window scope, reported usage/reset, source, per-window observation time, receipt time and collection outcome. A failed or status-only update SHALL NOT freshen older window values. Provider catalog changes SHALL NOT relabel past observations.
+
+#### Scenario: Host-login fallback
+- **WHEN** a routed model's report describes an unrelated host Claude login
+- **THEN** the report retains that source and does not establish capacity for the routed provider
+
+#### Scenario: Failed refresh
+- **WHEN** a refresh fails after a successful quota observation
+- **THEN** both the failure and the old observation remain visible with the old window timestamp
+
+### Requirement: Incident alternatives use facts available at the time
+At quota/context incidents Kawai SHALL freeze the eligible alternatives, routing constraints, effective cooldowns and latest known quota observations with their age. Historical analysis SHALL use observations available by the incident time and SHALL NOT substitute later quota reports or today's configuration.
+
+#### Scenario: Capacity arrives later
+- **WHEN** provider B first reports capacity after provider A's incident
+- **THEN** the original incident shows B's capacity as unknown and later advice is a new assessment
+
+### Requirement: Recommendation evidence outlives observation detail
+Incident recommendations, their immutable assessments and frozen evidence summaries SHALL survive observation pruning. A detailed link to a pruned observation SHALL state that the record expired instead of disappearing.
+
+#### Scenario: Detail pruned
+- **WHEN** an observation referenced by an older recommendation is pruned
+- **THEN** its frozen evidence summary remains readable and its detailed link states that the record expired
+
+### Requirement: Stage and execution state are independent
+Kawai SHALL retain workflow-stage intervals for implementation, review, fixes, QA and acceptance and independently retain execution and waiting intervals. Queueing, model activity, tools, human requests, quota, context, CI, dependencies, staffing, landing slots, holds and pauses SHALL be distinguishable when known. Unsupported or unobserved intervals SHALL be unknown.
+
+#### Scenario: Review queue
+- **WHEN** a review handoff waits 90 minutes before a reviewer starts a 20-minute turn
+- **THEN** the review stage shows its queue delay separately from observed reviewer execution
+
+#### Scenario: Intentional hold
+- **WHEN** a plan change is held by its owner
+- **THEN** the hold contributes to elapsed completion time, is identified as intentional waiting, and is not classified as slow model execution
+
+### Requirement: Parallel execution does not inflate task elapsed time
+Task elapsed breakdowns SHALL use non-overlapping intervals with a declared attribution rule and show concurrent causes in drill-down. Accumulated agent durations SHALL be reported separately and SHALL be allowed to exceed task elapsed time. Open tasks SHALL show age and current stage/waits alongside completion cohorts.
+
+#### Scenario: Concurrent reviewers
+- **WHEN** two reviewers work simultaneously for 20 minutes
+- **THEN** accumulated reviewer execution is 40 minutes while the task's elapsed review interval is 20 minutes
+
+#### Scenario: Long-running incomplete task
+- **WHEN** a task has no accepted result after two days
+- **THEN** it remains visible with its age and waits and is not treated as a zero-duration completion
