@@ -3,7 +3,8 @@
 // export disabled (the e2e server sets no KAWAI_METRICS_* variable). A fixture
 // team works one task from dispatch to acceptance: the dev's chat turn, the
 // dev's result, a quota incident with frozen advice, the human's review
-// handoff, the reviewer's pass and the human's acceptance. The Metrics tab
+// handoff and acceptance in the Tasks view (the server's own handoff
+// composition), and the reviewer's pass between them. The Metrics tab
 // shows the stage partition; the human accepts the advice there, which
 // dispatches and edits nothing. A restart is the production workflow
 // composition (`ProcessWorkflow`, what the manager starts) opening the same
@@ -22,6 +23,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { openTasks, reopenTask } from './support/taskResults'
 import { ensureSessions } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
@@ -32,11 +34,12 @@ function isolatedDb(): string {
   return dbPath
 }
 
-// Scripts answer after a marker through process.stdout.write: the stores log
-// to stdout too, and FORCE_COLOR colors console.log's numbers.
+// Scripts answer between two markers through process.stdout.write: the stores
+// log to stdout too (closing the database among them), and FORCE_COLOR colors
+// console.log's numbers.
 function bunScript<T>(script: string, input: unknown): T {
   const out = execFileSync('bun', ['-e', script], { cwd: process.cwd(), input: JSON.stringify(input), encoding: 'utf8' })
-  return JSON.parse(out.split('@@out@@').at(-1)!) as T
+  return JSON.parse(out.split('@@out@@').at(-1)!.split('@@end@@')[0]!) as T
 }
 
 function countOf(table: string, sessionId: string): number {
@@ -45,7 +48,7 @@ function countOf(table: string, sessionId: string): number {
     const [file, table, sessionId] = JSON.parse(await Bun.stdin.text());
     const db = new Database(file, { readonly: true });
     db.exec('PRAGMA busy_timeout = 5000');
-    process.stdout.write('@@out@@' + db.prepare('SELECT COUNT(*) AS n FROM ' + table + ' WHERE session_id = ?').get(sessionId).n);
+    process.stdout.write('@@out@@' + db.prepare('SELECT COUNT(*) AS n FROM ' + table + ' WHERE session_id = ?').get(sessionId).n + '@@end@@');
   `, [isolatedDb(), table, sessionId])
 }
 
@@ -70,9 +73,9 @@ const COMMON = `
   import { effectCounts } from './src/server/__tests__/helpers/workflowFixtures';
 `
 
-/** Dispatch → quota incident → human handoff → review → acceptance, through the task services and stores. */
-function work(root: string, ids: { lead: string; dev: string; reviewer: string }) {
-  return bunScript<{ teamId: string; taskId: string; recommendationId: string; effects: Record<string, number> }>(`${COMMON}
+/** Dispatch → the dev's result → a quota incident with frozen advice, through the task services and stores. */
+function work(root: string, ids: { lead: string; dev: string }) {
+  return bunScript<{ teamId: string; taskId: string; resultId: string; recommendationId: string }>(`${COMMON}
     import { AssignmentStore } from './src/server/team/assignmentStore';
     import { MailboxStore } from './src/server/team/mailboxStore';
     import { TaskStore } from './src/server/team/taskStore';
@@ -90,7 +93,6 @@ function work(root: string, ids: { lead: string; dev: string; reviewer: string }
     const tasks = new TaskService(new TaskStore(sessions.db, mail, new AssignmentStore(sessions.db, mail)), deps);
     const results = new TaskResultService(tasks, deps);
     const team = await resolveTeam(root);
-    const human = { kind: 'human', team };
     const lead = taskHandlers(tasks, ids.lead, results);
     const dev = taskHandlers(tasks, ids.dev, results);
     const task = await retryOnSqliteBusy(() => lead.task_create({ title: 'Walkthrough task', direction: 'Build it' }));
@@ -103,12 +105,41 @@ function work(root: string, ids: { lead: string; dev: string; reviewer: string }
       report: { status: 'limited', source: 'provider', receivedAt: now, windows: [{ key: 'zai:time_limit', label: 'Tool calls', percentUsed: 100, resetsAt: null }] } });
     const recommendationId = seedRecommendation(sessions.db, team.teamId, { id: 'walkthrough-incident', at: now });
     appendAssessment(sessions.db, recommendationId, advice('wait'), { at: now });
-    await retryOnSqliteBusy(() => results.handoff(human, task.id, { kind: 'review', resultId: result.id, target: { kind: 'session', id: ids.reviewer }, instructions: 'Review it', expectedResponse: null }));
-    await taskHandlers(tasks, ids.reviewer, results).task_submit_findings({ task_id: task.id, result_id: result.id, kind: 'review', verdict: 'pass', findings: 'Looks right' });
-    await retryOnSqliteBusy(() => results.accept(human, task.id, result.id, 'Reviewed'));
-    process.stdout.write('@@out@@' + JSON.stringify({ teamId: team.teamId, taskId: task.id, recommendationId, effects: effectCounts(sessions.db) }));
+    process.stdout.write('@@out@@' + JSON.stringify({ teamId: team.teamId, taskId: task.id, resultId: result.id, recommendationId }) + '@@end@@');
     sessions.close();
   `, [isolatedDb(), root, ids])
+}
+
+/** The reviewer's pass on the result: findings are the reviewing agent's tool call, which no fixture chat makes. */
+function review(root: string, reviewer: string, taskId: string, resultId: string) {
+  bunScript<null>(`${COMMON}
+    import { AssignmentStore } from './src/server/team/assignmentStore';
+    import { MailboxStore } from './src/server/team/mailboxStore';
+    import { TaskStore } from './src/server/team/taskStore';
+    import { TaskService } from './src/server/team/TaskService';
+    import { TaskResultService } from './src/server/team/TaskResultService';
+    import { taskHandlers } from './src/server/team/taskTools';
+    const [file, reviewer, taskId, resultId] = JSON.parse(await Bun.stdin.text());
+    const sessions = initDatabase({ path: file });
+    sessions.db.exec('PRAGMA busy_timeout = 5000');
+    const deps = { getSession: id => sessions.getChatSession(id) };
+    const mail = new MailboxStore(sessions.db);
+    const tasks = new TaskService(new TaskStore(sessions.db, mail, new AssignmentStore(sessions.db, mail)), deps);
+    const results = new TaskResultService(tasks, deps);
+    await retryOnSqliteBusy(() => taskHandlers(tasks, reviewer, results).task_submit_findings({ task_id: taskId, result_id: resultId, kind: 'review', verdict: 'pass', findings: 'Looks right' }));
+    process.stdout.write('@@out@@null@@end@@');
+    sessions.close();
+  `, [isolatedDb(), reviewer, taskId, resultId])
+}
+
+/** The effect tables' row counts (dispatches, mail, task writes). */
+function effects() {
+  return bunScript<Record<string, number>>(`${COMMON}
+    const [file] = JSON.parse(await Bun.stdin.text());
+    const sessions = initDatabase({ path: file });
+    process.stdout.write('@@out@@' + JSON.stringify(effectCounts(sessions.db)) + '@@end@@');
+    sessions.close();
+  `, [isolatedDb()])
 }
 
 /** A restart two days later, then pruning: the production workflow composition over the same database. */
@@ -130,7 +161,7 @@ function restartAndPrune(teamId: string, at: number) {
     const before = JSON.stringify([db.prepare('SELECT * FROM process_digests ORDER BY id').all(), db.prepare('SELECT * FROM process_advice_decisions ORDER BY id').all()]);
     // Age interval detail past its 14 days, then the real retention pass.
     db.prepare("UPDATE process_observations SET recorded_at = ? WHERE kind IN ('tool', 'turn_start')").run(new Date(at - 15 * 86400000).toISOString());
-    await retryOnSqliteBusy(async () => new ObservationStore(db).prune());
+    await retryOnSqliteBusy(async () => new ObservationStore(db, now).prune());
     const after = JSON.stringify([db.prepare('SELECT * FROM process_digests ORDER BY id').all(), db.prepare('SELECT * FROM process_advice_decisions ORDER BY id').all()]);
     if (before !== after) throw new Error('pruning rewrote a digest or a decision');
     process.stdout.write('@@out@@' + JSON.stringify({
@@ -138,7 +169,7 @@ function restartAndPrune(teamId: string, at: number) {
       misses: db.prepare('SELECT skipped_dates_json AS s FROM process_digest_misses WHERE team_id = ?').all(teamId).map(r => JSON.parse(r.s)),
       decisions: db.prepare('SELECT COUNT(*) AS n FROM process_advice_decisions WHERE team_id = ?').get(teamId).n,
       prunedDetail: db.prepare("SELECT COUNT(*) AS n FROM process_observations WHERE kind = 'tool' AND team_id = ?").get(teamId).n,
-    }));
+    }) + '@@end@@');
     sessions.close();
   `, [isolatedDb(), teamId, at])
 }
@@ -182,7 +213,7 @@ function exportBranch(copy: string, teamId: string) {
     process.stdout.write('@@out@@' + JSON.stringify({
       missing, wrong, ok: second.status, before, after: total(text),
       quotaSeries: text.split('\\n').filter(l => l.startsWith('kawai_provider_quota_used_ratio{') && !l.includes('="other"')),
-    }));
+    }) + '@@end@@');
     sessions.close();
   `, [copy, teamId])
 }
@@ -207,7 +238,26 @@ test('walkthrough: dispatch, quota incident, human handoff, review, acceptance, 
     await page.getByLabel('Message Claude').fill('tool fail')
     await page.getByLabel('Message Claude').press('Enter')
     await expect.poll(() => countOf('chat_turn_usage', reviewer), { timeout: 15_000 }).toBeGreaterThan(0)
-    const done = work(root, { lead, dev, reviewer })
+    const done = work(root, { lead, dev })
+
+    // The human's review handoff and acceptance, through the Tasks view: the server's own handoff composition.
+    await openTasks(page, root)
+    await reopenTask(page, done.taskId, root)
+    const detail = page.getByTestId('task-detail')
+    await detail.getByTestId('task-handoff-review').click()
+    const form = detail.getByTestId('task-handoff-form')
+    await form.getByLabel('Request review role').selectOption('reviewers')
+    await form.getByLabel('Request review instructions').fill('Review it')
+    await form.getByTestId('task-handoff-send').click()
+    await expect(page.getByTestId('task-outstanding-assignment')).toContainText('group reviewers')
+    review(root, reviewer, done.taskId, done.resultId)
+    await reopenTask(page, done.taskId, root)
+    await detail.getByTestId('task-accept').click()
+    const reason = detail.getByLabel('Acceptance reason')
+    if (await reason.isVisible().catch(() => false)) await reason.fill('Reviewed')
+    await detail.getByTestId('task-accept-confirm-button').click()
+    await expect(detail.getByTestId('task-detail-status')).toHaveText('done')
+    const before = effects()
 
     // The Metrics tab: the stage partition of the accepted task and the incident's advice.
     await page.evaluate(teamKey => { window.location.hash = `#/team/${encodeURIComponent(teamKey)}/metrics/7d` }, root)
@@ -223,13 +273,8 @@ test('walkthrough: dispatch, quota incident, human handoff, review, acceptance, 
     await expect(page.getByTestId('advice-current-decision')).toBeVisible()
     await page.getByTestId('metrics-view').screenshot({ path: info.outputPath('walkthrough-advice-accepted.png') })
     // Accepting advice dispatched nothing and edited nothing (Table H).
-    const after = bunScript<Record<string, number>>(`${COMMON}
-      const [file] = JSON.parse(await Bun.stdin.text());
-      const sessions = initDatabase({ path: file });
-      process.stdout.write('@@out@@' + JSON.stringify(effectCounts(sessions.db)));
-      sessions.close();
-    `, [isolatedDb()])
-    expect(after).toEqual(done.effects)
+    const after = effects()
+    expect(after).toEqual(before)
 
     // A restart two days later at 10:00 UTC: one catch-up, the skipped date named, pruning rewrites nothing.
     const today = new Date()
