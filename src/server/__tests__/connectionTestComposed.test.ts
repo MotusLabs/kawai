@@ -161,32 +161,33 @@ describe('CT9 a relay echo of values holding JSON-escaped characters, through th
   }
   // Synthetic values: SYNTH marks every special value, "composed" every control value.
   const SPECIAL = { RELAY_TOKEN: 'tokSYNTH\\9931"q', RELAY_VK: 'vkSYNTH\\"\t2207' }
-  for (const shape of ['plain', 'json'] as const) {
-    // @covers: provider-setup › Diagnostic output is redacted before any sink › Echoed secret is redacted
-    test(`a ${shape} 403 echo: a backslash, quote, or tab value is unreadable at every decode level; plain values stay redacted output`, async () => {
-      route = echo(shape)
-      // One manager: its snapshot reads `env` at each test, so the control and the special run share it.
-      const { runTest } = await composed()
-      const control = await runTest()
-      if (control.kind !== 'result') throw new Error(`unexpected ${control.kind}`)
-      // The ordinary safe-output control: the card keeps its output, the values redacted.
-      expect(control.output).toBeDefined()
-      expect(control.output).not.toBe(WITHHELD)
-      expect(control.output!).toContain(REDACTED)
-      expect(readings(control).some(reading => reading.includes('composed'))).toBe(false)
-      env = { ...SPECIAL }
-      const relayed = record()
-      const result = await runTest()
-      if (result.kind !== 'result') throw new Error(`unexpected ${result.kind}`)
-      // The relay saw the real values: the echo carried them into the CLI's stream-JSON.
-      expect(record().env.ANTHROPIC_AUTH_TOKEN).toBe(SPECIAL.RELAY_TOKEN)
-      expect(relayed.env.ANTHROPIC_AUTH_TOKEN).toBe('tok-composed-1931')
-      expect(readings(result).some(reading => reading.includes('SYNTH'))).toBe(false)
-      expect(result.output).toBe(WITHHELD)
-      // Release never changes the outcome.
-      expect(result.diagnostic.class).toBe(control.diagnostic.class)
-    })
+  const echoCase = async (shape: 'plain' | 'json') => {
+    route = echo(shape)
+    // One manager: its snapshot reads `env` at each test, so the control and the special run share it.
+    const { runTest } = await composed()
+    const control = await runTest()
+    if (control.kind !== 'result') throw new Error(`unexpected ${control.kind}`)
+    // The ordinary safe-output control: the card keeps its output, the values redacted.
+    expect(control.output).toBeDefined()
+    expect(control.output).not.toBe(WITHHELD)
+    expect(control.output!).toContain(REDACTED)
+    expect(readings(control).some(reading => reading.includes('composed'))).toBe(false)
+    env = { ...SPECIAL }
+    const relayed = record()
+    const result = await runTest()
+    if (result.kind !== 'result') throw new Error(`unexpected ${result.kind}`)
+    // The relay saw the real values: the echo carried them into the CLI's stream-JSON.
+    expect(record().env.ANTHROPIC_AUTH_TOKEN).toBe(SPECIAL.RELAY_TOKEN)
+    expect(relayed.env.ANTHROPIC_AUTH_TOKEN).toBe('tok-composed-1931')
+    expect(readings(result).some(reading => reading.includes('SYNTH'))).toBe(false)
+    expect(result.output).toBe(WITHHELD)
+    // Release never changes the outcome.
+    expect(result.diagnostic.class).toBe(control.diagnostic.class)
   }
+  // @covers: provider-setup › Diagnostic output is redacted before any sink › Echoed secret is redacted
+  test('a plain 403 echo: a backslash, quote, or tab value is unreadable at every decode level; plain values stay redacted output', () => echoCase('plain'))
+  // @covers: provider-setup › Diagnostic output is redacted before any sink › Echoed secret is redacted
+  test('a json 403 echo: a backslash, quote, or tab value is unreadable at every decode level; plain values stay redacted output', () => echoCase('json'))
 })
 
 describe('SFW5 models adapter → availability cache → picker payload', () => {
