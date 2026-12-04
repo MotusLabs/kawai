@@ -228,7 +228,7 @@ export class ConnectionTester {
       // itself a bounded raw buffer, so its front may begin mid-value.
       const rawStderr = owned.stderrTail()
       const stderr = rawStderr ? redactor.redactTail(rawStderr, { frontCut: rawStderr.length >= STDERR_RETAINED, interrupted: true }) : ''
-      // A withheld part withholds the whole output (I2: a short credential value).
+      // A withheld part withholds the whole output (I2: a short value, or a text not literal-only).
       const output = out.withheld() || stderr === WITHHELD ? WITHHELD : tailCap(`${tail}${stderr ? `\n${stderr}` : ''}`, OUTPUT_TAIL)
       if (ended === 'aborted') return finish(signal?.aborted ? { kind: 'cancelled' } : { kind: 'timeout', boundMs: budgetMs }, { list, output })
       const structured = seen.evidence && (seen.evidence.type !== null || seen.evidence.code !== null) ? { type: seen.evidence.type, code: seen.evidence.code } : null

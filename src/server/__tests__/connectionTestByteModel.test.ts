@@ -184,6 +184,9 @@ function modelOutput(values: Values, stdoutText: string, stdoutBytes: number, st
   const maxLength = Math.max(...[...values.long, ...values.short].map(v => v.length))
   if (short(shown)) return WITHHELD
   const frontCut = stderrWindow.length >= STDERR_TAIL
+  // A cut front shows whole lines only: no newline withholds the whole output.
+  if (frontCut && !stderrWindow.includes('\n')) return WITHHELD
+  if (frontCut) stderrWindow = stderrWindow.slice(stderrWindow.indexOf('\n') + 1)
   if (stderrWindow && (short(stderrWindow) || (frontCut && (values.short.length > 0 || maxLength >= stderrWindow.length)) || (stderrWindow.includes('�') && nonAscii(values)))) return WITHHELD
   // Every credential character of the shown text is inside one marked run:
   // whole occurrences, and an undecided end's trailing value prefix. (A clean
@@ -245,6 +248,8 @@ describe('PR1 byte level — the composed card against one reference model', () 
       if (mode === 'long') {
         const region = drawText(next, values, false)
         errText = region + 'a'.repeat(STDERR_TAIL - region.length + Math.floor(next() * region.length))
+        // Most long tails hold a later line, which the cut front leaves whole.
+        if (next() < 0.7) errText += `\n${drawText(next, values, false)}`
       }
       // Stderr capture stops at any byte, as an undecided end may: mid-value and mid-character included.
       const errBytes = Buffer.from(errText)

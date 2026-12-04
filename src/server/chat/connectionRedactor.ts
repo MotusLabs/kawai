@@ -15,13 +15,67 @@
 // inferable from what surrounds the gap, so a text holding one is withheld
 // whole: the stream emits the notice once and nothing after it, and its
 // `withheld()` tells the consumer to replace what it already emitted.
+// Release has one boundary on top of that: a text is shown only when its
+// literal characters are its only reading for the credentials (`literalOnly`).
+// A JSON escape that decodes, at any nesting level, to a character of a
+// value would spell part of that value in a form no exact match sees, so
+// such a text is withheld whole; when no escape does, every value character
+// of every decoded reading is a literal one, which the exact pass covers.
 import { redact as redactShapes, REDACTED } from '../outbound/redact'
 
 /** Values at least this long are cut out exactly; a shorter one withholds the whole text. */
 export const MIN_SPAN_LENGTH = 4
 
 /** What a withheld text reads as: fixed, so it says nothing about the value. */
-export const WITHHELD = '‹output withheld: it contains a short credential value›'
+export const WITHHELD = '‹output withheld: it may contain a credential value›'
+
+/** JSON nesting levels decoded before a text still holding escapes counts as unreadable. */
+const MAX_ESCAPE_LEVELS = 8
+const SIMPLE_ESCAPES: Record<string, string> = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
+
+/**
+ * Whether a text's literal characters are its only reading for the given
+ * value characters: decode its JSON string escapes level by level; false when
+ * a decoded escape is one of `chars`, when escapes remain after
+ * MAX_ESCAPE_LEVELS, or (an undecided end) when a level ends in an
+ * unfinished escape, which could still become any character.
+ */
+export function literalOnly(text: string, chars: ReadonlySet<string>, end: { undecided?: boolean } = {}): boolean {
+  if (chars.size === 0) return true
+  let level = text
+  for (let depth = 0; depth < MAX_ESCAPE_LEVELS; depth++) {
+    let out = ''
+    let decoded = false
+    for (let i = 0; i < level.length; i++) {
+      const ch = level[i]!
+      if (ch !== '\\') {
+        out += ch
+        continue
+      }
+      const next = level[i + 1]
+      let value: string | undefined
+      let width = 2
+      if (next !== undefined && next in SIMPLE_ESCAPES) value = SIMPLE_ESCAPES[next]
+      else if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(level.slice(i + 2, i + 6))) {
+        value = String.fromCharCode(parseInt(level.slice(i + 2, i + 6), 16))
+        width = 6
+      } else if (end.undecided && (next === undefined || (next === 'u' && /^[0-9a-fA-F]{0,3}$/.test(level.slice(i + 2))))) {
+        return false
+      }
+      if (value === undefined) {
+        out += ch
+        continue
+      }
+      if (chars.has(value)) return false
+      out += value
+      decoded = true
+      i += width - 1
+    }
+    if (!decoded) return true
+    level = out
+  }
+  return false
+}
 
 /** The secret values of one launch: snapshot values plus the composed token and header values. */
 export function snapshotSecrets(input: {
@@ -111,12 +165,25 @@ export class ConnectionRedactor {
   /** Values too short to cut: any occurrence withholds the text. */
   private readonly short: string[]
   readonly maxLength: number
+  /** Every character of every value (code units, as JSON escapes spell them). */
+  private readonly chars: Set<string>
 
   constructor(secrets: Iterable<string>) {
     const all = [...new Set([...secrets].filter(v => typeof v === 'string' && v !== ''))].sort((a, b) => b.length - a.length)
     this.values = all.filter(v => v.length >= MIN_SPAN_LENGTH)
     this.short = all.filter(v => v.length < MIN_SPAN_LENGTH)
     this.maxLength = all[0]?.length ?? 0
+    this.chars = new Set(all.flatMap(value => value.split('')))
+  }
+
+  /** The text as shown, or the notice when it is not literal-only: the check reads what is displayed. */
+  private released(shown: string, end: { undecided?: boolean } = {}): string {
+    return this.literalOnly(shown, end) ? shown : WITHHELD
+  }
+
+  /** Whether the text's literal characters are its only reading (see `literalOnly`). */
+  literalOnly(text: string, end: { undecided?: boolean } = {}): boolean {
+    return literalOnly(text, this.chars, end)
   }
 
   private withholds(text: string): boolean {
@@ -132,7 +199,7 @@ export class ConnectionRedactor {
   /** Redact one complete text: withheld whole if it holds a short value, else exact values then the outbound shape patterns. */
   redact(text: string): string {
     if (this.withholds(text)) return WITHHELD
-    return redactShapes(redactExact(text, this.values))
+    return this.released(redactShapes(redactExact(text, this.values)))
   }
 
   /**
@@ -146,9 +213,16 @@ export class ConnectionRedactor {
    * in it; a cut front with a short value (an evicted one decides nothing
    * now) or with a value longer than the window (an interior-only fragment
    * matches neither edge); a replacement character while a value is not
-   * ASCII (a per-chunk decode split it, so no exact match finds its parts).
+   * ASCII (a per-chunk decode split it, so no exact match finds its parts);
+   * a text that is not literal-only. A cut front shows whole lines only.
    */
   redactTail(text: string, end: CaptureEnd = {}): string {
+    if (end.frontCut && this.chars.size > 0) {
+      // A cut inside an escape leaves remnants no reading can place: only whole lines show.
+      const newline = text.indexOf('\n')
+      if (newline < 0) return WITHHELD
+      text = text.slice(newline + 1)
+    }
     if (this.withholds(text)) return WITHHELD
     if (end.frontCut && (this.short.length > 0 || this.maxLength >= text.length)) return WITHHELD
     if (this.decodeUncertain(text)) return WITHHELD
@@ -163,7 +237,7 @@ export class ConnectionRedactor {
       }
     }
     const trail = end.interrupted ? trailingPrefix(text, all) : 0
-    return redactShapes(redactExact(text, this.values, drop, trail))
+    return this.released(redactShapes(redactExact(text, this.values, drop, trail)), { undecided: end.interrupted })
   }
 
   /**
@@ -177,9 +251,13 @@ export class ConnectionRedactor {
    * one marker, as the one-shot redaction merges it. A chunk holding a
    * replacement character while a value is not ASCII withholds the whole
    * text, as `redactTail` does: the consumer pushes decoded characters only.
+   * Each finished line, and at the flush the unfinished one, must be
+   * literal-only; otherwise the stream withholds.
    */
   stream(): { push(chunk: string): string; flush(end?: CaptureEnd): string; withheld(): boolean } {
     let raw = ''
+    // The current unfinished line, for the literal-only check: an escape never spans a raw newline.
+    let line = ''
     let emitted = 0
     let markerAtEnd = false
     let withheld = false
@@ -188,6 +266,7 @@ export class ConnectionRedactor {
     const hold = Math.max(0, this.maxLength - 1)
     const withhold = () => {
       raw = ''
+      line = ''
       emitted = 0
       if (withheld) return ''
       withheld = true
@@ -214,7 +293,11 @@ export class ConnectionRedactor {
       push: (chunk: string) => {
         if (withheld) return ''
         raw += chunk
-        if (this.withholds(raw) || this.decodeUncertain(chunk)) return withhold()
+        line += chunk
+        const newline = line.lastIndexOf('\n')
+        const whole = newline < 0 ? '' : line.slice(0, newline)
+        if (newline >= 0) line = line.slice(newline + 1)
+        if (this.withholds(raw) || this.decodeUncertain(chunk) || !this.literalOnly(whole)) return withhold()
         const spans = mergedSpans(raw, this.values)
         let cut = Math.max(emitted, raw.length - hold)
         // A span starting before the cut ends inside the buffer; emit through its end.
@@ -230,9 +313,11 @@ export class ConnectionRedactor {
       // never released as text: no clean end shows it is not a value's front.
       flush: (end: CaptureEnd = {}) => {
         if (withheld) return ''
+        if (!this.literalOnly(line, { undecided: end.interrupted })) return withhold()
         const trail = end.interrupted ? trailingPrefix(raw, [...this.values, ...this.short]) : 0
         const out = emit(raw.length, mergedSpans(raw, this.values, [[raw.length - trail, raw.length]]))
         raw = ''
+        line = ''
         emitted = 0
         return out
       },

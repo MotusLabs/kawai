@@ -29,6 +29,8 @@ import { freshTestDatabase } from './helpers/testDatabase'
 import { SessionRegistry } from '../SessionRegistry'
 import type { SessionMailbox } from '../team/sessionMailbox'
 import { createClaudeProfileRoutes } from '../routes/claudeProfiles'
+import { WITHHELD } from '../chat/connectionRedactor'
+import { REDACTED } from '../outbound/redact'
 import { anyDirectory, type FakeHandle, fakeQueryFactory, flush, initMessage, installManagerCleanup, managedManager, spawned, waitForCondition } from './helpers/chatSessionManagerHarness'
 import { propertyCases } from './helpers/propertyCases'
 
@@ -143,6 +145,48 @@ describe('SFW3 the test route through the real manager composition', () => {
     expect(seen.argv).toContain('--no-session-persistence')
     expect(JSON.stringify(result)).not.toContain(env.RELAY_TOKEN)
   })
+})
+
+describe('CT9 a relay echo of values holding JSON-escaped characters, through the real spawn and stream-JSON (F7)', () => {
+  /** Every reading of the card: its JSON text unescaped level by level (written apart from the redactor). */
+  const readings = (result: ConnectionTestResult): string[] => {
+    const simple: Record<string, string> = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
+    const out = [JSON.stringify(result)]
+    for (let i = 0; i < 6; i++) out.push(out.at(-1)!.replace(/\\(u[0-9a-fA-F]{4}|["\\/bfnrt])/g, (_, esc: string) => esc.length === 5 ? String.fromCharCode(parseInt(esc.slice(1), 16)) : simple[esc]!))
+    return out
+  }
+  const echo = (shape: 'plain' | 'json') => (request: Request) => {
+    const prose = `bad key ${request.headers.get('x-bf-vk')} for ${request.headers.get('authorization')}`
+    return new Response(shape === 'plain' ? prose : JSON.stringify({ type: 'error', error: { type: 'permission_error', message: prose } }), { status: 403 })
+  }
+  // Synthetic values: SYNTH marks every special value, "composed" every control value.
+  const SPECIAL = { RELAY_TOKEN: 'tokSYNTH\\9931"q', RELAY_VK: 'vkSYNTH\\"\t2207' }
+  for (const shape of ['plain', 'json'] as const) {
+    // @covers: provider-setup › Diagnostic output is redacted before any sink › Echoed secret is redacted
+    test(`a ${shape} 403 echo: a backslash, quote, or tab value is unreadable at every decode level; plain values stay redacted output`, async () => {
+      route = echo(shape)
+      // One manager: its snapshot reads `env` at each test, so the control and the special run share it.
+      const { runTest } = await composed()
+      const control = await runTest()
+      if (control.kind !== 'result') throw new Error(`unexpected ${control.kind}`)
+      // The ordinary safe-output control: the card keeps its output, the values redacted.
+      expect(control.output).toBeDefined()
+      expect(control.output).not.toBe(WITHHELD)
+      expect(control.output!).toContain(REDACTED)
+      expect(readings(control).some(reading => reading.includes('composed'))).toBe(false)
+      env = { ...SPECIAL }
+      const relayed = record()
+      const result = await runTest()
+      if (result.kind !== 'result') throw new Error(`unexpected ${result.kind}`)
+      // The relay saw the real values: the echo carried them into the CLI's stream-JSON.
+      expect(record().env.ANTHROPIC_AUTH_TOKEN).toBe(SPECIAL.RELAY_TOKEN)
+      expect(relayed.env.ANTHROPIC_AUTH_TOKEN).toBe('tok-composed-1931')
+      expect(readings(result).some(reading => reading.includes('SYNTH'))).toBe(false)
+      expect(result.output).toBe(WITHHELD)
+      // Release never changes the outcome.
+      expect(result.diagnostic.class).toBe(control.diagnostic.class)
+    })
+  }
 })
 
 describe('SFW5 models adapter → availability cache → picker payload', () => {

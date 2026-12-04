@@ -313,7 +313,7 @@ describe('F1 — one raw-span model for the stream and the tail across every cut
       if (next() < 0.2) values.push(letters(next, 1, MIN_SPAN_LENGTH - 1, 'EF'))
       let S = ''
       for (let k = 0; k < 5; k++) {
-        S += letters(next, 0, 8, 'mnoqvwy ')
+        S += letters(next, 0, 8, 'mnoqvwy \n')
         const value = values[Math.floor(next() * values.length)]!
         const second = values.find(v => v !== value && [...value].some((_, j) => j > 0 && v.startsWith(value.slice(j))))
         if (second && next() < 0.5) {
@@ -352,8 +352,14 @@ describe('F1 — one raw-span model for the stream and the tail across every cut
           }
         }
         for (let c = 0; c < e; c++) {
-          const window = S.slice(c, e)
-          const out = r.redact(r.redactTail(window, { frontCut: c > 0, interrupted }))
+          const cut = S.slice(c, e)
+          const out = r.redact(r.redactTail(cut, { frontCut: c > 0, interrupted }))
+          // A cut front shows whole lines only; with no newline it withholds.
+          if (c > 0 && !cut.includes('\n')) {
+            expect({ i, c, e, out }).toEqual({ i, c, e, out: WITHHELD })
+            continue
+          }
+          const window = c > 0 ? cut.slice(cut.indexOf('\n') + 1) : cut
           const lost = short.some(v => window.includes(v)) || (c > 0 && (short.length > 0 || maxLength >= window.length))
           if (lost) {
             expect({ i, c, e, out }).toEqual({ i, c, e, out: WITHHELD })

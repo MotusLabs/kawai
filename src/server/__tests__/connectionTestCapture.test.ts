@@ -168,4 +168,18 @@ describe('F1 the connection test releases output only where capture shows it saf
     const result = await run([out(`done ${TOKEN.slice(0, 4)}`)])
     expect(result).toMatchObject({ class: 'relay-error', output: `done ${TOKEN.slice(0, 4)}` })
   })
+
+  // F7: the card's tail cap may cut a line right after an escape's backslash,
+  // so the displayed text no longer shows that the quote after it spelled a
+  // value character; stdout lines are read before the cap.
+  test('a tail cap cutting just after an escape that spells a value character still withholds the output', async () => {
+    store.RELAY_VK = 'vk"SYNTHvalue'
+    const after = `"SYNTHvalue y`
+    const close = `"}\n${RESULT}\n`
+    const pad = ' '.repeat(4096 - after.length - close.length)
+    const result = await run([out(`{"type":"assistant","text":"x vk\\${after}${pad}${close}`)])
+    expect(result.output).toBe(WITHHELD)
+    expect(result.class).toBe('success')
+    expect(result.text).not.toContain('SYNTH')
+  })
 })
