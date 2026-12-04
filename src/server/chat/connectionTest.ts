@@ -11,6 +11,7 @@
 // wire log, row, limit event, or cooldown — it has no handle to any of them,
 // and its result goes back to the asking client only. Output is redacted with
 // the exact credential snapshot before any sink and tail-capped.
+import { StringDecoder } from 'node:string_decoder'
 import { hasCodexLogin } from '@motuslabs/agent-runtime/codex'
 import { assistantLimitFailure, rejectedResetsAt, rejectedWindow, retryLimitFailure, type LimitFailure } from '@motuslabs/agent-runtime/usage'
 import type { AgentErrorEvidence } from '@motuslabs/agent-runtime'
@@ -29,6 +30,8 @@ import { claudeSpawnLaunch, launchFields, type ClaudeSpawnInput, type ClaudeSpaw
 export const CONNECTION_TEST_BUDGET_MS = 30_000
 export const CONNECTION_TEST_PROMPT = 'Reply with the single word OK'
 const OUTPUT_TAIL = 4096
+/** The owned process's retained stderr window (ownedProcess.ts STDERR_TAIL_BYTES): a tail this long may have lost its front. */
+const STDERR_RETAINED = 8 * 1024
 
 export interface ConnectionTestDeps {
   /** The manager's creation inputs for a profile at a path (F2); a read-only registry. */
@@ -177,9 +180,14 @@ export class ConnectionTester {
         return { kind: 'error', profileId, message: redactor.redact(`The test process failed to start: ${message}`) }
       }
       owned.stdin.end()
+      // Only a clean end of file completes stdout: a close without it may have cut a value.
+      let stdoutEof = false
+      owned.stdout.once('end', () => { stdoutEof = true })
       const drained = new Promise<void>((resolve) => { owned!.stdout.once('end', resolve); owned!.stdout.once('close', resolve) })
       const seen: Observed = { result: null, evidence: null, finalEvidence: false, limit: null, resetsAt: null, window: null, text: '' }
       const out = redactor.stream()
+      // One decoder across chunks: a character split between reads stays whole for matching.
+      const decoder = new StringDecoder('utf8')
       let tail = ''
       // The top-level result frame is the outcome: the CLI (or a child it left
       // behind) may outlive it, and the finally block reaps the group anyway.
@@ -191,23 +199,32 @@ export class ConnectionTester {
       })
       owned.stdout.on('data', (chunk: Buffer) => {
         lines.write(chunk)
-        tail = tailCap(tail + out.push(chunk.toString('utf8')), OUTPUT_TAIL)
+        tail = tailCap(tail + out.push(decoder.write(chunk)), OUTPUT_TAIL)
       })
       const ended = await Promise.race([
         // The result frame, or the leader's exit and the end of its output.
-        resulted.then(() => 'exited' as const),
-        Promise.all([owned.leaderExit, drained]).then(() => 'exited' as const),
+        resulted.then(() => 'result' as const),
+        Promise.all([owned.leaderExit, drained]).then(() => 'drained' as const),
         new Promise<'aborted'>((resolve) => {
           if (deadline.signal.aborted) resolve('aborted')
           deadline.signal.addEventListener('abort', () => resolve('aborted'), { once: true })
         }),
       ])
       lines.end()
-      tail = tailCap(tail + out.flush(), OUTPUT_TAIL)
+      // Release reads how capture ended, never the outcome: stdout is complete
+      // only after the leader exited unsignalled and stdout reached a clean
+      // end of file; a result frame first, a close, a signal, a timeout, or a
+      // cancel leaves its last characters undecided. Stderr's end is never
+      // observed here, so its tail is always read as interrupted.
+      const exit = owned.exited
+      const stdoutComplete = ended === 'drained' && stdoutEof && exit?.kind === 'exited' && exit.signal === null
+      const decoded = decoder.end()
+      tail = tailCap(tail + (decoded ? out.push(decoded) : '') + out.flush({ interrupted: !stdoutComplete }), OUTPUT_TAIL)
       // Each part is redacted before the cap (I2): a cap that cut a value
       // would leave a fragment no exact match finds. The owned stderr tail is
       // itself a bounded raw buffer, so its front may begin mid-value.
-      const stderr = owned.stderrTail() ? redactor.redactTail(owned.stderrTail()) : ''
+      const rawStderr = owned.stderrTail()
+      const stderr = rawStderr ? redactor.redactTail(rawStderr, { frontCut: rawStderr.length >= STDERR_RETAINED, interrupted: true }) : ''
       // A withheld part withholds the whole output (I2: a short credential value).
       const output = out.withheld() || stderr === WITHHELD ? WITHHELD : tailCap(`${tail}${stderr ? `\n${stderr}` : ''}`, OUTPUT_TAIL)
       if (ended === 'aborted') return finish(signal?.aborted ? { kind: 'cancelled' } : { kind: 'timeout', boundMs: budgetMs }, { list, output })

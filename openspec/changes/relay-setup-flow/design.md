@@ -421,6 +421,22 @@ the complete-value spans of the same original buffer (a fragment that also
 begins another complete value never hides its remainder), and short-value
 withholding reads that original buffer.
 
+Release never depends on where output was read or cut: no character of any
+credential occurrence in the raw output is shown, at any read boundary,
+front cut, or end. Matching runs on raw text only. The stdout stream keeps
+the last (longest value − 1) raw characters behind its emission cursor, so an
+occurrence that began inside already emitted text is still found whole. It
+emits only text that no unfinished occurrence can cover, and stdout is decoded
+across reads, so a split character stays whole. Stdout is complete only after
+the leader exits unsignalled and stdout reaches a clean end of file. A result
+frame read first, a close, a signal, a timeout, or a cancel leaves the end
+undecided. Stderr's end is never observed, so its tail always counts as
+undecided. An undecided end's trailing value prefix is withheld as a span.
+The stderr tail is withheld whole when it cannot show its text is safe: it
+holds a short value; its front was cut while a short value exists or a value
+is longer than the tail; or a replacement character appears while a value is
+not ASCII. The outcome is selected apart from release.
+
 **Redaction before every sink.** The classifier's redactor holds the full
 credential snapshot — every store value, the composed token, every composed
 header value — and applies **exact-value redaction plus the existing

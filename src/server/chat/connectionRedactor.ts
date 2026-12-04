@@ -4,9 +4,12 @@
 // occurrence, then applies the shape-based outbound redaction, which alone
 // cannot remove an arbitrary known secret. Overlapping values are removed as
 // the union of their spans, so no fragment of either survives. The stream
-// form is chunk-safe: it holds back the last (longest value − 1) characters,
-// so a value split across reads is still whole when it is matched, and its
-// buffer stays bounded by that carry. Every nonempty value counts: a value
+// form is chunk-safe: it keeps the last (longest value − 1) raw characters
+// behind its emission cursor, so a value split across reads, or one that
+// began inside an already emitted match, is still whole when it is matched,
+// and its buffer stays bounded by that window. A capture that ended without
+// a clean end of file withholds its trailing value prefix; a retained window
+// that cannot show its text is safe is withheld whole. Every nonempty value counts: a value
 // shorter than MIN_SPAN_LENGTH cannot be cut out of prose without leaving it
 // inferable from what surrounds the gap, so a text holding one is withheld
 // whole: the stream emits the notice once and nothing after it, and its
@@ -42,13 +45,9 @@ export function snapshotSecrets(input: {
   return [...values]
 }
 
-/**
- * Exact-value redaction over the union of every value's spans. A `lead` span
- * (a leading fragment) joins the union; when it stays a span of its own it is
- * dropped without a marker.
- */
-function redactExact(text: string, values: readonly string[], lead = 0): { text: string; spans: Array<[number, number]> } {
-  const spans: Array<[number, number]> = lead > 0 ? [[0, lead]] : []
+/** Every occurrence of every value, plus `extra` spans, merged where they overlap or touch. */
+function mergedSpans(text: string, values: readonly string[], extra: ReadonlyArray<[number, number]> = []): Array<[number, number]> {
+  const spans: Array<[number, number]> = extra.filter(([start, end]) => end > start).map(([start, end]) => [start, end])
   for (const value of values) {
     let at = text.indexOf(value)
     while (at >= 0) {
@@ -56,7 +55,6 @@ function redactExact(text: string, values: readonly string[], lead = 0): { text:
       at = text.indexOf(value, at + 1)
     }
   }
-  if (spans.length === 0) return { text, spans }
   spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])
   const merged: Array<[number, number]> = []
   for (const span of spans) {
@@ -64,13 +62,46 @@ function redactExact(text: string, values: readonly string[], lead = 0): { text:
     if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1])
     else merged.push([span[0], span[1]])
   }
+  return merged
+}
+
+/**
+ * Exact-value redaction over the union of every value's spans. A `lead` span
+ * (a leading fragment) joins the union; when it stays a span of its own it is
+ * dropped without a marker. A `trail` span (a trailing value prefix of an
+ * interrupted capture) joins it too and reads as a marker.
+ */
+function redactExact(text: string, values: readonly string[], lead = 0, trail = 0): string {
+  const extra: Array<[number, number]> = [[0, lead], [text.length - trail, text.length]]
   let out = ''
   let cursor = 0
-  for (const [start, end] of merged) {
+  for (const [start, end] of mergedSpans(text, values, extra)) {
     out += text.slice(cursor, start) + (start === 0 && end === lead ? '' : REDACTED)
     cursor = end
   }
-  return { text: out + text.slice(cursor), spans: merged }
+  return out + text.slice(cursor)
+}
+
+/** The longest proper prefix of any value that ends `text` (a value an interrupted capture may have cut). */
+function trailingPrefix(text: string, values: readonly string[]): number {
+  let trail = 0
+  for (const value of values) {
+    for (let k = Math.min(value.length - 1, text.length); k > trail; k--) {
+      if (text.endsWith(value.slice(0, k))) {
+        trail = k
+        break
+      }
+    }
+  }
+  return trail
+}
+
+/** How a bounded capture ended: whether its front was cut, and whether its end is a clean EOF. */
+export interface CaptureEnd {
+  /** The retained window dropped earlier text (its front may begin mid-value). */
+  frontCut?: boolean
+  /** The capture stopped before a clean end of file: its last characters may begin a value. */
+  interrupted?: boolean
 }
 
 export class ConnectionRedactor {
@@ -94,21 +125,30 @@ export class ConnectionRedactor {
   /** Redact one complete text: withheld whole if it holds a short value, else exact values then the outbound shape patterns. */
   redact(text: string): string {
     if (this.withholds(text)) return WITHHELD
-    return redactShapes(redactExact(text, this.values).text)
+    return redactShapes(redactExact(text, this.values))
   }
 
   /**
-   * Redact a tail that may begin mid-value (a bounded buffer cut its front):
-   * a leading proper suffix of any value is that value's fragment, which no
-   * exact match can find. Its span joins the complete-value spans found on the
+   * Redact a retained raw window of a capture (the owned stderr tail). A
+   * leading proper suffix of any value is that value's fragment, which no
+   * exact match can find; its span joins the complete-value spans found on the
    * same original text, so a fragment that is also the front of another
-   * complete value never hides that value's remainder; short-value
-   * withholding reads the original text too.
+   * complete value never hides that value's remainder. An interrupted
+   * capture's trailing value prefix joins them the same way. When the window
+   * cannot show the text is safe it is withheld whole: a short value anywhere
+   * in it; a cut front with a short value (an evicted one decides nothing
+   * now) or with a value longer than the window (an interior-only fragment
+   * matches neither edge); a replacement character while a value is not
+   * ASCII (a per-chunk decode split it, so no exact match finds its parts).
    */
-  redactTail(text: string): string {
+  redactTail(text: string, end: CaptureEnd = {}): string {
     if (this.withholds(text)) return WITHHELD
+    if (end.frontCut && (this.short.length > 0 || this.maxLength >= text.length)) return WITHHELD
+    // eslint-disable-next-line no-control-regex
+    if (text.includes('\uFFFD') && [...this.values, ...this.short].some(value => /[^\x00-\x7f]/.test(value))) return WITHHELD
+    const all = [...this.values, ...this.short]
     let drop = 0
-    for (const value of [...this.values, ...this.short]) {
+    for (const value of all) {
       for (let k = Math.min(value.length - 1, text.length); k > drop; k--) {
         if (text.startsWith(value.slice(value.length - k))) {
           drop = k
@@ -116,40 +156,77 @@ export class ConnectionRedactor {
         }
       }
     }
-    return redactShapes(redactExact(text, this.values, drop).text)
+    const trail = end.interrupted ? trailingPrefix(text, all) : 0
+    return redactShapes(redactExact(text, this.values, drop, trail))
   }
 
-  /** A chunk-safe stream: push chunks, read safe output, flush at the end. */
-  stream(): { push(chunk: string): string; flush(): string; withheld(): boolean } {
-    let carry = ''
+  /**
+   * A chunk-safe stream: push chunks, read safe output, flush at the end.
+   * Matching always runs on raw text. The stream keeps the last (longest
+   * value − 1) raw characters behind an emission cursor, already emitted or
+   * not, so an occurrence that began in emitted text (two values sharing
+   * characters) is still found whole when its end arrives. Text is emitted
+   * only where no unfinished occurrence can still cover it: before that raw
+   * window, or inside a span. A span that continues across emissions reads as
+   * one marker, as the one-shot redaction merges it.
+   */
+  stream(): { push(chunk: string): string; flush(end?: CaptureEnd): string; withheld(): boolean } {
+    let raw = ''
+    let emitted = 0
+    let markerAtEnd = false
     let withheld = false
-    // The carry covers every value's length, short ones included, so a
+    // The window covers every value's length, short ones included, so a
     // value split across chunks is whole in some buffer before any of it is emitted.
     const hold = Math.max(0, this.maxLength - 1)
     const withhold = () => {
-      carry = ''
+      raw = ''
+      emitted = 0
       if (withheld) return ''
       withheld = true
       return WITHHELD
     }
+    // Emit raw[emitted, cut) with the merged spans clipped to it.
+    const emit = (cut: number, spans: ReadonlyArray<[number, number]>) => {
+      let out = ''
+      let cursor = emitted
+      for (const [spanStart, spanEnd] of spans) {
+        const start = Math.max(spanStart, emitted)
+        const end = Math.min(spanEnd, cut)
+        if (end <= start) continue
+        out += raw.slice(cursor, start)
+        if (!(start === emitted && markerAtEnd)) out += REDACTED
+        cursor = end
+      }
+      out += raw.slice(cursor, cut)
+      if (cut > emitted) markerAtEnd = cursor === cut && spans.some(([start, end]) => start < cut && end >= cut)
+      emitted = cut
+      return out
+    }
     return {
       push: (chunk: string) => {
         if (withheld) return ''
-        const buffer = carry + chunk
-        if (this.withholds(buffer)) return withhold()
-        let cut = Math.max(0, buffer.length - hold)
+        raw += chunk
+        if (this.withholds(raw)) return withhold()
+        const spans = mergedSpans(raw, this.values)
+        let cut = Math.max(emitted, raw.length - hold)
         // A span starting before the cut ends inside the buffer; emit through its end.
-        const { spans } = redactExact(buffer, this.values)
         for (const [start, end] of spans) if (start < cut && end > cut) cut = end
-        carry = buffer.slice(cut)
-        return redactExact(buffer.slice(0, cut), this.values).text
+        const out = emit(cut, spans)
+        // Keep the raw lookbehind: an occurrence still open starts inside it.
+        const keep = Math.max(0, raw.length - hold)
+        raw = raw.slice(keep)
+        emitted -= keep
+        return out
       },
-      flush: () => {
+      // An interrupted capture's trailing value prefix is withheld as a span,
+      // never released as text: no clean end shows it is not a value's front.
+      flush: (end: CaptureEnd = {}) => {
         if (withheld) return ''
-        if (this.withholds(carry)) return withhold()
-        const rest = redactExact(carry, this.values).text
-        carry = ''
-        return rest
+        const trail = end.interrupted ? trailingPrefix(raw, [...this.values, ...this.short]) : 0
+        const out = emit(raw.length, mergedSpans(raw, this.values, [[raw.length - trail, raw.length]]))
+        raw = ''
+        emitted = 0
+        return out
       },
       // What was emitted before a withholding still shows where the value was
       // not: a consumer replaces its whole output with the notice.
