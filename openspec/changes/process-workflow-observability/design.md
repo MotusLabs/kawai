@@ -64,7 +64,10 @@ the scheduler runs gets its digest at the first tick at or after that
 instant. Dates whose scheduled instants fell during downtime are not
 backfilled: at startup the scheduler writes one catch-up digest for the
 latest such date and, in the same transaction, a missed-interval record
-naming the downtime span and the skipped earlier dates (possibly none). An
+naming the downtime span and the skipped earlier dates (possibly none). If
+that startup or one team's catch-up fails, the team keeps its downtime span
+and the next tick writes the same catch-up and record; a stop before then
+leaves the heartbeat that bounds the span. An
 unchanged assessment set yields a "no change" digest without new
 recommendation copies; generation needs no lead session or Prometheus.
 

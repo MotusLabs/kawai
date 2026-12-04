@@ -31,8 +31,23 @@ export class DigestHarness {
     this.scheduler = this.make()
   }
 
+  /** While set, the scheduler's team list throws (a transient startup or tick fault). */
+  failTeams = false
+
   private make() {
-    return new DigestScheduler({ db: this.db, settings: this.settings, teams: () => this.teams, now: () => this.now, compose: this.compose })
+    const teams = () => {
+      if (this.failTeams) throw new Error('teams unavailable')
+      return this.teams
+    }
+    return new DigestScheduler({ db: this.db, settings: this.settings, teams, now: () => this.now, compose: this.compose })
+  }
+
+  /** A restart at `at` through the production `start()` (guarded startup); the minute timer is cleared, ticks are driven by the test. */
+  restart(at: number) {
+    this.scheduler = this.make()
+    this.now = at
+    this.scheduler.start()
+    clearInterval((this.scheduler as unknown as { timer: ReturnType<typeof setInterval> }).timer)
   }
 
   /** Startup at `start`, ticks at `ticks` (sorted, inside the span), then a stop or a crash at `end`. */

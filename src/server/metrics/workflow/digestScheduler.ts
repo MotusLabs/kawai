@@ -1,23 +1,29 @@
 // The daily digest scheduler (process-workflow-observability D5, Table D,
 // property PP2). Per team: a time zone and local time (default 09:00 UTC).
-// Two durable checkpoints decide what is due:
+// Durable checkpoints decide what is due:
 // - `heartbeat`, written by every minute tick and at stop, marks the last
 //   instant the scheduler was known to run;
 // - `cursor:<team>`, advanced in the same transaction as the team's digests,
-//   marks the instant up to which the team's due dates are handled.
+//   marks the instant up to which the team's due dates are handled;
+// - `pending:<team>`, the downtime spans [heartbeat, startup) a startup
+//   recorded for the team and its catch-up has not yet handled.
 // A tick writes one `scheduled` digest for each local date whose scheduled
 // instant fell in (cursor, now] — every date due while running gets its own
-// (DG-1, DG-9). At startup, dates due in (cursor, heartbeat] were due while
-// running and get their own digest; dates due in (max(cursor, heartbeat),
-// now] fell in downtime: only the latest gets a `catch-up` digest, and one
-// missed-interval record names the downtime span and the earlier skipped
-// dates, possibly none (DG-4, DG-8, DG-10); they are never backfilled. No
-// heartbeat (a fresh database) means no known downtime. A team seen for the
-// first time starts at the heartbeat (else now). `UNIQUE(team, local_date)`
-// and the cursor make every write idempotent across crashes; a failed
-// composition rolls the team's transaction back and is retried next tick.
-// Nothing here starts, switches, compacts, or interrupts a chat, needs a
-// running lead, or reads Prometheus (I1).
+// (DG-1, DG-9). A startup records its downtime span for every known team and
+// advances the heartbeat in one transaction, then runs each team. A team's
+// run walks its pending spans in order: dates due before a span's start were
+// due while running and get their own digest; of the dates due inside the
+// span only the latest gets a `catch-up` digest, and one missed-interval
+// record names the span and the earlier skipped dates, possibly none (DG-4,
+// DG-8, DG-10); they are never backfilled. A team whose run fails keeps its
+// spans and is retried at the next tick with the same bounds; a startup whose
+// own transaction fails is retried by the next tick, and until it succeeds a
+// stop leaves the heartbeat alone, so a later start still sees the whole
+// downtime. No heartbeat (a fresh database) means no known downtime. A team
+// seen for the first time starts at the heartbeat (else now).
+// `UNIQUE(team, local_date)` and the cursor make every write idempotent
+// across crashes. Nothing here starts, switches, compacts, or interrupts a
+// chat, needs a running lead, or reads Prometheus (I1).
 import type { Database } from 'bun:sqlite'
 import { logger } from '../../logger'
 import { dueDates } from './digestTime'
@@ -40,6 +46,8 @@ export interface DigestSchedulerDeps {
 export class DigestScheduler {
   readonly store: DigestStore
   private timer: ReturnType<typeof setInterval> | null = null
+  /** Whether this run's startup transaction committed; until then ticks retry it and stop keeps the heartbeat. */
+  private started = false
 
   constructor(private readonly deps: DigestSchedulerDeps) {
     this.store = new DigestStore(deps.db)
@@ -59,11 +67,11 @@ export class DigestScheduler {
     this.timer.unref?.()
   }
 
-  /** Stops ticking; the heartbeat records that the scheduler ran until now. */
+  /** Stops ticking; the heartbeat records that the scheduler ran until now, once its startup committed. */
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
-    this.guarded('stop', () => this.store.setState('heartbeat', String(this.now())))
+    if (this.started) this.guarded('stop', () => this.store.setState('heartbeat', String(this.now())))
   }
 
   private guarded(phase: string, work: () => void): void {
@@ -77,14 +85,23 @@ export class DigestScheduler {
   startup(): void {
     const now = this.now()
     const heartbeat = this.store.state('heartbeat')
-    const beat = heartbeat === null ? null : Number(heartbeat)
-    for (const teamId of this.deps.teams()) this.safe(teamId, () => this.catchUp(teamId, beat, now))
-    this.store.setState('heartbeat', String(now))
+    const teams = this.deps.teams()
+    this.deps.db.transaction(() => {
+      if (heartbeat !== null && now > Number(heartbeat)) {
+        for (const teamId of teams) {
+          this.store.setState(`pending:${teamId}`, JSON.stringify([...this.pending(teamId), [Number(heartbeat), now]]))
+        }
+      }
+      this.store.setState('heartbeat', String(now))
+    })()
+    this.started = true
+    for (const teamId of teams) this.safe(teamId, () => this.run(teamId, now))
   }
 
   tick(): void {
+    if (!this.started) return this.startup()
     const now = this.now()
-    for (const teamId of this.deps.teams()) this.safe(teamId, () => this.runDue(teamId, now))
+    for (const teamId of this.deps.teams()) this.safe(teamId, () => this.run(teamId, now))
     this.store.setState('heartbeat', String(now))
   }
 
@@ -96,44 +113,35 @@ export class DigestScheduler {
     }
   }
 
-  private cursorOf(teamId: string, fallback: number): number {
-    const stored = this.store.state(`cursor:${teamId}`)
-    return stored === null ? fallback : Number(stored)
+  private pending(teamId: string): Array<[number, number]> {
+    const stored = this.store.state(`pending:${teamId}`)
+    return stored === null ? [] : JSON.parse(stored) as Array<[number, number]>
   }
 
-  /** Dates due while running get their digests; returns whether any was written. */
-  private runDue(teamId: string, now: number): boolean {
+  /** The team's pending downtime spans, then the dates due while running up to now; returns whether any digest was written. */
+  private run(teamId: string, now: number): boolean {
+    const spans = this.pending(teamId)
     const beat = this.store.state('heartbeat')
-    const cursor = this.cursorOf(teamId, beat === null ? now : Number(beat))
+    const stored = this.store.state(`cursor:${teamId}`)
+    // A team first seen at a startup starts at that downtime's start, else at the heartbeat (else now).
+    let cursor = stored !== null ? Number(stored) : spans.length > 0 ? spans[0]![0] : beat === null ? now : Number(beat)
     const { timeZone, localTime } = this.deps.settings.get(teamId)
-    return this.deps.db.transaction(() => {
+    const scheduled = (from: number, to: number) => {
       let wrote = false
-      for (const due of dueDates(cursor, now, localTime, timeZone)) {
+      for (const due of dueDates(from, to, localTime, timeZone)) {
         wrote = this.store.insertDigest(teamId, due.date, 'scheduled', due.at, now, timeZone, localTime,
           this.deps.compose(teamId, due.date, due.at)) || wrote
       }
-      this.store.setState(`cursor:${teamId}`, String(now))
       return wrote
-    })()
-  }
-
-  private catchUp(teamId: string, beat: number | null, now: number): boolean {
-    if (beat === null) {
-      this.store.setState(`cursor:${teamId}`, String(now))
-      return false
     }
-    const cursor = this.cursorOf(teamId, beat)
-    const { timeZone, localTime } = this.deps.settings.get(teamId)
     return this.deps.db.transaction(() => {
       let wrote = false
-      // Due while running, before the last heartbeat: each gets its own digest.
-      for (const due of dueDates(cursor, beat, localTime, timeZone)) {
-        wrote = this.store.insertDigest(teamId, due.date, 'scheduled', due.at, now, timeZone, localTime,
-          this.deps.compose(teamId, due.date, due.at)) || wrote
-      }
-      const downFrom = Math.max(cursor, beat)
-      if (now > downFrom) {
-        const missed = dueDates(downFrom, now, localTime, timeZone)
+      for (const [from, until] of spans) {
+        if (until <= cursor) continue
+        // Due while running, before the downtime: each gets its own digest.
+        wrote = scheduled(cursor, from) || wrote
+        const downFrom = Math.max(cursor, from)
+        const missed = dueDates(downFrom, until, localTime, timeZone)
         const latest = missed.at(-1)
         let digestId: string | null = null
         if (latest && this.store.insertDigest(teamId, latest.date, 'catch-up', latest.at, now, timeZone, localTime,
@@ -141,9 +149,12 @@ export class DigestScheduler {
           digestId = this.store.digestIdFor(teamId, latest.date)
           wrote = true
         }
-        this.store.insertMiss(teamId, downFrom, now, missed.slice(0, -1).map(d => d.date), digestId, now)
+        this.store.insertMiss(teamId, downFrom, until, missed.slice(0, -1).map(d => d.date), digestId, now)
+        cursor = until
       }
-      this.store.setState(`cursor:${teamId}`, String(now))
+      wrote = scheduled(cursor, now) || wrote
+      if (spans.length > 0) this.store.setState(`pending:${teamId}`, '[]')
+      this.store.setState(`cursor:${teamId}`, String(Math.max(cursor, now)))
       return wrote
     })()
   }
