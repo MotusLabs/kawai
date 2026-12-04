@@ -159,8 +159,9 @@ function restartAndPrune(teamId: string, at: number) {
     await retryOnSqliteBusy(async () => workflow.start());
     workflow.stop();
     const before = JSON.stringify([db.prepare('SELECT * FROM process_digests ORDER BY id').all(), db.prepare('SELECT * FROM process_advice_decisions ORDER BY id').all()]);
-    // Age interval detail past its 14 days, then the real retention pass.
-    db.prepare("UPDATE process_observations SET recorded_at = ? WHERE kind IN ('tool', 'turn_start')").run(new Date(at - 15 * 86400000).toISOString());
+    // Age this team's interval detail past its 14 days, then the real retention pass. The fixture
+    // run shares this database with every other spec: only the walkthrough's own rows are aged.
+    db.prepare("UPDATE process_observations SET recorded_at = ? WHERE kind IN ('tool', 'turn_start') AND team_id = ?").run(new Date(at - 15 * 86400000).toISOString(), teamId);
     await retryOnSqliteBusy(async () => new ObservationStore(db, now).prune());
     const after = JSON.stringify([db.prepare('SELECT * FROM process_digests ORDER BY id').all(), db.prepare('SELECT * FROM process_advice_decisions ORDER BY id').all()]);
     if (before !== after) throw new Error('pruning rewrote a digest or a decision');
@@ -259,7 +260,6 @@ test('walkthrough: dispatch, quota incident, human handoff, review, acceptance, 
     if (await reason.isVisible().catch(() => false)) await reason.fill('Reviewed')
     await detail.getByTestId('task-accept-confirm-button').click()
     await expect(detail.getByTestId('task-detail-status')).toHaveText('done')
-    const before = effects()
 
     // The Metrics tab: the stage partition of the accepted task and the incident's advice.
     await page.evaluate(teamKey => { window.location.hash = `#/team/${encodeURIComponent(teamKey)}/metrics/7d` }, root)
@@ -271,6 +271,9 @@ test('walkthrough: dispatch, quota incident, human handoff, review, acceptance, 
     await expect(page.locator('[data-metric-id="stage_elapsed_hours"]')).toBeVisible()
     const row = page.locator(`[data-testid="advice-row"][data-recommendation="${done.recommendationId}"]`)
     await row.getByRole('button').click()
+    // The effect tables are counted server-wide (the fixture run shares one database across specs),
+    // so the snapshot sits right around the one click that must change none of them.
+    const before = effects()
     await page.getByTestId('advice-decide-accepted').click()
     await expect(page.getByTestId('advice-current-decision')).toBeVisible()
     await page.getByTestId('metrics-view').screenshot({ path: info.outputPath('walkthrough-advice-accepted.png') })
