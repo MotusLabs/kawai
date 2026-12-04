@@ -222,3 +222,15 @@ test('I1: a non-id search lists the same tasks as the title and direction match 
   expect(visible(renderer)).toEqual([U, AB1, AB2])
   expect(byId(renderer, 'task-outside-filters')).toHaveLength(0)
 })
+
+test('Board: a card shows its short id with the id match marked, and an id match past the filters says so', () => {
+  const target = summary(U)
+  const other = summary(OTHER)
+  const renderer = mount([target, other], [row(target), row(other, { requiresHuman: true, nextAction: 'Decide' })])
+  setFilter({ layout: 'board', awaitingHuman: true })
+  search('task-b557e64f')
+  const cards = renderer.root.findAll(node => node.props['data-testid'] === 'task-card' && typeof node.type === 'string')
+  expect(cards.map(card => card.props['data-task-id'])).toEqual([U])
+  expect(textOf(cards[0]!.find(node => node.props['data-testid'] === 'task-id-match' && typeof node.type === 'string'))).toBe('task-b557e64f')
+  expect(has(cards[0]!, 'task-outside-filters')).toBe(true)
+})

@@ -33,9 +33,14 @@ function recordPass(caseProfile: CaseProfile | undefined, retried: boolean): voi
     worktree: '/somewhere',
     steps: [{ name: 'test', ms: 1 }],
     ...(caseProfile !== undefined ? { caseProfile } : {}),
-    ...(retried ? { retries: [{ file: 'src/server/__tests__/integration.test.ts', failures: ['a test'] }] } : {}),
   }
-  writeRecord(dir, record)
+  if (retried) {
+    // The legacy on-disk shape predates retry tiers.
+    const retries = [{ file: 'src/server/__tests__/integration.test.ts', failures: ['a test'] }]
+    fs.writeFileSync(path.join(dir, `${record.key}.json`), JSON.stringify({ ...record, retries }))
+  } else {
+    writeRecord(dir, record)
+  }
 }
 
 function pushVerdict() {

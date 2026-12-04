@@ -64,7 +64,7 @@ export function filterTree(nodes: TaskNode[], needle: string): TaskNode[] {
 }
 
 /** The short id, its matched prefix marked under an id search (D4). */
-function TaskIdLabel({ id, needle }: { id: string; needle: string }) {
+export function TaskIdLabel({ id, needle }: { id: string; needle: string }) {
   const label = shortTaskId(id)
   const marked = needle ? markedIdLength(id, needle) : 0
   return <span className="font-mono" data-testid="task-id" title={id}>

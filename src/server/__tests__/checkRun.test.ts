@@ -12,6 +12,7 @@ import {
   type CheckStepSpec,
   type SpawnRequest,
 } from '../../../scripts/lib/checkRun'
+import { writePlannedReports } from '../../../scripts/lib/junitReports'
 import { computeContentKey } from '../checks/checkKey'
 import {
   readRecord,
@@ -49,6 +50,8 @@ function fakeSpawn(exitCodes: (number | null)[]) {
       spawns.push(request)
       const code = call < exitCodes.length ? exitCodes[call] : 0
       call += 1
+      const reports = request.env.KAWAI_TEST_JUNIT_DIR
+      if (code === 0 && request.command[1] === 'test' && reports !== undefined) writePlannedReports(reports, [])
       return code
     },
   }
@@ -196,6 +199,7 @@ describe('runCheck', () => {
   test('a tree that changes mid-run passes but records nothing', async () => {
     const editing = async (request: SpawnRequest): Promise<number | null> => {
       if (request.command[1] === 'test') {
+        writePlannedReports(request.env.KAWAI_TEST_JUNIT_DIR!, [])
         // The last step edits a tracked file while it "runs".
         fs.writeFileSync(path.join(repo, 'README.md'), '# edited mid-run\n')
       }
@@ -224,6 +228,7 @@ describe('runCheck', () => {
     let corrupted = false
     const corrupting = async (request: SpawnRequest): Promise<number | null> => {
       if (request.command[1] === 'test') {
+        writePlannedReports(request.env.KAWAI_TEST_JUNIT_DIR!, [])
         fs.writeFileSync(indexCopy, 'not an index file')
         corrupted = true
       }
@@ -316,10 +321,12 @@ describe('stepEnv', () => {
 })
 
 describe('scripts/check.ts end to end', () => {
+  const passingTest = `echo '{"reports":[]}' > "$KAWAI_TEST_JUNIT_DIR/planned.json"`
+
   function makeProject() {
     fs.writeFileSync(
       path.join(repo, 'package.json'),
-      JSON.stringify({ name: 'fixture', scripts: { lint: 'true', typecheck: 'true', test: 'true' } })
+      JSON.stringify({ name: 'fixture', scripts: { lint: 'true', typecheck: 'true', test: passingTest } })
     )
   }
 
@@ -361,7 +368,7 @@ describe('scripts/check.ts end to end', () => {
   test('a failing step exits non-zero naming the step and records nothing', () => {
     fs.writeFileSync(
       path.join(repo, 'package.json'),
-      JSON.stringify({ name: 'fixture', scripts: { lint: 'true', typecheck: 'false', test: 'true' } })
+      JSON.stringify({ name: 'fixture', scripts: { lint: 'true', typecheck: 'false', test: passingTest } })
     )
     const failed = runCli([])
     expect(failed.exitCode).toBe(1)

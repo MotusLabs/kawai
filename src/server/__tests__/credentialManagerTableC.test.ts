@@ -10,7 +10,9 @@
 // filtered process env: an unregistered process value passes through (C1),
 // registered names are withheld (C5-C7), and neither a seed nor a store entry
 // supplies or overrides a Codex variable (C2-C4, C9). Also F1 at the manager:
-// stored prototype-shaped names reach the Claude launch as own keys.
+// stored prototype-shaped names (constructor, prototype) reach the Claude
+// launch as own keys; __proto__ is an invalid name (refuse-proto-env-name), so
+// a store document holding it reads malformed and composes nothing.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -268,23 +270,26 @@ describe('table C through the real ChatSessionManager', () => {
     expect(await codexLaunch({ [VAR]: 'zq-seed' })).toEqual({ VAR: undefined, OTHER: 'zq-ambient-other' })
   }, 45_000)
 
-  test('F1: the env Kawai hands the runtime (LaunchConfiguration.childEnv) carries __proto__, constructor, and prototype as own entries', () => {
-    // decision-145e46be: the runtime's launch normalization and node:child_process
-    // then drop __proto__ (recorded limit); this is Kawai's side of the boundary.
+  test('F1: a store document holding __proto__ reads malformed, so none of its entries reach the env Kawai hands the runtime', () => {
+    // refuse-proto-env-name (owner choice 2) replaces the recorded limit of
+    // decision-145e46be: __proto__ is not a variable name. The store refuses
+    // it, and a document that holds it is malformed under the never-salvage
+    // rule, so the launch composes without the store and without that name.
     writeStore(Object.fromEntries(['__proto__', 'constructor', 'prototype', VAR].map(name => [name, { kind: 'launch-env' as const, value: `zq-${name}` }])))
     const credentials = createServerCredentials({ db, seed: {}, homeDir: home })
+    expect(credentials.store.status()).toEqual({ ok: false, reason: 'malformed' })
     const spawn = claudeSpawnLaunch({
       claudeProfileId: 'default', projectPath: project, profileCatalogHome: home, retainedNamesDb: db, injected: true,
       ...credentialManagerOptions(credentials.composition),
     })
     const env = spawn.launch.childEnv
     const own = (name: string) => (Object.hasOwn(env, name) ? Object.getOwnPropertyDescriptor(env, name)?.value : 'missing')
-    expect(['__proto__', 'constructor', 'prototype', VAR].map(own)).toEqual(['zq-__proto__', 'zq-constructor', 'zq-prototype', `zq-${VAR}`])
+    expect(['__proto__', 'constructor', 'prototype', VAR].map(own)).toEqual(['missing', 'missing', 'missing', 'missing'])
   })
 
   test('F1: stored prototype-shaped names (constructor, prototype) reach the Claude launch as own keys beside a sibling', async () => {
-    // `__proto__` stays an own key through Kawai's composition (credentialComposition.test.ts);
-    // the runtime package's launch normalization and the OS spawn drop that one name (limitation).
+    // __proto__ is refused by the store (refuse-proto-env-name), so no launch
+    // composes it; constructor and prototype pass the runtime and the spawn.
     const entries: Record<string, Entry> = Object.fromEntries([['constructor', 'zq-ctor'], ['prototype', 'zq-proto-name'], [VAR, 'zq-sibling']].map(([name, value]) => [name, { kind: 'launch-env', value }]))
     writeStore(entries)
     const claude = await claudeLaunch({}, 'default')

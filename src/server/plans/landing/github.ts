@@ -133,6 +133,19 @@ export async function ghUpdateBranch(repo: string, prNumber: number, expectedHea
   return result.ok ? { ok: true, data: null } : result
 }
 
+/**
+ * Merge `headRef` (the base branch) into `branch` through GitHub's merges API
+ * with the given message (update-merge-trailers D3). GitHub writes the merge
+ * commit server-side, as update-branch does, but this endpoint takes a message
+ * and no pin, so the caller checks the pin first. 201 is the new merge commit
+ * and 204 means `branch` already contains `headRef`. A 409 is a merge
+ * conflict, kept in `httpStatus`.
+ */
+export async function ghMergeBranch(repo: string, branch: string, headRef: string, message: string, options: GhCommandOptions = {}): Promise<GithubOutcome<null>> {
+  const result = await call(['api', '-X', 'POST', `repos/${repo}/merges`, '-f', `base=${branch}`, '-f', `head=${headRef}`, '-f', `commit_message=${message}`], options)
+  return result.ok ? { ok: true, data: null } : result
+}
+
 /** Merge the pull request with the team's method, pinned to the reviewed head so GitHub refuses a moved branch (D13). */
 export async function ghPrMerge(repo: string, prNumber: number, method: MergeMethod, headSha: string, options: GhCommandOptions = {}): Promise<GithubOutcome<null>> {
   if (!MERGE_METHODS.includes(method)) throw new Error(`Unknown merge method: ${method}`)

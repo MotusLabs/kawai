@@ -74,6 +74,10 @@ test('Copy message puts the Markdown source on the clipboard and reveals only on
   const row = await showcaseRow(page)
   const button = row.getByRole('button', { name: 'Copy message' })
 
+  // The Sessions shell's top bar (team-workspace-redesign D1) leaves the tall
+  // row partly below the fold; bring it into view first so hover's own
+  // scroll-into-view is not read as a layout shift.
+  await row.scrollIntoViewIfNeeded()
   await page.mouse.move(0, 0)
   await expect(button).toHaveCSS('opacity', '0')
   const before = await row.boundingBox()

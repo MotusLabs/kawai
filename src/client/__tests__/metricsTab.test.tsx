@@ -46,7 +46,7 @@ function snapshot(window: '1d' | '3d' | '7d', overrides: Partial<Record<MetricId
 const push = (message: ProcessMetrics, teamPath = '/repo') => act(() => {
   handleMetricsMessage({
     type: 'process-metrics-snapshot', teamPath, teamId: message.teamId, window: message.window,
-    slice: message.slice, computedAt: message.computedAt, metrics: message, reports: [], freshness: [], unproposed: [],
+    slice: message.slice, computedAt: message.computedAt, metrics: message, reports: [], freshness: [], unproposed: [], recommendations: [],
   })
 })
 
@@ -111,27 +111,27 @@ test('the store keeps only the requested window\'s snapshot and nothing for a cl
 })
 
 test('a metrics location without a window adopts 7d by replacing the entry, then subscribes', () => {
-  mountPage({ teamKey: '/repo', tab: 'metrics' })
-  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'metrics', window: '7d' })
+  mountPage({ teamKey: '/repo', tab: 'insights' })
+  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'insights', window: '7d' })
   expect(metricsSent()).toEqual([{ type: 'process-metrics-open', teamPath: '/repo', window: '7d', slice: null }])
   expect(useTeamWorkspaceStore.getState().views['/repo']!.notice).toBeNull()
 })
 
 test('an unknown window falls back to the team\'s last window with a notice', () => {
   useTeamWorkspaceStore.getState().setFilters('/repo', 'metrics', { window: '3d' })
-  mountPage({ teamKey: '/repo', tab: 'metrics', window: '30d' })
-  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'metrics', window: '3d' })
+  mountPage({ teamKey: '/repo', tab: 'insights', window: '30d' })
+  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'insights', window: '3d' })
   expect(useTeamWorkspaceStore.getState().views['/repo']!.notice).toBe('Unknown metrics window 30d; showing 3d')
 })
 
 test('a reloaded 7d location opens the 7d window; window and slice changes resubscribe; refresh recomputes', () => {
-  const renderer = mountPage({ teamKey: '/repo', tab: 'metrics', window: '7d' })
+  const renderer = mountPage({ teamKey: '/repo', tab: 'insights', window: '7d' })
   expect(metricsSent()).toEqual([{ type: 'process-metrics-open', teamPath: '/repo', window: '7d', slice: null }])
   push(snapshot('7d'))
   expect(find(renderer, 'metrics-window-7d')[0]!.props['aria-checked']).toBe(true)
 
   act(() => { find(renderer, 'metrics-window-1d')[0]!.props.onClick() })
-  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'metrics', window: '1d' })
+  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'insights', window: '1d' })
 
   sent.length = 0
   act(() => { find(renderer, 'metrics-slice')[0]!.props.onChange({ target: { value: 'profile' } }) })
@@ -153,7 +153,7 @@ test('a reloaded 7d location opens the 7d window; window and slice changes resub
 })
 
 test('a row shows value, n, baseline delta, insufficient flag, guard, markers, and breakdown rows', () => {
-  const renderer = mountPage({ teamKey: '/repo', tab: 'metrics', window: '7d' })
+  const renderer = mountPage({ teamKey: '/repo', tab: 'insights', window: '7d' })
   push(snapshot('7d', {
     lead_time_p50: { ...stat(12, 4), baseline: stat(8, 11), approximate: true },
     accepted_result_share: { ...stat(0.5, 4), baseline: stat(null, 0) },
@@ -180,7 +180,7 @@ test('a row shows value, n, baseline delta, insufficient flag, guard, markers, a
 })
 
 test('families collapse per team; drill-down opens tasks and message threads', () => {
-  const renderer = mountPage({ teamKey: '/repo', tab: 'metrics', window: '3d' })
+  const renderer = mountPage({ teamKey: '/repo', tab: 'insights', window: '3d' })
   push(snapshot('3d', {
     friction_total: {
       ...stat(1, 1), drill: { tasks: [{ id: 't-1', title: 'Fix login' }], messages: [{ id: 'msg-12345678', threadId: 'thr-abcdefgh' }] },
@@ -190,21 +190,21 @@ test('families collapse per team; drill-down opens tasks and message threads', (
   act(() => { find(friction(), 'metric-drill-toggle')[0]!.props.onClick() })
   expect(textOf(find(friction(), 'metric-drill-task')[0]!)).toBe('Task Fix login')
   act(() => { find(friction(), 'metric-drill-message')[0]!.props.onClick() })
-  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'messages', id: 'thr-abcdefgh' })
+  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'conversations', sub: 'threads', id: 'thr-abcdefgh' })
 
-  useTeamLocationStore.setState({ location: { teamKey: '/repo', tab: 'metrics', window: '3d' } })
+  useTeamLocationStore.setState({ location: { teamKey: '/repo', tab: 'insights', window: '3d' } })
   const overhead = () => renderer.root.find(node => node.props['data-family'] === 'overhead' && typeof node.type === 'string')
   act(() => { find(overhead(), 'metric-drill-task')[0]!.props.onClick() })
   expect(useTeamLocationStore.getState().location).toEqual({ teamKey: '/repo', tab: 'tasks', id: 't-1' })
 
-  useTeamLocationStore.setState({ location: { teamKey: '/repo', tab: 'metrics', window: '3d' } })
+  useTeamLocationStore.setState({ location: { teamKey: '/repo', tab: 'insights', window: '3d' } })
   act(() => { find(overhead(), 'metric-family-toggle')[0]!.props.onClick() })
   expect(find(overhead(), 'metric-row')).toHaveLength(0)
   expect(useTeamWorkspaceStore.getState().views['/repo']!.tabs.metrics.collapsedSections).toEqual(['overhead'])
 })
 
 test('disconnected: every control is disabled and nothing is sent', () => {
-  const renderer = mountPage({ teamKey: '/repo', tab: 'metrics', window: '7d' }, false)
+  const renderer = mountPage({ teamKey: '/repo', tab: 'insights', window: '7d' }, false)
   expect(metricsSent()).toEqual([])
   for (const id of ['metrics-window-1d', 'metrics-window-3d', 'metrics-window-7d', 'metrics-slice', 'metrics-refresh']) {
     expect(find(renderer, id)[0]!.props.disabled).toBe(true)

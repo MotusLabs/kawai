@@ -230,6 +230,7 @@ describe('search and collapse (team-workspace-pages 5.5)', () => {
   const rows = (renderer: TestRenderer.ReactTestRenderer) =>
     renderer.root.findAllByProps({ 'data-testid': 'task-row' }).map(row => row.props['data-task-id'])
 
+  // @covers: team-workspace › Tasks search and collapse › Search highlights matches
   test('search matches title and direction with the match marked, and a matching subtask keeps its parent', () => {
     const renderer = mount()
     expect(rows(renderer)).toEqual(['parent', 'child-1', 'other'])
@@ -250,6 +251,7 @@ describe('search and collapse (team-workspace-pages 5.5)', () => {
     act(() => { renderer.unmount() })
   })
 
+  // @covers: team-workspace › Tasks search and collapse › Collapse a parent
   test('collapsing a parent hides its subtasks and states their count', () => {
     const renderer = mount()
     const toggle = renderer.root.findAllByProps({ 'data-testid': 'task-parent-toggle' })[0]!
@@ -276,6 +278,34 @@ describe('search and collapse (team-workspace-pages 5.5)', () => {
     act(() => { renderer.unmount() })
   })
 
+  // @covers: team-workspace › The workspace supports one-handed list and detail navigation › Back returns to the preserved list (E14)
+  test('Back from a task detail returns to the list with its search and collapsed parents kept', () => {
+    useTeamTaskStore.getState().open('dev')
+    const renderer = mount()
+    act(() => { renderer.root.findAllByProps({ 'data-testid': 'task-parent-toggle' })[0]!.props.onClick() })
+    const listBefore = rows(renderer)
+    expect(listBefore).toEqual(['parent', 'other'])
+    act(() => { renderer.root.findByProps({ 'aria-label': 'Search tasks' }).props.onChange({ target: { value: 'csv' } }) })
+    act(() => { renderer.update(<TeamTasksPanel teamPath="dev" projectPath="/repo" view={view()} sendMessage={() => {}} connected />) })
+    expect(rows(renderer)).toEqual(['parent'])
+    // Open the detail, then Back.
+    const selected = { ...view(), selectedTaskId: 'parent', detail: detail(parent) }
+    act(() => { renderer.update(<TeamTasksPanel teamPath="dev" projectPath="/repo" view={selected} sendMessage={() => {}} connected />) })
+    expect(renderer.root.findAllByProps({ 'data-testid': 'task-detail' })).toHaveLength(1)
+    act(() => { renderer.root.find(node => node.type === 'button' && node.children.join('') === 'All tasks').props.onClick() })
+    expect(useTeamTaskStore.getState().views.dev!.selectedTaskId).toBeNull()
+    act(() => { renderer.update(<TeamTasksPanel teamPath="dev" projectPath="/repo" view={view()} sendMessage={() => {}} connected />) })
+    // The list returns with the search text and the filtered rows as left.
+    expect(renderer.root.findByProps({ 'aria-label': 'Search tasks' }).props.value).toBe('csv')
+    expect(rows(renderer)).toEqual(['parent'])
+    act(() => { renderer.root.findByProps({ 'aria-label': 'Search tasks' }).props.onChange({ target: { value: '' } }) })
+    act(() => { renderer.update(<TeamTasksPanel teamPath="dev" projectPath="/repo" view={view()} sendMessage={() => {}} connected />) })
+    // …and the collapsed parent stays collapsed.
+    expect(rows(renderer)).toEqual(listBefore)
+    act(() => { renderer.unmount() })
+  })
+
+  // @covers: team-workspace › Tasks search and collapse › Detail sections collapse independently
   test('detail sections collapse independently and stay collapsed across tasks', () => {
     const first = { ...view(), selectedTaskId: 'parent', detail: detail(parent) }
     let renderer!: TestRenderer.ReactTestRenderer

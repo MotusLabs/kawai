@@ -74,7 +74,10 @@ ignored.
 ### D4 — Id display and marking
 
 `TaskRow` shows `shortTaskId(task.id)` in a monospace span
-(`data-testid="task-id"`) after the status line. When the query id-matches
+(`data-testid="task-id"`) after the status line; after
+`team-workspace-redesign` landed (merged 2026-12-03), the List and Tree
+layouts render that row, and each Board card (`TaskBoard.tsx`) renders the
+same exported `TaskIdLabel` and the outside-filters note. When the query id-matches
 the task, the span marks the matched prefix of the short id: the first
 `min(13, 5 + rest.length)` characters, where `rest` is the query without
 `task-`. The detail shows the full id (`data-testid="task-detail-id"`)
@@ -196,10 +199,12 @@ Client-only; ships with the next build. Rollback is a revert.
 - `src/client/components/team/TaskTree.tsx`
 - `src/client/components/team/TeamTasksView.tsx`
 - `src/client/components/team/TeamTaskDetail.tsx`
+- `src/client/components/team/TaskBoard.tsx`
 - `src/client/__tests__/taskIdQuery.test.ts`
 - `src/client/__tests__/teamTaskIdSearch.test.tsx`
 - `tests/e2e/team-page.spec.ts`
 - `docs/architecture/tasks.md`
+- `docs/architecture/team-page.md`
 
 ### Verification
 

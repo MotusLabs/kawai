@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ServerProcess } from './fixtures/serverProcess'
+import { clickTeamTab, ensureSessions, teamAreaBody } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -100,6 +101,7 @@ async function expandSection(mailbox: ReturnType<Page['getByTestId']>, name: str
  * the pane alive).
  */
 async function createTerminal(page: Page, root: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Session kind').selectOption('terminal')
@@ -133,9 +135,9 @@ test('a terminal-only repository opens its Team page; view state survives a chat
     await expect(entry).toBeVisible({ timeout: SNAPSHOT_TIMEOUT })
     await entry.click()
     await expect(page.getByTestId('team-workspace')).toBeVisible()
-    // Tasks is the first-open tab; its view is empty until 5.5 lands.
-    await expect(page.getByTestId('team-tab-body-tasks')).toBeVisible()
-    await page.getByTestId('team-tab-mailbox').click()
+    // Today is Team mode's first-open area (team-workspace-redesign D2).
+    await expect(teamAreaBody(page, 'today')).toBeVisible()
+    await clickTeamTab(page, 'mailbox')
     const mailbox = page.getByTestId('team-mailbox')
     await expect(mailbox).toBeVisible()
 
@@ -182,8 +184,9 @@ test('a terminal-only repository opens its Team page; view state survives a chat
     await expect(alpha).toHaveAttribute('data-expanded', 'true')
     await page.screenshot({ path: info.outputPath('team-page-searched.png') })
 
-    // Open a chat in the repository: creation selects it, the pane leaves the
-    // Team page (a selection act, D3)…
+    // Open a chat in the repository: Sessions mode holds the navigator, and
+    // creation selects the chat (a selection act, D3)…
+    await ensureSessions(page)
     await page.getByRole('button', { name: 'New session', exact: true }).first().click()
     const dialog = page.getByRole('dialog', { name: 'New Session' })
     await dialog.getByLabel('Project Path').fill(root)
@@ -204,13 +207,13 @@ test('a terminal-only repository opens its Team page; view state survives a chat
     // memory only, so the search starts clean again (D3/D8).
     await page.reload()
     await expect(page.getByTestId('team-workspace')).toBeVisible()
-    await expect(page.getByTestId('team-tab-body-mailbox')).toBeVisible()
+    await expect(teamAreaBody(page, 'mailbox')).toBeVisible()
     await expect(page.getByTestId('team-mailbox').getByLabel('Search mailbox')).toHaveValue('')
     await page.screenshot({ path: info.outputPath('team-page-reloaded.png') })
 
     // The selected task rides the URL too (5.5): create one, let its detail
     // open, and a reload restores the same selection.
-    await page.getByTestId('team-tab-tasks').click()
+    await clickTeamTab(page, 'tasks')
     const tasks = page.getByTestId('team-tasks')
     await tasks.locator('summary', { hasText: 'New task' }).click()
     await tasks.getByLabel('Task title').fill('Team page probe')

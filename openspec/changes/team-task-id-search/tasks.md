@@ -16,6 +16,8 @@
 - [x] 2.4 Add component tests in `src/client/__tests__/teamTaskIdSearch.test.tsx` (a new file: `teamTasks.test.tsx` would pass 500 lines) driving the real `TeamTasksView` for rows E2–E8, plus A3 (row id, detail id, Copy success and failure) and A4, each with a literal `@covers: team-workspace › <requirement> › <scenario>` annotation.
   - Verify: E2 kills "id match respects filters"; E6 kills "Enter on first match"; E4 kills "replace text match with id match"; E8 kills "id-matched tasks always render as roots".
 - [x] 2.5 Confirm I1 with a test that a non-id search lists the same tasks as before for a fixed fixture (title, direction, and filter cases taken from the existing search tests).
+- [x] 2.6 After merging master's `team-workspace-redesign`, carry the id search into its layouts: List and Tree pass the outside-filters set to `TaskRow`, Board cards show `TaskIdLabel` and the note, and `docs/architecture/team-page.md` says so.
+  - Verify: the Board test kills "Board omits the outside-filters set".
 
 ## 3. Browser check and docs
 

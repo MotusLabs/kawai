@@ -25,9 +25,10 @@ import { retainSecretName, type RetainedNamesDb } from './secretNameRegistry'
 type Env = Record<string, string | undefined>
 
 /** Set `name` as an own entry of `env`. Plain assignment would hit the
- * inherited `__proto__` setter and drop that valid name (design: names are
- * "never case-converted, renamed, or dropped"); spread copies already keep
- * own entries. */
+ * inherited `__proto__` setter and lose a name such as `constructor`
+ * (design: names are "never case-converted, renamed, or dropped"); spread
+ * copies already keep own entries. `__proto__` itself is refused upstream
+ * (refuse-proto-env-name) and never reaches here as an admitted name. */
 export function setEnvEntry<T>(env: Record<string, T>, name: string, value: T): void {
   Object.defineProperty(env, name, { value, enumerable: true, writable: true, configurable: true })
 }
@@ -37,10 +38,18 @@ export function resolutionEnv(overrides: ChatProviderEnv, processEnv: Env = proc
   return { ...processEnv, ...overrides }
 }
 
-/** Delivery: a copy of a resolution without any registered name (table W). */
+/** Delivery: a copy of a resolution without any registered name (table W).
+ * An inherited __proto__ is left out too, by name (refuse-proto-env-name): it
+ * is not a variable name, and the runtime refuses it, so a launch that
+ * carried it would fail instead of starting. */
 export function deliveryEnv(resolution: Env, registered: ReadonlySet<string>): Env {
   const delivered = { ...resolution }
   for (const name of registered) delete delivered[name]
+  if (Object.hasOwn(delivered, '__proto__')) {
+    delete delivered['__proto__']
+    // The name alone: the line never carries the value.
+    console.warn('[agentboard] Leaving __proto__ out of the launch environment: it is not a valid variable name.')
+  }
   return delivered
 }
 

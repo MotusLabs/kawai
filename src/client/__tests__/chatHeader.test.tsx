@@ -154,6 +154,7 @@ describe('identity block', () => {
 })
 
 describe('Team button (4.1)', () => {
+  // @covers: chat-header › Team views open from one Team button › No team panels in the side slot
   test('one Team button, no team switcher, present for archived and plain-directory chats', () => {
     const opened: string[] = []
     const { byId, renderer } = renderHeader({ onOpenTeam: () => opened.push('team') })
@@ -229,6 +230,7 @@ describe('in ChatView', () => {
     act(() => renderer.unmount())
   })
 
+  // @covers: chat-header › Team views open from one Team button › No team panels in the side slot
   test('Debug toggles from the session menu and mounts the only side-slot panel', () => {
     let renderer!: TestRenderer.ReactTestRenderer
     act(() => {

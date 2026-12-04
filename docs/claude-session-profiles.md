@@ -234,6 +234,87 @@ that has one, copy the entry there to offer OpenRouter:
 }
 ```
 
+## Custom headers
+
+Some relays (Bifrost, for example) take their key in a custom header such
+as `x-bf-vk`. A provider in a **trusted** `providers.json` — the shipped
+default or `~/.kawai/providers.json` — may set `headers`: HTTP header names
+mapped to the server variables that hold their values. Names only, never
+values; a catalog `env` entry for `ANTHROPIC_CUSTOM_HEADERS` stays refused.
+
+```json
+{
+  "relay": {
+    "label": "Relay",
+    "headers": { "x-bf-vk": "RELAY_VIRTUAL_KEY" },
+    "env": { "ANTHROPIC_BASE_URL": "https://relay.example.internal/anthropic" },
+    "models": { "relay-opus": { "label": "Relay Opus", "model": "opus" } }
+  }
+}
+```
+
+Placement and parsing:
+
+- Like `authTokenEnv`, `headers` is refused in a project `.kawai/providers.json`
+  and in any `profiles.json`; that file is rejected whole, naming it and the
+  field, and the rest of the catalog still resolves.
+- Each header name must be an HTTP field-name token, and each variable must
+  match `^[A-Z_][A-Z0-9_]*$`. Two names equal case-insensitively (`X-Bf-Vk`
+  and `x-bf-vk`) refuse the file, naming the header. An empty map binds nothing.
+- A header variable may not also be the provider's `authTokenEnv`: the value
+  would reach the launch as `ANTHROPIC_AUTH_TOKEN` too, so the file is
+  rejected whole, naming the header.
+- Every header variable is a registered secret name: no agent launch, Claude
+  or Codex, receives it under its own name — also after its binding is
+  removed (the name stays in the retained set).
+
+Composition at launch:
+
+- The provider's bindings resolve through the same credential composition as
+  its token (the credential store over Settings over the process env). Each
+  non-empty value becomes a `Name: Value` line; the lines, in binding order,
+  are set as `ANTHROPIC_CUSTOM_HEADERS` in the session's process environment
+  only — never in the SDK flag settings layer, which reaches argv.
+- A variable that resolves empty omits its header, and the launch proceeds.
+  When every binding is empty the variable is absent.
+- A value containing CR, LF, or NUL could add another header, so the launch
+  is refused before anything spawns, naming the header and never the value:
+  `Header "x-bf-vk" cannot be sent: its variable's value contains a line break or NUL, …`.
+- A credential-bearing launch (a token, headers, or both) never forwards an
+  ambient `ANTHROPIC_CUSTOM_HEADERS` from the server environment: the
+  composed value replaces it, and a token launch without bindings sets it
+  empty. Default, named, and executable-backed launches without headers keep
+  today's environment.
+
+Headers-only providers: a provider with `headers` and no `authTokenEnv` is
+credential-bearing. It needs a non-empty `ANTHROPIC_BASE_URL` from a trusted
+tier (otherwise the file that bound its `headers` is rejected whole, naming
+the provider), takes no `executable`,
+and its launches pin the base URL and the transport variables (`HTTPS_PROXY`,
+`HTTP_PROXY`, `NO_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`,
+`NODE_EXTRA_CA_CERTS`) in both layers, with the same refusal of a non-empty
+credential-store transport value as a token provider. It composes no
+`ANTHROPIC_AUTH_TOKEN` and keeps the host login, so creating such a session
+still needs one.
+
+Exposure boundary: the composed header value, like the token, lives in the
+Claude Code process environment. Kawai withholds every registered name,
+keeps both values out of the flag settings layer, and performs no scrub of
+the CLI's own environment. Measured on
+Claude Code 2.1.330 by `tests/e2e/relay-headers-sentinel.spec.ts`, a
+sentinel-only run against a loopback relay in a disposable environment: the
+relay receives the header and the bearer token; the CLI process environment
+holds both values only inside `ANTHROPIC_AUTH_TOKEN` and
+`ANTHROPIC_CUSTOM_HEADERS`, never under the source variables' names, and its
+argv holds neither; and one Bash tool child inherits both composed variables,
+so any tool an agent runs can read the token and the header values. The same
+run seeds one launch-env store entry and one launch-env entry migrated from
+the legacy Settings map: each reaches the CLI process and the Bash child under
+its own name only, and neither appears in argv or the flag settings layer. CI
+installs no Claude Code CLI, so the spec skips there and records the gap;
+for other CLI versions this document claims parity of mechanism with the
+token path, not measured exposure.
+
 ## Credential store
 
 Chat credentials you enter in **Settings → Chat** live in one server-owned
@@ -259,6 +340,16 @@ Each entry has a kind:
 
 A blank value is a stored state for both kinds: it composes as the empty
 string.
+
+**`__proto__` is not a variable name.** Kawai refuses `__proto__` at every
+source that admits a name, and never drops it silently: Settings answers
+with its invalid-name error, a store file that holds it is malformed (repair
+it by hand), `AGENTBOARD_CHAT_ENV` skips the pair and logs its name, the
+startup migration skips it and Settings lists the skip by name, and a Claude
+or Codex launch leaves out an inherited `__proto__` variable and logs its
+name. A log line carries the name only, never a value. `constructor` and
+`prototype` are ordinary names: they are stored and reach a launch as
+themselves.
 
 **Composition, per variable.** The gate and every launch resolve each
 variable from, lowest first: the server process environment,
@@ -306,18 +397,20 @@ build moves that map into the store as launch variables: the store write
 comes first and must reach the disk, then one database transaction deletes
 the map and records a names-only stamp. Entries the store already holds with
 the same value are absorbed; a different store value wins, and Settings lists
-the skip by name. The map itself is never a source: until the migration
-commits, a value that exists only in the map does not reach any session, and
-Settings shows the migration as pending with its reason (the write was not
-confirmed on disk, failed, or the store cannot be read). A pending or
-interrupted migration keeps the map and retries at the next start; once the
-stamp exists it never runs again, and a map found beside the stamp is
-ignored and listed by name. A retry imports the map again, so a variable you
-cleared while the migration was pending comes back from the map: clear it
-again once the migration completes. Restoring a database backup taken before
-the upgrade brings the map back and re-runs the migration the same way,
-keeping the store's later values. To roll back to an older build, restore
-that pre-upgrade backup: older builds ignore the store.
+the skip by name. A map entry named `__proto__` is skipped the same way: its
+siblings migrate, Settings lists the skip by name, and a map holding nothing
+else completes with nothing stored. The map itself is never a source: until
+the migration commits, a value that exists only in the map does not reach any
+session, and Settings shows the migration as pending with its reason (the
+write was not confirmed on disk, failed, or the store cannot be read). A
+pending or interrupted migration keeps the map and retries at the next
+start; once the stamp exists it never runs again, and a map found beside the
+stamp is ignored and listed by name. A retry imports the map again, so a
+variable you cleared while the migration was pending comes back from the
+map: clear it again once the migration completes. Restoring a database backup
+taken before the upgrade brings the map back and re-runs the migration the
+same way, keeping the store's later values. To roll back to an older build,
+restore that pre-upgrade backup: older builds ignore the store.
 
 **Backups taken before the migration may hold the old values.** Every
 backup taken before the migration's database commit can contain the map —

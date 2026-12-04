@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
+import { ensureSessions, openToday } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -32,6 +33,7 @@ function auditTeam() {
 }
 
 async function createChat(page: Page, root: string, name: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)
@@ -74,7 +76,8 @@ test('a fixture agent\'s sends are recorded, the violation raises one item, and 
     await expect(counts).toContainText('Unacknowledged 1')
     await page.screenshot({ path: info.outputPath('audit-tab.png') })
 
-    // The violation raised one human-owned attention item naming the group.
+    // The violation raised one human-owned attention item naming the group, on Today.
+    await openToday(page, root)
     const item = page.getByTestId('team-attention-queue').locator('[data-kind="outbound-violation"]')
     await expect(item).toHaveCount(1, { timeout: 30_000 })
     await expect(item).toContainText('gh-write to github:other/repo: 1 unacknowledged')
@@ -96,6 +99,7 @@ test('a fixture agent\'s sends are recorded, the violation raises one item, and 
     await expect(rows).toHaveCount(2, { timeout: 30_000 })
 
     // Acknowledge through the group view: the item clears, the verdict stays.
+    await openToday(page, root)
     await item.getByTestId('attention-action').click()
     await expect(rows).toHaveCount(1, { timeout: 30_000 })
     await page.getByTestId('audit-acknowledge').click()
@@ -103,9 +107,11 @@ test('a fixture agent\'s sends are recorded, the violation raises one item, and 
     await expect(dialog).toBeVisible()
     await dialog.getByLabel('Acknowledgement note').fill('known fork, fine for now')
     await dialog.getByTestId('audit-ack-confirm').click()
-    await expect(item).toHaveCount(0, { timeout: 30_000 })
     await expect(rows.first()).toContainText('Violation')
     await expect(counts).toContainText('Unacknowledged 0')
     await page.screenshot({ path: info.outputPath('audit-acknowledged.png') })
+    await openToday(page, root)
+    await expect(page.getByTestId('attention-summary')).not.toContainText('loading')
+    await expect(item).toHaveCount(0, { timeout: 30_000 })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

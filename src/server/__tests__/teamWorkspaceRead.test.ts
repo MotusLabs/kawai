@@ -534,6 +534,7 @@ describe('completed results bucket (11.2)', () => {
     nameOf: (id: string) => `Name of ${id}`, outboundCounts: { allowed: 0, unknown: 0, violations: 0 },
   }
 
+  // @covers: team-workspace › The morning summary groups the interval's outcomes › A finished turn is not a completion (E13)
   test('submitted results are listed with their accepted state; a finished turn with none is not completed', () => {
     const sum = morningSummary({
       ...base, hasResult: () => false,

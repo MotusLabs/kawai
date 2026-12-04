@@ -75,6 +75,7 @@ export function composePromotions(options: PromotionCompositionOptions): { servi
   })
   const runner = new PromotionRunner({
     ...core, teamOf: teamId => options.identityOf(teamId), inspectorReads: options.inspectorReads ?? startupReads(options.ghOptions), ...gh,
+    settings: options.settings,
     ...(options.adapters ? { adapters: options.adapters } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...holds,

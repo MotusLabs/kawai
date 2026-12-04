@@ -10,6 +10,8 @@
 // holding credential variable names from a trusted file has its route fixed
 // by the trusted tiers (openrouter-provider D2): a project file that would
 // set its base URL, or move one of its models elsewhere, is ignored whole.
+// A provider binding `headers` is credential-bearing too (relay-headers H4);
+// its header map merges as one scalar, the nearer map replacing the farther.
 // The `autoCompactWindow` scalar merges like the others (nearer wins; a
 // model's over its provider's; a re-homed key keeps its own).
 import type { ParsedProvider, PartialProfile } from './profileCatalog'
@@ -23,6 +25,9 @@ export interface InheritedSettings {
   limitResetTimeZone?: string
   authTokenEnv?: string
   balanceKeyEnv?: string
+  headers?: Record<string, string>
+  /** The trusted file that bound `headers`, rejected whole when they break D2. */
+  headersFile?: string
   autoCompactWindow?: number
 }
 
@@ -58,6 +63,10 @@ export interface MergedProvider {
   /** Credential variable names; only trusted files set them. */
   authTokenEnv?: string
   balanceKeyEnv?: string
+  /** Header name → credential variable (relay-headers H1); trusted files only. */
+  headers?: Record<string, string>
+  /** The nearest file that set `headers`. */
+  headersFile?: string
   autoCompactWindow?: number
   models: Map<string, MergedModel>
   /** An operator file introduced this provider; overlays never change it (F2). */
@@ -75,6 +84,8 @@ export function flattenModel(provider: MergedProvider, model: MergedModel): {
   limitResetTimeZone?: string
   authTokenEnv?: string
   balanceKeyEnv?: string
+  headers?: Record<string, string>
+  headersFile?: string
   autoCompactWindow?: number
 } {
   return {
@@ -85,16 +96,32 @@ export function flattenModel(provider: MergedProvider, model: MergedModel): {
     limitResetTimeZone: provider.limitResetTimeZone ?? model.inherited?.limitResetTimeZone,
     authTokenEnv: provider.authTokenEnv ?? model.inherited?.authTokenEnv,
     balanceKeyEnv: provider.balanceKeyEnv ?? model.inherited?.balanceKeyEnv,
+    headers: provider.headers ?? model.inherited?.headers,
+    headersFile: provider.headers ? provider.headersFile : model.inherited?.headersFile,
     // A model's own window, else the one a re-homed key carried, else its provider's.
     autoCompactWindow: model.autoCompactWindow ?? model.inherited?.autoCompactWindow ?? provider.autoCompactWindow,
   }
 }
 
+/** Whether one set of settings names a credential variable: a token, a
+ * balance key, or a header binding (relay-headers H4). */
+export function namesCredential(settings: Pick<InheritedSettings, CredentialField> | undefined): boolean {
+  return credentialFields(settings ? [settings] : []) !== ''
+}
+
+type CredentialField = 'authTokenEnv' | 'balanceKeyEnv' | 'headers'
+
+/** The credential fields some of `settings` set, comma-joined, for messages that name them. */
+export function credentialFields(settings: Pick<InheritedSettings, CredentialField>[]): string {
+  const fields: CredentialField[] = ['authTokenEnv', 'balanceKeyEnv', 'headers']
+  return fields.filter(field => settings.some(one => one[field] !== undefined)).join(', ')
+}
+
 /** Whether a provider, or a model it took over, names a credential variable. */
 export function providerCredentialed(provider: MergedProvider): boolean {
-  if (provider.authTokenEnv !== undefined || provider.balanceKeyEnv !== undefined) return true
+  if (namesCredential(provider)) return true
   for (const model of provider.models.values()) {
-    if (model.inherited?.authTokenEnv !== undefined || model.inherited?.balanceKeyEnv !== undefined) return true
+    if (namesCredential(model.inherited)) return true
   }
   return false
 }
@@ -122,6 +149,8 @@ function inheritedFrom(flat: ReturnType<typeof flattenModel>): InheritedSettings
     limitResetTimeZone: flat.limitResetTimeZone,
     authTokenEnv: flat.authTokenEnv,
     balanceKeyEnv: flat.balanceKeyEnv,
+    headers: flat.headers,
+    headersFile: flat.headersFile,
     autoCompactWindow: flat.autoCompactWindow,
   }
 }
@@ -157,6 +186,9 @@ export class CatalogMerger {
   /** Codex profiles (R1), in first-seen order; never inside a provider. */
   readonly codexProfiles = new Map<string, MergedCodexProfile>()
   readonly errors: string[] = []
+  /** Trusted files whose `headers` break D2, with the refusal (relay-headers
+   * HP7): the caller merges again without them, so the file is rejected whole. */
+  readonly rejectedFiles = new Map<string, string>()
   /** Model key → where it sits now and which file put it there. */
   private holders = new Map<string, KeyHolder>()
   /**
@@ -204,6 +236,8 @@ export class CatalogMerger {
           limitResetTimeZone: provider.limitResetTimeZone,
           authTokenEnv: provider.authTokenEnv,
           balanceKeyEnv: provider.balanceKeyEnv,
+          headers: provider.headers,
+          headersFile: provider.headers ? file : undefined,
           autoCompactWindow: provider.autoCompactWindow,
           models: new Map(),
           operatorOrigin: !shipped,
@@ -218,6 +252,8 @@ export class CatalogMerger {
       merged.limitResetTimeZone = provider.limitResetTimeZone ?? merged.limitResetTimeZone
       merged.authTokenEnv = provider.authTokenEnv ?? merged.authTokenEnv
       merged.balanceKeyEnv = provider.balanceKeyEnv ?? merged.balanceKeyEnv
+      merged.headers = provider.headers ?? merged.headers
+      if (provider.headers) merged.headersFile = file
       merged.autoCompactWindow = provider.autoCompactWindow ?? merged.autoCompactWindow
     }
     for (const [id, provider] of providers) {
@@ -449,8 +485,7 @@ export class CatalogMerger {
     const provider = this.providers.get(providerId)
     const model = provider?.models.get(key)
     if (!provider || !model) return false
-    const flat = flattenModel(provider, model)
-    return flat.authTokenEnv !== undefined || flat.balanceKeyEnv !== undefined
+    return namesCredential(flattenModel(provider, model))
   }
 
   /**
@@ -572,23 +607,55 @@ export class CatalogMerger {
   private enforceTrustedCredentialInvariants(): void {
     // Deleting from a Map during for…of iteration is safe, so no array copy.
     for (const [id, provider] of this.providers) {
-      const credentialedModels = [...provider.models.values()]
-        .map(model => flattenModel(provider, model))
-        .filter(flat => flat.authTokenEnv !== undefined || flat.balanceKeyEnv !== undefined)
+      // Every rule below judges the same units: each model flattened under
+      // its provider, or — with no model — the provider's own settings, so
+      // provider-level facts (route, headers, executable) are judged whatever
+      // the model count (relay-headers F6/F7); a model only adds what it
+      // inherited. No rule runs before, or exits ahead of, this list.
+      const units = provider.models.size === 0
+        ? [flattenModel(provider, { env: {} })]
+        : [...provider.models.values()].map(model => flattenModel(provider, model))
+      const credentialedModels = units.filter(namesCredential)
+      const headerRefusal = headersRefusal(id, credentialedModels)
+      if (headerRefusal) {
+        this.rejectedFiles.set(headerRefusal.file, headerRefusal.message)
+        this.providers.delete(id)
+        continue
+      }
       if (credentialedModels.length === 0) continue
       // The flattened env is the truth: a re-homed model can carry the base
       // URL in its inherited settings when the provider's own env lacks it.
       if (credentialedModels.some(flat => !flat.env.ANTHROPIC_BASE_URL)) {
         this.providers.delete(id)
-        this.errors.push(`${provider.originFile}: provider "${id}" names credential variables, but no trusted tier gives it a non-empty ANTHROPIC_BASE_URL; the provider is dropped so its key cannot leave for an unknown destination.`)
+        this.errors.push(`${provider.originFile}: provider "${id}" names credential variables (${credentialFields(credentialedModels)}), but no trusted tier gives it a non-empty ANTHROPIC_BASE_URL; the provider is dropped so its key cannot leave for an unknown destination.`)
         continue
       }
       if (provider.executable !== undefined || credentialedModels.some(flat => flat.executable !== undefined)) {
         this.providers.delete(id)
-        this.errors.push(`${provider.originFile}: provider "${id}" has credential variables and must not set executable; the wrapper would choose where the key is sent. The provider is dropped.`)
+        this.errors.push(`${provider.originFile}: provider "${id}" has credential variables (${credentialFields(credentialedModels)}) and must not set executable; the wrapper would choose where the key is sent. The provider is dropped.`)
       }
     }
   }
+}
+
+/**
+ * Why a header binding rejects its file (relay-headers HP7, PH1): the
+ * provider has no trusted base URL, or a header variable is also its
+ * authTokenEnv, which would compose the value under ANTHROPIC_AUTH_TOKEN too.
+ */
+function headersRefusal(id: string, models: ReturnType<typeof flattenModel>[]): { file: string; message: string } | undefined {
+  for (const flat of models) {
+    if (flat.headers === undefined || flat.headersFile === undefined) continue
+    const file = flat.headersFile
+    if (!flat.env.ANTHROPIC_BASE_URL) {
+      return { file, message: `${file}: provider "${id}" binds headers, but no trusted tier gives it a non-empty ANTHROPIC_BASE_URL; the file is rejected so a header value cannot leave for an unknown destination.` }
+    }
+    const shared = Object.entries(flat.headers).find(([, variable]) => variable === flat.authTokenEnv)
+    if (shared) {
+      return { file, message: `${file}: provider "${id}" binds header ${JSON.stringify(shared[0])} to ${shared[1]}, which is also its authTokenEnv; a header value must reach the launch only as ANTHROPIC_CUSTOM_HEADERS, so the file is rejected.` }
+    }
+  }
+  return undefined
 }
 
 function routeRefusal(file: string, providerId: string): string {

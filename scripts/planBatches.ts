@@ -97,8 +97,13 @@ export interface PlannedBatch {
    * runner's private one (check-time-optimization D2), which only names
    * a real-tmux file's failing tests and is planned nowhere. */
   reportPath?: string
-  /** The one test file of a real-tmux batch, as planned. */
+  /** The one test file of a real-tmux batch or a main-batch rerun, as
+   * planned. */
   file?: string
+  /** The main batch's scheduled files and its passthrough, which a main
+   * rerun (test-runner-main-batch-retry D4) reuses. */
+  files?: string[]
+  passthrough?: string[]
 }
 
 // Bun treats a relative path outside the bunfig test root as a filter unless
@@ -150,6 +155,17 @@ export function stripCoverageArgs(args: string[]) {
   return stripped
 }
 
+/** A caller's JUnit reporter owns its output even with space-separated flags. */
+export function hasCallerReporter(passthrough: readonly string[]): boolean {
+  return passthrough.some(
+    (arg, index) =>
+      arg === '--reporter-outfile' ||
+      arg.startsWith('--reporter-outfile=') ||
+      arg === '--reporter=junit' ||
+      (arg === '--reporter' && passthrough[index + 1] === 'junit')
+  )
+}
+
 // The main batch first (with --parallel, skipped when it has no files), then
 // each real-tmux file as its own later batch: serial, without --parallel, and
 // without any --coverage* argument — coverage on Linux CI can stall PTY
@@ -159,14 +175,12 @@ export function stripCoverageArgs(args: string[]) {
 // serial files are one-file processes whose scheduling never reorders.
 // `junitReportDir` (independent-verification D7, set only by a full check)
 // gives every `bun test` invocation — the parallel batch included — its own
-// unique JUnit report path (K3); unset, no reporter arguments are added and
-// ordinary runs stay report-free. A passthrough that already carries a
-// reporter wins outright: bun test takes the last `--reporter-outfile`, so
-// appending ours would silently move a caller's report (a hook nested in a
-// full check inherits KAWAI_TEST_JUNIT_DIR and counts its own reports from
-// it — the caller's report would land in the check's directory instead).
+// unique JUnit report path (K3). When unset, a full main batch and the
+// real-tmux batches get private reports for judging retries. A caller's
+// JUnit reporter wins in either case and turns off retries (D5).
 export function planBatches(options: {
   workers: number
+  fullRun?: boolean
   mainFiles: string[]
   serialFiles: string[]
   passthrough: string[]
@@ -176,15 +190,14 @@ export function planBatches(options: {
   timingsPath?: string
   updateTimings?: boolean
   junitReportDir?: string
-  /** Where real-tmux batches write their reports when `junitReportDir` is
-   * unset (check-time-optimization D2): the runner reads a failed file's
-   * failing tests from it. A caller's own reporter still wins. */
+  /** Where the batches write their reports when `junitReportDir` is unset
+   * (check-time-optimization D2, test-runner-main-batch-retry D3): the
+   * runner reads a failed file's failing tests, and the main batch's
+   * outcome, from them. A caller's own reporter still wins. */
   privateReportDir?: string
 }): PlannedBatch[] {
   const batches: PlannedBatch[] = []
-  const callerReports = options.passthrough.some(
-    (arg) => arg === '--reporter=junit' || arg.startsWith('--reporter-outfile=')
-  )
+  const callerReports = hasCallerReporter(options.passthrough)
   const reports = options.junitReportDir !== undefined && !callerReports ? options.junitReportDir : undefined
   let reportIndex = 0
   const reporter = (kind: string): { args: string[]; report?: string; reportPath?: string } => {
@@ -193,14 +206,14 @@ export function planBatches(options: {
     return { args: junitReporterArgs(reportPath), report: path.basename(reportPath), reportPath }
   }
   const privateReports = options.junitReportDir === undefined && !callerReports ? options.privateReportDir : undefined
-  const realTmuxReporter = (): { args: string[]; report?: string; reportPath?: string } => {
-    if (reports !== undefined || privateReports === undefined) return reporter('real-tmux')
-    const reportPath = junitReportPath(privateReports, reportIndex++, 'real-tmux')
+  const anyReporter = (kind: string): { args: string[]; report?: string; reportPath?: string } => {
+    if (reports !== undefined || privateReports === undefined) return reporter(kind)
+    const reportPath = junitReportPath(privateReports, reportIndex++, kind)
     return { args: junitReporterArgs(reportPath), reportPath }
   }
   const mainFiles = options.skipSlowTier ? excludeSlowTier(options.mainFiles) : options.mainFiles
   if (mainFiles.length > 0) {
-    const main = reporter('parallel')
+    const main = options.fullRun === false ? reporter('parallel') : anyReporter('parallel')
     batches.push({
       kind: 'parallel',
       label: options.mainLabel ?? 'main batch',
@@ -218,12 +231,14 @@ export function planBatches(options: {
       ],
       report: main.report,
       reportPath: main.reportPath,
+      files: mainFiles,
+      passthrough: options.passthrough,
     })
   }
   if (!options.skipRealTmux && !options.skipSlowTier) {
     const passthrough = stripCoverageArgs(options.passthrough)
     for (const file of options.serialFiles) {
-      batches.push(realTmuxBatch(file, passthrough, realTmuxReporter()))
+      batches.push(realTmuxBatch(file, passthrough, anyReporter('real-tmux')))
     }
   }
   return batches
@@ -278,5 +293,46 @@ export function rerunBatch(batch: PlannedBatch, reportPath: string | undefined, 
     report: reportPath !== undefined && inManifest ? path.basename(reportPath) : undefined,
     reportPath,
     file: batch.file,
+  }
+}
+
+function mainRerunPassthrough(args: readonly string[]): string[] {
+  const passthrough: string[] = []
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!
+    if (arg === '--timings') {
+      index++
+      continue
+    }
+    if (arg === '--parallel') {
+      if (/^\d+$/.test(args[index + 1] ?? '')) index++
+      continue
+    }
+    if (arg === '--update-timings' || /^(--timings|--update-timings|--parallel)=/.test(arg)) continue
+    passthrough.push(arg)
+  }
+  return passthrough
+}
+
+/** The rerun of one failed main-batch file (test-runner-main-batch-retry
+ * D4): `--parallel=1` over that file alone, with the run's timeout, preload
+ * and passthrough, no timings flags, and its own report at `reportPath`
+ * (`inManifest`: the report belongs to the check's planned set). */
+export function mainRerunBatch(
+  main: PlannedBatch,
+  file: string,
+  reportPath: string | undefined,
+  inManifest: boolean
+): PlannedBatch {
+  const args = buildBunTestArgs({ workers: 1, files: [file], passthrough: mainRerunPassthrough(main.passthrough ?? []) })
+  return {
+    kind: 'parallel',
+    label: `main rerun: ${file}`,
+    cmd: ['bun', 'test', ...args, ...(reportPath === undefined ? [] : junitReporterArgs(reportPath))],
+    report: reportPath !== undefined && inManifest ? path.basename(reportPath) : undefined,
+    reportPath,
+    file,
+    files: [file],
+    passthrough: main.passthrough,
   }
 }

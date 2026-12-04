@@ -209,8 +209,8 @@ const sectionOf = (node: TestRenderer.ReactTestInstance, testId: string): boolea
 test('a card asked from a change renders inline in its execution row; cards without a change render in the Decisions list', () => {
   const ui = mount(decisionsFixture())
   const cards = ui.allById('plan-decision-card')
-  // Tree order: the execution section's inline cards, then the Decisions list.
-  expect(cards.map(node => node.props.id)).toEqual(['decision-card-card-1', 'decision-card-card-3', 'decision-card-card-2'])
+  // Tree order: the Decisions list leads the detail (team-workspace-redesign D7), then the execution section's inline cards.
+  expect(cards.map(node => node.props.id)).toEqual(['decision-card-card-2', 'decision-card-card-1', 'decision-card-card-3'])
   const inline = cards.filter(node => sectionOf(node, 'plan-execution-section'))
   expect(inline.map(node => node.props.id)).toEqual(['decision-card-card-1', 'decision-card-card-3'])
   const listed = cards.filter(node => sectionOf(node, 'plan-decisions-section'))

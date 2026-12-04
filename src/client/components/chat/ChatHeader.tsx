@@ -1,7 +1,7 @@
 // The chat view header (chat-header-layout D1, team-workspace-pages 4.1,
 // chat-transcript-layout D4), in up to three rows: identity and actions (status,
 // the click-to-rename name, one **Team** button that opens the Team page for
-// the chat's team on the tab last used — Tasks the first time — the
+// the chat's team on the area last used — Today the first time — the
 // Auto-approve switch, amber while on and shown for live chats at every width,
 // and the session menu: Rename, Debug, Archive, and Kill session, which asks
 // first); supporting metadata (profile, reported model, project basename with
@@ -9,7 +9,9 @@
 // the trailing edge); and, only when present, the task and paused context. Every
 // row wraps instead of clipping: long values break inside themselves and a very
 // narrow header moves the action group below the name. The side slot hosts only
-// the debug panel; the task chip opens its task on the Team page. As the header
+// the debug panel; the task chip opens its task on the Team page; a chat opened
+// from Team mode also shows Back to Team (team-workspace-redesign D1), the one
+// control here that reads a store. As the header
 // narrows (measured in chat-font ems, useHeaderLayout) the Team button drops to
 // an icon, then folds into the session menu while the context meter shows only
 // its percentage. It renders from props only — the WebSocket subscription
@@ -32,6 +34,7 @@ import { Switch } from '../Switch'
 import ChatContextMeter from './ChatContextMeter'
 import ChatKillDialog from './ChatKillDialog'
 import ChatSessionMenu, { sessionMenuEntries } from './ChatSessionMenu'
+import BackToTeamButton from '../team/shell/BackToTeamButton'
 
 export interface ChatHeaderProps {
   session: Session
@@ -126,6 +129,7 @@ export default function ChatHeader({
           )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-x-3" data-testid="chat-actions">
+          <BackToTeamButton />
           {layout !== 'menu' && (
             <button type="button" className={`btn text-chat-meta ${iconsOnly(layout) ? 'px-2' : ''}`}
               data-testid="chat-team-button" onClick={onOpenTeam}

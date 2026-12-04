@@ -105,6 +105,7 @@ test('store: snapshots replace, a cursor page appends, pushes merge and drop row
   expect(useTeamMessageStore.getState().views.dev).toBeUndefined()
 })
 
+// @covers: team-workspace › Messages search covers the whole history › A live message outside the search
 test('store: under a text search, a push is kept when its body or a name in the push’s directory matches, and dropped otherwise', () => {
   const store = useTeamMessageStore.getState()
   act(() => { store.open('dev', { text: 'ui dev' }) })
@@ -314,6 +315,7 @@ describe('thread grouping and search (team-workspace-pages 5.4)', () => {
       threadId, createdAt: at(count - index), body: `Body m${count - index}`,
     }))
 
+  // @covers: team-workspace › Messages rows group by thread and collapse › A thread collapses to one row
   test('a six-message thread collapses to one row with its newest message and a count of 6, and expands in place', () => {
     const sent: ClientMessage[] = []
     const renderer = render(sent)
@@ -352,6 +354,7 @@ describe('thread grouping and search (team-workspace-pages 5.4)', () => {
     act(() => renderer.unmount())
   })
 
+  // @covers: team-workspace › Messages rows group by thread and collapse › Long bodies are clamped
   test('long bodies are clamped with a show-full toggle', () => {
     const sent: ClientMessage[] = []
     const renderer = render(sent)
@@ -369,6 +372,7 @@ describe('thread grouping and search (team-workspace-pages 5.4)', () => {
     act(() => renderer.unmount())
   })
 
+  // @covers: team-workspace › Messages rows group by thread and collapse › Expand all
   test('Expand all and Collapse all act on every loaded thread', () => {
     const sent: ClientMessage[] = []
     const renderer = render(sent)

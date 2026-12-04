@@ -8,8 +8,11 @@
 // whole history (`text`, D7); Expand all / Collapse all act on every loaded
 // thread. Host-agnostic — it drives the wire protocol itself and reads the
 // stores the host feeds — so the Team page, the chat side panel, and the
-// task embed can all mount it.
-import { useEffect, useMemo, useRef, useState } from 'react'
+// task embed can all mount it. Conversations (team-workspace-redesign D6)
+// adds the Mailbox's actions under each unsettled message (`renderActions`),
+// its Delivery issues filter over the loaded threads (`threadFilter`), and
+// that filter's control (`toolbar`).
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { MessageEvent, MessageQueryFilters, MessageState, SessionDirectoryEntry, TeamMessage, ThreadEntry } from '@shared/team'
 import type { SendClientMessage } from '@shared/types'
 import { participantName, resolveParticipant, type LiveParticipant } from '@shared/participants'
@@ -30,7 +33,7 @@ const SEARCH_DEBOUNCE_MS = 300
 /** Stable empty list so absent view state never re-renders (getSnapshot caching). */
 const NONE_EXPANDED: string[] = []
 
-export default function TeamMessagesView({ teamPath, view, sendMessage, connected, connectionEpoch = 0, sessions = [], directory = [], groups = [], onOpenSession, onThreadSelected }: {
+export default function TeamMessagesView({ teamPath, view, sendMessage, connected, connectionEpoch = 0, sessions = [], directory = [], groups = [], onOpenSession, onThreadSelected, renderActions, threadFilter, toolbar }: {
   teamPath: string
   view: MessageView
   sendMessage: SendClientMessage
@@ -45,6 +48,12 @@ export default function TeamMessagesView({ teamPath, view, sendMessage, connecte
   onOpenSession?: (sessionId: string) => void
   /** Reports thread selection to the host (the Team page's URL, D3). */
   onThreadSelected?: (threadId: string | null) => void
+  /** Actions under one message (Conversations: the Mailbox's, on unsettled ones). */
+  renderActions?: (row: TeamMessage) => ReactNode
+  /** Keeps a loaded thread when true (Conversations: Delivery issues). */
+  threadFilter?: (rows: readonly TeamMessage[]) => boolean
+  /** Extra controls in the filter bar. */
+  toolbar?: ReactNode
 }) {
   /** Which thread row the composer replies to; absent = the newest. */
   const [replyTo, setReplyTo] = useState<string | null>(null)
@@ -119,8 +128,8 @@ export default function TeamMessagesView({ teamPath, view, sendMessage, connecte
     return order.map(id => {
       const rows = byThread.get(id)!
       return { threadId: id, newest: rows[0]!, rows, size: view.threadSizes[id] ?? rows.length }
-    })
-  }, [view.messages, view.threadSizes])
+    }).filter(thread => threadFilter?.(thread.rows) ?? true)
+  }, [view.messages, view.threadSizes, threadFilter])
   const expandedIds = useTeamWorkspaceStore(state => state.views[teamPath]?.tabs.messages.expanded) ?? NONE_EXPANDED
   const expanded = useMemo(() => new Set(expandedIds), [expandedIds])
   const workspace = useTeamWorkspaceStore.getState()
@@ -171,16 +180,18 @@ export default function TeamMessagesView({ teamPath, view, sendMessage, connecte
         onClick={() => workspace.setExpanded(teamPath, 'messages', threads.map(thread => thread.threadId))}>Expand all</button>
       <button type="button" className="btn" data-testid="messages-collapse-all" disabled={threads.length === 0}
         onClick={() => workspace.setExpanded(teamPath, 'messages', [])}>Collapse all</button>
+      {toolbar}
     </div>
 
     <div className="min-h-0 flex-1 overflow-y-auto p-3">
       {view.selectedThreadId ? (
         <ThreadDetail teamPath={teamPath} view={view} sessions={sessions} names={names} onOpenSession={onOpenSession}
-          onReply={setReplyTo} reply={reply} sendMessage={sendMessage} connected={connected} onBack={closeThread} />
+          onReply={setReplyTo} reply={reply} sendMessage={sendMessage} connected={connected} onBack={closeThread} renderActions={renderActions} />
       ) : <>
         {view.messages.length === 0 && !view.loading && <p className="text-sm text-secondary">No messages</p>}
+        {view.messages.length > 0 && threads.length === 0 && <p className="text-sm text-secondary" data-testid="messages-none-match">No loaded thread matches.</p>}
         {threads.map(thread => <ThreadRow key={thread.threadId} thread={thread} expanded={expanded.has(thread.threadId)}
-          sessions={sessions} names={names} onOpenSession={onOpenSession}
+          sessions={sessions} names={names} onOpenSession={onOpenSession} renderActions={renderActions}
           onToggle={() => toggleThread(thread.threadId)} onOpenThread={() => openThread(thread.threadId)} />)}
         {view.nextCursor && <button className="btn" data-testid="messages-load-more" disabled={!connected || view.loadingMore}
           onClick={loadMore}>{view.loadingMore ? 'Loading more…' : 'Load more'}</button>}
@@ -192,8 +203,9 @@ export default function TeamMessagesView({ teamPath, view, sendMessage, connecte
 }
 
 /** One thread's collapsed row: newest message, count, and inline expansion. */
-function ThreadRow({ thread, expanded, sessions, names, onOpenSession, onToggle, onOpenThread }: {
+function ThreadRow({ thread, expanded, sessions, names, onOpenSession, onToggle, onOpenThread, renderActions }: {
   thread: { threadId: string; newest: TeamMessage; rows: TeamMessage[]; size: number }
+  renderActions?: (row: TeamMessage) => ReactNode
   expanded: boolean
   sessions: ReadonlyArray<LiveParticipant>
   names: ReadonlyArray<SessionDirectoryEntry>
@@ -215,9 +227,11 @@ function ThreadRow({ thread, expanded, sessions, names, onOpenSession, onToggle,
       ? // Oldest first, the order the messages happened in.
         [...thread.rows].reverse().map(row => <div key={row.id} data-testid="message-row" data-message-id={row.id} className="mt-2 border-t border-border pt-2">
           <MessageRow row={row} sessions={sessions} names={names} onOpenSession={onOpenSession} clamp />
+          {renderActions?.(row)}
         </div>)
       : <div data-testid="message-row" data-message-id={thread.newest.id} className="mt-2">
         <MessageRow row={thread.newest} sessions={sessions} names={names} onOpenSession={onOpenSession} clamp />
+        {renderActions?.(thread.newest)}
       </div>}
     <button className="btn mt-2 text-sm" data-testid="message-open-thread" onClick={onOpenThread}>Open thread</button>
   </article>
@@ -228,8 +242,9 @@ function ThreadRow({ thread, expanded, sessions, names, onOpenSession, onToggle,
  * task revision its delivery carried. Re-sent whole when the thread moves, so
  * this is always the complete history, never a delta.
  */
-function ThreadDetail({ teamPath, view, sessions, names, onOpenSession, onReply, reply, sendMessage, connected, onBack }: {
+function ThreadDetail({ teamPath, view, sessions, names, onOpenSession, onReply, reply, sendMessage, connected, onBack, renderActions }: {
   teamPath: string
+  renderActions?: (row: TeamMessage) => ReactNode
   view: MessageView
   sessions: ReadonlyArray<LiveParticipant>
   names: ReadonlyArray<SessionDirectoryEntry>
@@ -247,14 +262,15 @@ function ThreadDetail({ teamPath, view, sessions, names, onOpenSession, onReply,
     {view.thread === null && <p role="status">Loading thread…</p>}
     {view.thread !== null && entries.length === 0 && <p role="status" data-testid="thread-not-found">Thread not found.</p>}
     {entries.map(entry => <ThreadRowDetail key={entry.message.id} entry={entry} sessions={sessions} names={names} onOpenSession={onOpenSession}
-      parentBody={entry.message.inReplyTo ? bodyOf(entry.message.inReplyTo) : undefined} onReply={onReply} />)}
+      parentBody={entry.message.inReplyTo ? bodyOf(entry.message.inReplyTo) : undefined} onReply={onReply} renderActions={renderActions} />)}
     {reply && <TeamMessageComposer teamPath={teamPath} mode={reply} sessions={sessions} directory={names}
       view={view} sendMessage={sendMessage} connected={connected} />}
   </div>
 }
 
-function ThreadRowDetail({ entry, parentBody, sessions, names, onOpenSession, onReply }: {
+function ThreadRowDetail({ entry, parentBody, sessions, names, onOpenSession, onReply, renderActions }: {
   entry: ThreadEntry
+  renderActions?: (row: TeamMessage) => ReactNode
   parentBody?: string
   sessions: ReadonlyArray<LiveParticipant>
   names: ReadonlyArray<SessionDirectoryEntry>
@@ -264,6 +280,7 @@ function ThreadRowDetail({ entry, parentBody, sessions, names, onOpenSession, on
   const row = entry.message
   return <article data-message-id={row.id} data-testid="thread-entry" data-hop={row.hop} className="mb-3 border-l-2 border-border pl-2">
     <MessageRow row={row} sessions={sessions} names={names} onOpenSession={onOpenSession} />
+    {renderActions?.(row)}
     {row.inReplyTo && <p className="text-sm text-secondary" data-testid="message-reply-to">
       In reply to {parentBody ?? row.inReplyTo}
     </p>}

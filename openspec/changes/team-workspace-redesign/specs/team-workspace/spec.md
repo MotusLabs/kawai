@@ -233,7 +233,7 @@ Today's **Last 24 hours** section SHALL list completed results, capacity waits, 
 - **THEN** the bucket carries a label naming it runtime-only — it lists only waits the running server has observed
 
 ### Requirement: The Team page location is in the URL
-The URL SHALL identify the team, the area, the Strategy or Conversations sub-view, the Insights window, and the selected task, thread, plan, revision, report, or call. Reloading SHALL reopen that location, the browser's Back and Forward SHALL move between locations visited, and a location for an unknown repository or a missing item SHALL open the nearest valid view with a notice. A location naming a former tab (Messages, Mailbox, Members, Metrics) SHALL open the area that replaced it and replace the URL without adding a history entry.
+The URL SHALL identify the team, the area, the Strategy or Conversations sub-view, the Insights window, and the selected task, thread, plan, revision, report, or call. Reloading SHALL reopen that location, the browser's Back and Forward SHALL move between locations visited, and a location for an unknown repository or a missing item SHALL open the nearest valid view with a notice.
 
 #### Scenario: Reload keeps the location
 - **WHEN** the human reloads while viewing task `t_12` on Tasks of `kawai`
@@ -251,8 +251,12 @@ The URL SHALL identify the team, the area, the Strategy or Conversations sub-vie
 - **WHEN** the human opens a saved link to the team's Mailbox tab
 - **THEN** Conversations opens on Delivery, and Back leaves the page instead of returning to the old link
 
+
+#### Scenario: A former tab link is replaced
+- **WHEN** a location names a former tab (Messages, Mailbox, Members, Metrics)
+- **THEN** it opens the area that replaced it and replaces the URL without adding a history entry
 ### Requirement: The workspace supports one-handed list and detail navigation
-Below a 768 px viewport width Team mode SHALL replace the rail with a bottom bar (Needs you, Plans, Task flow, Messages) and show Today as a phone inbox: the plans paused on the human first, then items that unblock a plan, then quick yes-or-no items, each with its actions as full-width targets of at least 44 by 44 px. A decision SHALL open as a full-screen answer view with its send action pinned at the bottom and an **Undo** for 10 seconds before transmission. Navigation within the tab SHALL preserve the deadline and a visible Undo; disconnect or resolution elsewhere SHALL cancel the pending send and retain the draft with a notice. Closing or reloading the tab SHALL cancel an unsent answer, as disclosed in the pending view. Lists and details SHALL use an explicit **Back** action. Opening a chat SHALL preserve the selection and filters, and unsubmitted drafts and the current selection SHALL survive navigation within Team mode.
+A decision SHALL open as a full-screen answer view with its send action pinned at the bottom and an **Undo** for 10 seconds before transmission. Disconnect or resolution elsewhere SHALL cancel the pending send and retain the draft with a notice. Closing or reloading the tab SHALL cancel an unsent answer, as disclosed in the pending view. Lists and details SHALL use an explicit **Back** action. Unsubmitted drafts and the current selection SHALL survive navigation within Team mode.
 
 #### Scenario: Back returns to the preserved list (E14)
 - **WHEN** the human filters tasks, opens one on a narrow viewport, then uses **Back**
@@ -266,6 +270,10 @@ Below a 768 px viewport width Team mode SHALL replace the rail with a bottom bar
 - **WHEN** on a 390 px wide viewport the human opens a decision from Needs you, picks an option, and sends
 - **THEN** the answer is sent once after the 10-second undo window, and the view offers the next item that blocks a plan
 
+
+#### Scenario: A narrow viewport shows the phone layout
+- **WHEN** the viewport is below 768 px wide
+- **THEN** Team mode replaces the rail with a bottom bar (Needs you, Plans, Task flow, Messages) and shows Today as a phone inbox: the plans paused on the human first, then items that unblock a plan, then quick yes-or-no items, each with its actions as full-width targets of at least 44 by 44 px
 #### Scenario: Navigation preserves the undo window
 - **WHEN** the human schedules a decision answer on a phone and opens a chat after two seconds
 - **THEN** Undo remains available for the remaining eight seconds and no answer is sent early
@@ -275,7 +283,7 @@ Below a 768 px viewport width Team mode SHALL replace the rail with a bottom bar
 - **THEN** no answer is sent and the answer view is shown again with the choice kept
 
 ### Requirement: Members is a read-only inspection of group settings
-The Agents area (formerly the Members tab) SHALL list each of the team's groups with its role description, live membership, task-creation right, effective workers grouped by provider with caps and live counts, effective approval policy with its source (group file, team default, or built-in), member cap, routing strategy and limit policy, effort with any per-model effort, and routing warnings. No control SHALL edit a group. A prompt change SHALL affect future agent starts only and SHALL NOT elevate runtime permissions.
+The Agents area (formerly the Members tab) SHALL list each of the team's groups with its role description, live membership, task-creation right, effective workers grouped by provider with caps and live counts, effective approval policy with its source (group file, team default, or built-in), member cap, routing strategy and limit policy, effort with any per-model effort, and routing warnings. A prompt change SHALL affect future agent starts only and SHALL NOT elevate runtime permissions.
 
 #### Scenario: Caps show live counts
 - **WHEN** a group allows two members on a model and one is live
@@ -289,6 +297,10 @@ The Agents area (formerly the Members tab) SHALL list each of the team's groups 
 - **WHEN** the human opens Agents
 - **THEN** it presents no control that writes a group file or changes a running agent's permissions
 
+
+#### Scenario: The only write is the setup action
+- **WHEN** the human opens the Agents area of a team whose main checkout has no group files
+- **THEN** its only control that writes a group file is Set up team, and no control changes a running agent's permissions
 #### Scenario: A warning names what fell back
 - **WHEN** a group file lists a model the catalog does not define
 - **THEN** the group's row shows that warning alongside the settings that took effect

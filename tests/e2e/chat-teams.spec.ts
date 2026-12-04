@@ -14,10 +14,12 @@ import { join } from 'node:path'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
 import { killChat } from './support/chatHeader'
 import { createChat as createResultsChat, createTask, openTeamView, openTasks, openTaskId, reopenTask, resultsTeam, say, seedCheckedResult, seedResult, spawnedSession } from './support/taskResults'
+import { clickTeamTab, ensureSessions, openSession } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 async function createChat(page: Page, root: string, name: string, group: string, observeAtSelection?: () => Promise<void>) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   const projectPath = dialog.getByLabel('Project Path')
@@ -157,7 +159,7 @@ test('group picker, badge, peer replay and mailbox controls', async ({ page }, i
     // on the Team page; the selection leaves the route). The SDK-free
     // fixture writes no CLI transcript: even after retry, the unconfirmed
     // receipt replays in the transcript with its possible-duplicate notice.
-    await page.locator(`[data-session-id="${dev}"]`).click()
+    await openSession(page, dev)
     await expect(page.getByTestId('chat-view')).toBeVisible()
     await expect(page.locator('[data-chat-role="peer"]').filter({ hasText: 'Held browser mail' })).toContainText('Possible duplicate')
     await page.screenshot({ path: info.outputPath('team-peer-retry.png') })
@@ -173,7 +175,7 @@ test('group picker, badge, peer replay and mailbox controls', async ({ page }, i
     // Archived rows use a drag-disabled wrapper, as in chat-drafts.spec.ts.
     await page.getByTestId('archive-rows').locator(`[data-session-id="${dev}"]`).click({ force: true })
     await killChat(page)
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await killChat(page)
   } finally {
     rmSync(dupTeam, { recursive: true, force: true })
@@ -254,7 +256,7 @@ test('waiting reasons: starting agent, expandable blockers, dead-letter labels, 
     // no row state change (a reason-only re-publish).
     writeFileSync(join(root, '.kawai/groups/unstaffed.md'), '---\nlabel: Unstaffed\n---\nWork.')
     // Back to the lead's chat for the fixture turn that wakes dispatch.
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await page.getByLabel('Message Claude').fill('hello again')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     await openTeamView(page, 'mailbox')
@@ -297,7 +299,7 @@ test('E07: a result, a review queued behind the developer, and release and hand 
     await form.getByTestId('task-handoff-send').click()
     await expect(page.getByTestId('task-outstanding-assignment')).toContainText('group reviewers')
     await expect(form).toHaveCount(0)
-    await page.getByTestId('team-tab-mailbox').click()
+    await clickTeamTab(page, 'mailbox')
     const mailbox = page.getByTestId('team-mailbox')
     await mailbox.getByTestId('mailbox-section-toggle-Queued').click()
     const review = mailbox.locator('article').filter({ hasText: 'Review the export' })
@@ -358,7 +360,7 @@ test('E08: release is refused while the developer is busy or awaiting approval, 
     await expect(page.getByTestId('task-release-confirm').getByLabel('Review instructions')).toHaveValue('Review the export')
     await expect(history).toHaveText('Assignment history (1)')
     await page.screenshot({ path: info.outputPath('task-release-refused-busy.png') })
-    await page.locator(`[data-session-id="${dev}"]`).click()
+    await openSession(page, dev)
     await expect(page.getByTestId('chat-status')).toHaveText('waiting', { timeout: 30_000 })
 
     // Awaiting an approval: refused, naming it.
@@ -372,12 +374,12 @@ test('E08: release is refused while the developer is busy or awaiting approval, 
 
     // Resolved and the turn ended: one release, one review dispatch. The
     // approval card lives in the developer's chat, so return to it first.
-    await page.locator(`[data-session-id="${dev}"]`).click()
+    await openSession(page, dev)
     await page.getByRole('button', { name: 'Allow', exact: true }).click()
     await expect(page.getByTestId('chat-transcript')).toContainText('Request accepted.')
     await expect(page.getByTestId('chat-status')).toHaveText('waiting', { timeout: 15_000 })
     // Retry from the lead's chat: archiving the selected developer chat would deselect it.
-    await page.locator(`[data-session-id="${lead}"]`).first().click()
+    await openSession(page, lead)
     await reopenTask(page, taskId, root)
     await detail.getByTestId('task-release').click()
     await confirm.getByLabel('Review instructions').fill('Review the export')

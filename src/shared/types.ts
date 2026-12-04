@@ -579,6 +579,13 @@ export type ServerMessage =
   // every outcome carries `teamPath`, a refusal names what was refused.
   | { type: 'team-workspace-approval-default-result'; teamPath: string; ok: true; policy: ChatApprovalPolicy }
   | { type: 'team-workspace-approval-default-result'; teamPath: string; ok: false; error: string }
+  // The rework alert's answers (team-workspace-redesign D5): the threshold
+  // set, and an acknowledgement — a replayed command id answers its original
+  // response; a refusal names what was refused (`field` for a reused id).
+  | { type: 'team-workspace-rework-threshold-result'; teamPath: string; ok: true; rounds: number }
+  | { type: 'team-workspace-rework-threshold-result'; teamPath: string; ok: false; error: string }
+  | { type: 'team-workspace-rework-ack-result'; teamPath: string; commandId: string; ok: true; taskId: string; rounds: number }
+  | { type: 'team-workspace-rework-ack-result'; teamPath: string; commandId: string; ok: false; error: string; field?: 'taskId' | 'rounds' | 'note' }
   | { type: 'team-workspace-setup-preview-result'; teamPath: string; ok: true; preview: TeamSetupPreview }
   | { type: 'team-workspace-setup-preview-result'; teamPath: string; ok: false; error: string }
   | ({ type: 'team-workspace-setup-result'; teamPath: string } & TeamSetupResult)
@@ -939,6 +946,12 @@ export type ClientMessage =
   // (team-approval-default D4); no agent tool reaches it. `policy` is checked
   // on the server, so a bad wire value is refused, never stored.
   | { type: 'team-workspace-approval-default-set'; teamPath: string; policy: ChatApprovalPolicy }
+  // The rework alert (team-workspace-redesign D5), human-only like the
+  // approval default: the team's threshold (an absolute set, 2–10) and Let it
+  // continue, an acknowledgement of the task's current round count under a
+  // command id the server replays.
+  | { type: 'team-workspace-rework-threshold-set'; teamPath: string; rounds: number }
+  | { type: 'team-workspace-rework-ack'; teamPath: string; commandId: string; taskId: string; rounds: number; note?: string }
   // Set up team (starter-team-setup D3): the human previews and writes the
   // starter role groups into the team's main checkout; no agent tool reaches it.
   | { type: 'team-workspace-setup-preview' | 'team-workspace-setup-run'; teamPath: string }

@@ -1,16 +1,19 @@
-// The Team page (team-workspace-pages §5): the team's full-width surface —
-// a header naming the repository with a one-line strategy status that opens
-// the Strategy tab (D5 replaces team-workspace's band), then the
-// Strategy | Plans | Tasks | Messages | Mailbox | Members | Metrics tab strip, then the
-// active tab's view. The page is the team views' only eventual host (D4); each tab
-// view drives its own wire subscription, keyed by the team key. The URL
-// location (D3) names the tab, sub-view, and selection; navigation goes
-// through `useTeamLocationStore` so Back and Forward move with it.
+// Team mode's area router (team-workspace-redesign D2; team-workspace-pages
+// §5): the rail of areas — Today; Work: Plans, Tasks, Conversations;
+// Direction: Strategy; Team: Agents, Insights, Outbound audit — beside the
+// current area's view. The page is the team views' only host (D4); each
+// view drives its own wire subscription, keyed by the team key, and the
+// workspace snapshot (attention, rows, members) is subscribed here for every
+// area. The URL location (D3) names the area, sub-view, and selection;
+// navigation goes through `useTeamLocationStore` so Back and Forward move
+// with it. Today hosts the attention queue with its inline controls (D3);
+// Conversations the Messages view (Threads) and the Mailbox view
+// (Delivery); Agents the Members view; Insights the Metrics view.
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { SendClientMessage, ServerMessage } from '@shared/types'
 import { useReferencedSessions } from '../../hooks/useReferencedSessions'
 import { useSessionStore, selectSessionFromRows } from '../../stores/sessionStore'
-import { useStrategyStore, type StrategyView } from '../../stores/strategyStore'
+import { useStrategyStore } from '../../stores/strategyStore'
 import { useTeamMessageStore } from '../../stores/teamMessageStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import { useTeamWorkspaceDataStore } from '../../stores/teamWorkspaceDataStore'
@@ -25,50 +28,28 @@ import { openParticipantChat } from '../chat/openParticipant'
 import { useTeamGroups } from '../chat/useTeamGroups'
 import ProductStrategyView from './ProductStrategyView'
 import { runTasksEntrySelection } from './tasksEntrySelection'
-import TeamMailboxView from './TeamMailboxView'
-import TeamMessagesView from './TeamMessagesView'
-import TeamMembersPanel from './TeamMembersPanel'
+import ConversationsView from './ConversationsView'
+import AgentsView from './AgentsView'
+import AreaLayout from './shell/AreaLayout'
 import TeamApprovalDefaultControl from './TeamApprovalDefaultControl'
 import TeamSetupControl from './TeamSetupControl'
 import TeamPlansView from './TeamPlansView'
 import TeamAuditView from './TeamAuditView'
 import TeamTasksView from './TeamTasksView'
-import TeamWorkspaceBands from './TeamWorkspaceBands'
+import TodayView from './today/TodayView'
+import TeamRail from './shell/TeamRail'
+import BottomBar from './shell/BottomBar'
 import MetricsView, { resolveMetricsWindow } from './metrics/MetricsView'
 import { useMetricsStore } from '../../stores/metricsStore'
 import {
-  RENDERED_WORKSPACE_TABS,
+  AREA_LABELS,
+  conversationSubOf,
+  strategySubOf,
+  type TeamArea,
   type TeamLocation,
-  type WorkspaceTab,
 } from '../../utils/teamLocation'
 
-const TAB_LABELS: Record<WorkspaceTab, string> = {
-  strategy: 'Strategy',
-  tasks: 'Tasks',
-  messages: 'Messages',
-  mailbox: 'Mailbox',
-  members: 'Members',
-  plans: 'Plans',
-  metrics: 'Metrics',
-  audit: 'Audit',
-}
-
-/** The one-line strategy status: approved revision or none, and reviews open. */
-export function strategyStatusLine(view: StrategyView | undefined): { text: string; sub: 'overview' | 'review'; revision?: number } {
-  if (!view?.seen) return { text: 'Strategy: loading…', sub: 'overview' }
-  if (!view.strategy) return { text: 'No strategy captured', sub: 'overview' }
-  const detail = view.detail
-  const inReview = detail ? detail.revisions.filter(revision => revision.status === 'in_review') : []
-  const approved = view.strategy.currentApprovedRevision
-  const approvalText = approved != null ? `revision ${approved} approved` : 'no approved revision yet'
-  const reviewText = inReview.length > 0 ? ` · ${inReview.length} in review` : ''
-  const latest = inReview.at(-1)
-  return latest
-    ? { text: `Strategy: ${approvalText}${reviewText}`, sub: 'review', revision: latest.revision }
-    : { text: `Strategy: ${approvalText}${reviewText}`, sub: 'overview' }
-}
-
-export default function TeamWorkspaceView({ teamKey, location, sendMessage, subscribe, onOpenNewSession, connected, connectionEpoch, onCreateWorktree }: {
+export default function TeamWorkspaceView({ teamKey, location, sendMessage, subscribe, onOpenNewSession, connected, connectionEpoch, onCreateWorktree, narrow = false }: {
   teamKey: string
   location: TeamLocation
   sendMessage: SendClientMessage
@@ -81,6 +62,8 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
   connectionEpoch: number
   /** Opens the repository branch browser (the task pickers' worktree creation). */
   onCreateWorktree?: (projectPath: string) => void
+  /** Below 768 px (D9): the bottom bar replaces the rail, and Today renders as the phone inbox. */
+  narrow?: boolean
 }) {
   // The page follows the location store directly, so a navigation re-renders
   // it even when a host's prop has not caught up; the prop seeds the first
@@ -116,7 +99,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
     useTeamWorkspaceStore.getState().setNotice(teamKey, unknown ? `Unknown repository ${teamKey}` : null)
   }, [teamKey, unknown])
 
-  // The status line reads the strategy snapshot the page subscribes to.
+  // The rail's review marker and the Strategy area read the strategy snapshot.
   useEffect(() => {
     if (!connected || unknown) return
     useStrategyStore.getState().open(teamKey)
@@ -133,38 +116,20 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
     return () => sendMessage({ type: 'team-workspace-close', teamPath: teamKey })
   }, [teamKey, connected, connectionEpoch, unknown, sendMessage])
 
-  // Messages (5.4): the tab mounts the host-agnostic view, which owns its
-  // wire subscription; the store view stays open across tab switches so the
-  // selection and search survive. The URL names the selected thread (D3).
-  const messagesOpen = currentLocation.tab === 'messages' && !unknown
+  // Conversations (D6): its view owns the Threads and Delivery subscriptions;
+  // the URL names the sub-view and the selected thread (D3).
+  const area = currentLocation.tab
+  const conversationSub = conversationSubOf(currentLocation)
+  const messagesOpen = area === 'conversations' && conversationSub === 'threads' && !unknown
+  const mailboxOpen = area === 'conversations' && conversationSub === 'delivery' && !unknown
   const messages = useTeamMessageStore(state => state.views[teamKey])
-  useEffect(() => {
-    if (!messagesOpen) return
-    useTeamMessageStore.getState().open(teamKey)
-  }, [messagesOpen, teamKey])
-  useEffect(() => {
-    if (!messagesOpen) return
-    // URL → store: a reloaded or linked location selects its thread.
-    const store = useTeamMessageStore.getState()
-    if ((currentLocation.id ?? null) !== store.views[teamKey]?.selectedThreadId) {
-      store.select(teamKey, currentLocation.id ?? null)
-    }
-  }, [messagesOpen, teamKey, currentLocation.id])
-  // Mailbox (5.3): the tab's snapshot subscription, mirroring the chat host.
-  const mailboxOpen = currentLocation.tab === 'mailbox' && !unknown
   const mailbox = useTeamMailboxStore(state => state.views[teamKey])
-  useEffect(() => {
-    if (!connected || !mailboxOpen) return
-    useTeamMailboxStore.getState().open(teamKey)
-    sendMessage({ type: 'team-mailbox-open', teamPath: teamKey })
-    return () => sendMessage({ type: 'team-mailbox-close', teamPath: teamKey })
-  }, [teamKey, connected, connectionEpoch, mailboxOpen, sendMessage])
 
   // Tasks (5.5): the list subscription plus the selected task's detail, as
   // the chat host had them. The URL names the selection (D3): a reload or a
   // link re-selects it, and a location naming a task the team does not have
   // opens the list with a notice instead.
-  const tasksOpen = currentLocation.tab === 'tasks' && !unknown
+  const tasksOpen = area === 'tasks' && !unknown
   const tasks = useTeamTaskStore(state => state.views[teamKey])
   useEffect(() => {
     if (!connected || !tasksOpen) return
@@ -192,7 +157,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
   // Plans (durable-plans 8.3): the host-agnostic view owns its list and
   // detail subscriptions; the store view stays open across tab switches. The
   // URL names the selected plan (D3), so a reload or a link reopens it.
-  const plansOpen = currentLocation.tab === 'plans' && !unknown
+  const plansOpen = area === 'plans' && !unknown
   const plans = useTeamPlanStore(state => state.views[teamKey])
   useEffect(() => {
     if (!plansOpen) return
@@ -206,7 +171,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
 
   // Audit (execution-safety-recovery D9): the host-agnostic view owns its
   // subscription; the URL names the selected call, so a link reopens it.
-  const auditOpen = currentLocation.tab === 'audit' && !unknown
+  const auditOpen = area === 'audit' && !unknown
   const audit = useTeamAuditStore(state => state.views[teamKey])
   useEffect(() => {
     if (!auditOpen) return
@@ -220,15 +185,15 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
 
   // Metrics (team-process-metrics 7.2): the view owns its subscription; the
   // URL names the window (D5).
-  const metricsOpen = currentLocation.tab === 'metrics' && !unknown
+  const metricsOpen = area === 'insights' && !unknown
   const metrics = useMetricsStore(state => state.views[teamKey])
   useEffect(() => {
     if (!metricsOpen) return
-    resolveMetricsWindow(teamKey, currentLocation.window, window => navigate({ teamKey, tab: 'metrics', window }, { replace: true }))
+    resolveMetricsWindow(teamKey, currentLocation.window, window => navigate({ teamKey, tab: 'insights', window }, { replace: true }))
   }, [metricsOpen, teamKey, currentLocation.window, navigate])
   const sessions = useReferencedSessions(messagesOpen ? messages : mailboxOpen ? mailbox
     : tasksOpen ? tasks : plansOpen ? plans : auditOpen ? audit : metricsOpen ? metrics
-    : currentLocation.tab === 'members' ? workspaceData : currentLocation.tab === 'strategy' ? strategy : null)
+    : area === 'agents' || area === 'today' ? workspaceData : area === 'strategy' ? strategy : null)
   // Report authors and link actors by name; a killed session shows its id.
   const sessionName = useCallback((sessionId: string) => selectSessionFromRows(sessions, sessionId)?.name ?? sessionId, [sessions])
 
@@ -237,69 +202,43 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
     () => liveRows.map(row => ({ id: row.id, name: row.name, groupId: row.groupId ?? null })),
     [liveRows],
   )
-  // The groups list feeds the Messages composer and the Mailbox hand-off.
-  const groups = useTeamGroups(messagesOpen || mailboxOpen, teamKey)
+  // The groups list feeds the Messages composer and the Mailbox and Today hand-offs.
+  const groups = useTeamGroups(messagesOpen || mailboxOpen || (area === 'today' && !unknown), teamKey)
 
-  const status = strategyStatusLine(strategy)
-  const openTab = (tab: WorkspaceTab) => navigate({ teamKey, tab })
-  const openStrategyStatus = () => navigate({
-    teamKey, tab: 'strategy',
-    ...(status.sub === 'review' && status.revision !== undefined ? { sub: 'review', id: String(status.revision) } : { sub: status.sub }),
-  })
+  const openArea = (next: TeamArea) => navigate(next === 'conversations'
+    ? { teamKey, tab: next, sub: 'threads' } : { teamKey, tab: next })
+  const plansList = plans?.plans ?? null
 
-  return <main data-testid="team-workspace" data-team-key={teamKey} className="flex min-h-0 min-w-0 flex-1 flex-col bg-base text-primary">
-    <header className="border-b border-border p-3">
-      <div className="flex min-w-0 items-baseline gap-2">
-        <h2 className="truncate font-medium" data-testid="team-workspace-title" title={teamKey}>
-          {teamKey.split('/').filter(Boolean).at(-1) ?? teamKey} · Team
-        </h2>
-      </div>
-      <button type="button" className="mt-0.5 text-left text-sm text-secondary hover:text-primary hover:underline"
-        data-testid="team-strategy-status" onClick={openStrategyStatus}>
-        {status.text}
-      </button>
-      {!connected && <p role="status" className="mt-1 text-sm text-secondary">Disconnected — reconnect to update this team.</p>}
-      {workspace?.notice && <p role="status" data-testid="team-workspace-notice" className="mt-1 text-sm text-secondary">{workspace.notice}</p>}
+  return <main data-testid="team-workspace" data-team-key={teamKey} className="flex min-h-0 min-w-0 flex-1 bg-team-bg text-team-text">
+    {!narrow && <TeamRail area={area} onOpen={openArea} snapshot={workspaceData?.snapshot ?? null} plans={plansList} strategy={strategy} />}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <header className="border-b border-team-border px-3 py-2">
+      <h2 className="truncate font-medium" data-testid="team-workspace-title" title={teamKey}>{AREA_LABELS[area]}</h2>
+      {!connected && <p role="status" className="mt-1 text-sm text-team-text-2">Disconnected — reconnect to update this team.</p>}
+      {workspace?.notice && <p role="status" data-testid="team-workspace-notice" className="mt-1 text-sm text-team-text-2">{workspace.notice}</p>}
     </header>
-    <TeamWorkspaceBands teamKey={teamKey} snapshot={workspaceData?.snapshot ?? null} navigate={navigate} />
-    <nav role="tablist" aria-label="Team views" className="flex gap-1 overflow-x-auto border-b border-border px-3 py-2" data-testid="team-tab-strip">
-      {RENDERED_WORKSPACE_TABS.map(tab => (
-        <button key={tab} type="button" role="tab" aria-selected={currentLocation.tab === tab}
-          data-testid={`team-tab-${tab}`}
-          className={`btn text-sm ${currentLocation.tab === tab ? 'btn-primary' : ''}`}
-          onClick={() => openTab(tab)}>
-          {TAB_LABELS[tab]}
-        </button>
-      ))}
-    </nav>
-    {/* The active tab's view; an unknown tab reads as the default, so the body always has a view. */}
-    <div className="flex min-h-0 flex-1 flex-col" data-testid={`team-tab-body-${currentLocation.tab}`}>
-      {messagesOpen && messages && <TeamMessagesView
-        teamPath={teamKey} view={messages} sendMessage={sendMessage} connected={connected}
-        connectionEpoch={connectionEpoch} sessions={liveSessions}
-        groups={groups.groups.map(group => ({ id: group.id, label: group.label }))}
-        onOpenSession={openParticipantChat}
-        onThreadSelected={threadId => navigate(threadId
-          ? { teamKey, tab: 'messages', id: threadId }
-          : { teamKey, tab: 'messages' })}
-      />}
-      {currentLocation.tab === 'strategy' && !unknown && strategy && <ProductStrategyView
+    {/* The current area's view; an unknown area reads as Today, so the body always has a view. */}
+    <div className="flex min-h-0 flex-1 flex-col" data-testid={`team-area-body-${area}`}>
+      {area === 'today' && <TodayView teamKey={teamKey} snapshot={workspaceData?.snapshot ?? null} navigate={navigate}
+        sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected && !unknown} connectionEpoch={connectionEpoch}
+        sessions={liveRows} groups={groups.groups.map(group => group.id)} narrow={narrow} />}
+      {area === 'conversations' && !unknown && <ConversationsView teamKey={teamKey} sub={conversationSub} selectedId={currentLocation.id}
+        sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected} connectionEpoch={connectionEpoch}
+        sessions={liveSessions} groups={groups.groups.map(group => ({ id: group.id, label: group.label }))} navigate={navigate} />}
+      {area === 'strategy' && !unknown && strategy && <ProductStrategyView
         teamPath={teamKey} view={strategy} sendMessage={sendMessage} connected={connected}
-        sub={currentLocation.sub ?? 'overview'} revision={currentLocation.id}
+        sub={strategySubOf(currentLocation) ?? 'overview'} revision={currentLocation.id}
         onNavigate={next => navigate({
           teamKey, tab: 'strategy', sub: next.sub,
           ...(next.revision !== undefined ? { id: String(next.revision) } : {}),
         })}
       />}
-      {mailboxOpen && mailbox && <TeamMailboxView
-        teamPath={teamKey} view={mailbox} sendMessage={sendMessage} connected={connected}
-        groups={groups.groups.map(group => group.id)} sessions={liveSessions}
-        onOpenSession={openParticipantChat}
-      />}
-      {currentLocation.tab === 'members' && !unknown && <TeamMembersPanel
+      {area === 'agents' && !unknown && <AgentsView teamKey={teamKey}
         members={workspaceData?.snapshot?.members ?? []} loaded={workspaceData?.snapshot != null}
+        selectedGroup={currentLocation.id} reworkAlertRounds={workspaceData?.snapshot?.reworkAlertRounds}
+        connected={connected} sendMessage={sendMessage} navigate={navigate}
         onOpenSession={openParticipantChat}
-        teamControl={workspaceData?.snapshot != null && <TeamApprovalDefaultControl
+        approvalControl={workspaceData?.snapshot != null && <TeamApprovalDefaultControl
           teamPath={teamKey} value={workspaceData.snapshot.approvalDefault ?? null}
           autoRequestedBy={workspaceData.snapshot.autoRequestedBy ?? []} connected={connected} sendMessage={sendMessage} />}
         setupControl={workspaceData?.snapshot != null && <TeamSetupControl
@@ -311,8 +250,8 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
         onSelectedTask={taskId => navigate(taskId
           ? { teamKey, tab: 'tasks', id: taskId }
           : { teamKey, tab: 'tasks' })}
-        onOpenThread={threadId => navigate({ teamKey, tab: 'messages', id: threadId })}
-        onOpenMailbox={() => navigate({ teamKey, tab: 'mailbox' })}
+        onOpenThread={threadId => navigate({ teamKey, tab: 'conversations', sub: 'threads', id: threadId })}
+        onOpenMailbox={() => navigate({ teamKey, tab: 'conversations', sub: 'delivery' })}
         onOpenSession={openParticipantChat}
         {...(onCreateWorktree ? { onCreateWorktree: () => onCreateWorktree(teamKey) } : {})}
       />}
@@ -325,19 +264,21 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
         onOpenImpactReview={revision => navigate({ teamKey, tab: 'strategy', sub: 'impact', id: String(revision) })}
         onCaptureStrategy={() => navigate({ teamKey, tab: 'strategy', sub: 'overview' })}
       />}
-      {auditOpen && audit && <TeamAuditView
+      {auditOpen && audit && <AreaLayout area="audit"><TeamAuditView
         teamPath={teamKey} view={audit} sendMessage={sendMessage} connected={connected}
         connectionEpoch={connectionEpoch}
         onSelectedCall={callId => navigate(callId ? { teamKey, tab: 'audit', id: callId } : { teamKey, tab: 'audit' })}
-      />}
-      {metricsOpen && <MetricsView
+      /></AreaLayout>}
+      {metricsOpen && <AreaLayout area="insights"><MetricsView
         teamPath={teamKey} view={metrics} locationWindow={currentLocation.window} reportId={currentLocation.id} sendMessage={sendMessage}
         connected={connected} connectionEpoch={connectionEpoch} nameOf={sessionName}
-        onWindow={(window, options) => navigate({ teamKey, tab: 'metrics', window }, options)}
-        onOpenReport={reportId => navigate({ teamKey, tab: 'metrics', window: currentLocation.window, ...(reportId ? { id: reportId } : {}) })}
+        onWindow={(window, options) => navigate({ teamKey, tab: 'insights', window }, options)}
+        onOpenReport={reportId => navigate({ teamKey, tab: 'insights', window: currentLocation.window, ...(reportId ? { id: reportId } : {}) })}
         onOpenTask={taskId => navigate({ teamKey, tab: 'tasks', id: taskId })}
-        onOpenThread={threadId => navigate({ teamKey, tab: 'messages', id: threadId })}
-      />}
+        onOpenThread={threadId => navigate({ teamKey, tab: 'conversations', sub: 'threads', id: threadId })}
+      /></AreaLayout>}
+    </div>
+    {narrow && <BottomBar area={area} onOpen={openArea} snapshot={workspaceData?.snapshot ?? null} plans={plansList} />}
     </div>
   </main>
 }

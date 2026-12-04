@@ -9,8 +9,15 @@
 // creator, participants, the assignment target and state, and the result
 // badge (task-results-handoffs). Rows come from authoritative server
 // snapshots; actions disable while disconnected and refusals show inline.
+// The task flow strip (team-workspace-redesign D4) sits under the filters:
+// each stage toggles the stage filter, and a plan picker narrows to a plan.
+// Layouts (D7), kept with the team's filters: Board (stage columns), List
+// (the filtered tasks, flat), and Tree (the parent/subtask view, the
+// default). On the Board a selected card opens in a side sheet beside the
+// columns, which expands to the full page; List and Tree open the full page.
 // The search also names tasks by id (team-task-id-search D2/D3): an id match
-// is listed past the filters, and Enter opens the one task an id names.
+// is listed past the filters in every layout, and Enter opens the one task
+// an id names.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import { filterTeamTaskRows, type TeamTaskRow } from '@shared/teamWorkspace'
@@ -24,8 +31,11 @@ import { TaskWorkerPicker } from './TaskWorkerPicker'
 import { useTeamGroups } from '../chat/useTeamGroups'
 import { openParticipantChat } from '../chat/openParticipant'
 import TaskListFilters, { queryFromFilters } from './TaskListFilters'
+import TasksFlowStrip from './flow/TasksFlowStrip'
+import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import { TaskRow, buildTaskTree, filterTree } from './TaskTree'
 import { idMatchedTaskIds } from './taskIdQuery'
+import TaskBoard, { TASKS_LAYOUTS, TASKS_LAYOUT_LABELS, tasksLayoutOf } from './TaskBoard'
 import { usePlanTargetsRefresh } from './usePlanTargetsRefresh'
 import { parseContract } from '@shared/implementationContract'
 
@@ -51,19 +61,22 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   onOpenSession?: (sessionId: string) => void
 }) {
   const sessions = useReferencedSessions(view)
+  const plans = useTeamPlanStore(state => state.views[teamPath]?.plans)
   const { groups } = useTeamGroups(connected, projectPath)
   const draft = view.draft
   const flow = view.flow
   const busy = Object.keys(view.pending).length > 0
+  const reportedSelection = useRef<string | null>(view.selectedTaskId)
   const setDraft = (patch: Partial<typeof draft>) => useTeamTaskStore.getState().setDraft(teamPath, patch)
   const select = (taskId: string | null) => {
+    // Reported here, so the store-selection effect below does not echo it.
+    reportedSelection.current = taskId
     useTeamTaskStore.getState().select(teamPath, taskId)
     onSelectedTask?.(taskId)
   }
   // Selections the store makes on its own — the created task auto-opens its
   // detail — reach the URL too (D3), without echoing the mount's initial
   // value (a reload's URL-driven selection already names itself).
-  const reportedSelection = useRef<string | null>(view.selectedTaskId)
   useEffect(() => {
     if (reportedSelection.current === view.selectedTaskId) return
     reportedSelection.current = view.selectedTaskId
@@ -80,7 +93,8 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   const toggleParent = (taskId: string) => useTeamWorkspaceStore.getState().toggleSectionCollapsed(teamPath, 'tasks', `parent:${taskId}`)
   // Filters apply to the read model's rows (stage, group, worktree, who must
   // act); closed tasks leave the default list but stay searchable (spec). A
-  // task the read model has not described yet is kept rather than hidden.
+  // task the read model has not described yet is kept rather than hidden —
+  // except under a strip stage, which only a described row can be in.
   const filters = useTeamWorkspaceStore(state => state.views[teamPath]?.tabs.tasks.filters) ?? NO_FILTERS
   const rowsById = useMemo(() => new Map((rows ?? []).map(row => [row.id, row])), [rows])
   // Every task the search names by id, filters notwithstanding (D2).
@@ -93,7 +107,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
       (task.status === 'done' || task.status === 'cancelled') && !searching && query.status !== task.status
     if (!rows) return view.tasks.filter(task => !hiddenClosed(task))
     const keep = new Set(filterTeamTaskRows([...rows], { ...query, ...(searching ? { includeClosed: true } : {}) }).map(row => row.id))
-    return view.tasks.filter(task => keep.has(task.id) || (!rowsById.has(task.id) && !hiddenClosed(task)))
+    return view.tasks.filter(task => keep.has(task.id) || (!rowsById.has(task.id) && !hiddenClosed(task) && !query.stages))
   }, [view.tasks, rows, rowsById, filters, searching])
   const { visibleTasks, outsideFilters } = useMemo(() => {
     const filteredIds = new Set(filteredTasks.map(task => task.id))
@@ -106,6 +120,17 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
     select([...idMatched][0]!)
   }
   const tree = useMemo(() => filterTree(buildTaskTree(visibleTasks), search.trim()), [visibleTasks, search])
+  const layout = tasksLayoutOf(filters.layout)
+  // List flattens the tree's matches; Board lays the same tasks out by stage.
+  const flat = useMemo(() => {
+    const out: typeof visibleTasks = []
+    const walk = (nodes: typeof tree) => { for (const node of nodes) { out.push(node.task); walk(node.children) } }
+    walk(tree)
+    return out
+  }, [tree])
+  const [sheetExpanded, setSheetExpanded] = useState(false)
+  useEffect(() => { setSheetExpanded(false) }, [view.selectedTaskId])
+  const sheet = view.selectedTaskId !== null && layout === 'board' && !sheetExpanded
 
   // The change list narrows to the roots the server validates for the chosen
   // worktree, so every request carries the draft's current worktree and the
@@ -220,17 +245,28 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
     {!connected && <p role="status" className="p-3 text-secondary">Disconnected — reconnect to update tasks.</p>}
     {view.loading && <p role="status" className="p-3">Loading tasks…</p>}
     {view.error && <p role="alert" className="border-b border-border p-3 text-sm text-danger">{view.error}</p>}
-    {view.selectedTaskId ? (
+    {view.selectedTaskId && !sheet ? (
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <TeamTaskDetail teamPath={teamPath} projectPath={projectPath} view={view} sendMessage={sendMessage} connected={connected} sessions={sessions}
           onBack={() => select(null)} onNavigate={select} onOpenThread={onOpenThread} onOpenSession={onOpenSession ?? openParticipantChat} onOpenMailbox={onOpenMailbox} />
       </div>
-    ) : <>
+    ) : <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="border-b border-border p-3">
+        <div role="group" aria-label="Task layout" className="mb-2 flex gap-1" data-testid="task-layouts">
+          {TASKS_LAYOUTS.map(next => <button key={next} type="button" className={`btn text-sm ${layout === next ? 'btn-primary' : ''}`}
+            aria-pressed={layout === next} data-testid={`task-layout-${next}`}
+            onClick={() => useTeamWorkspaceStore.getState().setFilters(teamPath, 'tasks', { layout: next === 'tree' ? undefined : next })}>
+            {TASKS_LAYOUT_LABELS[next]}
+          </button>)}
+        </div>
         <input className="input" type="search" aria-label="Search tasks" placeholder="Search title, direction, or task id"
           value={search} onKeyDown={openIdMatch} onChange={event => useTeamWorkspaceStore.getState().setSearch(teamPath, 'tasks', event.target.value)} />
-        {rows && <TaskListFilters teamPath={teamPath} rows={rows} filters={filters} />}
+        {rows && <TaskListFilters teamPath={teamPath} rows={rows} filters={filters} plans={plans ?? []} />}
       </div>
+      {rows && <div className="border-b border-border p-3">
+        <TasksFlowStrip teamPath={teamPath} rows={rows} mode="tasks" connected={connected} sendMessage={sendMessage} onOpenTask={select} />
+      </div>}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <details className="mb-4 border border-border p-2" data-testid="task-create"
           onToggle={event => setFormOpen(event.currentTarget.open)}>
@@ -307,10 +343,20 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
         {tree.length === 0 && view.tasks.length > 0 && <p className="text-sm text-secondary" data-testid="task-no-matches">
           {searching ? 'No tasks match the search' : 'No tasks match the filters'}
         </p>}
-        {tree.map(node => <TaskRow key={node.task.id} node={node} needle={search.trim()} depth={0}
+        {layout === 'board' && <TaskBoard tasks={flat} rows={rowsById} needle={search.trim()} sessions={sessions}
+          selectedId={view.selectedTaskId} outsideFilters={outsideFilters} onSelect={select} />}
+        {layout === 'list' && flat.map(task => <TaskRow key={task.id} node={{ task, children: [] }} needle={search.trim()} depth={0}
+          sessions={sessions} rows={rowsById} collapsedParents={collapsedSet} searching={searching} outsideFilters={outsideFilters} onToggleParent={toggleParent} onSelect={select} />)}
+        {layout === 'tree' && tree.map(node => <TaskRow key={node.task.id} node={node} needle={search.trim()} depth={0}
           sessions={sessions} rows={rowsById} collapsedParents={collapsedSet} searching={searching} outsideFilters={outsideFilters} onToggleParent={toggleParent} onSelect={select} />)}
       </div>
-    </>}
+      </div>
+      {sheet && <aside aria-label="Task" data-testid="task-sheet" className="w-[28rem] max-w-[50%] shrink-0 overflow-y-auto border-l border-border p-3">
+        <button type="button" className="btn mb-2 text-sm" data-testid="task-sheet-expand" onClick={() => setSheetExpanded(true)}>Expand to page</button>
+        <TeamTaskDetail teamPath={teamPath} projectPath={projectPath} view={view} sendMessage={sendMessage} connected={connected} sessions={sessions}
+          onBack={() => select(null)} onNavigate={select} onOpenThread={onOpenThread} onOpenSession={onOpenSession ?? openParticipantChat} onOpenMailbox={onOpenMailbox} />
+      </aside>}
+    </div>}
   </div>
 }
 
