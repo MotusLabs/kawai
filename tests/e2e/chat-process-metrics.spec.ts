@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ensureSessions } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -43,6 +44,7 @@ function rowsOf(table: 'agent_starts' | 'chat_turn_usage', sessionId: string): n
 }
 
 async function createChat(page: Page, root: string, name: string, group: string, label: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)

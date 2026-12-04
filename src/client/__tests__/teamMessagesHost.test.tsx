@@ -143,8 +143,9 @@ test('the Messages view composes and reads; delivery operations stay with the Ma
   const mailboxView: MailboxView = { open: true, loading: false, messages: [uncertain, dead] }
   act(() => {
     useTeamWorkspaceStore.setState({ views: { 'chat-1': {
-      open: true, tab: 'mailbox',
+      open: true, tab: 'conversations',
       tabs: {
+        today: { search: '', filters: {}, expanded: [], collapsedSections: [] },
         strategy: { search: '', filters: {}, expanded: [], collapsedSections: [] },
         tasks: { search: '', filters: {}, expanded: [], collapsedSections: [] },
         messages: { search: '', filters: {}, expanded: [], collapsedSections: [] },

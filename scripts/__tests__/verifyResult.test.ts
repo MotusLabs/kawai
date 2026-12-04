@@ -447,6 +447,27 @@ test('a full green run leaves the worktree, git dir, and records dir byte-for-by
   expect(snapshotTree(repo)).toEqual(before)
 }, 30_000)
 
+// @covers: dev-checks › Checks and result facts show a pass's retries › The result's recorded-pass fact
+test('RC6: a matching pass with two retries names both tiers and verify-result exits zero', async () => {
+  const sha = commitFile('.bun-version', `${Bun.version}\n`)
+  const treeId = runGit(['rev-parse', `${sha}^{tree}`], { cwd: repo }).stdout.trim()
+  setBase(sha)
+  writeRecord(recordsDir(repo), {
+    key: 'a'.repeat(64), treeId, bun: Bun.version, platform: process.platform, arch: process.arch,
+    at: new Date().toISOString(), worktree: repo, steps: [],
+    retries: [
+      { tier: 'main', file: 'src/a.test.ts', failures: ['A1'] },
+      { tier: 'real-tmux', file: 'src/t.integration.test.ts', failures: [] },
+    ],
+  })
+  const { code, stdout, stderr } = await runScript(['--worktree', repo, '--commit', sha, '--json'])
+  expect(code, stderr || stdout).toBe(0)
+  const facts = JSON.parse(stdout) as ResultCheckFacts
+  expect(facts.recorded).toMatchObject({
+    status: 'pass', note: 'passed after retrying 2 files: src/a.test.ts (main), src/t.integration.test.ts (real-tmux)',
+  })
+}, 30_000)
+
 test('a usage error exits 2: an unknown flag, and an unreadable --coverage file (K6)', async () => {
   expect((await runScript(['--wat'])).code).toBe(2)
   const sha = commitFile(

@@ -22,10 +22,9 @@ export function treeRecordKey(treeId: string, bunVersion: string = Bun.version):
   })
 }
 
-/** The full-pass record for `treeId` under `bunVersion` in `dir`, or null.
- * Beyond readRecord's own checks (shape, key field, TTL), every key input
- * the record states must match: a record whose file name fits but whose
- * fields describe another tree or runtime is no pass for this one. */
+/** A readable full pass for `treeId` under `bunVersion` in `dir`, or null.
+ * readRecord rejects malformed retries along with bad shapes and stale
+ * records. The record also has to describe this tree and runtime. */
 export function readTreeRecord(
   dir: string,
   treeId: string,

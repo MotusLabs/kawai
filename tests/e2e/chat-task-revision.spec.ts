@@ -11,6 +11,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { clickTeamTab, ensureSessions, openSession } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -23,6 +24,7 @@ function teamRoot() {
 }
 
 async function createChat(page: Page, root: string, name: string, group: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)
@@ -35,7 +37,7 @@ async function createChat(page: Page, root: string, name: string, group: string)
 }
 
 async function makeIdle(page: Page, session: string) {
-  await page.locator(`[data-session-id="${session}"]`).click()
+  await openSession(page, session)
   await page.getByLabel('Message Claude').fill('hello')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByTestId('chat-status')).toHaveText('waiting', { timeout: 15_000 })
@@ -45,7 +47,7 @@ async function makeIdle(page: Page, session: string) {
 async function openTasks(page: Page) {
   const button = page.getByTestId('chat-team-button')
   if (await button.isVisible().catch(() => false)) await button.click()
-  await page.getByTestId('team-tab-tasks').click()
+  await clickTeamTab(page, 'tasks')
   await expect(page.getByTestId('team-tasks')).toBeVisible()
 }
 
@@ -62,7 +64,7 @@ test('E09: draft, publish, notify, an uncertain notice resolved in the Mailbox, 
     const lead = await createChat(page, root, 'Revision lead', 'leads')
     const dev = await createChat(page, root, 'Revision developer', 'devs')
     await makeIdle(page, dev)
-    await page.locator(`[data-session-id="${lead}"]`).click()
+    await openSession(page, lead)
     await openTasks(page)
     const panel = page.getByTestId('team-tasks')
 

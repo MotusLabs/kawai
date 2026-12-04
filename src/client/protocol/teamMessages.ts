@@ -14,6 +14,8 @@ import { handlePlanWorkspaceMessage } from './planWorkspaceMessages'
 import { notifyDeliveredToHuman, notifyMailboxDeadLetter } from '../utils/teamMailboxNotification'
 import { handleTeamApprovalDefaultResult, handleTeamWorkspaceMessage, handleTeamSetupMessage } from './teamWorkspaceMessages'
 import { routedTeamPath } from '../utils/teamKeyAliases'
+import { useTeamReworkStore } from '../stores/teamReworkStore'
+import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import type { ServerMessage } from '@shared/types'
 import type { MessageRouterDeps } from './types'
 
@@ -42,9 +44,21 @@ export function handleTeamMessage(message: TeamMessage, _deps: MessageRouterDeps
     case 'team-task-preview-result': tasks.applyPreviewResult(routed(message, tasks.views)); return
     case 'team-task-targets-result': tasks.applyTargetsResult(routed(message, tasks.views)); return
     case 'team-task-capacity-result': tasks.applyCapacityResult(routed(message, tasks.views)); return
+    // The open reply (sent on every open and reconnect) is authoritative: a
+    // rework save or ack still waiting from before it can no longer be answered
+    // on that subscription, so its wait is released (D5; the reconnect path
+    // never delivers the old command's result).
     case 'team-workspace-snapshot':
+      handleTeamWorkspaceMessage(message)
+      useTeamReworkStore.getState().dropPending(routed(message, useTeamWorkspaceDataStore.getState().views).teamPath)
+      return
     case 'team-workspace': handleTeamWorkspaceMessage(message); return
     case 'team-workspace-approval-default-result': handleTeamApprovalDefaultResult(message); return
+    // The rework alert's answers (team-workspace-redesign D5), keyed like the snapshot.
+    case 'team-workspace-rework-threshold-result':
+      useTeamReworkStore.getState().applyThresholdResult(routed(message, useTeamWorkspaceDataStore.getState().views)); return
+    case 'team-workspace-rework-ack-result':
+      useTeamReworkStore.getState().applyAckResult(routed(message, useTeamWorkspaceDataStore.getState().views)); return
     case 'team-workspace-setup-preview-result':
     case 'team-workspace-setup-result': handleTeamSetupMessage(message); return
     case 'team-messages-snapshot': messages.applySnapshot(routed(message, messages.views)); return

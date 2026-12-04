@@ -16,7 +16,19 @@ bun run check      # lint + typecheck + tests, cached by content
 `bun run test` gives each test file fresh temporary database, log, config, and
 home directories (HOME points into the run root, so no test reads the real
 ~/.kawai, ~/.agentboard, or ~/.claude) and runs files with per-file isolation;
-a bare `bun test` keeps the old shared-process mode. The suite includes each
+a bare `bun test` keeps the old shared-process mode. The preload
+(`scripts/test-preload.ts`) also removes the launching shell's provider
+variables from every child's `process.env`, so a local run sees what CI sees
+(CI exports none): every `ANTHROPIC_*` and `OPENROUTER_*` name,
+`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `AGENTBOARD_CHAT_ENV`, and every
+credential or env name `config/providers.default.json` declares. It goes by
+name only, never reading or printing a value. The transport variables
+(`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`,
+`NODE_EXTRA_CA_CERTS`) and every other variable pass through unchanged, a
+test may set any of these itself, and a bare `bun test` removes nothing. The
+removal reaches `process.env` alone: a `Bun.spawn` with no `env` option hands
+its child the process's startup environment, so a test that spawns passes
+`env`. The suite includes each
 workspace package's `packages/*/__tests__/*.test.ts`, and the `@reads` and
 `@covers` guards scan them. Non-tmux files run in one parallel `bun test`
 step, and the real-tmux files serially after it (`--skip-real-tmux` skips
@@ -29,11 +41,18 @@ manifest, lockfile, runner, preload, server entry points, and
 decision, and a full check records the skipped files and the merge-base.
 Explicit file arguments and `--all-real-tmux` run what they name, and
 `.github/workflows/nightly-real-tmux.yml` runs every real-tmux file on master
-daily, filing failures on the open `nightly-real-tmux` issue. A failed
-real-tmux file does not stop the others: after the last one, one or two
-failed files rerun once each, alone, and the step passes when every rerun
-passes; three or more failures, a failed rerun, or `--no-retry` fail it, and
-a main-batch failure is never retried. Property, matrix, and model tests that
+daily, filing failures on the open `nightly-real-tmux` issue. The main batch
+can rerun one or two failed files, once each and alone, before real-tmux
+starts. It does so in a full run outside `CI=true`, with its own JUnit
+reporter, and only if every failed file is unchanged since the local
+merge-base with `origin/master`. The exit, Bun summary, and JUnit cases must
+agree, with no errors outside tests or ambiguous identities in a failed
+file. Each rerun must pass the same tests and keep the first attempt's skip
+and todo statuses. An unresolved main-batch failure stops the run before
+real-tmux starts. The real-tmux tier finishes every selected file before
+rerunning up to two failures, once each and alone. It judges its reruns by
+exit code. `--no-retry`, `KAWAI_TEST_NO_RETRY=1`, and a caller's JUnit
+reporter disable both retry tiers. Property, matrix, and model tests that
 declare 50 or more cases loop to `propertyCases(CASES)`
 (`src/server/__tests__/helpers/propertyCases.ts`): local and hook runs
 execute the first quarter of the same seeded cases, and CI (`CI=true`) and
@@ -50,7 +69,9 @@ records per-file durations to `<git-common-dir>/kawai-checks/timings.json`
 and the next full run reads that record with `--timings`,
 so the slowest files start first; a missing or malformed record runs
 unordered, and a filtered run (`bun run test <file…>` or `-t`) never
-overwrites the record. The misplaced-file report judges each file by its
+overwrites the record. After main-batch reruns, the runner publishes only
+from a fresh main-batch snapshot. Rerun durations never enter the timings
+record. The misplaced-file report judges each file by its
 shortest duration across the kept snapshots, so one load-inflated run does
 not name it. The default is 4 workers, overridable with `KAWAI_TEST_WORKERS` —
 measured as the largest count whose peak process-tree memory stayed within
@@ -64,13 +85,20 @@ process amortized); a bare `bun test` keeps Bun's 5 s default, and a later
 `bun run check` runs lint, typecheck, and the unit suite in order and records
 a full pass under `<git-common-dir>/kawai-checks/`, keyed by a content hash of
 the working tree (tracked and untracked non-ignored files) plus the Bun
-version and platform. A run whose key already passed reports the recorded
-pass — its time and worktree — and runs nothing; a failure or an interrupted
-run records nothing; `--force` reruns everything. A pass records each
-real-tmux file it retried, with that file's first-attempt failing tests, and
-its case profile (`reduced`, or `full` under CI or `--full-properties`);
-`--full-properties` reuses only a `full` pass or one recorded before profiles
-existed, and `--no-retry` reaches the unit runner. Records are shared by every
+version and platform. A qualifying recorded pass reports its time and
+worktree and runs nothing. A failed or interrupted run records nothing.
+`--force` reruns everything. The check reads retries in order from the
+runner's `planned.json` manifest and takes their first-attempt failures from
+the reports it names. Missing, orphaned or inconsistent evidence fails the
+check. A replaced real-tmux first report may be unreadable. The record then
+names that retry with unknown failures and omits the test list. Every retry
+records the file, tier (`main` or `real-tmux`), and first-attempt failures.
+Older retry entries without a tier read as `real-tmux`. The check prints
+each retry on fresh and reused passes. Malformed retries invalidate a stored
+pass. A full pass also records its case profile (`reduced`, or `full` under
+CI or `--full-properties`). `--full-properties` reuses only a `full` pass or
+one recorded before profiles existed. `--no-retry` reaches the unit runner
+and reuses only a retry-free pass. Records are shared by every
 linked worktree and pruned after 14 days or 500 records. The pre-commit hook
 (`scripts/pre-commit.ts`) is fast and never records a pass: a source commit
 runs lint, typecheck, and the affected fast-tier tests (`scripts/affected-tests.ts`:
@@ -129,9 +157,11 @@ build info under `node_modules/`, never committed).
   - `src/client/App.tsx` - main UI, keyboard shortcuts
   - `src/client/components/Terminal.tsx` - xterm.js wrapper
   - `src/client/components/chat/` - transcript, approvals, questions, and composer
-  - `src/client/components/team/ProductStrategyView.tsx`, `StrategyDraftEditor.tsx`, `StrategyRevisionHistory.tsx` - strategy view (the Team page's Strategy tab), draft editor, and revision history
-  - `src/client/components/team/StrategyImpactReview.tsx`, `ImpactDialogs.tsx`, `PlanImpactBadge.tsx` - the Strategy tab's impact sub-view, its Decide and Ask to assess dialogs, and the Plans view's impact badge
-  - `src/client/components/team/TeamPlansView.tsx` (the Team page's Plans tab), `Plan*Section.tsx`, `PlanCommandDialog.tsx`, `PlanLifecycleControls.tsx`, `planLabels.ts`, `usePlanTargetsRefresh.ts` (the task form's plan pickers); `src/client/stores/teamPlanStore.ts` - Plans view and its store
+  - `src/client/components/team/shell/` (`TopBar`, `ModeSwitch`, `TeamSwitcher`, `TeamRail`, `CommandPalette`, `AreaLayout`), `TeamWorkspaceView.tsx` - the Team mode shell and its area host (team-workspace-redesign)
+  - `src/client/components/team/today/`, `flow/`, `ConversationsView.tsx`, `MailboxActions.tsx`, `TaskBoard.tsx`, `AgentsView.tsx`, `StrategyBanner.tsx` - Today and its inline controls, the task flow strip and rework controls, Conversations (Threads and Delivery), the Tasks Board, the Agents area, and the Strategy banner
+  - `src/client/components/team/ProductStrategyView.tsx`, `StrategyDraftEditor.tsx`, `StrategyRevisionHistory.tsx` - strategy view (the Team page's Strategy area), draft editor, and revision history
+  - `src/client/components/team/StrategyImpactReview.tsx`, `ImpactDialogs.tsx`, `PlanImpactBadge.tsx` - the Strategy area's impact sub-view, its Decide and Ask to assess dialogs, and the Plans view's impact badge
+  - `src/client/components/team/TeamPlansView.tsx` (the Team page's Plans area), `Plan*Section.tsx`, `PlanCommandDialog.tsx`, `PlanLifecycleControls.tsx`, `planLabels.ts`, `usePlanTargetsRefresh.ts` (the task form's plan pickers); `src/client/stores/teamPlanStore.ts` - Plans view and its store
   - `src/client/stores/chatStore.ts` - ordered transcript and pending requests
   - `src/client/components/chat/ChatDebugPanel.tsx`, `src/client/stores/chatDebugStore.ts` - protocol-frame panel behind the session menu's Debug toggle
 - src/shared/     Shared types

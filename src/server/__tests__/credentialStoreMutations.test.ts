@@ -144,14 +144,16 @@ describe('clear and the shared mutation spine', () => {
     expect(reader.resolve('c')).toBe('vc')
   })
 
-  test('a raw-preseeded __proto__ entry is removed as an own key, others intact', async () => {
-    writeRaw(doc(`{"a":{"kind":"launch-env","value":"va"},"__proto__":{"kind":"launch-env","value":"vp"}}`))
+  // __proto__ is not a variable name (refuse-proto-env-name): a document
+  // holding it reads malformed, and clear cannot repair it — the name is
+  // refused at admission, before any read (X3: by hand only).
+  test('a raw-preseeded __proto__ entry reads malformed and clear refuses invalid-name, bytes standing', async () => {
+    const raw = doc(`{"a":{"kind":"launch-env","value":"va"},"__proto__":{"kind":"launch-env","value":"vp"}}`)
+    writeRaw(raw)
     const primed = createCredentialStore(sp())
-    expect(primed.list().entries.map((entry) => entry.name).sort()).toEqual(['__proto__', 'a'])
-    expect((await primed.clear('__proto__')).applied).toBe(true)
-    const reader = createCredentialStore(sp())
-    expect(reader.list().entries.map((entry) => entry.name)).toEqual(['a'])
-    expect(reader.resolve('a')).toBe('va')
+    expect(primed.status()).toEqual({ ok: false, reason: 'malformed' })
+    await expectCodeAsync(primed.clear('__proto__'), 'invalid-name')
+    expect(realFs.readFileSync(sp(), 'utf8')).toBe(raw)
   })
 
   test('clearing a preseeded secret retains the name strictly before the rename', async () => {

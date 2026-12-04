@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { runGit } from '../git/gitCommand'
 import { runCheck, type CheckStepSpec, type SpawnRequest } from '../../../scripts/lib/checkRun'
+import { writePlannedReports } from '../../../scripts/lib/junitReports'
 import { readRecord, recordsDir } from '../checks/checkRecords'
 import { readTestList, testListName } from '../checks/testLists'
 
@@ -41,6 +42,8 @@ function fakeSpawn(exitCodes: (number | null)[]) {
       spawns.push(request)
       const code = call < exitCodes.length ? exitCodes[call] : 0
       call += 1
+      const reports = request.env.KAWAI_TEST_JUNIT_DIR
+      if (code === 0 && request.command[1] === 'test' && reports !== undefined) writePlannedReports(reports, [])
       return code
     },
   }

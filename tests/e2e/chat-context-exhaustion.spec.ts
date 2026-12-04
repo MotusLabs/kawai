@@ -14,6 +14,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { createChat, reopenTask, resultsTeam, say } from './support/taskResults'
+import { openSession, openToday, unfoldAgentWaits } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 test.describe.configure({ mode: 'serial' })
@@ -106,7 +107,7 @@ test('2.3/D8: a human-created chat shows the failed turn, badge, header row, and
     await expect(page.getByTestId('chat-exhausted')).toHaveText('Context exhausted (blocking_limit) · Run /compact or start a new session')
     await page.screenshot({ path: info.outputPath('flagged-chat.png') })
 
-    await openTab(page, team.root, 'tasks')
+    await openToday(page, team.root)
     const item = queue(page).getByTestId('attention-human').locator('[data-kind="context-exhausted"]')
     await expect(item).toHaveCount(1)
     await expect(item).toContainText('CE human chat stopped: context exhausted (blocking_limit)')
@@ -120,7 +121,7 @@ test('2.3/D8: a human-created chat shows the failed turn, badge, header row, and
     await expect(page.getByTestId('chat-exhausted')).toHaveCount(0, { timeout: 15_000 })
     await expect(row.getByTestId('session-exhausted-badge')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('flag-cleared.png') })
-    await openTab(page, team.root, 'tasks')
+    await openToday(page, team.root)
     await expect(exhaustedItems(page)).toHaveCount(0)
   } finally {
     await killSessions(page, made)
@@ -144,7 +145,7 @@ test('6.1: lead mail to a spawned member is dead-lettered, the member archived, 
     await expect.poll(() => spawnedIn(team.worktree)?.archivedAt ?? null, { timeout: 45_000 }).not.toBeNull()
 
     // The lead's decision note arrives as a peer turn.
-    await page.locator(`[data-session-id="${lead}"]`).first().click()
+    await openSession(page, lead)
     const note = page.locator('[data-chat-role="peer"]').filter({ hasText: '[context-exhausted]' })
     await expect(note).toHaveCount(1, { timeout: 30_000 })
     await expect(note).toContainText(`Dropped message: ${seeded.messageId}`)
@@ -158,7 +159,8 @@ test('6.1: lead mail to a spawned member is dead-lettered, the member archived, 
     await page.screenshot({ path: info.outputPath('dead-letter.png') })
 
     // The agent-owned attention item, owned by the lead, opens the Mailbox row.
-    await openTab(page, team.root, 'tasks')
+    await openToday(page, team.root)
+    await unfoldAgentWaits(page)
     const item = exhaustedItems(page)
     await expect(item).toHaveCount(1)
     await expect(queue(page).getByTestId('attention-human').locator('[data-kind="context-exhausted"]')).toHaveCount(0)

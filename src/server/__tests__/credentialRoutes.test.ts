@@ -103,6 +103,9 @@ describe('table U — the write-only credential surface', () => {
       ['NUL_VALUE', { value: `a\u0000${SENTINEL}` }, 'value-nul'],
       ['9bad-name', { value: SENTINEL }, 'invalid-name'],
       [`bad name ${SENTINEL}`, { value: 'x', kind: 'secret-source' }, 'invalid-name'],
+      // __proto__ is an invalid name for both kinds (refuse-proto-env-name A1).
+      ['__proto__', { value: SENTINEL }, 'invalid-name'],
+      ['__proto__', { value: SENTINEL, kind: 'secret-source' }, 'invalid-name'],
       ['lower_secret', { value: SENTINEL, kind: 'secret-source' }, 'name-not-catalog'],
       ['ANY', { value: SENTINEL, kind: 'bogus' }, 'invalid-kind'],
       ['ANY', '{not json', 'invalid-body'],

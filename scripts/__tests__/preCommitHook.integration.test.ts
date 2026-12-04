@@ -86,8 +86,9 @@ describe('the commit hook in a temporary repository', () => {
       const result = fixture.commit(['-m', 'leaf nested'])
       expect(result.code).toBe(0)
       expect(result.output).toContain('ran 1 test file(s) (declaration: 0, changed: 1)')
-      // The runner wrote nothing into the check's report directory.
-      expect(fs.existsSync(nested) ? fs.readdirSync(nested) : []).toEqual([])
+      // The runner plans zero reports in the injected directory (D5/EV10).
+      expect(fs.readdirSync(nested)).toEqual(['planned.json'])
+      expect(JSON.parse(fs.readFileSync(path.join(nested, 'planned.json'), 'utf8'))).toEqual({ reports: [] })
     } finally {
       if (previous === undefined) delete process.env.KAWAI_TEST_JUNIT_DIR
       else process.env.KAWAI_TEST_JUNIT_DIR = previous

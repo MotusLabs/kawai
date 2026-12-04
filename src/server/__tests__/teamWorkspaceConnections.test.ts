@@ -498,4 +498,5 @@ describe('publishes coalesce and share one read per team', () => {
 const emptyRow = (): TeamTaskRow => ({
   id: 'task-1', title: 'T', status: 'open', stage: 'unstarted', accountable: null, groupId: null,
   worktree: null, waitingReason: null, needsReevaluation: false, acknowledgement: null, nextAction: null, requiresHuman: false,
+  stageSince: '2026-10-14T00:00:00.000Z', reworkRounds: 0, planId: null, reworkStuck: false,
 })

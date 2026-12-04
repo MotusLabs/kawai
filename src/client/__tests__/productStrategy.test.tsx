@@ -120,6 +120,7 @@ test('store: snapshots set the record, null keeps capture, results track errors 
   expect(useStrategyStore.getState().views.dev).toBeUndefined()
 })
 
+// @covers: team-workspace › Product Strategy is a tab with full-width sub-views › No record offers capture
 test('a product with no record offers capture, never a forced wizard (S11)', () => {
   openView()
   act(() => useStrategyStore.getState().applySnapshot({ type: 'strategy-snapshot', teamPath: 'dev', teamId: 'team', strategy: null }))
@@ -369,6 +370,7 @@ describe('Strategy sub-views (team-workspace-pages 5.2)', () => {
     act(() => useStrategyStore.getState().applyDetail({ type: 'strategy-detail', teamPath: 'dev', teamId: 'team', detail: detail() }))
   }
 
+  // @covers: team-workspace › Product Strategy is a tab with full-width sub-views › Overview leads with direction
   test('the overview keeps direction open and every other section collapsed until expanded', () => {
     openRecorded()
     const { renderer } = mount()
@@ -388,6 +390,7 @@ describe('Strategy sub-views (team-workspace-pages 5.2)', () => {
     act(() => { again.renderer.unmount() })
   })
 
+  // @covers: team-workspace › Product Strategy is a tab with full-width sub-views › Review shows the diff beside the findings
   test('the review shows the diff beside the findings with the approve footer underneath', () => {
     openView()
     const inReview = revision(3, 'in_review', content({ purpose: 'v3' }))
@@ -407,6 +410,7 @@ describe('Strategy sub-views (team-workspace-pages 5.2)', () => {
     act(() => { renderer.unmount() })
   })
 
+  // @covers: team-workspace › Product Strategy is a tab with full-width sub-views › The draft editor keeps its text across sub-views
   test('the draft keeps its unsaved text across a switch to History and back', () => {
     openRecorded()
     const { renderer, refresh, go } = mount()

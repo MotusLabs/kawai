@@ -8,6 +8,10 @@
 // stays (product-strategy 5.1–5.3). The impact sub-view (strategy-revision-
 // impact D9) shows one impact review — the current one unless the URL names
 // a review's strategy revision — with the owner's decide and ask controls.
+// The Team page's Strategy area (team-workspace-redesign D7): the newest
+// revision in review leads as a banner (StrategyBanner) on every sub-view
+// but its own review; the overview reads as a document with an outline; a
+// review highlights the sections its revision changes.
 import { useEffect, useMemo, useState } from 'react'
 import type { SendClientMessage, Session } from '@shared/types'
 import type { StrategyDetail, StrategyRevision } from '@shared/productStrategy'
@@ -16,18 +20,13 @@ import StrategyDraftEditor from './StrategyDraftEditor'
 import StrategyRevisionHistory from './StrategyRevisionHistory'
 import StrategyImpactReview from './StrategyImpactReview'
 import { useReferencedSessions } from '../../hooks/useReferencedSessions'
+import { scrollWithinContainer } from '../../utils/scrollWithinContainer'
 import { useStrategyStore, type StrategyAction, type StrategyView } from '../../stores/strategyStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import type { StrategySubView } from '../../utils/teamLocation'
+import { useTeamPlanStore } from '../../stores/teamPlanStore'
+import StrategyBanner, { DIRECTION_SECTIONS, SECTION_LABELS, changedSections } from './StrategyBanner'
 
-const DIRECTION_SECTIONS = ['purpose', 'primaryUsers', 'needsOutcomes', 'productApproach'] as const
-
-const SECTION_LABELS: Record<(typeof DIRECTION_SECTIONS)[number], string> = {
-  purpose: 'Purpose',
-  primaryUsers: 'Primary users',
-  needsOutcomes: 'Needs and outcomes',
-  productApproach: 'Product approach',
-}
 
 /** Overview sections that start collapsed (team-workspace-pages 5.2). */
 const OVERVIEW_DEFAULT_COLLAPSED = ['Success measures', 'Assumptions and evidence', 'Open questions', 'Decisions']
@@ -59,6 +58,9 @@ export default function ProductStrategyView({ teamPath, view, sendMessage, conne
   const busy = Object.keys(view.pending).length > 0
   const detail = view.detail
   const inReview = useMemo(() => detail ? detail.revisions.filter(entry => entry.status === 'in_review') : [], [detail])
+  const pending = inReview.at(-1) ?? null
+  const plans = useTeamPlanStore(state => state.views[teamPath]?.plans)
+  const pinnedOpenPlans = plans ? plans.filter(plan => plan.lifecycle === 'open' && plan.pin !== null).length : null
 
   const request = (message: Parameters<SendClientMessage>[0], action: StrategyAction) => {
     // chat-send also carries an optional requestId (§6.3 Q2), so the `in`
@@ -87,6 +89,10 @@ export default function ProductStrategyView({ teamPath, view, sendMessage, conne
       <button type="button" className={`btn text-sm ${activeSub === 'history' ? 'btn-primary' : ''}`} data-testid="strategy-sub-history"
         onClick={() => goto({ sub: 'history' })}>History</button>
     </nav>
+    {detail && pending && !(activeSub === 'review' && (activeRevision === undefined || activeRevision === String(pending.revision)))
+      && <StrategyBanner key={pending.revision} teamPath={teamPath} detail={detail} revision={pending} sessions={sessions}
+        pinnedOpenPlans={pinnedOpenPlans} connected={connected} busy={busy} request={request}
+        onReview={() => goto({ sub: 'review', revision: pending.revision })} />}
     <div className="min-h-0 flex-1 overflow-y-auto p-3">
       {!view.seen ? <p className="text-sm text-secondary">Loading…</p> : !detail ? (
         activeSub === 'overview'
@@ -132,7 +138,7 @@ function Overview({ detail, sessions, teamPath }: { detail: StrategyDetail; sess
     ? detail.revisions.find(entry => entry.revision === detail.strategy.currentApprovedRevision) ?? null
     : null
   const leading = approved ?? [...detail.revisions].filter(entry => entry.status === 'in_review').at(-1) ?? null
-  const section = (label: string, body: React.ReactNode, testId: string) => <section data-testid={testId} className="mt-3">
+  const section = (label: string, body: React.ReactNode, testId: string) => <section data-testid={testId} id={`strategy-doc-${testId}`} className="mt-3">
     <button type="button" className="btn text-sm font-medium" aria-expanded={!sectionCollapsed(label)}
       data-testid={`strategy-section-toggle-${label}`} onClick={() => toggle(label)}>
       {sectionCollapsed(label) ? '▸' : '▾'} {label}
@@ -141,6 +147,10 @@ function Overview({ detail, sessions, teamPath }: { detail: StrategyDetail; sess
   </section>
 
   return <div>
+    <nav aria-label="Strategy outline" className="mb-2 flex flex-wrap gap-1" data-testid="strategy-outline">
+      {OUTLINE.map(([id, label]) => <button key={id} type="button" className="btn text-sm" data-testid={`strategy-outline-${id}`}
+        onClick={() => scrollWithinContainer(document.getElementById(`strategy-doc-${id}`), 'start')}>{label}</button>)}
+    </nav>
     {/* Supporting detail: the record's identity and exact approved state. */}
     <p className="text-sm text-secondary" data-testid="strategy-record">
       {detail.strategy.title} ({detail.strategy.productId}) · owner {actorLabel(detail.strategy.owner, sessions)}
@@ -154,7 +164,7 @@ function Overview({ detail, sessions, teamPath }: { detail: StrategyDetail; sess
       {!leading && <p className="text-sm text-secondary">No revision content yet — capture direction in the draft.</p>}
       {leading && <>
         {leading.revision !== approved?.revision && <p className="text-sm text-secondary">(showing revision {leading.revision}, in review — not approved)</p>}
-        {DIRECTION_SECTIONS.map(key => <DirectionRow key={key} label={SECTION_LABELS[key]} value={leading.content[key]} />)}
+        {DIRECTION_SECTIONS.map(key => <DirectionRow key={key} id={`strategy-doc-${key}`} label={SECTION_LABELS[key]} value={leading.content[key]} />)}
         <DirectionRow label="Main use cases" value={leading.content.useCases.map(useCase => `${useCase.userOrSituation}: ${useCase.trigger} → ${useCase.wantedOutcome} (obstacle: ${useCase.currentObstacle})`).join('\n')} />
         <DirectionRow label="Principles and trade-offs" value={leading.content.principles.map(principle => `${principle.principle} — trade-off: ${principle.tradeoff || 'not stated'}`).join('\n')} />
         <DirectionRow label="Boundaries and non-goals" value={leading.content.boundaries.join('\n')} />
@@ -227,7 +237,8 @@ function ReviewBody({ revision, detail, sessions, connected, busy, request, team
       <div data-testid="review-diff-column">
         {diff ? <DiffSummary from={diff} to={revision} /> : <p className="text-sm text-secondary">No approved revision yet — this is the first.</p>}
         <div className="mt-2 space-y-1">
-          {DIRECTION_SECTIONS.map(key => <DirectionRow key={key} label={SECTION_LABELS[key]} value={revision.content[key]} />)}
+          {DIRECTION_SECTIONS.map(key => <DirectionRow key={key} label={SECTION_LABELS[key]} value={revision.content[key]}
+            changed={changedSections(diff ?? null, revision).includes(SECTION_LABELS[key])} />)}
         </div>
       </div>
       <div className="space-y-1 text-sm text-secondary">
@@ -359,9 +370,16 @@ function CaptureForm({ capture, setCapture, connected, busy, onCapture }: {
   </section>
 }
 
-function DirectionRow({ label, value }: { label: string; value: string }) {
-  return <div className="mt-1">
-    <h5 className="text-sm font-medium text-secondary">{label}</h5>
+function DirectionRow({ label, value, id, changed = false }: { label: string; value: string; id?: string; changed?: boolean }) {
+  return <div className={`mt-1 ${changed ? 'border-l-2 border-team-attention pl-2' : ''}`} id={id} data-changed={changed ? 'true' : undefined}>
+    <h5 className="text-sm font-medium text-secondary">{label}{changed && <span className="sr-only"> (changed)</span>}</h5>
     <p className="whitespace-pre-wrap" data-testid="direction-text">{value || '(explicitly empty)'}</p>
   </div>
 }
+
+/** The overview document's outline: its direction sections, then the collapsible ones. */
+const OUTLINE: [string, string][] = [
+  ...DIRECTION_SECTIONS.map(key => [key, SECTION_LABELS[key]] as [string, string]),
+  ['strategy-overview-measures', 'Success measures'], ['strategy-overview-claims', 'Assumptions and evidence'],
+  ['strategy-overview-questions', 'Open questions'], ['strategy-overview-decisions', 'Decisions'],
+]

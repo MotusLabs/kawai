@@ -9,6 +9,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ensureSessions } from '../support/teamAreas'
 
 /** The GitHub-shaped remote the walkthrough origins hide behind. */
 export const GITHUB_URL = 'https://github.com/acme/walkthrough.git'
@@ -18,6 +19,7 @@ export function git(args: string[], cwd?: string): string {
 }
 
 export async function createChat(page: Page, root: string, name: string, group: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)
