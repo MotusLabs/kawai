@@ -57,19 +57,148 @@
 
 ## Landed evidence (archive reconciliation, 2026-12-04)
 
-Items 1.1 to 5.1 were ticked on the implementing branch and landed by PR
-#459, merged 2026-11-24 05:39:52 +0400 as
-`6b246650971fea936cab7a855be379348646fb74`. The accepted result is
+Items 1.1 to 5.1 were ticked before this archive and their work is on master:
+items 1.1 to 1.7, 3.2 to 3.4, 4.1 and 4.2 with the implementation (PR #212,
+merged 2026-10-20 05:26:55 +0400 as
+`ed7143cd1cad9daca489ad0dd274c62573e03166`), item 1.8 by PR #245 (merged
+2026-10-20 09:43:34 +0400 as
+`17fa035142f30f6b1718956971604203502f515a`), items 2.1 to 2.4 and 5.1 by
+PR #248 (merged 2026-10-20 11:29:59 +0400 as
+`2998ebaf1fc993efaac2fb25aa810b23e3568a5e`), and item 3.1 by PR #274 (merged
+2026-10-22 02:29:06 +0400 as
+`45b748777ca6bfb523fdef472b7b32cbbd7c7b82`). The closeout annotations of item
+6.2 landed by PR #459, merged 2026-11-24 05:39:52 +0400 as
+`6b246650971fea936cab7a855be379348646fb74`; its accepted result is
 `result-8539c233-5861-41ed-9522-7df9ada390cb` at
 `8504812a69f86a395c89f0c31c932560fb3b4d24`. Paths and test titles below are
-on master, which contains both commits.
+on master `169519ea`, which contains all of them.
 
-- 5.2: not run; left unticked, with the note under it.
-- 6.1: recorded unverified at archive. No live check ran, no key was handled
-  and no observation was invented.
-- 6.2: landed in PR #459. All 78 ADDED or MODIFIED scenarios of this change's
-  deltas (47 ADDED and 31 in the four MODIFIED blocks) carry `@covers`
-  annotations, 91 lines over 30 test files, for example "OpenRouter turn: the
+- 1.1: recorded in `design.md` D3, "Verified (task 1.1, 2026-10-18, Claude
+  Code 2.1.302)": with the host login present, the environment token won and
+  reached a loopback mock gateway as a bearer token with no `x-api-key`. A
+  verification record; no unit test.
+- 1.2: `authTokenEnv` and `balanceKeyEnv` in `src/server/chat/catalogParse.ts`
+  (`CREDENTIAL_NAME_FIELDS`; `CLAUDE_CODE_MAX_OUTPUT_TOKENS` is a
+  profile-controlled variable there). Tests in
+  `src/server/__tests__/profileCatalogCredentials.test.ts`: "a user-level
+  provider names its token and balance variables", "a project providers.json
+  setting authTokenEnv is rejected naming the file and field", "a project
+  providers.json setting balanceKeyEnv is rejected naming the file and
+  field", and "malformed variable name "my key" is rejected naming provider
+  and field"; in `src/server/__tests__/claudeProfiles.test.ts`: "provider
+  caps output tokens: the provider value wins over the inherited
+  environment".
+- 1.3: tests in `src/server/__tests__/profileCatalogCredentials.test.ts`:
+  "a project overlay redirecting the provider is rejected whole", "a project
+  overlay changing a model mapping applies", "an empty base URL in a project
+  overlay is rejected too", "holder placed (production path): a credentialed
+  provider without a base URL is dropped", "a trusted file giving a
+  credentialed provider an executable is refused whole, naming both", and
+  "holder placed (production path): an executable re-homed onto a
+  credentialed model is dropped".
+- 1.4: `withheldCredentialNames` in `src/server/chat/chatProviderEnv.ts`,
+  imported by `src/server/chat/ClaudeProfiles.ts`. Tests in
+  `src/server/__tests__/claudeProfilesCredentials.test.ts`: "another
+  provider's session cannot read either variable", "a default launch without
+  overrides passes an explicit filtered environment", "a credentialed
+  provider's session sends its own key as the bearer token", and "project
+  settings cannot restore an API key: the flag layer blanks it".
+  `scripts/verify-claude-profile-settings.ts` is on master.
+- 1.5: tests in `src/server/__tests__/chatSessionManager.auth-gate.test.ts`:
+  "a credentialed provider needs its own key variable, whatever host login
+  exists"; in `src/server/__tests__/chatSessionManager.notifications.test.ts`:
+  "a credentialed provider session shows no host-login expiry notice".
+- 1.6: the `openrouter` entry of `config/providers.default.json` and the
+  "Provider credentials" section of `docs/claude-session-profiles.md`. Tests
+  in `src/server/__tests__/shippedCatalog.test.ts`: "the three tier
+  OpenRouter models resolve to provider openrouter with its key names and
+  mappings"; in `src/server/__tests__/claudeProfiles.test.ts`: "the docs'
+  user-level OpenRouter block is the shipped entry and resolves with its key
+  names"; in `src/server/__tests__/claudeProfileRoutes.test.ts`: "New Session
+  offers the three OpenRouter models grouped under OpenRouter".
+- 1.7: tests in `src/server/__tests__/claudeProfilesCredentials.test.ts`:
+  "project settings cannot redirect the base URL: both layers carry the
+  trusted URL", "user settings cannot redirect the base URL either: the pin
+  rides the flag layer of a minimal profile", "project settings cannot add a
+  proxy: transports pin to the server values or empty", and "project settings
+  cannot restore an API key: the flag layer blanks it". The five transport
+  variables are confirmed in `design.md` D3.
+- 1.8: the Codex spawn withholds the catalog-named variables. Test in
+  `src/server/__tests__/codexSpawnEnv.test.ts`: "the catalog-named credential
+  variables never reach the child (openrouter-provider 1.8)".
+- 2.1: `src/server/chat/openRouterUsage.ts`. Tests in
+  `src/server/__tests__/openRouterUsage.test.ts`: "Capped key: one key_limit
+  meter with $0.04 left, 20% used, no reset, no period", "Daily budget: a
+  24-hour period and the reported reset; weekly carries 7 days", "Uncapped
+  key: no budgets and a null limit produce no meter", "Unknown budget scope:
+  the raw scope value labels the meter", "Management key configured: $40
+  purchased, $15.57 used → Credits · $24.43 left at ~39%", and "Cap spent:
+  remaining 0 reports a limited status".
+- 2.2: tests in
+  `src/server/__tests__/chatSessionManager.provider-usage-openrouter.test.ts`:
+  "an OpenRouter session start pulls /api/v1/key with the session key, never
+  the quota endpoint", "a failing key endpoint (a 404) records no data and
+  keeps the host-login pull suppressed" (with a server error, a foreign body
+  and a transport error as its three siblings), and "agent reports are not
+  kept for an own-endpoint provider". The refused key and the no-fallback
+  cases are the `test.each` rows 401 and 403 of "a key pull refused with %s
+  records no data and never shows the host plan".
+- 2.3: tests in
+  `src/server/__tests__/chatSessionManager.provider-usage-openrouter.test.ts`:
+  "a topped-up balance appears through the scheduled pull without a turn"; in
+  `src/server/__tests__/chatSessionManager.provider-usage-cadence.test.ts`:
+  "archiving the last live session stops the OpenRouter pulls"; in
+  `src/server/__tests__/chatSessionManager.provider-usage-costs.test.ts`:
+  "several quick costed turns cause one extra pull about 30 s after the
+  first".
+- 2.4: commit 7cc41fed (PR #248) documented the OpenRouter usage source in
+  AGENTS.md and `docs/claude-session-profiles.md`. On master, AGENTS.md's
+  usage bullet has moved to `docs/architecture/chat.md` (commit 066b6ba7),
+  and the OpenRouter source is specified in the "Provider usage" section of
+  `docs/claude-session-profiles.md`. Documentation only; no test.
+- 3.1: HTTP 402 in `src/server/chat/limitSignals.ts`. Tests in
+  `src/server/__tests__/chatSessionManager.usage.test.ts`: "an OpenRouter
+  turn's 402 assistant error records one final credit event for the profile
+  and provider" and "a billing_error 402 on another provider records a final
+  credit event with no reset"; in
+  `src/server/__tests__/codexChatLifecycle.test.ts`: "a Codex 402 records no
+  credit limit event (openrouter-provider 3.1)".
+- 3.2: tests in `src/server/__tests__/limitEvents.test.ts`: "Owner tops up:
+  the provider leaves cooldown at the pull that shows credit grew", "The
+  first pull only sets the baseline: readings before the event are ignored",
+  "No balance source: the provider cools for one hour after the event", and
+  "Restart during a credit cooldown: a fresh store applies only the hour,
+  whatever later pulls report".
+- 3.3: tests in `src/server/__tests__/limitOutcomes.test.ts`: "Group parks
+  short resets: a credit limit forwards with a handoff package outside the
+  cooling provider, never parks"; in
+  `src/server/__tests__/teamMailboxTools.test.ts`: "Urgent mail to a member
+  out of credit is refused saying so and when the cooldown ends at the latest
+  (openrouter-provider D8)".
+- 3.4: commit e4656118 (PR #212) documented 402 credit limits in AGENTS.md
+  and `docs/routing/README.md`. On master the Limits bullet has moved to
+  `docs/architecture/routing.md`, and the "Credit limits (HTTP 402)" section
+  stays in `docs/routing/README.md`. Documentation only; no test.
+- 4.1: test in `src/server/__tests__/chatSessionDriver.test.ts`:
+  "turn_completed carries the provider-reported cost summed over the turn's
+  stream, beside the SDK estimate" (0.001064075 against an estimate of
+  0.042563; a turn without a cost field carries none).
+- 4.2: tests in `src/client/__tests__/chatTranscriptRows.test.tsx`:
+  "OpenRouter turn: the provider-reported charge replaces the estimate,
+  explained on hover" and "Provider without reported cost: the SDK estimate
+  shows as before".
+- 5.1: on `8504812a`, `bun run check --full-properties` exited 0 (11643 pass,
+  0 fail; record `2499a159bff43459…`, Bun 1.4.3) and `openspec validate
+  openrouter-provider --strict` was valid.
+- 5.2: not run; left unticked, with the note under it. No live call was made
+  and no key was handled; the owner chose the recorded-unverified disposition
+  (plan r2 A3 and X3).
+- 6.1: ticked at this archive: 5.2 is recorded as unverified. No live check
+  ran, no key was handled and no observation was invented.
+- 6.2: landed in PR #459 (28 test files, 91 added `@covers` lines). On
+  master all 78 ADDED or MODIFIED scenarios of this change's deltas (47 ADDED
+  and 31 in the four MODIFIED blocks) carry `@covers` annotations, 94 lines
+  over 30 test files, for example "OpenRouter turn: the
   provider-reported charge replaces the estimate, explained on hover"
   (`src/client/__tests__/chatTranscriptRows.test.tsx`), "Capped key: one
   key_limit meter with $0.04 left, 20% used, no reset, no period"
@@ -80,17 +209,17 @@ on master, which contains both commits.
   first"
   (`src/server/__tests__/chatSessionManager.provider-usage-costs.test.ts`);
   `scripts/__tests__/specCoverageGuard.test.ts` passes on master. On
-  `8504812a`, `bun run check --full-properties` exited 0 (11643 pass, 0 fail;
-  record `2499a159bff43459…`, Bun 1.4.3).
-- 6.3: done in this archive commit. `openspec validate openrouter-provider
-  --strict` is valid before the move. Each of the four MODIFIED blocks was
-  diffed against the current main requirement: main is byte-identical to main
-  at the deltas' base (`3525f7c8`, `d4b4ae6c`), so every difference is this
-  change's own edit. The blocks keep all 28 scenarios main has, edited where
-  the delta edits them, and add 3: "Agent report in an own-endpoint session",
-  "Own usage endpoint never falls back to the host login" and "Own usage
-  endpoint is never probed". The four requirement texts are the delta's
-  reviewed wording, which condenses main's wording to stay within 500
-  characters. The sync into `chat-sessions`, `chat-usage-limits`,
-  `claude-session-profiles` and `profile-limit-handling` and this archive
-  move are this commit.
+  `8504812a`, `bun run check --full-properties` exited 0 (11643 pass, 0 fail
+  across 1064 files; record `2499a159bff43459…`, Bun 1.4.3).
+- 6.3: done at this archive (commit `ad7624ed`). `openspec validate
+  openrouter-provider --strict` was valid before the move. Each of the four
+  MODIFIED blocks was diffed against the current main requirement: main was
+  byte-identical to main at the deltas' base (`3525f7c8`, `d4b4ae6c`), so
+  every difference is this change's own edit. The blocks keep all 28 scenarios
+  main has, edited where the delta edits them, and add 3: "Agent report in an
+  own-endpoint session", "Own usage endpoint never falls back to the host
+  login" and "Own usage endpoint is never probed". The four requirement texts
+  are the delta's reviewed wording, which condenses main's wording to stay
+  within 500 characters. The sync into `chat-sessions`, `chat-usage-limits`,
+  `claude-session-profiles` and `profile-limit-handling` and the archive move
+  are commit `ad7624ed`.
