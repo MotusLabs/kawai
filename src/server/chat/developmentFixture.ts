@@ -67,6 +67,52 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
     // the same model each time so the header badge (chat-session-model D1)
     // lights up like a live agent's would.
     push({ type: 'system', subtype: 'init', model: 'claude-sonnet-4-5', capabilities: ['interrupt_receipt_v1', 'interrupt_cancel_queued_v1'] })
+    if (/relay-runtime-probe/i.test(text)) {
+      // The fixture relay probe (fixture-relay FR-D1 b): this fixture carries
+      // the session's request with the composed launch environment — the
+      // driver composes it through claudeSpawnLaunch and every query factory
+      // receives it as options.env — so Kawai's composition is proven to the
+      // HTTP edge, not through the CLI's own request path. The relay's
+      // scripted answer decides the frames, reported exactly as the CLI
+      // reports them (a failed assistant message with its
+      // "API Error: NNN <body>" text, then the error result), so Kawai's
+      // projection classifies the relay's real response body.
+      const env = (options.env ?? {}) as Record<string, string | undefined>
+      const headers: Record<string, string> = { 'content-type': 'application/json' }
+      if (env.ANTHROPIC_AUTH_TOKEN) headers.authorization = `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`
+      else if (env.ANTHROPIC_API_KEY) headers['x-api-key'] = env.ANTHROPIC_API_KEY
+      for (const line of (env.ANTHROPIC_CUSTOM_HEADERS ?? '').split('\n')) {
+        const colon = line.indexOf(':')
+        if (colon > 0) headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim()
+      }
+      let status = 502
+      let body = ''
+      try {
+        const response = await fetch(`${(env.ANTHROPIC_BASE_URL ?? '').replace(/\/+$/, '')}/v1/messages`, {
+          method: 'POST', headers,
+          body: JSON.stringify({ model: options.model ?? 'relay-model', max_tokens: 16, messages: [{ role: 'user', content: text }] }),
+        })
+        status = response.status
+        body = await response.text()
+      } catch (cause) {
+        body = cause instanceof Error ? cause.message : String(cause)
+      }
+      if (closed || turn !== generation) return
+      if (status >= 200 && status < 300) {
+        let reply = 'The relay answered.'
+        try {
+          const parsed = JSON.parse(body) as { content?: Array<{ type?: string; text?: string }> }
+          const replyText = parsed.content?.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n')
+          if (replyText) reply = replyText
+        } catch { /* the scripted body need not parse */ }
+        assistant(reply)
+        return
+      }
+      const message = `API Error: ${status} ${body}`
+      push({ type: 'assistant', message: { id: crypto.randomUUID(), role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: message }] }, error: 'api_error' })
+      push({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [message], total_cost_usd: 0, num_turns: 1, ...resultUsage, ...echo() })
+      return
+    }
     // Activity turns hold the initial request first so the "Waiting for
     // model…" phase is long enough to observe in a browser.
     if (/thinking|tool|retry/i.test(text)) {
