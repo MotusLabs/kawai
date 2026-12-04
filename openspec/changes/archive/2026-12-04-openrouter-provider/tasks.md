@@ -41,13 +41,56 @@
 
 - [x] 5.1 Run `bun run lint && bun run typecheck && bun run test` on the final head, and `openspec validate openrouter-provider --strict`. Verify all pass.
 - [ ] 5.2 Do a live check with a capped inference key in `OPENROUTER_API_KEY` and a management key in `OPENROUTER_MANAGEMENT_KEY`. An `openrouter-haiku` chat completes a turn; the usage bar shows the key cap and credits meters; the completion summary shows the provider-reported cost; a Bash tool `env` in an `openrouter` and in a GLM session shows neither key variable. Spending the cap records a `credit` event and cools `openrouter`. Delete the test key afterwards. Verify by recording the observations in the PR description, with no key material.
+  Recorded unverified at archive (2026-12-04): no live check ran and no key
+  was handled; the owner chose the recorded-unverified disposition (plan r2
+  A3 and X3).
 
 ## 6. Closeout (proposed 2026-11-18)
 
-- [ ] 6.1 **Owner gate.** The owner runs task 5.2 with their own keys, or records at archive that 5.2 is unverified. No agent runs it, waives it, or invents its observations.
-- [ ] 6.2 Add `@covers: <capability> › <requirement> › <scenario>` annotations above existing tests for the scenarios design "Closeout map" lists, after a citation preflight that resolves every literal title; add a test only where a mapped scenario has none (test-only edits). Verify: `scripts/__tests__/specCoverageGuard.test.ts` and the touched files pass; `bun run check --full-properties` on the clean committed head under pinned Bun 1.4.3.
-- [ ] 6.3 Before archiving, diff each MODIFIED block against the then-current main spec (`openspec validate openrouter-provider --strict` plus a block-by-block scenario-name diff); re-derive it if main changed. Then sync and archive, before any relay change that REMOVES "The shipped catalog includes OpenRouter". No `process-observability` partition change waits for this archive (disjoint capabilities).
+- [x] 6.1 **Owner gate.** The owner runs task 5.2 with their own keys, or records at archive that 5.2 is unverified. No agent runs it, waives it, or invents its observations.
+- [x] 6.2 Add `@covers: <capability> › <requirement> › <scenario>` annotations above existing tests for the scenarios design "Closeout map" lists, after a citation preflight that resolves every literal title; add a test only where a mapped scenario has none (test-only edits). Verify: `scripts/__tests__/specCoverageGuard.test.ts` and the touched files pass; `bun run check --full-properties` on the clean committed head under pinned Bun 1.4.3.
+- [x] 6.3 Before archiving, diff each MODIFIED block against the then-current main spec (`openspec validate openrouter-provider --strict` plus a block-by-block scenario-name diff); re-derive it if main changed. Then sync and archive, before any relay change that REMOVES "The shipped catalog includes OpenRouter". No `process-observability` partition change waits for this archive (disjoint capabilities).
 
 ## Workflow follow-up
 
 - Archive order (historical, superseded by task 6.3 and proposal "Closeout status"): `process-observability`, then `providers-and-workers`, then this change (design Risks). This change's MODIFIED `chat-usage-limits` blocks restate the text those two produce together, so archiving it earlier would drop their wording. Before archiving, diff each MODIFIED block against the then-current main spec. If either change rewrote the requirement again, re-derive the block.
+
+## Landed evidence (archive reconciliation, 2026-12-04)
+
+Items 1.1 to 5.1 were ticked on the implementing branch and landed by PR
+#459, merged 2026-11-24 05:39:52 +0400 as
+`6b246650971fea936cab7a855be379348646fb74`. The accepted result is
+`result-8539c233-5861-41ed-9522-7df9ada390cb` at
+`8504812a69f86a395c89f0c31c932560fb3b4d24`. Paths and test titles below are
+on master, which contains both commits.
+
+- 5.2: not run; left unticked, with the note under it.
+- 6.1: recorded unverified at archive. No live check ran, no key was handled
+  and no observation was invented.
+- 6.2: landed in PR #459. All 78 ADDED or MODIFIED scenarios of this change's
+  deltas (47 ADDED and 31 in the four MODIFIED blocks) carry `@covers`
+  annotations, 91 lines over 30 test files, for example "OpenRouter turn: the
+  provider-reported charge replaces the estimate, explained on hover"
+  (`src/client/__tests__/chatTranscriptRows.test.tsx`), "Capped key: one
+  key_limit meter with $0.04 left, 20% used, no reset, no period"
+  (`src/server/__tests__/openRouterUsage.test.ts`), "agent reports are not
+  kept for an own-endpoint provider"
+  (`src/server/__tests__/chatSessionManager.provider-usage-openrouter.test.ts`)
+  and "several quick costed turns cause one extra pull about 30 s after the
+  first"
+  (`src/server/__tests__/chatSessionManager.provider-usage-costs.test.ts`);
+  `scripts/__tests__/specCoverageGuard.test.ts` passes on master. On
+  `8504812a`, `bun run check --full-properties` exited 0 (11643 pass, 0 fail;
+  record `2499a159bff43459…`, Bun 1.4.3).
+- 6.3: done in this archive commit. `openspec validate openrouter-provider
+  --strict` is valid before the move. Each of the four MODIFIED blocks was
+  diffed against the current main requirement: main is byte-identical to main
+  at the deltas' base (`3525f7c8`, `d4b4ae6c`), so every difference is this
+  change's own edit. The blocks keep all 28 scenarios main has, edited where
+  the delta edits them, and add 3: "Agent report in an own-endpoint session",
+  "Own usage endpoint never falls back to the host login" and "Own usage
+  endpoint is never probed". The four requirement texts are the delta's
+  reviewed wording, which condenses main's wording to stay within 500
+  characters. The sync into `chat-sessions`, `chat-usage-limits`,
+  `claude-session-profiles` and `profile-limit-handling` and this archive
+  move are this commit.
