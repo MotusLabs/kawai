@@ -10,6 +10,7 @@ import { Database } from 'bun:sqlite'
 import { initDatabase } from '../db'
 import { MIGRATIONS, type Migration } from '../dbSafety/migrations'
 import { PLAN_WORKSPACE_TABLES, planWorkspaceMigration } from '../plans/workspace/workspaceSchema'
+import { WORKFLOW_TABLES } from '../metrics/workflow/schema'
 import { VERIFICATION_TABLES } from '../verification/verificationSchema'
 
 const UP_TO_18: readonly Migration[] = MIGRATIONS.filter(migration => migration.version <= 18)
@@ -72,9 +73,9 @@ test('a database at version 18 with plan and session rows upgrades, twice, keepi
     if (table !== 'process_observation_teams') expect(after[table]).toEqual(rows)
   }
   // Migrations 20 (result-checks), 22 (team-approval-defaults), 24 (review-findings), 25 (review-convergence),
-  // 29 (task-publication-handoffs), 30 (decision-bound-task-publication), 31 (process-quota-history-and-advice), and 32 (team-rework-settings) also land in this upgrade.
+  // 29 (task-publication-handoffs), 30 (decision-bound-task-publication), 31 (process-quota-history-and-advice), 32 (team-rework-settings), and 33 (process-workflow) also land in this upgrade.
   expect(Object.keys(after).filter(table => !(table in before)).sort())
-    .toEqual([...PLAN_WORKSPACE_TABLES, ...VERIFICATION_TABLES, 'team_approval_defaults', 'team_task_finding_cards', 'team_task_finding_events', 'team_task_finding_items', 'plan_execution_diagnoses', 'team_task_convergence_notices', 'team_task_stall_notices', 'team_task_handoffs', 'team_task_handoff_events', 'team_task_handoff_wakeups', 'plan_decision_publications', 'process_quota_observations', 'process_recommendations', 'process_assessments', 'process_assessment_evidence', 'process_episode_members', 'process_episode_admissions', 'process_recommendation_gaps', 'team_settings', 'rework_acks'].sort())
+    .toEqual([...PLAN_WORKSPACE_TABLES, ...VERIFICATION_TABLES, 'team_approval_defaults', 'team_task_finding_cards', 'team_task_finding_events', 'team_task_finding_items', 'plan_execution_diagnoses', 'team_task_convergence_notices', 'team_task_stall_notices', 'team_task_handoffs', 'team_task_handoff_events', 'team_task_handoff_wakeups', 'plan_decision_publications', 'process_quota_observations', 'process_recommendations', 'process_assessments', 'process_assessment_evidence', 'process_episode_members', 'process_episode_admissions', 'process_recommendation_gaps', 'team_settings', 'rework_acks', ...WORKFLOW_TABLES].sort())
   expect(versions(dbPath).filter(row => row.version === 19)).toHaveLength(1)
 })
 

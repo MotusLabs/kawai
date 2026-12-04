@@ -6,23 +6,23 @@ Provide the repository-level Team workspace where the human supervises a team's 
 ## Requirements
 
 ### Requirement: A Team workspace opens at repository level, independent of the selected chat
-The system SHALL open a full workspace view for a repository's team from its navigator **Team** entry, with a **Strategy | Tasks | Messages | Mailbox | Members** tab strip under a header showing the strategy status, independent of the selected chat. The Plans tab SHALL be a registered extension point that renders no content or placeholder until a Plans view registers. Returning from a chat SHALL restore the team, tab, and selection.
+The system SHALL open Team mode for a repository's team from its navigator **Team** entry, the chat header's **Team** button, or the mode switch, on the team's last area or on Today the first time, independent of the selected chat. Returning from a chat SHALL restore the team, area, and selection.
 
 #### Scenario: Open the workspace from the navigator
-- **WHEN** the human opens the **Team** entry of a repository
-- **THEN** the full workspace view for that repository's team opens with the Strategy, Tasks, Messages, Mailbox, and Members tabs and the strategy status in its header
+- **WHEN** the human opens the **Team** entry of a repository for the first time in this browser tab
+- **THEN** Team mode opens on Today for that repository's team
 
 #### Scenario: The workspace survives chat selection
-- **WHEN** the human selects a chat while the Team page is open on a selected task, then returns through the Team entry or the browser's Back
-- **THEN** the Team page reopens on the same team with the same tab and selection
+- **WHEN** the human selects a chat while Team mode shows a selected task, then returns through the mode switch, the Team entry, or the browser's Back
+- **THEN** Team mode reopens on the same team with the same area and selection
 
 #### Scenario: The workspace survives its transport chat being killed
-- **WHEN** the chat session whose connection carries the Team page's requests is killed while the page is open
-- **THEN** the page stays open on its team, because it is addressed by the team's directory and not by any chat, and shows a disconnected state only when no connection is left
+- **WHEN** the chat session whose connection carries Team mode's requests is killed while Team mode is open
+- **THEN** Team mode stays open on its team, because it is addressed by the team's directory and not by any chat, and shows a disconnected state only when no connection is left
 
 #### Scenario: No placeholder Plans
-- **WHEN** no Plans view is registered and the workspace renders its tab strip
-- **THEN** no Plans tab content or placeholder row is shown, and the place a future Plans tab occupies is a documented extension point
+- **WHEN** no Plans view is registered and Team mode renders its rail
+- **THEN** no Plans content or placeholder is shown; Plans remains a documented extension point until its view registers
 
 ### Requirement: Task rows show workflow stage separately from task status
 Each task row SHALL show its title, task status, workflow stage, accountable session or role, worktree, current waiting reason, and next action. The workflow stage SHALL be projected from the task's assignment and its result, findings, and handoff records, and displayed separately from task status. A finished agent turn SHALL NOT mark a task done.
@@ -125,7 +125,7 @@ On open and on reconnect the workspace SHALL replace its attention items and cou
 - **THEN** no toast is raised for those items
 
 ### Requirement: Members is a read-only inspection of group settings
-The Members tab SHALL list each of the team's groups with its role description, live membership, task-creation right, effective workers grouped by provider with caps and live counts, effective approval policy with its source (group file, team default, or built-in), member cap, routing strategy and limit policy, effort with any per-model effort, and routing warnings. No control SHALL edit a group. A prompt change SHALL affect future agent starts only and SHALL NOT elevate runtime permissions.
+The Agents area (formerly the Members tab) SHALL list each of the team's groups with its role description, live membership, task-creation right, effective workers grouped by provider with caps and live counts, effective approval policy with its source (group file, team default, or built-in), member cap, routing strategy and limit policy, effort with any per-model effort, and routing warnings. A prompt change SHALL affect future agent starts only and SHALL NOT elevate runtime permissions.
 
 #### Scenario: Caps show live counts
 - **WHEN** a group allows two members on a model and one is live
@@ -136,9 +136,13 @@ The Members tab SHALL list each of the team's groups with its role description, 
 - **THEN** the group's row shows `glm-flash` under Z.AI and `haiku` under Claude, each with its cap and live count
 
 #### Scenario: Members cannot be edited
-- **WHEN** the human opens the Members tab of a team that has project group files
+- **WHEN** the human opens Agents
 - **THEN** it presents no control that writes a group file or changes a running agent's permissions
 
+
+#### Scenario: The only write is the setup action
+- **WHEN** the human opens the Agents area of a team whose main checkout has no group files
+- **THEN** its only control that writes a group file is Set up team, and no control changes a running agent's permissions
 #### Scenario: A warning names what fell back
 - **WHEN** a group file lists a model the catalog does not define
 - **THEN** the group's row shows that warning alongside the settings that took effect
@@ -159,10 +163,6 @@ The Members tab SHALL list each of the team's groups with its role description, 
 - **WHEN** the team default is auto and a group sets `approval: manual`
 - **THEN** the group's row shows manual from the group file
 
-#### Scenario: The only write is the setup action
-- **WHEN** the human opens the Members tab of a team whose main checkout has no group files
-- **THEN** its only control that writes a group file is Set up team, and no control changes a running agent's permissions
-
 ### Requirement: Members names the source file of every setting
 Each group row SHALL name the file that defines it and, when both layers define it, both paths with the one in effect marked. The row SHALL state that prompt changes apply to future agent starts only.
 #### Scenario: A project file overrides a user file
@@ -174,7 +174,8 @@ Each group row SHALL name the file that defines it and, when both layers define 
 - **THEN** the row names that file as its source
 
 ### Requirement: The morning summary groups the interval's outcomes
-A summary band SHALL list completed results, capacity waits, approvals, uncertain deliveries, and finished turns without a result over the last 24 hours, each bucket naming its items with links. A finished turn with no submitted result SHALL NOT be counted as a completed result.
+Today's **Last 24 hours** section SHALL list completed results, capacity waits, approvals, uncertain deliveries, and finished turns without a result over the last 24 hours, each bucket counting its items and linking to them. A finished turn with no submitted result SHALL NOT be counted as a completed result.
+
 #### Scenario: Each bucket is populated (E13)
 - **WHEN** the last 24 hours hold a submitted result, a cap wait, an open approval, an uncertain delivery, and an agent that finished a turn with no result
 - **THEN** the summary shows one item in each of the five buckets
@@ -196,14 +197,31 @@ A summary band SHALL list completed results, capacity waits, approvals, uncertai
 - **THEN** the bucket carries a label naming it runtime-only — it lists only waits the running server has observed
 
 ### Requirement: The workspace supports one-handed list and detail navigation
-At a narrow viewport the workspace SHALL use list and detail panes with an explicit **Back** action. Opening a chat SHALL preserve the task selection and filters. Unsubmitted composer drafts and the current selection SHALL survive navigation within the workspace.
+A decision SHALL open as a full-screen answer view with its send action pinned at the bottom and an **Undo** for 10 seconds before transmission. Disconnect or resolution elsewhere SHALL cancel the pending send and retain the draft with a notice. Closing or reloading the tab SHALL cancel an unsent answer, as disclosed in the pending view. Lists and details SHALL use an explicit **Back** action. Unsubmitted drafts and the current selection SHALL survive navigation within Team mode.
+
 #### Scenario: Back returns to the preserved list (E14)
 - **WHEN** the human filters tasks, opens one on a narrow viewport, then uses **Back**
 - **THEN** the filtered list and selection are as they were
 
 #### Scenario: Opening a chat preserves workspace state (E14)
 - **WHEN** the human opens a session from an attention item and returns
-- **THEN** the workspace tab, filters, and selection are unchanged
+- **THEN** the area, filters, and selection are unchanged
+
+#### Scenario: Answer a decision on a phone
+- **WHEN** on a 390 px wide viewport the human opens a decision from Needs you, picks an option, and sends
+- **THEN** the answer is sent once after the 10-second undo window, and the view offers the next item that blocks a plan
+
+
+#### Scenario: A narrow viewport shows the phone layout
+- **WHEN** the viewport is below 768 px wide
+- **THEN** Team mode replaces the rail with a bottom bar (Needs you, Plans, Task flow, Messages) and shows Today as a phone inbox: the plans paused on the human first, then items that unblock a plan, then quick yes-or-no items, each with its actions as full-width targets of at least 44 by 44 px
+#### Scenario: Navigation preserves the undo window
+- **WHEN** the human schedules a decision answer on a phone and opens a chat after two seconds
+- **THEN** Undo remains available for the remaining eight seconds and no answer is sent early
+
+#### Scenario: Undo stops the send
+- **WHEN** the human sends a decision on a phone and presses **Undo** within 10 seconds
+- **THEN** no answer is sent and the answer view is shown again with the choice kept
 
 ### Requirement: The workspace is keyboard accessible
 Every workspace control SHALL be reachable and operable from the keyboard, show a visible focus indicator, and have an accessible name. Every state SHALL carry a text label in addition to any color or icon.
@@ -245,21 +263,21 @@ The workspace SHALL receive one authoritative snapshot on open and on reconnect,
 - **THEN** it receives a full authoritative snapshot before any incremental push is applied
 
 ### Requirement: Team views are mounted only on the Team page
-Tasks, Messages, Mailbox, and Product Strategy SHALL be shown only as tabs of the Team page, never in a chat's side slot. A chat SHALL reach them through its header's Team button or task chip, which open the Team page for the chat's team.
+Tasks, Conversations (Threads and Delivery), and Strategy SHALL be shown only as areas of Team mode, never in a chat's side slot. A chat SHALL reach them through its header's Team button or task chip, which open Team mode for the chat's team.
 
 #### Scenario: A task chip opens the Team page
 - **WHEN** the human clicks a chat's task chip
-- **THEN** the Team page for the chat's team opens on Tasks with that task selected
+- **THEN** Team mode for the chat's team opens on Tasks with that task selected
 
 #### Scenario: Same record from any entry point
 - **WHEN** the human opens a task from the navigator's Team entry and later from a chat's task chip
-- **THEN** both show the same Team page view of that task, with the same revisions, journal, and messages
+- **THEN** both show the same Team mode view of that task, with the same revisions, journal, and messages
 
 ### Requirement: Product Strategy is a tab with full-width sub-views
-The **Strategy** tab SHALL hold the strategy as four sub-views at the page's full width: an overview of the direction, a review of one revision in review, the draft editor, and the revision history. Each sub-view SHALL keep the existing strategy actions and their human-only approval rules. A team with no strategy record SHALL show the capture affordance in the overview.
+The **Strategy** area SHALL hold the strategy as four sub-views at Team mode's full content width: an overview of the direction, a review of one revision in review, the draft editor, and the revision history. Each sub-view SHALL keep the existing strategy actions and their human-only approval rules. A team with no strategy record SHALL show the capture affordance in the overview.
 
 #### Scenario: Overview leads with direction
-- **WHEN** the human opens the Strategy tab of a team with an approved revision
+- **WHEN** the human opens Strategy for a team with an approved revision
 - **THEN** purpose, primary users, needs and outcomes, use cases, principles, and boundaries are shown first, with every other section collapsed and expandable
 
 #### Scenario: Review shows the diff beside the findings
@@ -272,32 +290,10 @@ The **Strategy** tab SHALL hold the strategy as four sub-views at the page's ful
 
 #### Scenario: No record offers capture
 - **WHEN** the team has no strategy record
-- **THEN** the overview offers capture, and the Tasks, Messages, Mailbox, and Members tabs work as usual
-
-### Requirement: The Team page header shows the strategy status
-The Team page header SHALL show a one-line strategy status on every tab: the approved revision number, or that none is approved, and a count of revisions in review. Activating it SHALL open the Strategy tab on the overview, or on the review when a revision is in review.
-
-#### Scenario: A revision awaits review
-- **WHEN** revision 2 is approved and revision 3 is in review while the human is on Tasks
-- **THEN** the header shows approved revision 2 and one revision in review, and activating it opens the review of revision 3
-
-#### Scenario: No strategy
-- **WHEN** the team has no strategy record
-- **THEN** the header shows that no strategy is captured, and activating it opens the Strategy overview
-
-### Requirement: Mailbox is a tab of delivery operations
-The **Mailbox** tab SHALL list every unsettled message in its delivery section with its waiting reason, and SHALL offer the existing Cancel, Retry, Discard, Hand off, and Reload routing rules actions. Held for review, Dead letters, and Parked SHALL come first and start expanded; the other sections SHALL start collapsed and show their counts. Routing state SHALL be its own collapsible section.
-
-#### Scenario: Action sections lead
-- **WHEN** the Mailbox tab opens with one held message, two queued, and three scheduled
-- **THEN** Held for review is first and expanded, Queued and Scheduled are collapsed showing 2 and 3, and the held row's Retry and Discard are available
-
-#### Scenario: A collapsed section expands
-- **WHEN** the human expands Scheduled
-- **THEN** its three rows are listed with their due times
+- **THEN** the overview offers capture, and the Tasks, Conversations, and Agents areas work as usual
 
 ### Requirement: Mailbox rows collapse to one line and can be searched
-Each Mailbox row SHALL show by default one line: sender, recipient, age, priority, its waiting reason's immediate blocker, and the first line of its body. Expanding a row SHALL show the full body, every constraint, and any handoff detail. A search box SHALL narrow every section to rows whose sender, recipient, body, or reason contains the text. Empty sections SHALL be hideable.
+Each row of Conversations › Delivery SHALL show by default one line: sender, recipient, age, priority, its waiting reason's immediate blocker, and the first line of its body. Expanding a row SHALL show the full body, every constraint, and any handoff detail. A search box SHALL narrow every section to rows whose sender, recipient, body, or reason contains the text. Empty sections SHALL be hideable.
 
 #### Scenario: Expand a row
 - **WHEN** the human expands a queued row whose body is twenty lines
@@ -312,7 +308,7 @@ Each Mailbox row SHALL show by default one line: sender, recipient, age, priorit
 - **THEN** Receiving is not shown
 
 ### Requirement: Messages rows group by thread and collapse
-The **Messages** tab SHALL group its list by thread: one collapsible row per thread, showing its latest message and message count. Message bodies SHALL be clamped to a few lines until expanded. **Expand all** and **Collapse all** SHALL act on every loaded thread. Opening a thread SHALL keep showing its detail and composer.
+Conversations › **Threads** SHALL group its list by thread: one collapsible row per thread, showing its latest message and message count. Message bodies SHALL be clamped to a few lines until expanded. **Expand all** and **Collapse all** SHALL act on every loaded thread. Opening a thread SHALL keep showing its detail and composer.
 
 #### Scenario: A thread collapses to one row
 - **WHEN** a thread holds six messages
@@ -327,7 +323,7 @@ The **Messages** tab SHALL group its list by thread: one collapsible row per thr
 - **THEN** every loaded thread row is expanded, and Collapse all collapses them again
 
 ### Requirement: Messages search covers the whole history
-The Messages tab SHALL offer a text search that the server applies to the team's whole message history alongside the other filters, matching message bodies and participant names. It SHALL NOT be limited to loaded pages. Paging SHALL continue within the search's results.
+Conversations › Threads SHALL offer a text search that the server applies to the team's whole message history alongside the other filters, matching message bodies and participant names. It SHALL NOT be limited to loaded pages. Paging SHALL continue within the search's results.
 
 #### Scenario: Search finds an old message
 - **WHEN** the human searches a phrase that appears only in a message older than every loaded page
@@ -342,7 +338,7 @@ The Messages tab SHALL offer a text search that the server applies to the team's
 - **THEN** it is not added to the list
 
 ### Requirement: Tasks search and collapse
-The **Tasks** tab SHALL offer a search box over each task's title and current direction. It SHALL show subtasks nested under their parent, with each parent collapsible. Each section of a task's detail — direction, acceptance, revision history, journal, subtasks, and messages — SHALL collapse and expand on its own.
+The **Tasks** area SHALL offer a search box over each task's title and current direction in its List and Board views. It SHALL show subtasks nested under their parent, with each parent collapsible. Each section of a task's detail — direction, acceptance, revision history, journal, subtasks, and messages — SHALL collapse and expand on its own.
 
 #### Scenario: Search highlights matches
 - **WHEN** the human searches `usage bar`
@@ -357,30 +353,39 @@ The **Tasks** tab SHALL offer a search box over each task's title and current di
 - **THEN** Revision history is collapsed in that task's detail too, while the other sections keep their own state
 
 ### Requirement: Each tab keeps its view state while the page is open
-Each tab's search, filters, expanded items, and selection SHALL survive switching tabs, opening a chat and returning, and reconnecting, for as long as the browser tab is open. They SHALL be kept per team, so two teams' pages SHALL NOT share them. They SHALL NOT be sent to the server.
+Each area's search, filters, expanded items, and selection SHALL survive switching areas, opening a chat and returning, and reconnecting, for as long as the browser tab is open. They SHALL be kept per team, so two teams SHALL NOT share them. They SHALL NOT be sent to the server.
 
 #### Scenario: State survives a chat visit
-- **WHEN** the human searches Mailbox, expands two rows, opens a chat from one of them, and returns to the Team page
-- **THEN** Mailbox shows the same search and the same two rows expanded
+- **WHEN** the human searches Conversations › Delivery, expands two rows, opens a chat from one of them, and returns to Team mode
+- **THEN** Delivery shows the same search and the same two rows expanded
 
 #### Scenario: Teams keep separate state
-- **WHEN** the human searches Tasks on team A and then opens team B's Team page
+- **WHEN** the human searches Tasks on team A and then opens team B in Team mode
 - **THEN** team B's Tasks has no search applied
 
 ### Requirement: The Team page location is in the URL
-The URL SHALL identify the Team page's repository, tab, Strategy sub-view, and selected task or thread. Reloading SHALL reopen that location, the browser's Back and Forward SHALL move between locations visited, and a location for an unknown repository or a missing item SHALL open the nearest valid view with a notice.
+The URL SHALL identify the team, the area, the Strategy or Conversations sub-view, the Insights window, and the selected task, thread, plan, revision, report, or call. Reloading SHALL reopen that location, the browser's Back and Forward SHALL move between locations visited, and a location for an unknown repository or a missing item SHALL open the nearest valid view with a notice.
 
 #### Scenario: Reload keeps the location
-- **WHEN** the human reloads while viewing task `t_12` on the Tasks tab of `kawai`
-- **THEN** the Team page reopens on Tasks with `t_12` selected
+- **WHEN** the human reloads while viewing task `t_12` on Tasks of `kawai`
+- **THEN** Tasks reopens with `t_12` selected
 
 #### Scenario: Back returns to the previous tab
-- **WHEN** the human moves from Tasks to Mailbox and presses the browser's Back
-- **THEN** the Team page shows Tasks again
+- **WHEN** the human moves from Tasks to Conversations and presses the browser's Back
+- **THEN** Tasks is shown again
 
 #### Scenario: A missing task
 - **WHEN** the URL names a task that no longer exists in the team
-- **THEN** the Tasks tab opens with no selection and a notice that the task was not found
+- **THEN** Tasks opens with no selection and a notice that the task was not found
+
+#### Scenario: An old Mailbox link
+- **WHEN** the human opens a saved link to the team's Mailbox tab
+- **THEN** Conversations opens on Delivery, and Back leaves the page instead of returning to the old link
+
+
+#### Scenario: A former tab link is replaced
+- **WHEN** a location names a former tab (Messages, Mailbox, Members, Metrics)
+- **THEN** it opens the area that replaced it and replaces the URL without adding a history entry
 
 ### Requirement: Failed turns are not finished work
 The morning summary SHALL count only turns that completed successfully as finished turns. A turn the agent reported as failed, including one marked as an error under a success subtype, SHALL never count.
@@ -390,29 +395,29 @@ The morning summary SHALL count only turns that completed successfully as finish
 - **THEN** the morning summary does not count it as a finished turn
 
 ### Requirement: The attention queue lists exhausted sessions
-The attention queue SHALL list each context-exhaustion item with its cause (the session and terminal reason), its owner, its impact (the dropped message and task, if any), and a next action that opens its source. A dropped message's item opens its Mailbox row, and otherwise the item opens the chat.
+The attention queue SHALL list each context-exhaustion item with its cause (the session and terminal reason), its owner, its impact (the dropped message and task, if any), and a next action that opens its source. A dropped message's item opens its Conversations › Delivery row, and otherwise the item opens the chat.
 
 #### Scenario: Item with a dropped message
 - **WHEN** an exhaustion dead-lettered the lead's go mail
-- **THEN** the item names the session and reason, is owned by the lead, and its action opens that Mailbox row expanded
+- **THEN** the item names the session and reason, is owned by the lead, and its action opens that Delivery row expanded
 
 #### Scenario: Item without mail
 - **WHEN** a human-created session is flagged during a human-typed turn
 - **THEN** the item is under needs you and its action opens the chat
 
 ### Requirement: The Members tab sets the team's default approval policy
-The Members tab SHALL show the team's default approval policy (not set, manual, or auto) and let the human set it to manual or auto. It SHALL say the default covers spawned members of groups without `approval: manual` and seeds chats the human creates, changing only later chats, and SHALL name groups whose `approval: auto` has no effect. A refused save SHALL show inline; the control SHALL be disabled while disconnected. Every open view of the team SHALL follow a save.
+The Agents area SHALL show the team's default approval policy (not set, manual, or auto) and let the human set it to manual or auto. It SHALL say the default covers spawned members of groups without `approval: manual` and seeds chats the human creates, changing only later chats, and SHALL name groups whose `approval: auto` has no effect. A refused save SHALL show inline; the control SHALL be disabled while disconnected. Every open view of the team SHALL follow a save.
 
 #### Scenario: Setting the default updates the group rows
-- **WHEN** the human sets the team default to auto on the Members tab
+- **WHEN** the human sets the team default to auto on Agents
 - **THEN** every group without `approval: manual` shows auto from the team default, and groups with `approval: manual` keep manual from the group file
 
 #### Scenario: Another open view follows the change
-- **WHEN** two browser tabs show the same team's Members tab and one sets the default to auto
+- **WHEN** two browser tabs show the same team's Agents area and one sets the default to auto
 - **THEN** the other tab shows auto without reloading
 
 #### Scenario: The control is disabled while disconnected
-- **WHEN** the Team page loses its server connection
+- **WHEN** Team mode loses its server connection
 - **THEN** the default approval control is disabled and the last known value stays shown
 
 #### Scenario: Groups asking for auto are named next to the control
@@ -437,3 +442,246 @@ The Members tab SHALL present Set up team, as the `team-setup` capability define
 #### Scenario: Setup is disabled while disconnected
 - **WHEN** the Team page loses its server connection while Set up team is shown
 - **THEN** the action is disabled
+
+### Requirement: Team mode has its own shell
+The Team page SHALL render in its own shell exactly when the URL names a team location, without mounting the session navigator or session header. Its top bar SHALL offer Sessions | Team, a team switcher, a command palette, and connection state. Switching to Sessions SHALL leave the team route without changing the selected chat. The mode SHALL toggle with ⌘. except while focus is in a text field.
+
+#### Scenario: Areas are grouped by work
+- **WHEN** Team mode renders its rail
+- **THEN** it shows Today; Work: Plans, Tasks, Conversations; Direction: Strategy; Team: Agents, Insights, Outbound audit
+
+#### Scenario: Team mode hides the session navigator
+- **WHEN** the human switches to Team from a chat
+- **THEN** the team's last area is shown full width, the session navigator and session header are not shown, and the selected chat is unchanged
+
+#### Scenario: Switching back restores the chat
+- **WHEN** the human switches from Team to Sessions
+- **THEN** the previously selected chat is shown and the URL no longer names a team location
+
+#### Scenario: The shortcut leaves typing alone
+- **WHEN** focus is in a message composer in Team mode and the human presses ⌘.
+- **THEN** the mode does not change
+
+#### Scenario: Switching teams keeps the area
+- **WHEN** the human is on Tasks of team A and picks team B in the team switcher
+- **THEN** Tasks of team B is shown
+
+### Requirement: The mode switch shows where the human is needed
+The **Team** side of the switch SHALL show the number of human-required attention items of the last team shown, in both modes. The **Sessions** side SHALL show a marker when a chat that is not a member of that team has a pending approval or question. An item SHALL count on only one side. Both markers SHALL have text for assistive technology.
+
+#### Scenario: A team approval counts on Team only
+- **WHEN** a member of the team has a pending approval and no other chat waits on the human
+- **THEN** Team shows 1 and Sessions shows no marker
+
+#### Scenario: A solo chat's question marks Sessions
+- **WHEN** a chat outside the team asks a question while the human is in Team mode
+- **THEN** Sessions shows its marker, named as one chat needing the human
+
+### Requirement: Opening a chat from Team offers a way back
+Opening a chat from Team mode SHALL switch to Sessions with a **Back to Team** control that returns to the exact Team location, including its selection. Selecting a chat any other way SHALL remove the control.
+
+#### Scenario: Back to the same task
+- **WHEN** the human opens an agent's chat from a task's side sheet on Tasks and then activates **Back to Team**
+- **THEN** Tasks is shown with the same task's sheet open
+
+#### Scenario: Navigating elsewhere drops the way back
+- **WHEN** after opening a chat from Team the human selects another chat in the navigator
+- **THEN** no **Back to Team** control is shown
+
+### Requirement: Today lists what needs the human and acts in place
+Team mode SHALL open on Today by default. Today SHALL group human-required attention under Needs you and agent waits under folded Waiting on agents. Expanding an item SHALL reuse its owning control and existing command, or show its source link when no inline control exists. Controls SHALL disable while disconnected and refusals SHALL render inline.
+
+#### Scenario: Today keeps each owning action available
+- **WHEN** the corresponding attention items appear on Today
+- **THEN** their controls offer approve or deny, answer a question or decision card, accept or request fixes, retry or discard delivery, retry or stop execution, and promote again, using the existing commands
+
+#### Scenario: Today shows the work overview
+- **WHEN** Today opens
+- **THEN** it shows task flow, plans in flight, live agents, and the last 24 hours alongside the inbox
+
+#### Scenario: Approve from Today
+- **WHEN** an agent waits on approval of a command and the human expands the item on Today and chooses **Approve once**
+- **THEN** the same approval message the chat's card sends is sent for that request, and the item leaves Needs you
+
+#### Scenario: Answer a decision card from Today
+- **WHEN** a plan's decision card is open and the human answers it from Today
+- **THEN** the plan's decision is recorded as if answered on the plan, and the plan's blocked changes resume
+
+#### Scenario: A second answer is refused
+- **WHEN** an approval was answered in the chat and the human then answers it from a stale Today view
+- **THEN** the refusal is shown inline and the item disappears on the next update
+
+#### Scenario: An unknown kind still has a way forward
+- **WHEN** the workspace carries an attention kind this client does not know
+- **THEN** Today lists it with its raw kind and a link to its source
+
+### Requirement: The task flow strip shows where work piles up
+Today and Tasks SHALL show open task counts and oldest stage waits for Planning, Writing, Review, QA, and Accept. Planning through QA SHALL qualify as bottleneck with at least two tasks; the greatest count wins, then oldest wait, then earlier stage. Accept SHALL never be the bottleneck and SHALL count results waiting on the human. Stages SHALL filter Tasks; a plan choice SHALL narrow the strip to that plan.
+
+#### Scenario: Stages map to workflow
+- **WHEN** open rows have unstarted, implementing, fixes-requested, in-review, ready-for-qa, or awaiting-acceptance stages
+- **THEN** they count under Planning, Writing, Writing, Review, QA, or Accept respectively, and closed rows count nowhere
+
+#### Scenario: Today opens a stage filter
+- **WHEN** the human activates a stage on Today
+- **THEN** Tasks opens with that stage filter
+
+#### Scenario: Writing is the bottleneck
+- **WHEN** three tasks are implementing, the oldest for six hours, and one is in review
+- **THEN** the strip names Writing as the bottleneck with three tasks and an oldest wait of six hours
+
+#### Scenario: Acceptance waits are the human's, not a bottleneck
+- **WHEN** four results await acceptance, two of them on the human, and no other stage has two tasks
+- **THEN** no bottleneck is named and Accept shows two waiting on the human
+
+#### Scenario: A stage filters the board
+- **WHEN** the human activates Review on the Tasks strip
+- **THEN** the board shows only tasks in review and Review is marked pressed
+
+### Requirement: Task rows report time in stage and rework rounds
+Each task row SHALL carry the time it entered its current stage and the number of its results whose single newest review-or-QA findings record has verdict `fail`, ordered by creation time then rowid (rework rounds). Neither SHALL be stored; both SHALL be projected when the workspace is read.
+
+#### Scenario: Re-review that passes does not count
+- **WHEN** a result's first findings failed and a later review of the same result passed
+- **THEN** that result does not add to the task's rework rounds
+
+#### Scenario: Unchanged stage keeps its oldest wait
+- **WHEN** a task receives a comment or another event that leaves its projected stage unchanged
+- **THEN** its time in stage still starts at the last transition into that stage
+
+#### Scenario: Two failed results and a passing one
+- **WHEN** a task has three results whose newest findings are fail, fail, and pass
+- **THEN** its rework rounds are 2
+
+### Requirement: A task stuck in rework needs the human
+Kawai SHALL raise human-required Stuck in rework for open implementing, fixes-requested, or review tasks at the team threshold, unless acknowledged. Let it continue SHALL record the current rounds under a command id and suppress the item until rounds exceed the highest acknowledgement. The strip SHALL mark only tasks with a raised item as stuck; other rework SHALL remain neutral. Closed tasks and tasks awaiting acceptance or QA SHALL have no stuck item.
+
+#### Scenario: Stuck actions address the task
+- **WHEN** a stuck item is expanded
+- **THEN** it names the task and offers Make the call (message its thread), Take over in chat, and Let it continue
+
+#### Scenario: Acknowledgement commands retain their response
+- **WHEN** the human replays an acknowledgement after a later acknowledgement
+- **THEN** the original response is returned; conflicting payloads, stale rounds, and tasks outside the addressed team are refused
+
+#### Scenario: Third send-back raises the item
+- **WHEN** the threshold is 3 and review sends a task back for the third time
+- **THEN** Needs you lists the task as stuck in rework and the strip marks it stuck
+
+#### Scenario: Normal rework stays quiet
+- **WHEN** review sends a task back for the second time and the threshold is 3
+- **THEN** no attention item is raised and the strip shows the task in rework without alarm
+
+#### Scenario: Letting it continue until the next round
+- **WHEN** the human chooses **Let it continue** on a task stuck at 3 rounds, and review later fails its next result
+- **THEN** the item is hidden until that fourth failing round, and is listed again after it
+
+#### Scenario: Convergence clears the item
+- **WHEN** a stuck task's newest result passes review and awaits acceptance
+- **THEN** the stuck item is no longer listed
+
+#### Scenario: Only the human acknowledges rework
+- **WHEN** an agent attempts either rework command
+- **THEN** the command is refused without changing the threshold or acknowledgement
+
+#### Scenario: Rework acknowledgement survives a lower count
+- **WHEN** a task was acknowledged at 3 rounds and a passing re-review reduces it to 2 while the threshold is 2
+- **THEN** no stuck item is raised until its rounds exceed 3
+
+### Requirement: The rework threshold is a team setting
+The team SHALL have a rework threshold from 2 to 10, defaulting to 3, set only by the human from Agents or from the task flow strip. A value outside the range SHALL be refused inline, the control SHALL be disabled while disconnected, and every open view of the team SHALL follow a change without reloading.
+
+#### Scenario: Raising the threshold
+- **WHEN** a task is stuck at 3 rounds and the human sets the threshold to 4
+- **THEN** the task is no longer listed as stuck, and the strip shows it in rework
+
+#### Scenario: Out of range
+- **WHEN** the human tries to set the threshold to 1
+- **THEN** the change is refused inline and the threshold is unchanged
+
+### Requirement: Conversations holds threads and delivery operations
+Conversations SHALL compose Threads (mail grouped by thread, with existing search, compose, reply, and textual delivery state) and Delivery (all unsettled messages and their waiting reasons). Unsettled messages in Threads SHALL offer applicable Delivery actions using the same commands. Delivery issues SHALL filter threads holding held, dead-lettered, or uncertain messages.
+
+#### Scenario: Delivery retains all operations and routing
+- **WHEN** Delivery opens
+- **THEN** it offers applicable Cancel, Retry, Discard, Hand off, and Reload routing rules actions; Held for review, Dead letters, and Parked lead and start expanded, other sections start collapsed with counts, and routing has its own collapsible section
+
+#### Scenario: Retry from the thread
+- **WHEN** a message in a thread is held as an uncertain delivery and the human chooses Retry on it
+- **THEN** the same retry the Delivery view offers is sent, and the message is marked as a possible duplicate
+
+#### Scenario: Delivery issues filter
+- **WHEN** the human turns on **Delivery issues** while one of six threads holds a dead letter
+- **THEN** only that thread is listed
+
+#### Scenario: Delivery sections lead with actions
+- **WHEN** Delivery opens with one held message, two queued, and three scheduled
+- **THEN** Held for review is first and expanded, Queued and Scheduled are collapsed showing 2 and 3, and the held row's Retry and Discard are available
+
+### Requirement: The strategy status is shown in the rail and on Strategy
+The rail's Strategy entry SHALL show a marker while a revision is in review. Strategy SHALL show the revision in review as a banner with its proposer, the sections it changes, its impact on plans, **Review changes**, and **Approve**; with no revision in review it SHALL show the approved revision, or that none is approved, or the capture affordance when there is no strategy.
+
+#### Scenario: A revision awaits review
+- **WHEN** revision 2 is approved and revision 3 is in review while the human is on Tasks
+- **THEN** the rail's Strategy entry shows its review marker, and Strategy shows the banner for revision 3
+
+#### Scenario: No strategy
+- **WHEN** the team has no strategy record
+- **THEN** the rail shows no review marker and Strategy offers capture
+
+### Requirement: Team navigation preserves the application viewport
+
+Team navigation and task or plan controls SHALL keep the application shell anchored to the viewport, with no document scrolling that clips its top or leaves a blank strip below it. Long navigator and chat content, including visually hidden accessibility labels, SHALL remain within their owning scroll areas.
+
+#### Scenario: Answer a plan question from attention
+- **GIVEN** the navigator contains enough worktree rows to scroll and a plan decision card is below the visible plan content
+- **WHEN** the human activates **Answer the question** in the attention queue
+- **THEN** the plan opens with the requested card revealed and focused
+- **AND** the document stays at its origin and the application shell continues to fill the viewport
+- **AND** the navigator keeps its scroll position
+
+#### Scenario: Open a stopped change from attention
+- **GIVEN** the navigator is scrolled and the requested stopped change is below the visible plan content
+- **WHEN** the human activates the attention item's **Retry or stop execution** action
+- **THEN** the requested change is revealed and focused inside the plan content
+- **AND** the document and application shell keep their viewport positions
+
+#### Scenario: Use controls inside a selected record
+- **GIVEN** a task or plan detail is open with long content
+- **WHEN** the human opens and cancels an inline action form, including a plan's **Answer** or **Retry** confirmation
+- **THEN** the document stays at its origin and the application shell continues to fill the viewport
+- **AND** the form and its controls remain reachable through the detail's own scroll area
+
+### Requirement: Plan reveals scroll only the owning content pane
+
+Revealing a plan decision card or change SHALL scroll only that plan's content pane and focus the requested target without additional ancestor scrolling. A target that fits SHALL be fully visible; a taller target SHALL expose its beginning and remain scrollable. A missing target SHALL retain the existing fallback to the plan title and consume the request once.
+
+#### Scenario: Reveal a card that fits
+- **WHEN** an attention link opens a decision card shorter than the available plan content height
+- **THEN** the full card is visible within the plan content and owns keyboard focus
+- **AND** the document, application shell, navigator, and attention list keep their scroll positions
+
+#### Scenario: Reveal a target taller than the pane
+- **WHEN** an attention link opens a change or card taller than the available plan content height
+- **THEN** the target's beginning is visible and the target owns keyboard focus
+- **AND** the human can scroll the plan content to reach the rest without shifting the application shell
+
+#### Scenario: A reveal target no longer exists
+- **WHEN** an attention link names a change or decision card absent from the loaded plan
+- **THEN** the detail falls back to its title without a navigation error
+- **AND** a later plan update does not replay the consumed reveal or unexpectedly move focus or scroll
+
+### Requirement: Hidden labels retain accessibility without document overflow
+
+Accessibility labels in the application surrounding the Team page SHALL remain available to assistive technology while visually hidden. Their positions SHALL NOT extend the document's scrollable height beyond the application viewport when their owning navigator or chat content is long or scrolled.
+
+#### Scenario: Long navigator retains state labels
+- **WHEN** a long navigator with dirty, detached, or stale worktree state labels is scrolled and the Team page is opened
+- **THEN** those state labels remain available to assistive technology and visually hidden
+- **AND** they do not add document-level scrollable space
+
+#### Scenario: Return from a long chat transcript
+- **GIVEN** a long chat transcript contains hidden full timestamps, repeated-author labels, and copy-feedback status regions
+- **WHEN** the human scrolls the transcript and opens the Team page
+- **THEN** the application stays anchored to and fills the viewport
+- **AND** the hidden transcript metadata remains available when returning to the chat without creating document-level scrollable space

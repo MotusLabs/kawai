@@ -35,7 +35,7 @@ function legacyFile(version: number, rows: number): void {
 
 // @covers: database-safety › Pruned space returns to the file › First start after upgrade
 test('T4 C2: the first start after the upgrade converts to incremental mode and shrinks to live pages', () => {
-  legacyFile(20, 5000)
+  legacyFile(20, 6000)
   const raw = new Database(dbPath)
   const pagesBefore = pragma(raw, 'page_count')
   expect(pragma(raw, 'auto_vacuum')).toBe(0)

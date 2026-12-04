@@ -11,8 +11,8 @@ import type { TeamIdentity } from '../../team/teamIdentity'
 import type { ChatSessionRecord } from '../../db'
 import type { TaskService } from '../../team/TaskService'
 import type { TaskResultService } from '../../team/TaskResultService'
-import { effectiveExtraChecks, evaluateCi, reviewVerdict, splitExtraChecks } from '../../../shared/planExecutionGates'
-import type { CiCheck, StopDetail, StopReason } from '../../../shared/planExecution'
+import { effectiveExtraChecks, reviewVerdict, splitExtraChecks } from '../../../shared/planExecutionGates'
+import type { StopDetail, StopReason } from '../../../shared/planExecution'
 import type { PlanCheck } from '../../../shared/plans'
 import type { RoundRow } from './executionRows'
 import type { ExecutionStore } from './executionStore'
@@ -31,6 +31,8 @@ import { reviewAsk } from './fixFindings'
 import { raiseReviewP0Alerts } from '../supervision/reviewAlerts'
 import type { MailboxStore } from '../../team/mailboxStore'
 import type { Database } from 'bun:sqlite'
+import { conflictReads, type ConflictReads } from './conflictProof'
+import { readRoundCi, type CiConflictDeps } from './executionCi'
 
 /** The gh/git surface the pipeline uses; injectable for tests. */
 export interface RoundAdapters {
@@ -41,11 +43,13 @@ export interface RoundAdapters {
   prList: typeof ghPrList
   prCreate: typeof ghPrCreate
   rerun: typeof ghRerunFailed
+  conflicts?: ConflictReads
 }
 
 export const roundAdapters: RoundAdapters = {
   lsRemoteHead, push: pushToRemote, checkRuns: ghCheckRuns, statuses: ghStatuses,
   prList: ghPrList, prCreate: ghPrCreate, rerun: ghRerunFailed,
+  conflicts: conflictReads,
 }
 
 /**
@@ -70,6 +74,7 @@ export interface RoundDeps {
   results: TaskResultService
   assignments: AssignmentService
   adapters: RoundAdapters
+  ciConflict?: CiConflictDeps
   /** Passed to every gh call (tests stub gh on a private PATH). */
   ghOptions?: GhCommandOptions
   /** D11's release step: readiness and the archive+journal release of one spawned member. */
@@ -165,48 +170,13 @@ export async function applyRoundStage(deps: RoundDeps, changeRow: { executionId:
 }
 
 async function pollCi(deps: RoundDeps, changeRow: { executionId: string; change: string; branch: string | null; worktree: string | null }, round: RoundRow, extra: PlanCheck[]): Promise<void> {
-  const store = deps.executions
-  const execution = store.execution(changeRow.executionId)!
-  const repo = deps.repo
-  const runs = await deps.adapters.checkRuns(repo, round.commitSha, deps.ghOptions)
-  const statuses = await deps.adapters.statuses(repo, round.commitSha, deps.ghOptions)
-  if (!runs.ok || !statuses.ok) return
-  const checks: CiCheck[] = [...runs.data, ...statuses.data]
-  // The round's one rerun (D10), whatever generation requested it: a later
-  // transition never earns the round a second one. One still settling waits.
-  const rerunEffect = store.effectsOf(changeRow.executionId)
-    .filter(effect => effect.roundId === round.id && effect.kind === 'rerun' && effect.state !== 'cancelled').at(-1) ?? null
-  if (rerunEffect !== null && rerunEffect.state !== 'done' && rerunEffect.state !== 'failed') return
-  const rerunOutcome = rerunEffect !== null && rerunEffect.state === 'done' && rerunEffect.outcome !== null && typeof rerunEffect.outcome === 'object'
-    ? rerunEffect.outcome as { at?: string; runIds?: number[] } : null
-  const evaluation = evaluateCi(checks, execution.floor.map, {
-    windowFrom: round.ciWindowFrom ?? round.pushedAt ?? deps.now(), now: deps.now(),
-    rerun: rerunOutcome?.at && Array.isArray(rerunOutcome.runIds) ? { at: rerunOutcome.at, runIds: rerunOutcome.runIds } : null,
+  return readRoundCi(deps, round, {
+    // A carried round keeps its source's review (D13). Other rounds owe review (D11).
+    pass: current => current.carriedFrom !== null
+      ? decideVerdict(deps, changeRow, current, extra)
+      : dispatchReview(deps, changeRow, current),
+    stop: (reason, detail) => stopChange(deps, changeRow, reason, detail),
   })
-  store.setRoundCi(round.id, checks, rerunOutcome?.at ?? null)
-  if (evaluation.kind === 'pending') return
-  if (evaluation.kind === 'pass') {
-    // A carried round keeps its source's review, so its verdict decides now
-    // (D13); otherwise the review stage follows in the same tick: release,
-    // then handoff (D11).
-    if (round.carriedFrom !== null) return decideVerdict(deps, changeRow, store.round(round.id)!, extra)
-    return dispatchReview(deps, changeRow, store.round(round.id)!)
-  }
-  if (evaluation.kind === 'fail') {
-    store.decideRound(round.id, 'fail')
-    return
-  }
-  if (evaluation.kind === 'rerun') {
-    // The round's one rerun: an effect row, retried and inspected like any (D14).
-    const change = store.change(changeRow.executionId, changeRow.change)!
-    store.insertEffect({
-      executionId: changeRow.executionId, change: changeRow.change, roundId: round.id, kind: 'rerun',
-      effectKey: `${changeRow.executionId}:${changeRow.change}:rerun:${round.number}:${change.generation}`,
-      command: { repo: deps.repo, runIds: evaluation.runIds },
-    })
-    return
-  }
-  return stopChange(deps, changeRow, evaluation.reason, evaluation.detail)
 }
 
 async function dispatchReview(deps: RoundDeps, changeRow: { executionId: string; change: string; branch: string | null; worktree: string | null }, round: RoundRow): Promise<void> {

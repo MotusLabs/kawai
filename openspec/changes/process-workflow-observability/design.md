@@ -64,7 +64,10 @@ the scheduler runs gets its digest at the first tick at or after that
 instant. Dates whose scheduled instants fell during downtime are not
 backfilled: at startup the scheduler writes one catch-up digest for the
 latest such date and, in the same transaction, a missed-interval record
-naming the downtime span and the skipped earlier dates (possibly none). An
+naming the downtime span and the skipped earlier dates (possibly none). If
+that startup or one team's catch-up fails, the team keeps its downtime span
+and the next tick writes the same catch-up and record; a stop before then
+leaves the heartbeat that bounds the span. An
 unchanged assessment set yields a "no change" digest without new
 recommendation copies; generation needs no lead session or Prometheus.
 
@@ -84,8 +87,12 @@ registry budgets.
 ### D8 — Adapters (10.1, 10.2)
 
 10.1 consumes revision-control hold/pause/checkpoint facts and plan landing
-acceptance; revision-apply facts are reported as an absent capability until
-`plan-revision-apply` lands. 10.2 maps Codex turns from the Kawai adapter
+acceptance. Each capability (holds, pauses, checkpoints, stalls, landings,
+integration, revision apply) is read from the installed schema and reported
+`available` or `absent`, never as zero; `plan-revision-apply` has landed, so
+applied revisions are counted from its history rows after an execution's
+start row. A stall alert is not a wait and changes no Table P cause; each
+episode counts once, and stop and P0 alerts are not stalls. 10.2 maps Codex turns from the Kawai adapter
 over the package's session finalization; when `codex-capacity-retry` lands,
 attempts fold into one logical turn and the adapter counts logical turns (an
 integration agreement checked by a fixture, not a prerequisite).
@@ -234,7 +241,7 @@ mailbox delivery, background-task status, foundation export snapshot.
 ### Verification
 - V1: Tables P, W, H, D, X are committed verbatim as table-driven tests, at least one per seam through production composition with its wiring mutant failing.
 - V2: Properties PP1–PP3 run through `propertyCases` at their seeds; PP2 sweeps a year of days in `Europe/Berlin`, `America/New_York`, and `UTC` with generated running and downtime spans and asserts both the per-running-date and the latest-only catch-up rules.
-- V3: Citation preflight, `bun run check --full-properties` on the clean committed head under pinned Bun 1.4.3, `scripts/verify-result.ts`, `openspec validate process-workflow-observability --strict`, and the walkthrough (10.3) as a fixture-gated private CI browser spec (never `bun run test:e2e`, never live data).
+- V3: Citation preflight, `bun run check --full-properties` on the clean committed head under the commit's pinned Bun (`.bun-version`; 1.4.5 at baseline 48a0bcbb), `scripts/verify-result.ts`, `openspec validate process-workflow-observability --strict`, and the walkthrough (10.3) as a fixture-gated private CI browser spec (never `bun run test:e2e`, never live data).
 ### Excluded
 - X1: No implementation of `plan-revision-apply`, `codex-capacity-retry`, or `delivery-outcome-metrics`; their facts are consumed only when landed.
 - X2: No automatic routing, compaction, or agent decision tool.

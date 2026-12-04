@@ -6,6 +6,7 @@
 // derived at read time. Shared by the store, the agent tools, the WS
 // snapshot, and the Metrics tab.
 import type { MetricId, MetricStat, MetricWindow, ProcessMetrics } from './processMetrics'
+import type { AssessmentState, ProcessAssessment, RecommendationKind } from './processRecommendations'
 
 export type ProposalKind = 'change' | 'revert'
 export type ProposalTargetKind = 'group' | 'memory'
@@ -16,16 +17,22 @@ export interface ExpectedEffect {
   direction: ProposalDirection
 }
 
-/** What a 1d, 3d, and 7d report may propose (D6 window roles). */
+/**
+ * What a 1d, 3d, and 7d report may propose (process-workflow-observability
+ * D4, Table W): every window carries change and revert proposals, so a short
+ * window never delays one. A window proves nothing: the frozen snapshot's
+ * insufficient-sample flags stay visible, and target validation, reporting
+ * rights, human-only decisions and explicit links are unchanged.
+ */
 export const WINDOW_PROPOSAL_KINDS: Record<MetricWindow, readonly ProposalKind[]> = {
-  '1d': [],
-  '3d': ['revert'],
+  '1d': ['change', 'revert'],
+  '3d': ['change', 'revert'],
   '7d': ['change', 'revert'],
 }
 
 export const WINDOW_RULES: Record<MetricWindow, string> = {
-  '1d': 'A 1d report carries no proposals.',
-  '3d': 'A 3d report carries only revert proposals.',
+  '1d': 'A 1d report may carry change and revert proposals.',
+  '3d': 'A 3d report may carry change and revert proposals.',
   '7d': 'A 7d report may carry change and revert proposals.',
 }
 
@@ -117,7 +124,29 @@ export interface ProcessReport {
   snapshot: ProcessMetrics
   createdAt: string
   proposals: ProcessProposal[]
+  /** What the report cites (process-workflow-observability 6.3); empty for older reports. */
+  references?: ReportReference[]
 }
+
+/** One reference as an agent submits it: exactly one id. */
+export interface ReportReferenceInput {
+  recommendation_id?: string
+  /** The assessment version to cite; the current one when omitted. */
+  version?: number
+  digest_id?: string
+  proposal_id?: string
+}
+
+/**
+ * A stored reference as read now: an assessment frozen at its version beside
+ * the recommendation's newest, a digest, or an earlier proposal with its live
+ * decision and links. A reference grants no execution or approval right.
+ */
+export type ReportReference =
+  | { kind: 'assessment'; recommendationId: string; recommendationKind: RecommendationKind; version: number; assessment: ProcessAssessment;
+    currentVersion: number; currentState: AssessmentState }
+  | { kind: 'digest'; digestId: string; localDate: string; digestKind: 'scheduled' | 'catch-up' }
+  | { kind: 'proposal'; proposalId: string; proposal: ProcessProposal }
 
 /** The newest report per window and its age at the read. */
 export interface ReportFreshness {

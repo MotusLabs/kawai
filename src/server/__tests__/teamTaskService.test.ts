@@ -344,6 +344,8 @@ describe('spawn-time registration', () => {
       'process_report_submit', 'process_reports_list', 'process_report_get', 'process_proposal_link',
       // Incident advice (process-quota-history-and-incident-advice D6): read-only, registered only with a recommendations service.
       'process_recommendations_list', 'process_recommendation_get',
+      // The process workflow (process-workflow-observability): read-only, registered only with a workflow service.
+      'process_workflow_get',
       // task_checkpoint (revision-control D7) rides the same allowed list, registered only with a checkpoints service.
       'task_checkpoint', 'team_capacity']
       .map(name => `mcp__kawai-team__${name}`))

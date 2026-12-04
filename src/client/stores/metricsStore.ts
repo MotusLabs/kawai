@@ -16,12 +16,15 @@
 // attention item's advice link names the one to open in `revealedAdvice`, a
 // one-shot target the Metrics view takes once it lists that recommendation,
 // and in `pinnedAdvice`, which the view's subscription keeps asking for so the
-// snapshot carries it even when it is older than the newest listed.
+// snapshot carries it even when it is older than the newest listed. The
+// process workflow (digests, advice decisions, interventions, settings,
+// experiments) rides the snapshot too; its commands arm slots like proposals
+// (`advice:<id>`, `intervention:<id>`, `settings`, `experiment:<id|new>`).
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { ToolStreakEntry, MetricSlice, MetricWindow, ProcessMetrics } from '@shared/processMetrics'
 import type { ProcessReport, ReportFreshness, VersionChange } from '@shared/processReports'
-import type { ProcessRecommendationDetail } from '@shared/processRecommendations'
+import type { ProcessRecommendationDetail, WorkflowSnapshot } from '@shared/processRecommendations'
 
 export interface MetricsRequest {
   window: MetricWindow
@@ -53,6 +56,8 @@ export interface MetricsView {
   unproposed: VersionChange[]
   /** The team's newest incident recommendations with every assessment (read-only advice). */
   recommendations: ProcessRecommendationDetail[]
+  /** Digests, decisions, interventions, settings, and experiments (process-workflow-observability); null without the service. */
+  workflow: WorkflowSnapshot | null
   /** Armed proposal commands by slot (`decide:<id>`, `link:<id>`). */
   commands: Record<string, ProposalCommand>
   /** Reports opened by id; null when the team has no such report, absent while loading. */
@@ -68,7 +73,7 @@ export interface ProposalCommand {
 }
 
 export const closedMetricsView = (): MetricsView => ({
-  open: false, loading: false, requested: null, metrics: null, reports: [], freshness: [], unproposed: [], recommendations: [], commands: {}, opened: {},
+  open: false, loading: false, requested: null, metrics: null, reports: [], freshness: [], unproposed: [], recommendations: [], workflow: null, commands: {}, opened: {},
 })
 
 const mintCommandId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `cmd-${Date.now()}-${Math.random()}`)
@@ -154,7 +159,7 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
     if (!view?.open || !sameRequest(view.requested, message.window, message.slice)) return state
     return { views: { ...state.views, [message.teamPath]: {
       ...view, loading: false, metrics: message.metrics, reports: message.reports, freshness: message.freshness, unproposed: message.unproposed,
-      recommendations: message.recommendations ?? [],
+      recommendations: message.recommendations ?? [], workflow: message.workflow ?? null,
     } } }
   }),
   arm: (teamKey, slot, payload) => {

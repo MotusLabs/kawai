@@ -17,6 +17,7 @@ import type {
   StopReason,
 } from '../../../shared/planExecution'
 import { DEFAULT_MAX_FAILED_FIX_ROUNDS } from '../../../shared/planExecutionProgress'
+import type { ConflictRoundMetadata, PreReviewConflict } from './conflictMetadata'
 
 export interface ExecutionRow {
   id: string
@@ -123,6 +124,7 @@ export interface RoundRow {
   reviewAssignmentId: string | null
   verdictFindingsId: string | null
   extra: Array<{ name: string; description: string; command: string | null; by: 'ci' | 'reviewer'; outcome: string | null }> | null
+  preReviewConflict?: PreReviewConflict
   outcome: 'pass' | 'fail' | 'superseded' | null
   decidedAt: string | null
   /** review-findings-ledger D8: the failed round this one re-gated, and the finding ids a failed round failed on (null before the upgrade or for CI). */
@@ -245,6 +247,7 @@ export function mapLanding(row: Row): LandingRow {
 export const changeHolderId = (executionId: string, change: string) => `${executionId}:${change}`
 
 export function mapRound(row: Row): RoundRow {
+  const metadata = json<RoundRow['extra'] | ConflictRoundMetadata>(row.extra_json)
   return {
     id: String(row.id),
     executionId: String(row.execution_id),
@@ -261,7 +264,8 @@ export function mapRound(row: Row): RoundRow {
     rerunAt: text(row.rerun_at),
     reviewAssignmentId: text(row.review_assignment_id),
     verdictFindingsId: text(row.verdict_findings_id),
-    extra: json<RoundRow['extra']>(row.extra_json),
+    extra: Array.isArray(metadata) ? metadata : metadata?.extra ?? null,
+    ...(metadata && !Array.isArray(metadata) ? { preReviewConflict: metadata.preReviewConflict } : {}),
     outcome: text(row.outcome) as RoundRow['outcome'],
     decidedAt: text(row.decided_at),
     regateOf: text(row.regate_of),

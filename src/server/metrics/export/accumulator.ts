@@ -7,6 +7,8 @@ import type { Database } from 'bun:sqlite'
 import type { StoredObservation } from '../../../shared/processObservations'
 import { BoundedLabels, type ToolAdmission } from './boundedLabels'
 import { REGISTRY } from './registry'
+import { acceptedPartition } from '../stages/currentStages'
+import { PRIMARY_CAUSES } from '../stages/partition'
 
 const TOKEN_KINDS = ['input', 'output', 'cacheRead', 'cacheCreation']
 const CONTEXT_FAMILIES = [
@@ -79,6 +81,12 @@ export class ExportAccumulator {
             { team: row.teamId, mechanism: String(d.mechanism) },
             d.durationSeconds,
           )
+          // The task's Table P partition up to this first acceptance (process-workflow-observability D7).
+          const partition = row.taskId ? acceptedPartition(this.db, row.taskId) : null
+          for (const cause of PRIMARY_CAUSES) {
+            const ms = partition?.elapsed[cause] ?? 0
+            if (ms > 0) this.add('task_stage_duration_seconds', { team: row.teamId, stage: cause, state: 'accepted' }, ms / 1000)
+          }
         }
         break
       case 'turn_ended':

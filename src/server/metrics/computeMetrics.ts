@@ -12,7 +12,7 @@
 import type { Database } from 'bun:sqlite'
 import {
   unknownToolMeasurement, type ToolMeasurementStatus,
-  COVERAGE_CAVEAT, METRIC_DEFS, MIN_SAMPLE, USAGE_CAVEAT, WINDOW_MS, sliceAllowed,
+  COVERAGE_CAVEAT, METRIC_DEFINITION_VERSION, METRIC_DEFS, MIN_SAMPLE, USAGE_CAVEAT, WINDOW_MS, sliceAllowed,
   type MetricDef, type MetricSlice, type MetricValue, type MetricWindow, type ProcessMetrics,
 } from '../../shared/processMetrics'
 import { readToolDrill } from './toolDrill'
@@ -24,14 +24,19 @@ import { loadMetricsInputs, type MetricsInputs } from './metricsQuery'
 import { overheadObservations } from './overhead'
 import { coverageObservations, qualityObservations } from './quality'
 import { StartResolver, aggregate, rows, sliceKey, type Observation } from './slices'
+import { assessBottlenecks } from './stages/bottlenecks'
+import { planObservations } from './stages/planFacts'
+import { acceptanceObservations, stageObservations, taskHistories } from './stages/workflowFamilies'
 
 export const METRICS_CACHE_MS = 30_000
 
 export function observations(ctx: MetricsContext,toolData=toolWindow(ctx)): Map<string, Observation[]> {
   const byMetric = new Map<string, Observation[]>()
+  const histories = taskHistories(ctx)
   for (const o of [
+    ...acceptanceObservations(ctx, histories), ...stageObservations(ctx, histories),
     ...flowObservations(ctx), ...qualityObservations(ctx), ...coverageObservations(ctx),
-    ...overheadObservations(ctx), ...capacityObservations(ctx), ...toolData.observations,
+    ...overheadObservations(ctx), ...capacityObservations(ctx), ...toolData.observations, ...planObservations(ctx.inputs.planFacts, ctx),
   ]) byMetric.set(o.metric, [...(byMetric.get(o.metric) ?? []), o])
   return byMetric
 }
@@ -70,6 +75,7 @@ export function computeMetrics(inputs: MetricsInputs, window: MetricWindow, slic
   const currentTools=toolWindow(currentCtx),baselineTools=toolWindow(baselineCtx)
   const current = observations(currentCtx,currentTools)
   const baseline = observations(baselineCtx,baselineTools)
+  const metrics = METRIC_DEFS.map(def => metricValue(def, current.get(def.id) ?? [], baseline.get(def.id) ?? [], slice, inputs,currentTools,baselineTools))
   return {
     toolMeasurement:inputs.toolMeasurement??unknownToolMeasurement(),
     teamId: inputs.teamId, window, slice,
@@ -78,9 +84,12 @@ export function computeMetrics(inputs: MetricsInputs, window: MetricWindow, slic
     baselineStart: new Date(inputs.end - 2 * span).toISOString(),
     computedAt: new Date(computedAt).toISOString(),
     minSample: MIN_SAMPLE,
-    metrics: METRIC_DEFS.map(def => metricValue(def, current.get(def.id) ?? [], baseline.get(def.id) ?? [], slice, inputs,currentTools,baselineTools)),
+    metrics,
     usageCaveat: USAGE_CAVEAT,
     coverageCaveat: COVERAGE_CAVEAT,
+    definitionVersion: METRIC_DEFINITION_VERSION,
+    bottlenecks: assessBottlenecks(metrics.find(m => m.id === 'stage_elapsed_hours')),
+    ...(inputs.planFacts ? { planCapabilities: inputs.planFacts.capabilities } : {}),
   }
 }
 

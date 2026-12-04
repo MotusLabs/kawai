@@ -21,7 +21,7 @@ import type { ExecutionStore } from './executionStore'
 
 /** The facts table RG reads, gathered from the rows now. */
 export interface RegateFacts {
-  newest: Pick<RoundRow, 'id' | 'outcome' | 'resultId' | 'blockingIds'> | null
+  newest: Pick<RoundRow, 'id' | 'outcome' | 'resultId' | 'blockingIds' | 'preReviewConflict'> | null
   alreadyRegated: boolean
   newestResultId: string | null
   resultRevision: number | null
@@ -37,7 +37,7 @@ export function regateRefusal(facts: RegateFacts): string | null {
   if (facts.alreadyRegated) return 'the round was already re-gated' // RG6
   // Only decideVerdict's structured review failure records blockingIds: a
   // CI failure (decided before any review) and a text verdict leave it null.
-  if (newest.blockingIds === null) return 'the round did not fail on a structured review' // RG4
+  if (newest.blockingIds === null || newest.preReviewConflict?.kind === 'omitted-base') return 'the round did not fail on a structured review' // RG4
   if (facts.newestResultId !== newest.resultId) return 'a newer result gates' // RG3
   if (facts.resultRevision !== facts.taskRevision) return 'its result is pinned to an older revision' // RG9
   if (blocking(facts.ledger).length > 0) return 'a finding blocks' // RG5

@@ -6,6 +6,8 @@
 // `plan_get`, so an instruction never grows without bound (D7's risk).
 // It names the task's contract identity, or says it has none
 // (implementation-contract D4).
+import type { PreReviewConflict } from './conflictMetadata'
+
 export interface ImplementInstructionInput {
   planTitle: string
   revision: number
@@ -63,6 +65,7 @@ export function implementInstruction(input: ImplementInstructionInput): string {
 
 export interface FixInstructionInput extends ImplementInstructionInput {
   failingChecks: Array<{ name: string; conclusion: string; link: string | null }>
+  preReviewConflict?: PreReviewConflict
   /** review-findings-ledger D7: the blocking findings rendered as lines, the others' count, and today's texts. */
   findings: { blocking: ReadonlyArray<{ id: string }>; blockingText: string; others: number; legacyTexts: string[] }
   fixRounds: number
@@ -71,6 +74,15 @@ export interface FixInstructionInput extends ImplementInstructionInput {
   /** A diagnosis decided with Fix round, Reject, or Reassign: the decision's rationale, which the fix carries. */
   diagnosis?: string | null
   continueFrom: string
+}
+
+/** D4's Git evidence stays separate from failed checks and review findings. */
+export function omittedBaseInstruction(proof: PreReviewConflict | undefined): string | null {
+  if (proof?.kind !== 'omitted-base') return null
+  return [
+    `The update answer at ${proof.head} omitted the required base ${proof.namedBase}.`,
+    `The merge against observed base ${proof.base} conflicts in ${proof.files.join(', ')}. Integrate the named base and resolve the conflicts before submitting a correction.`,
+  ].join(' ')
 }
 
 /** D12's fix instruction: the failing checks, the blocking findings, the count, and the commit to continue from. */
@@ -84,6 +96,7 @@ export function fixInstruction(input: FixInstructionInput): string {
     '',
     `This is fix round ${input.fixRounds + 1} of ${input.fixRoundLimit}. Fix the failures below and submit a new result.`,
     input.diagnosis ? `The Lead diagnosed this change's review rounds and decided: ${input.diagnosis}` : null,
+    omittedBaseInstruction(input.preReviewConflict),
     `Failing checks:\n${checks || '- none reported'}`,
     blockingCount > 0 ? `Blocking findings to fix (task_get has each in full):\n${input.findings.blockingText}` : null,
     others > 0 ? `${others} other finding${others === 1 ? ' is' : 's are'} (advisory, unsupported, out of contract) in task_get; ${others === 1 ? 'it is' : 'they are'} not required.` : null,

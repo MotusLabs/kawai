@@ -8,6 +8,7 @@ import { baselineLabel, formatDelta, formatValue, insufficientLabel } from './me
 
 const BREAKDOWN_LABELS: Record<MetricBreakdown, string> = {
   senderGroup: 'By sender group', frictionKind: 'By friction kind', profile: 'By profile', groupProfile: 'By group · profile', tool:'By tool', toolClass:'By tool · failure class',
+  acceptanceMechanism: 'By acceptance mechanism', stageCause: 'By primary cause (Table P)', closeStatus: 'By close status',
 }
 
 function Rows({ title, rows, metric, testId }: { title: string; rows: MetricRowData[]; metric: MetricValue; testId: string }) {

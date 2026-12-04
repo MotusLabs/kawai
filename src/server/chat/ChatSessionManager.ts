@@ -159,6 +159,7 @@ import { ProcessObservationService } from '../metrics/observations/service'
 import { ProvenanceRecorder } from '../metrics/provenanceRecorder'
 import { ChatTurnUsageStore, TurnUsageTracker } from './chatTurnUsageStore'
 import { MetricsReader } from '../metrics/computeMetrics'
+import { ProcessWorkflow } from '../metrics/workflow/processWorkflow'
 import { ProcessReportService, type ReportCaller } from '../metrics/reportService'
 import type { ChatSpawnInfo } from './provider/driver'
 import { OutboundDestinations } from '../outbound/destinations'
@@ -514,6 +515,8 @@ export class ChatSessionManager {
   readonly quota: ManagerQuota
   /** Incident advice (process-quota-history-and-incident-advice D4–D6). */
   readonly advice: ManagerAdvice
+  /** Advice decisions, digests and experiments (process-workflow-observability, I4). */
+  readonly workflow: ProcessWorkflow
   /**
    * The launch environment each session's running agent process was
    * spawned with (provider-credential-store F7): live paths — usage pulls,
@@ -1328,6 +1331,7 @@ export class ChatSessionManager {
       onCommit: teamId => this.options.onProcessReportChange?.(teamId),
     })
     this.advice = this.composeAdvice()
+    this.workflow = this.composeWorkflow()
     this.turnUsageTracker = new TurnUsageTracker(this.turnUsage, {
       sessionTask: id => this.records.get(id)?.taskId ?? null,
       latestStart: id => this.provenance.latestStart(id),
@@ -2502,6 +2506,7 @@ export class ChatSessionManager {
     this.stopProviderUsageRefresh()
     this.quota.shutdown()
     this.advice.shutdown()
+    this.workflow.stop()
     for (const [id, driver] of this.drivers) {
       driver.shutdown()
       this.retired.retire(id, driver)
@@ -3398,6 +3403,7 @@ export class ChatSessionManager {
       reports: { caller: id => this.reportCaller(id), service: this.reports },
       capacity: this.capacity,
       recommendations: { teamOf: id => this.teams.teamOf(id)?.teamId ?? null, store: this.advice.store },
+      workflow: { teamOf: id => this.teams.teamOf(id)?.teamId ?? null, workflow: this.workflow },
     }
   }
 
@@ -3657,6 +3663,24 @@ export class ChatSessionManager {
     })
     advice.start()
     return advice
+  }
+
+  /**
+   * The process workflow (process-workflow-observability I4): human advice
+   * decisions, intervention links, settings, experiments and the daily
+   * digest scheduler over the shared metrics reader and the advice store.
+   * It starts with the manager and stops at shutdown; its commits republish
+   * the Metrics snapshot like a report commit, and it holds no chat handle.
+   */
+  private composeWorkflow(): ProcessWorkflow {
+    const workflow = new ProcessWorkflow({
+      db: this.options.db.db,
+      metrics: this.metrics,
+      advice: () => this.advice.store,
+      onChange: teamId => this.options.onProcessReportChange?.(teamId),
+    })
+    workflow.start()
+    return workflow
   }
 
   /** The task and hard restrictions of the group mail a session holds (incident snapshot, E4). */

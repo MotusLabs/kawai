@@ -55,6 +55,7 @@ describe('the round pipeline (§12)', () => {
     expect([reviewMail.allowedProfiles, reviewMail.workerChoice ?? null, assignment.workerChoice ?? null]).toEqual([null, null, null])
   })
 
+  // @covers: plan-execution › Each result is gated as one round › A newer result supersedes the round
   test('a newer result supersedes the open round; a merge started holds it', async () => {
     const executionId = await approvedExecution('flow-b')
     await implementStage(executionId, 'flow-b', 'v1')
