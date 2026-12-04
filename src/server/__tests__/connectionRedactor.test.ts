@@ -3,6 +3,7 @@
 // one span, buffers bounded by the longest value. PR1 runs seeded unshaped
 // sentinels split across chunk boundaries and overlapping each other, short
 // (1-3 character) values included: a text holding one is withheld whole.
+// The F7 property cuts a stderr tail at every front offset against a reference model.
 import { describe, expect, test } from 'bun:test'
 import { ConnectionRedactor, MIN_SPAN_LENGTH, snapshotSecrets, tailCap, WITHHELD } from '../chat/connectionRedactor'
 import { REDACTED } from '../outbound/redact'
@@ -174,5 +175,58 @@ describe('PR1 — redaction before every sink', () => {
     expect(50_000 - emitted.length).toBeLessThan('sentinel-value'.length)
     emitted += stream.flush()
     expect(emitted.length).toBe(50_000)
+  })
+})
+
+describe('F7 — a front-cut stderr tail against the reference model', () => {
+  // Values use uppercase letters only and filler uses lowercase letters that
+  // match no shape pattern, so every uppercase character of the uncapped
+  // stream S is a credential byte. For every front cut c the production order
+  // (redactTail, then the final redact) must leak none of them and drop no filler.
+  const CASES = 200
+  const upper = (next: () => number, min: number, max: number, letters: string) => {
+    const length = min + Math.floor(next() * (max - min + 1))
+    let out = ''
+    for (let i = 0; i < length; i++) out += letters[Math.floor(next() * letters.length)]!
+    return out
+  }
+  test('seeded overlapping values cut at every front offset never leak a credential byte (200 cases)', () => {
+    const next = rng(0xf7c)
+    for (let i = 0; i < propertyCases(CASES); i++) {
+      const values = Array.from({ length: 1 + Math.floor(next() * 3) }, () => upper(next, MIN_SPAN_LENGTH, 14, 'ABCD'))
+      // An overlap: a value that begins with a proper suffix of another.
+      if (next() < 0.7) {
+        const base = values[Math.floor(next() * values.length)]!
+        values.push(base.slice(1 + Math.floor(next() * (base.length - 1))) + upper(next, 1, 8, 'ABCD'))
+      }
+      if (next() < 0.25) values.push(upper(next, 1, MIN_SPAN_LENGTH - 1, 'EF'))
+      let text = ''
+      for (let k = 0; k < 5; k++) {
+        text += upper(next, 0, 8, 'mnoqvwy ')
+        const value = values[Math.floor(next() * values.length)]!
+        const roll = next()
+        if (roll < 0.4) text += value
+        else if (roll < 0.8) {
+          // A chained pair: a value whose suffix is another value's prefix, both whole in S.
+          const second = values.find(v => v !== value && [...Array(value.length).keys()].some(j => j > 0 && v.startsWith(value.slice(j))))
+          if (second) {
+            const j = [...Array(value.length).keys()].find(j => j > 0 && second.startsWith(value.slice(j)))!
+            text += value + second.slice(value.length - j)
+          } else text += value
+        }
+      }
+      const short = values.filter(v => v.length < MIN_SPAN_LENGTH)
+      const r = new ConnectionRedactor(values)
+      for (let c = 0; c < text.length; c++) {
+        const tail = text.slice(c)
+        const out = r.redact(r.redactTail(tail))
+        if (short.some(v => tail.includes(v))) {
+          expect({ i, c, out }).toEqual({ i, c, out: WITHHELD })
+          continue
+        }
+        // The reference model: every uppercase run removed, the filler kept whole.
+        expect({ i, c, upper: /[A-Z]/.test(out), filler: out.split(REDACTED).join('') }).toEqual({ i, c, upper: false, filler: tail.replace(/[A-Z]+/g, '') })
+      }
+    }
   })
 })
