@@ -430,7 +430,11 @@ emits only text that no unfinished occurrence can cover, and stdout is decoded
 across reads, so a split character stays whole. Stdout is complete only after
 the leader exits unsignalled and stdout reaches a clean end of file. A result
 frame read first, a close, a signal, a timeout, or a cancel leaves the end
-undecided. Stderr's end is never observed, so its tail always counts as
+undecided, and so do bytes still pending in the stdout decoder (an incomplete
+character): that character is never decoded into text, so no made-up
+replacement hides the value prefix before it. A replacement character in
+decoded stdout while a value is not ASCII withholds the whole output, as for
+stderr. Stderr's end is never observed, so its tail always counts as
 undecided. An undecided end's trailing value prefix is withheld as a span.
 The stderr tail is withheld whole when it cannot show its text is safe: it
 holds a short value; its front was cut while a short value exists or a value

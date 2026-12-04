@@ -9,7 +9,8 @@
 // began inside an already emitted match, is still whole when it is matched,
 // and its buffer stays bounded by that window. A capture that ended without
 // a clean end of file withholds its trailing value prefix; a retained window
-// that cannot show its text is safe is withheld whole. Every nonempty value counts: a value
+// that cannot show its text is safe is withheld whole, as is a stream chunk
+// holding a replacement character while a value is not ASCII. Every nonempty value counts: a value
 // shorter than MIN_SPAN_LENGTH cannot be cut out of prose without leaving it
 // inferable from what surrounds the gap, so a text holding one is withheld
 // whole: the stream emits the notice once and nothing after it, and its
@@ -122,6 +123,12 @@ export class ConnectionRedactor {
     return this.short.some(value => text.includes(value))
   }
 
+  /** A replacement character while a value is not ASCII: a lost decode may have split that value, so no exact match is sure. */
+  private decodeUncertain(text: string): boolean {
+    // eslint-disable-next-line no-control-regex
+    return text.includes('\uFFFD') && [...this.values, ...this.short].some(value => /[^\x00-\x7f]/.test(value))
+  }
+
   /** Redact one complete text: withheld whole if it holds a short value, else exact values then the outbound shape patterns. */
   redact(text: string): string {
     if (this.withholds(text)) return WITHHELD
@@ -144,8 +151,7 @@ export class ConnectionRedactor {
   redactTail(text: string, end: CaptureEnd = {}): string {
     if (this.withholds(text)) return WITHHELD
     if (end.frontCut && (this.short.length > 0 || this.maxLength >= text.length)) return WITHHELD
-    // eslint-disable-next-line no-control-regex
-    if (text.includes('\uFFFD') && [...this.values, ...this.short].some(value => /[^\x00-\x7f]/.test(value))) return WITHHELD
+    if (this.decodeUncertain(text)) return WITHHELD
     const all = [...this.values, ...this.short]
     let drop = 0
     for (const value of all) {
@@ -168,7 +174,9 @@ export class ConnectionRedactor {
    * characters) is still found whole when its end arrives. Text is emitted
    * only where no unfinished occurrence can still cover it: before that raw
    * window, or inside a span. A span that continues across emissions reads as
-   * one marker, as the one-shot redaction merges it.
+   * one marker, as the one-shot redaction merges it. A chunk holding a
+   * replacement character while a value is not ASCII withholds the whole
+   * text, as `redactTail` does: the consumer pushes decoded characters only.
    */
   stream(): { push(chunk: string): string; flush(end?: CaptureEnd): string; withheld(): boolean } {
     let raw = ''
@@ -206,7 +214,7 @@ export class ConnectionRedactor {
       push: (chunk: string) => {
         if (withheld) return ''
         raw += chunk
-        if (this.withholds(raw)) return withhold()
+        if (this.withholds(raw) || this.decodeUncertain(chunk)) return withhold()
         const spans = mergedSpans(raw, this.values)
         let cut = Math.max(emitted, raw.length - hold)
         // A span starting before the cut ends inside the buffer; emit through its end.

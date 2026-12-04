@@ -216,10 +216,13 @@ export class ConnectionTester {
       // end of file; a result frame first, a close, a signal, a timeout, or a
       // cancel leaves its last characters undecided. Stderr's end is never
       // observed here, so its tail is always read as interrupted.
+      // Bytes still pending in the decoder are an incomplete character: its
+      // replacement is never pushed (it would hide the value prefix before
+      // it), and the end is undecided however the race ended.
       const exit = owned.exited
-      const stdoutComplete = ended === 'drained' && stdoutEof && exit?.kind === 'exited' && exit.signal === null
-      const decoded = decoder.end()
-      tail = tailCap(tail + (decoded ? out.push(decoded) : '') + out.flush({ interrupted: !stdoutComplete }), OUTPUT_TAIL)
+      const pendingBytes = decoder.end() !== ''
+      const stdoutComplete = ended === 'drained' && stdoutEof && exit?.kind === 'exited' && exit.signal === null && !pendingBytes
+      tail = tailCap(tail + out.flush({ interrupted: !stdoutComplete }), OUTPUT_TAIL)
       // Each part is redacted before the cap (I2): a cap that cut a value
       // would leave a fragment no exact match finds. The owned stderr tail is
       // itself a bounded raw buffer, so its front may begin mid-value.
