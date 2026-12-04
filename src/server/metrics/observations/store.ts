@@ -6,7 +6,8 @@
 // the ledger; every other key is deduplicated by the row's unique `source_key`
 // and leaves with it.
 // Interval detail (activity, tool, request, context, turn start/attribution)
-// prunes after 14 days, every other fact after 90. Quota history
+// prunes after 14 days, every other fact after 90 — longer for a team whose
+// workflow settings (process-workflow-observability 7.1) retain more days. Quota history
 // (process-quota-history-and-incident-advice D3) is detail: it prunes with
 // the interval rows, in the same bounded batch.
 import type { Database } from 'bun:sqlite'
@@ -125,8 +126,8 @@ export class ObservationStore {
       const factMs = Math.max(DAY_MS, retentionMs)
       const factCutoff = new Date(this.now() - factMs).toISOString()
       const intervalCutoff = new Date(this.now() - Math.min(factMs, Math.max(DAY_MS, intervalRetentionMs))).toISOString()
-      const rows = this.expired(INTERVAL_OBSERVATION_KINDS, intervalCutoff, PRUNE_BATCH)
-      rows.push(...this.expired(FACT_OBSERVATION_KINDS, factCutoff, PRUNE_BATCH - rows.length))
+      const rows = this.expired(INTERVAL_OBSERVATION_KINDS, intervalCutoff, PRUNE_BATCH, 'detail_retention_days')
+      rows.push(...this.expired(FACT_OBSERVATION_KINDS, factCutoff, PRUNE_BATCH - rows.length, 'usage_retention_days'))
       for (const { seq } of rows) this.db.prepare('DELETE FROM process_observations WHERE seq=?').run(seq)
       const quota = pruneQuotaObservations(this.db, intervalCutoff, PRUNE_BATCH - rows.length)
       this.setCheckpoint('detail-retained-since', intervalCutoff)
@@ -135,12 +136,20 @@ export class ObservationStore {
     })()
   }
 
-  private expired(kinds: readonly ObservationKind[], cutoff: string, limit: number) {
+  /**
+   * Rows older than `cutoff`, except those a team keeps longer: a team whose
+   * workflow settings (process-workflow-observability 7.1) retain more days
+   * than the default keeps its rows until its own cutoff. The settings only
+   * lengthen retention (their minimums equal the defaults).
+   */
+  private expired(kinds: readonly ObservationKind[], cutoff: string, limit: number, column: 'usage_retention_days' | 'detail_retention_days') {
     if (limit <= 0) return []
     const placeholders = kinds.map(() => '?').join(',')
     return this.db
-      .prepare(`SELECT seq FROM process_observations WHERE kind IN (${placeholders}) AND recorded_at<? LIMIT ?`)
-      .all(...kinds, cutoff, limit) as { seq: number }[]
+      .prepare(`SELECT seq FROM process_observations o WHERE kind IN (${placeholders}) AND recorded_at<?
+        AND NOT EXISTS (SELECT 1 FROM process_workflow_settings w WHERE w.team_id = o.team_id
+          AND o.recorded_at >= strftime('%Y-%m-%dT%H:%M:%fZ', ?, '-' || w.${column} || ' days')) LIMIT ?`)
+      .all(...kinds, cutoff, new Date(this.now()).toISOString(), limit) as { seq: number }[]
   }
 
 }

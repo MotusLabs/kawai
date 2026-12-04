@@ -55,6 +55,7 @@ import { ExecutionConnections } from '../plans/execution/executionConnections'
 import { PROMOTION_MESSAGE_TYPES, PromotionConnections, type PromotionClientMessage } from '../plans/landing/integration/promotionConnections'
 import { OutboundConnections } from '../outbound/outboundConnections'
 import { MetricsConnections } from '../metrics/metricsConnections'
+import { isWorkflowCommand } from '../metrics/workflow/workflowCommands'
 import type { TeamMessage } from '../../shared/team'
 import { chatImageSendError } from '../../shared/chatImages'
 
@@ -655,6 +656,7 @@ export class ChatConnections {
     if (message.type.startsWith('process-metrics-')) return this.metricsConnections.handle(connection, message as Extract<ClientMessage, { type: `process-metrics-${string}` }>)
     if (message.type.startsWith('process-proposal-')) return this.metricsConnections.handleCommand(connection, message as Extract<ClientMessage, { type: `process-proposal-${string}` }>)
     if (message.type.startsWith('process-report-')) return this.metricsConnections.handleReport(connection, message as Extract<ClientMessage, { type: `process-report-${string}` }>)
+    if (isWorkflowCommand(message)) return this.metricsConnections.handleWorkflow(connection, message)
     if (!message.type.startsWith('chat-') || !('sessionId' in message)) return
     const { sessionId } = message
     // Contextual-send correlation (plan-workspace §6.3, Q2): a chat-send that

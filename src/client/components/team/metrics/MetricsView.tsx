@@ -9,12 +9,15 @@
 // (`metrics/<window>/<report id>`) shows that report in their place. Incident
 // advice (process-quota-history-and-incident-advice D6) leads the families;
 // an advice link's target rides every open and refresh (`advice`), so the
-// snapshot carries it even when it is older than the newest listed.
+// snapshot carries it even when it is older than the newest listed. The
+// daily system digests (process-workflow-observability 7.3) sit beside the
+// agent reports, labeled as Kawai's; the opened advice carries the human's
+// decision panel (6.4); the schedule and retention form closes the tab.
 import { useEffect, useMemo, useState } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import {
-  COVERAGE_CAVEAT, METRIC_FAMILIES, METRIC_WINDOWS, SLICE_KINDS, isMetricWindow,
-  type MetricFamily as Family, type MetricId, type MetricSlice, type MetricValue, type MetricWindow,
+  COVERAGE_CAVEAT, METRIC_FAMILIES, METRIC_WINDOWS, PLAN_CAPABILITIES, SLICE_KINDS, isMetricWindow,
+  type MetricFamily as Family, type MetricId, type MetricSlice, type MetricValue, type MetricWindow, type PlanCapabilities,
 } from '@shared/processMetrics'
 import { useMetricsStore, type MetricsView as MetricsViewData } from '../../../stores/metricsStore'
 import { emptyTabViewState, useTeamWorkspaceStore } from '../../../stores/teamWorkspaceStore'
@@ -22,6 +25,9 @@ import ToolDrill,{ToolMeasurement} from './ToolDrill'
 import MetricFamily from './MetricFamily'
 import MetricsReports from './MetricsReports'
 import IncidentAdvice from './IncidentAdvice'
+import SystemDigests from './SystemDigests'
+import WorkflowSettingsForm from './WorkflowSettingsForm'
+import Experiments from './Experiments'
 import type { NameOf } from './reportLabels'
 
 export const DEFAULT_METRICS_WINDOW: MetricWindow = '7d'
@@ -57,6 +63,12 @@ export function resolveMetricsWindow(teamKey: string, locationWindow: string | u
   const fallback = isMetricWindow(stored) ? stored : DEFAULT_METRICS_WINDOW
   if (locationWindow !== undefined) store.setNotice(teamKey, `Unknown metrics window ${locationWindow}; showing ${fallback}`)
   navigate(fallback)
+}
+
+/** 10.1: plan fact sources this build lacks are named, never shown as zero. */
+function absentPlanCaveat(capabilities: PlanCapabilities | undefined): string | null {
+  const absent = capabilities ? PLAN_CAPABILITIES.filter(c => capabilities[c] === 'absent') : []
+  return absent.length > 0 ? `Plan facts absent from this build (not zero): ${absent.join(', ')}.` : null
 }
 
 export default function MetricsView({
@@ -112,7 +124,8 @@ export default function MetricsView({
   )
   const caveatOf = (family: Family) => family === 'capacity'
     ? snapshot?.usageCaveat ?? null
-    : family === 'quality' || family === 'coverage' ? snapshot?.coverageCaveat ?? COVERAGE_CAVEAT : null
+    : family === 'quality' || family === 'coverage' ? snapshot?.coverageCaveat ?? COVERAGE_CAVEAT
+    : family === 'stages' ? absentPlanCaveat(snapshot?.planCapabilities) : null
   const store = useTeamWorkspaceStore.getState()
 
   return <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3" data-testid="metrics-view">
@@ -157,8 +170,10 @@ export default function MetricsView({
         sendMessage={sendMessage} connected={connected} connectionEpoch={connectionEpoch} nameOf={nameOf} onOpenReport={onOpenReport} />
     </div>}
     {snapshot && reportId === undefined && <div className="mt-2 flex flex-col gap-2">
+      {view?.workflow && <SystemDigests workflow={view.workflow} onOpenAdvice={id => useMetricsStore.getState().revealAdvice(teamPath, id)} />}
       {view && <IncidentAdvice recommendations={view.recommendations} reveal={revealedAdvice ?? null}
-        onRevealed={() => useMetricsStore.getState().clearRevealedAdvice(teamPath)} />}
+        onRevealed={() => useMetricsStore.getState().clearRevealedAdvice(teamPath)}
+        decisions={view.workflow ? { teamPath, workflows: view.workflow.workflows, sendMessage, connected } : undefined} />}
       <ToolMeasurement status={snapshot.toolMeasurement}/>
       {view&&byId.get('tool_abandoned_streaks')?.drill.toolStreaks&&<ToolDrill key={teamPath+chosen+sliceKey+snapshot.computedAt}
         teamPath={teamPath} view={view} inline={byId.get('tool_abandoned_streaks')!.drill.toolStreaks!}
@@ -168,6 +183,9 @@ export default function MetricsView({
         onToggleCollapsed={() => store.toggleSectionCollapsed(teamPath, 'metrics', family)}
         onToggleDrill={id => store.toggleExpanded(teamPath, 'metrics', id)}
         onOpenTask={onOpenTask} onOpenThread={onOpenThread} />)}
+      {view?.workflow && <Experiments teamPath={teamPath} workflow={view.workflow} sendMessage={sendMessage} connected={connected} />}
+      {view?.workflow && <WorkflowSettingsForm key={`${teamPath}:${view.workflow.settings.version}`} teamPath={teamPath}
+        settings={view.workflow.settings} sendMessage={sendMessage} connected={connected} />}
     </div>}
   </div>
 }

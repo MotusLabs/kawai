@@ -1,6 +1,6 @@
 // Process report tools (team-process-metrics 8.3): submit needs
-// `canReportProcess` from the caller's current group; window roles bound the
-// proposals; groups, metrics, and directions are validated; a revert hash must
+// `canReportProcess` from the caller's current group; every window carries
+// change and revert proposals (Table W); groups, metrics, and directions are validated; a revert hash must
 // have been recorded for its target at the target's own granularity (the
 // group file hash, or that one memory file's hash); every refusal writes
 // nothing; Kawai computes and freezes the snapshot and period whatever the
@@ -14,6 +14,7 @@ import type { GroupDefinition } from '../team/groupFile'
 import type { TeamMailbox } from '../team/TeamMailbox'
 import { TEAM_ALLOWED_TOOLS, createMailboxServer } from '../team/mailboxTools'
 import { END, Seed, TEAM } from './metricsSeed'
+import type { ProcessReport } from '../../shared/processReports'
 
 const OTHER = '/other/.git'
 const GROUPS = new Set(['lead', 'devs', 'reviewers'])
@@ -73,15 +74,68 @@ test('submit stores the report with its proposals and a snapshot and period Kawa
   s.db.close()
 })
 
-test('window roles: 1d carries no proposals, 3d only reverts, 7d both', async () => {
+// Table W — report proposals after D4 (process-workflow-observability 6.2).
+// | id | window | kind | today | → after approval |
+const TABLE_W = [
+  { id: 'W-1', window: '1d', kinds: ['change'], today: 'refused', after: 'accepted' },
+  { id: 'W-2', window: '3d', kinds: ['change'], today: 'refused', after: 'accepted' },
+  { id: 'W-3', window: '3d', kinds: ['revert'], today: 'accepted', after: 'accepted' },
+  { id: 'W-4', window: '7d', kinds: ['change', 'revert'], today: 'accepted', after: 'accepted' },
+] as const
+
+// Each test's title is the literal expansion of its TABLE_W row (a citable
+// title, independent-verification D5); the body finds its row by that title.
+async function checkRow(title: string) {
+  const row = TABLE_W.find(r => `Table W ${r.id}: a ${r.window} ${r.kinds.join('/')} proposal was ${r.today}, now ${r.after}` === title)
+  if (!row) throw new Error(`No Table W row is titled ${title}`)
   const { s, tool, rows } = setup()
-  expect((await tool().process_report_submit({ window: '1d', summary: 'Daily.' })).proposals).toEqual([])
-  expect((await tool().process_report_submit({ window: '3d', summary: 'Mid.', proposals: [revert()] })).proposals).toHaveLength(1)
-  await expect(tool().process_report_submit({ window: '1d', summary: 'Daily.', proposals: [revert()] }))
-    .rejects.toThrow('Proposal 1: A 1d report carries no proposals. Nothing was written.')
-  await expect(tool().process_report_submit({ window: '3d', summary: 'Mid.', proposals: [revert(), change()] }))
-    .rejects.toThrow('Proposal 2: A 3d report carries only revert proposals.')
-  expect(rows()).toEqual([2, 1, 0])
+  const proposals = row.kinds.map(kind => (kind === 'change' ? change() : revert()))
+  const report = await tool().process_report_submit({ window: row.window, summary: 'S.', proposals })
+  expect(report.proposals.map(p => [p.kind, p.target, p.revertToHash, p.decision])).toEqual(
+    row.kinds.map(kind => [kind, 'reviewers', kind === 'revert' ? 'h-a' : null, null]))
+  expect(rows()).toEqual([1, row.kinds.length, 0])
+  s.db.close()
+}
+
+test('Table W W-1: a 1d change proposal was refused, now accepted', () => checkRow('Table W W-1: a 1d change proposal was refused, now accepted'))
+test('Table W W-2: a 3d change proposal was refused, now accepted', () => checkRow('Table W W-2: a 3d change proposal was refused, now accepted'))
+test('Table W W-3: a 3d revert proposal was accepted, now accepted', () => checkRow('Table W W-3: a 3d revert proposal was accepted, now accepted'))
+test('Table W W-4: a 7d change/revert proposal was accepted, now accepted', () => checkRow('Table W W-4: a 7d change/revert proposal was accepted, now accepted'))
+test('every Table W row has its literal test', () => {
+  expect(TABLE_W.map(row => row.id)).toEqual(['W-1', 'W-2', 'W-3', 'W-4'])
+})
+
+// @covers: process-reports › Report windows do not delay proposals › 1d report proposes a prompt edit
+test('a 1d change proposal is stored at once and the snapshot keeps its insufficient-sample flags', async () => {
+  const { s, tool } = setup()
+  const report = await tool().process_report_submit({ window: '1d', summary: 'Daily.', proposals: [change()] })
+  expect(report.proposals).toHaveLength(1)
+  const stored = (await tool().process_report_get({ report_id: report.id, detail: 'full' })) as unknown as ProcessReport
+  const failRate = stored.snapshot.metrics.find(m => m.id === 'finding_fail_rate')!
+  expect(failRate.insufficient).toBe(true)
+  s.db.close()
+})
+
+// @covers: process-reports › Report windows do not delay proposals › 3d revert
+test('a 3d report reverting reviewers to an earlier hash is stored with its proposal', async () => {
+  const { s, tool, service } = setup()
+  const report = await tool().process_report_submit({ window: '3d', summary: 'Mid.', proposals: [revert()] })
+  expect(service.report(TEAM, report.id)!.proposals.map(p => [p.kind, p.target, p.revertToHash])).toEqual([['revert', 'reviewers', 'h-a']])
+  s.db.close()
+})
+
+// @covers: process-reports › Report windows do not delay proposals › 3d change
+test('a 3d change proposal follows the same target and human-decision rules as a 7d one', async () => {
+  const { s, tool, service, rows } = setup()
+  await expect(tool().process_report_submit({ window: '3d', summary: 'Mid.', proposals: [change({ target: 'qa' })] }))
+    .rejects.toThrow('Proposal 1: unknown group "qa"')
+  await expect(tool('chat-dev').process_report_submit({ window: '3d', summary: 'Mid.', proposals: [change()] }))
+    .rejects.toThrow('does not set canReportProcess: true')
+  expect(rows()).toEqual([0, 0, 0])
+  const report = await tool().process_report_submit({ window: '3d', summary: 'Mid.', proposals: [change()] })
+  const id = report.proposals[0]!.id
+  expect(service.decide(TEAM, { proposalId: id, decision: 'accepted', commandId: 'k1' }).replay).toBe(false)
+  expect(service.report(TEAM, report.id)!.proposals[0]!.decision).toMatchObject({ decision: 'accepted', targetHashAtDecision: 'h-b' })
   s.db.close()
 })
 

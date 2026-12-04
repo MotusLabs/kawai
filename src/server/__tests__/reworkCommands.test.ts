@@ -302,7 +302,8 @@ describe('RC7: only the human reaches the rework writes', () => {
 describe('MG — migration 32', () => {
   test('MG1, MG3: from version 31 the migration creates team_settings and rework_acks and leaves team_approval_defaults untouched', () => {
     const migration = MIGRATIONS.find(entry => entry.name === 'team-rework-settings')!
-    expect([migration.version, MIGRATIONS.at(-1)!.name]).toEqual([32, 'team-rework-settings'])
+    // Version 32, right after 31; later changes may register after it (process-workflow is 33).
+    expect([migration.version, MIGRATIONS[MIGRATIONS.indexOf(migration) - 1]!.version]).toEqual([32, 31])
     const target = path.join(dir, 'upgrade.sqlite')
     initDatabase({ path: target, migrations: MIGRATIONS.filter(entry => entry.version < 32) }).close()
     const before = new Database(target)

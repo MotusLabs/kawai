@@ -37,9 +37,10 @@ export class ProcessObservationService {
     task: 'available',
     'managed-turn': 'available',
     'structured-context': 'available',
-    'canonical-stage': 'awaiting-integration',
-    'provider-quota': 'awaiting-integration',
-    'canonical-incident': 'awaiting-integration',
+    // Installed by process-workflow-observability D7 (stage partition, quota history, incident recommendations).
+    'canonical-stage': 'available',
+    'provider-quota': 'available',
+    'canonical-incident': 'available',
   }
   private timer: ReturnType<typeof setInterval> | null = null
   private pass: ReturnType<typeof setTimeout> | null = null

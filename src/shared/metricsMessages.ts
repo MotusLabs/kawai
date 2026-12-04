@@ -18,7 +18,7 @@
 // (read-only: the human reads advice here; nothing approves or applies it).
 import type { MetricSlice, MetricWindow, ProcessMetrics, ToolStreakEntry } from './processMetrics'
 import type { ProcessReport, ProposalDecision, ProposalLinkEvent, ReportFreshness, VersionChange } from './processReports'
-import type { ProcessRecommendationDetail } from './processRecommendations'
+import type { ProcessRecommendationDetail, WorkflowSnapshot } from './processRecommendations'
 
 export interface ToolDrillPage {
   teamId:string
@@ -56,6 +56,13 @@ export type MetricsServerMessage = ({ type:'process-tool-drill-page'; teamPath:s
    * never from Prometheus. Re-sent whenever an assessment is written.
    */
   recommendations: ProcessRecommendationDetail[]
+  /**
+   * The process workflow (process-workflow-observability 6.4, 7.3, 8.4):
+   * schedule, typed system digests with freshness and downtime records, each
+   * recommendation's decisions and interventions, and experiments. Null when
+   * the server runs without the workflow service.
+   */
+  workflow?: WorkflowSnapshot | null
 } | {
   type: 'process-report-detail'
   teamPath: string
@@ -67,13 +74,17 @@ export type MetricsServerMessage = ({ type:'process-tool-drill-page'; teamPath:s
   type: 'process-proposal-result'
   teamPath: string
   commandId: string
-  kind: 'decide' | 'link'
+  /** The proposal commands, then the workflow commands (process-workflow-observability D3, D5, D6). */
+  kind: 'decide' | 'link' | WorkflowCommandKind
   /** True when the command key had already committed and its stored outcome was returned. */
   replayed?: boolean
   decision?: ProposalDecision
   link?: ProposalLinkEvent
   error?: string
 }
+
+export const WORKFLOW_COMMAND_KINDS = ['advice-decide', 'intervention-link', 'workflow-settings', 'experiment'] as const
+export type WorkflowCommandKind = (typeof WORKFLOW_COMMAND_KINDS)[number]
 
 export const REPORTS_IN_SNAPSHOT = 20
 export const RECOMMENDATIONS_IN_SNAPSHOT = 20
@@ -91,3 +102,24 @@ export type MetricsClientMessage =
   | { type: 'process-proposal-decide'; teamPath: string; proposalId: string; decision: 'accepted' | 'rejected'; reason?: string | null; commandId: string }
   /** `changeStartId: null` unlinks. */
   | { type: 'process-proposal-link'; teamPath: string; proposalId: string; changeStartId: string | null; commandId: string }
+  /**
+   * The human's workflow commands (process-workflow-observability D3, D5,
+   * D6), each by command key and answered by `process-proposal-result` with
+   * its kind. None dispatches work, edits a file, or touches a chat (I1).
+   */
+  | { type: 'process-advice-decide'; teamPath: string; recommendationId: string; assessmentVersion: number;
+    decision: 'accepted' | 'rejected' | 'deferred'; reason?: string | null; commandId: string }
+  | { type: 'process-intervention-link'; teamPath: string; recommendationId: string; decisionId?: string | null;
+    targetKind: 'assignment' | 'start' | 'settings' | 'experiment'; targetId: string; note?: string | null; commandId: string }
+  | { type: 'process-workflow-settings'; teamPath: string; timeZone: string; localTime: string; cadence: string;
+    usageRetentionDays: number; detailRetentionDays: number; commandId: string }
+  | ({ type: 'process-experiment'; teamPath: string } & ExperimentCommandMessage)
+
+/** An experiment command as sent: record, revise, stop, complete, or link a member. */
+export type ExperimentCommandMessage =
+  | { action: 'record'; definition: unknown; recommendationId?: string | null; commandId: string }
+  | { action: 'revise'; experimentId: string; definition: unknown; commandId: string }
+  | { action: 'stop' | 'complete'; experimentId: string; commandId: string }
+  | { action: 'link'; experimentId: string; arm: 'baseline' | 'treatment'; targetKind: 'assignment' | 'start'; targetId: string; commandId: string }
+
+export type WorkflowClientMessage = Extract<MetricsClientMessage, { type: 'process-advice-decide' | 'process-intervention-link' | 'process-workflow-settings' | 'process-experiment' }>

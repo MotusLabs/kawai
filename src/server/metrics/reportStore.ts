@@ -9,6 +9,7 @@
 // derived elsewhere at read time.
 import type { Database } from 'bun:sqlite'
 import type { MetricWindow, ProcessMetrics } from '../../shared/processMetrics'
+import { insertReferences, type ReferenceInsert } from './workflow/reportReferences'
 import type {
   ExpectedEffect, LinkAction, ProposalActor, ProposalDecision, ProposalKind, ProposalLink, ProposalLinkEvent, ProposalTargetKind,
 } from '../../shared/processReports'
@@ -32,6 +33,7 @@ export interface ReportInsert {
   summary: string
   snapshot: ProcessMetrics
   proposals: ProposalInsert[]
+  references?: ReferenceInsert[]
 }
 
 export interface StoredProposal extends ProposalInsert {
@@ -102,6 +104,7 @@ export class ReportStore {
         insert.run(crypto.randomUUID(), id, input.teamId, position, proposal.kind, proposal.targetKind, proposal.target, proposal.edit,
           proposal.rationale, JSON.stringify(proposal.expected), proposal.revertToHash)
       })
+      insertReferences(this.db, id, input.references ?? [])
     })()
     return this.report(input.teamId, id)!
   }

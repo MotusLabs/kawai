@@ -14,11 +14,13 @@
 // through the report service as the human for the resolved team, answered by
 // `process-proposal-result`; the service's commit hook does the re-send.
 import { isMetricWindow, type MetricSlice, type MetricWindow } from '../../shared/processMetrics'
-import { RECOMMENDATIONS_IN_SNAPSHOT, REPORTS_IN_SNAPSHOT, type MetricsClientMessage } from '../../shared/metricsMessages'
+import { RECOMMENDATIONS_IN_SNAPSHOT, REPORTS_IN_SNAPSHOT, type MetricsClientMessage, type WorkflowClientMessage } from '../../shared/metricsMessages'
 import { unknownTeamError } from '../../shared/team'
 import type { ChatConnection } from '../chat/ChatConnections'
 import type { ChatSessionManager } from '../chat/ChatSessionManager'
 import { parseSlice } from './metricsTools'
+import type { ProcessWorkflow } from './workflow/processWorkflow'
+import { runWorkflowCommand, workflowCommandKind } from './workflow/workflowCommands'
 
 interface OpenReport {
   teamId: string
@@ -41,7 +43,8 @@ export class MetricsConnections {
   /** Reports each connection opened by id, keyed by team path and report id. */
   private readonly openReports = new Map<ChatConnection, Map<string, OpenReport>>()
 
-  constructor(private readonly manager: Pick<ChatSessionManager, 'teamScopes' | 'metrics' | 'reports'> & Partial<Pick<ChatSessionManager, 'advice'>>) {}
+  constructor(private readonly manager: Pick<ChatSessionManager, 'teamScopes' | 'metrics' | 'reports'> & Partial<Pick<ChatSessionManager, 'advice'>>
+    & { readonly workflow?: Pick<ProcessWorkflow, 'snapshot' | 'decisions' | 'settings' | 'experiments'> | null }) {}
 
   disconnect(connection: ChatConnection) {
     this.subscriptions.delete(connection)
@@ -98,10 +101,11 @@ export class MetricsConnections {
     const { teamId, window } = subscription
     const metrics = this.manager.metrics.read(teamId, window, subscription.slice, { fresh })
     const { reports, freshness } = this.manager.reports.list(teamId, REPORTS_IN_SNAPSHOT, { keepActionable: true })
+    const recommendations = this.recommendations(teamId, subscription.advice)
     connection.send({
       type: 'process-metrics-snapshot', teamPath, teamId, window, slice: subscription.slice, computedAt: metrics.computedAt, metrics,
       reports, freshness, unproposed: this.manager.reports.unproposed(teamId, window),
-      recommendations: this.recommendations(teamId, subscription.advice),
+      recommendations, workflow: this.manager.workflow?.snapshot(teamId, recommendations) ?? null,
     })
   }
 
@@ -186,5 +190,25 @@ export class MetricsConnections {
     const subscription = { teamId: team.teamId, window: message.window, slice, advice: typeof message.advice === 'string' ? message.advice : null }
     views.set(teamPath, subscription)
     this.send(connection, teamPath, subscription, message.type === 'process-metrics-refresh')
+  }
+
+  /** A human workflow command (process-workflow-observability D3, D5, D6), by command key. */
+  async handleWorkflow(connection: ChatConnection, message: WorkflowClientMessage) {
+    const base = { type: 'process-proposal-result' as const, teamPath: message.teamPath, commandId: message.commandId, kind: workflowCommandKind(message) }
+    const team = await this.manager.teamScopes.resolve(message.teamPath)
+    if (!team) {
+      connection.send({ ...base, error: unknownTeamError(message.teamPath) })
+      return
+    }
+    const workflow = this.manager.workflow
+    if (!workflow) {
+      connection.send({ ...base, error: 'The process workflow is not available on this server. Nothing was stored.' })
+      return
+    }
+    try {
+      connection.send({ ...base, replayed: runWorkflowCommand(workflow, team.teamId, message) })
+    } catch (error) {
+      connection.send({ ...base, error: error instanceof Error ? error.message : String(error) })
+    }
   }
 }

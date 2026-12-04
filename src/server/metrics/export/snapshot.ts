@@ -1,21 +1,18 @@
 // Export snapshot (process-observability D9): one consistent read
 // transaction renders the accumulated totals plus current gauges — source
 // availability, collection health and horizons, open and blocked tasks,
-// queued mail, series budget — cached for five seconds. Scraping never polls
+// queued mail, series budget, and the 9.6 quota, incident and stage gauges
+// (`workflowGauges.ts`) — cached for five seconds. Scraping never polls
 // a provider or starts an agent.
 import type { ProcessObservationService } from '../observations/service'
 import { DEFINITION_VERSION, TOOL_FAMILIES } from './registry'
 import { renderMetrics, type Sample } from './renderer'
+import { workflowGauges } from './workflowGauges'
 
 import { canonicalToolMeasurement } from '../toolMeasurementStatus'
 
 const CACHE_MS = 5000
 
-const TASKS_BY_TEAM = `SELECT team_id,
-    sum(status NOT IN ('done','cancelled')) n,
-    sum(status='blocked') blocked,
-    min(CASE WHEN status NOT IN ('done','cancelled') THEN created_at END) oldest
-  FROM team_tasks GROUP BY team_id`
 const QUEUED_MAIL = `SELECT team_id,state,count(*) n FROM team_messages
   WHERE state IN ('queued','scheduled','awaiting-request','spawning') GROUP BY team_id,state`
 
@@ -62,20 +59,8 @@ export class MetricsSnapshot {
       for (const [family, date, values] of horizons) {
         if (date) gauge(family, values, Date.parse(date) / 1000)
       }
-      const tasks = store.db.prepare(TASKS_BY_TEAM).all() as {
-        team_id: string
-        n: number
-        blocked: number
-        oldest: string | null
-      }[]
-      for (const row of tasks) {
-        gauge('tasks_open', { team: row.team_id, stage: 'unknown' }, row.n)
-        gauge('tasks_blocked', { team: row.team_id, reason: 'unknown' }, row.blocked)
-        if (row.oldest) {
-          const age = Math.max(0, (now - Date.parse(row.oldest)) / 1000)
-          gauge('tasks_oldest_age_seconds', { team: row.team_id, stage: 'unknown' }, age, 'max')
-        }
-      }
+      // Quota per account alias, canonical incidents, and task gauges by current cause (process-workflow-observability D7).
+      workflowGauges(store.db, now, gauge)
       const mail = store.db.prepare(QUEUED_MAIL).all() as { team_id: string; state: string; n: number }[]
       for (const row of mail) gauge('mail_queued', { team: row.team_id, reason: row.state }, row.n)
       gauge('export_series', {}, bounds.expandedSeries())

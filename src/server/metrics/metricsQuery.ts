@@ -4,7 +4,9 @@
 //    baseline: tasks whose first-ever `done` falls in range (a MIN over each
 //    task's `done` transitions, so a task first done earlier never re-enters),
 //    status transitions, results and findings created, mail sent or delivered,
-//    message events, and turn usage ended in range;
+//    message events, and turn usage ended in range; tasks with an acceptance
+//    in range and every task still open (process-workflow-observability
+//    D1, 5.3);
 // 2. their history by id with no time bound — each cohort task's row, every
 //    transition, result, finding, recorded turn, and task mail of it — plus the
 //    agent starts of every session that did attributed work.
@@ -13,7 +15,9 @@
 // into the range) and park episodes opened before the range. A cohort task
 // created before the usage horizon (retention, or the team's first recorded
 // turn) has its tokens marked partial.
-// Pure reads; the family modules compute everything else.
+// Each accepted result's mechanism and every loaded task's canonical stage
+// rows (holds, pauses, assignments, findings: `stages/stageFacts.ts`) load in
+// the same transaction. Pure reads; the family modules compute everything else.
 import { readToolMeasurementStatus } from './toolMeasurementStatus'
 export { readToolMeasurementStatus } from './toolMeasurementStatus'
 import type { ToolMeasurementStatus } from '../../shared/processMetrics'
@@ -23,6 +27,9 @@ import type { LimitEvent } from '../../shared/routing'
 import { LIMIT_EVENT_READ_WINDOW_MS } from '../team/routing/limitEvents'
 import { mapStart, type AgentStartRow } from './provenanceRecorder'
 import { mapTurnUsage, TURN_USAGE_RETENTION_MS, type TurnUsageRow } from '../chat/chatTurnUsageStore'
+import { acceptanceMechanism, LANDING_OF_RESULT } from './observations/reconcile'
+import { loadPlanFacts, type PlanFacts } from './stages/planFacts'
+import { loadStageRows, type StageRows } from './stages/stageFacts'
 
 export interface MetricTask {
   id: string
@@ -45,6 +52,8 @@ export interface MetricResult {
   submitterSession: string
   createdAt: string
   acceptedAt: string | null
+  /** Who recorded the acceptance (`human`, `agent`, `system`); null when not accepted. */
+  acceptedByKind?: string | null
 }
 
 export interface MetricFinding {
@@ -106,6 +115,12 @@ export interface MetricsInputs {
   providerIds: Map<string, string>
   /** A session's profile when no start names it (chat_sessions). */
   sessionProfiles: Map<string, string>
+  /** Each accepted result's acceptance mechanism (D1): review/creator/system landing, as the foundation records it. */
+  acceptanceMechanisms?: Map<string, string>
+  /** Canonical stage rows of every loaded task (D2), for the Table P partition. */
+  stageRows?: StageRows
+  /** Plan stall episodes, applied revisions and capabilities over [loadFrom, end) (10.1). */
+  planFacts?: PlanFacts
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -136,6 +151,7 @@ const mapStatus = (row: Record<string, unknown>): MetricStatusEvent => ({
 const mapResult = (row: Record<string, unknown>): MetricResult => ({
   id: String(row.id), taskId: String(row.task_id), submitterKind: String(row.submitted_by_kind),
   submitterSession: String(row.submitted_by_session), createdAt: String(row.created_at), acceptedAt: text(row.accepted_at),
+  acceptedByKind: text(row.accepted_by_kind),
 })
 const mapFinding = (row: Record<string, unknown>): MetricFinding => ({
   id: String(row.id), taskId: String(row.task_id), resultId: String(row.result_id), verdict: String(row.verdict),
@@ -174,6 +190,12 @@ export function loadMetricsInputs(db: Database, teamId: string, loadFrom: number
       'SELECT DISTINCT task_id FROM team_task_results WHERE team_id = ? AND created_at >= ? AND created_at < ?',
       'SELECT DISTINCT task_id FROM team_task_findings WHERE team_id = ? AND created_at >= ? AND created_at < ?',
     ]) for (const row of db.prepare(query).all(teamId, from, to) as Array<{ task_id: string }>) taskIds.add(row.task_id)
+    // Acceptance cohorts and unfinished work (process-workflow-observability D1, 5.3): every task with an
+    // acceptance in range (its first or a later one), and every task still open, whatever its last event.
+    for (const row of db.prepare('SELECT DISTINCT task_id FROM team_task_results WHERE team_id = ? AND accepted_at >= ? AND accepted_at < ?')
+      .all(teamId, from, to) as Array<{ task_id: string }>) taskIds.add(row.task_id)
+    for (const row of db.prepare(`SELECT id FROM team_tasks WHERE team_id = ? AND created_at < ? AND status NOT IN ('done', 'cancelled')`)
+      .all(teamId, to) as Array<{ id: string }>) taskIds.add(row.id)
     const rangeUsage = (db.prepare('SELECT * FROM chat_turn_usage WHERE team_id = ? AND ended_at >= ? AND ended_at < ?')
       .all(teamId, from, to) as Record<string, unknown>[]).map(mapTurnUsage)
     const messages = new Map<string, MetricMessage>()
@@ -249,11 +271,21 @@ export function loadMetricsInputs(db: Database, teamId: string, loadFrom: number
     // unresolved ids stand in as their own provider.
     const providerIds = new Map([...profiles].map(profile => [profile, resolveProvider?.(profile, teamId) ?? profile]))
 
+    const acceptanceMechanisms = new Map<string, string>()
+    for (const result of results) {
+      if (result.acceptedAt === null) continue
+      const landing = result.acceptedByKind === 'system'
+        ? db.prepare(LANDING_OF_RESULT).get(result.taskId, result.id) as Record<string, unknown> | null : null
+      acceptanceMechanisms.set(result.id, acceptanceMechanism(landing, result.acceptedByKind))
+    }
+    const stageRows = loadStageRows(db, tasks.keys())
+
     const firstTurn = (db.prepare('SELECT MIN(ended_at) AS at FROM chat_turn_usage WHERE team_id = ?').get(teamId) as { at: string | null }).at
     const usageHorizon = Math.max(end - TURN_USAGE_RETENTION_MS, firstTurn ? Date.parse(firstTurn) : end)
 
     return {
       toolInputs,toolMeasurement:readToolMeasurementStatus(db),teamId, loadFrom, end, tasks, statusEvents, results, findings, messages, messageEvents, usage,
-      usageHorizon, starts, manifests, limitEvents, providerIds, sessionProfiles }
+      usageHorizon, starts, manifests, limitEvents, providerIds, sessionProfiles, acceptanceMechanisms, stageRows,
+      planFacts: loadPlanFacts(db, teamId, iso(loadFrom), to) }
   })()
 }
