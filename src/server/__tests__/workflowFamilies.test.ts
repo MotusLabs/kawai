@@ -171,6 +171,7 @@ test('a superseded execution ends at its successor, a fix runs to the next resul
   s.db.close()
 })
 
+// @covers: process-observations › Stage and execution state are independent › Intentional hold
 test('a plan hold and a blocked span outrank running work and are intentional waits', () => {
   const s = new Seed()
   s.task('t', 10)

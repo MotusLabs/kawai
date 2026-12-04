@@ -27,6 +27,7 @@ test('review queueing yields a queue investigation, never faster-model advice', 
   s.db.close()
 })
 
+// @covers: process-observations › Stage and execution state are independent › Intentional hold
 test('holds and dependencies are intentional waits with no faster-model advice; small samples are insufficient', () => {
   const s = new Seed()
   s.task('t', 10)
