@@ -1,4 +1,4 @@
-// @reads: openspec/changes/process-quota-history-and-incident-advice/design.md
+// @reads: openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md
 // Table R (process-quota-history-and-incident-advice D5/D6): advice records
 // through the production ManagerAdvice, queue, evaluator, stores and the
 // read-only team tools. Row text is checked against design.md (V1).
@@ -9,7 +9,7 @@ import { RECOMMENDATION_TOOL_NAMES, recommendationHandlers } from '../metrics/re
 import { TEAM_ALLOWED_TOOLS } from '../team/mailboxTools'
 import { adviceHarness, MIN, recommendations, T0, TEAM, type AdviceHarness } from './helpers/adviceHarness'
 
-const DESIGN = path.join(import.meta.dir, '../../../openspec/changes/process-quota-history-and-incident-advice/design.md')
+const DESIGN = path.join(import.meta.dir, '../../../openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md')
 
 let h!: AdviceHarness
 let extra: AdviceHarness[] = []

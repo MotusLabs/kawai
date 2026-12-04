@@ -1,4 +1,4 @@
-// @reads: openspec/changes/process-quota-history-and-incident-advice/design.md
+// @reads: openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md
 // Table S (process-quota-history-and-incident-advice D2, bindings B1–B6) at
 // the service seam: the production ManagerQuota and reader service over a
 // fresh database, reading through the production Z.AI pull with an injected
@@ -16,7 +16,7 @@ import {
   flush, serviceHarness, step, liveTrace, storedRows, sub, type ServiceHarness,
 } from './helpers/quotaServiceHarness'
 
-const DESIGN = path.join(import.meta.dir, '../../../openspec/changes/process-quota-history-and-incident-advice/design.md')
+const DESIGN = path.join(import.meta.dir, '../../../openspec/changes/archive/2026-12-04-process-quota-history-and-incident-advice/design.md')
 
 let h!: ServiceHarness
 let live = false
