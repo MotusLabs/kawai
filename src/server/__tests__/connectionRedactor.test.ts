@@ -274,6 +274,15 @@ describe('F1 — one raw-span model for the stream and the tail across every cut
     expect(wide.redactTail('warn QTOKключSynth end')).toBe(`warn ${REDACTED} end`)
   })
 
+  test('the stream withholds a chunk holding a replacement character only while a value is not ASCII', () => {
+    const wide = new ConnectionRedactor(['QTOKключSynth']).stream()
+    expect(wide.push('benign ') + wide.push('�A more') + wide.flush()).toBe(WITHHELD)
+    expect(wide.withheld()).toBe(true)
+    const narrow = new ConnectionRedactor(['QWXYZ-value']).stream()
+    expect(narrow.push('benign ') + narrow.push('�A more') + narrow.flush()).toBe('benign �A more')
+    expect(narrow.withheld()).toBe(false)
+  })
+
   // Values use uppercase letters only (short ones E and F), filler lowercase
   // letters that match no shape pattern, and every value is placed whole in
   // the raw stream S (some chained by shared characters, some nested), so

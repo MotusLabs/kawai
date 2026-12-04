@@ -6,7 +6,8 @@
 // two values sharing characters in one read and across reads, a UTF-8
 // character split between reads on stdout and on stderr, a short value
 // evicted by later benign output on either pipe, a timeout and a result frame
-// that stop capture mid-value, a helper holding stderr open past the leader's
+// that stop capture mid-value (or inside a value's multibyte character), an
+// undecodable byte beside a non-ASCII value, a helper holding stderr open past the leader's
 // exit, and a clean end of file that keeps its safe trailing text.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
@@ -122,6 +123,33 @@ describe('F1 the connection test releases output only where capture shows it saf
     const result = await run([out(`partial ${TOKEN.slice(0, 6)}`), { hang: true }], 1_500)
     expect(result).toMatchObject({ class: 'timeout', output: `partial ${REDACTED}` })
     expect(leaks(result.text, [TOKEN])).toEqual([])
+  })
+
+  // The reviewer's shape: an ASCII prefix then one multibyte character, the
+  // capture ending before that character or partway through its bytes.
+  test('a timeout that stops capture inside a multibyte character of a value withholds the prefix before it, as a cut before it does', async () => {
+    store.RELAY_TOKEN = 'QTOKzqxjлSynthTail'
+    const bytes = Buffer.from(`partial ${store.RELAY_TOKEN}`)
+    const at = bytes.indexOf(Buffer.from('л'))
+    const before = await run([out(bytes.subarray(0, at)), { hang: true }], 1_500)
+    const inside = await run([out(bytes.subarray(0, at + 1)), { hang: true }], 1_500)
+    expect(before).toMatchObject({ class: 'timeout', output: `partial ${REDACTED}` })
+    expect(inside).toMatchObject({ class: 'timeout', output: `partial ${REDACTED}` })
+    expect(leaks(inside.text, [store.RELAY_TOKEN])).toEqual([])
+  })
+
+  test('a clean end of file inside a multibyte character leaves the end undecided: the value prefix is withheld', async () => {
+    store.RELAY_TOKEN = 'QTOKzqxjлSynthTail'
+    const bytes = Buffer.from(`done ${store.RELAY_TOKEN}`)
+    const result = await run([out(bytes.subarray(0, bytes.indexOf(Buffer.from('л')) + 1))])
+    expect(result).toMatchObject({ class: 'relay-error', output: `done ${REDACTED}` })
+    expect(leaks(result.text, [store.RELAY_TOKEN])).toEqual([])
+  })
+
+  test('an undecodable byte on stdout while a value is not ASCII withholds the whole output', async () => {
+    store.RELAY_TOKEN = 'QTOKzqxjлSynthTail'
+    const result = await run([out('benign '), pause, out(Buffer.from([0xff, 0x41])), pause, out(` more\n${RESULT}\n`)])
+    expect(result).toMatchObject({ class: 'success', output: WITHHELD })
   })
 
   test('a result frame read before the end leaves the trailing value prefix undecided: withheld', async () => {
