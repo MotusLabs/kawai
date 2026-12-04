@@ -35,9 +35,8 @@ export interface CheckRecord {
    * files it skipped as unaffected. Absent on older records, on runs that
    * skipped the tier, and on explicit-file runs. */
   realTmux?: RecordRealTmuxSelection
-  /** Real-tmux files that failed once and passed when rerun alone, each with
-   * its first attempt's failing tests (check-time-optimization D3). Absent:
-   * no retries (older records too). */
+  /** Files that passed on a rerun, by tier, with first-attempt failing tests.
+   * An empty failure list means an unknown real-tmux first attempt. */
   retries?: RecordRetry[]
   /** Which property-case profile the unit step ran (D3/D4). Absent: unknown,
    * as on every record written before the profile existed. */
@@ -45,9 +44,12 @@ export interface CheckRecord {
 }
 
 export interface RecordRetry {
+  tier: 'main' | 'real-tmux'
   file: string
   failures: string[]
 }
+
+export const UNREADABLE_RETRIES_NOTE = "the record's retries are unreadable"
 
 export type CaseProfile = 'reduced' | 'full'
 
@@ -57,10 +59,12 @@ export function parseRetries(value: unknown): RecordRetry[] | null {
   const retries: RecordRetry[] = []
   for (const entry of value) {
     if (typeof entry !== 'object' || entry === null) return null
-    const { file, failures } = entry as Partial<RecordRetry>
+    const { tier = 'real-tmux', file, failures } = entry as Partial<RecordRetry>
+    if (tier !== 'main' && tier !== 'real-tmux') return null
     if (typeof file !== 'string' || file === '') return null
     if (!Array.isArray(failures) || !failures.every((failure) => typeof failure === 'string')) return null
-    retries.push({ file, failures: [...failures] })
+    if (tier === 'main' && failures.length === 0) return null
+    retries.push({ tier, file, failures: [...failures] })
   }
   return retries
 }
@@ -132,6 +136,18 @@ export function recordsDir(cwd: string): string {
  * file across worktrees, unlike mtime), or it does not describe a pass for
  * this key. A mangled file never reads as a recorded pass. */
 export function readRecord(dir: string, key: string, now = Date.now()): CheckRecord | null {
+  const read = inspectCheckRecord(dir, key, now)
+  return read?.kind === 'pass' ? read.record : null
+}
+
+type CheckRecordIdentity = Pick<CheckRecord, 'key' | 'treeId' | 'bun' | 'platform' | 'arch' | 'at'>
+type RecordRead =
+  | { kind: 'pass'; record: CheckRecord }
+  | { kind: 'unreadable-retries'; identity: CheckRecordIdentity }
+
+/** Distinguish malformed retry evidence from a missing pass for the check
+ * and result fact. Ordinary pass lookups still fail closed via readRecord. */
+export function inspectCheckRecord(dir: string, key: string, now = Date.now()): RecordRead | null {
   if (!KEY_PATTERN.test(key)) return null
   let raw: string
   try {
@@ -154,6 +170,16 @@ export function readRecord(dir: string, key: string, now = Date.now()): CheckRec
   if (typeof record.worktree !== 'string' || record.worktree === '') return null
   if (!Array.isArray(record.steps)) return null
   if (!record.steps.every((step) => isStep(step))) return null
+  const identity: CheckRecordIdentity = {
+    key,
+    treeId: typeof record.treeId === 'string' ? record.treeId : '',
+    bun: typeof record.bun === 'string' ? record.bun : '',
+    platform: typeof record.platform === 'string' ? record.platform : '',
+    arch: typeof record.arch === 'string' ? record.arch : '',
+    at: record.at,
+  }
+  const retries = record.retries === undefined ? [] : parseRetries(record.retries)
+  if (retries === null) return { kind: 'unreadable-retries', identity }
   // The test-list pointer is parsed but never invalidates the record: a
   // malformed `tests` on an otherwise good pass drops the pointer (the
   // record reads as list-less, run unknown upstream) instead of discarding
@@ -173,23 +199,18 @@ export function readRecord(dir: string, key: string, now = Date.now()): CheckRec
   }
   // Like the list pointer, a malformed selection drops only itself.
   const realTmux = record.realTmux === undefined ? null : parseRealTmuxSelection(record.realTmux)
-  // So do malformed retries and profile: absent or unreadable, a record
-  // reads as no retries and an unknown profile (I5).
-  const retries = record.retries === undefined ? null : parseRetries(record.retries)
   const caseProfile = isCaseProfile(record.caseProfile) ? record.caseProfile : null
   return {
-    key,
-    treeId: typeof record.treeId === 'string' ? record.treeId : '',
-    bun: typeof record.bun === 'string' ? record.bun : '',
-    platform: typeof record.platform === 'string' ? record.platform : '',
-    arch: typeof record.arch === 'string' ? record.arch : '',
-    at: record.at,
-    worktree: record.worktree,
-    steps: record.steps.map((step) => ({ name: step.name, ms: step.ms })),
-    ...(tests !== undefined ? { tests } : {}),
-    ...(realTmux !== null ? { realTmux } : {}),
-    ...(retries !== null && retries.length > 0 ? { retries } : {}),
-    ...(caseProfile !== null ? { caseProfile } : {}),
+    kind: 'pass',
+    record: {
+      ...identity,
+      worktree: record.worktree,
+      steps: record.steps.map((step) => ({ name: step.name, ms: step.ms })),
+      ...(tests !== undefined ? { tests } : {}),
+      ...(realTmux !== null ? { realTmux } : {}),
+      ...(retries.length > 0 ? { retries } : {}),
+      ...(caseProfile !== null ? { caseProfile } : {}),
+    },
   }
 }
 
@@ -214,24 +235,34 @@ function isStep(step: unknown): step is CheckStep {
  * unreadable directory holds no records, and a file that is not a
  * well-formed record is skipped, never thrown. */
 export function recordsForTree(dir: string, treeId: string, now = Date.now()): CheckRecord[] {
+  return inspectTreeCheckRecords(dir, treeId, now).passes
+}
+
+export function inspectTreeCheckRecords(dir: string, treeId: string, now = Date.now()): {
+  passes: CheckRecord[]
+  unreadableRetries: CheckRecordIdentity[]
+} {
+  const passes: CheckRecord[] = []
+  const unreadableRetries: CheckRecordIdentity[] = []
   let names: string[]
   try {
     names = fs.readdirSync(dir)
   } catch {
-    return []
+    return { passes, unreadableRetries }
   }
-  const records: CheckRecord[] = []
   for (const name of names) {
     if (!/^[0-9a-f]{64}\.json$/.test(name)) continue
-    const record = readRecord(dir, name.slice(0, -'.json'.length), now)
-    if (record === null || record.treeId !== treeId) continue
-    records.push(record)
+    const read = inspectCheckRecord(dir, name.slice(0, -'.json'.length), now)
+    if (read === null) continue
+    if (read.kind === 'pass' && read.record.treeId === treeId) passes.push(read.record)
+    if (read.kind === 'unreadable-retries' && read.identity.treeId === treeId) unreadableRetries.push(read.identity)
   }
-  return records.sort((a, b) => {
+  passes.sort((a, b) => {
     const byAt = Date.parse(b.at) - Date.parse(a.at)
     if (byAt !== 0) return byAt
     return a.key < b.key ? -1 : a.key > b.key ? 1 : 0
   })
+  return { passes, unreadableRetries }
 }
 
 /** Remove the record for `key`, whatever wrote it, and its test list with

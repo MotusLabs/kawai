@@ -23,6 +23,9 @@ const name = process.argv[2]
 const dir = process.env.HOOK_STUB_DIR
 fs.appendFileSync(path.join(dir, 'log'), 'step:' + name + '\\n')
 if (fs.existsSync(path.join(dir, 'dirty-' + name))) fs.writeFileSync('stray-' + name + '.txt', 'x')
+if (name === 'test' && process.env.KAWAI_TEST_JUNIT_DIR) {
+  fs.writeFileSync(path.join(process.env.KAWAI_TEST_JUNIT_DIR, 'planned.json'), '{"reports":[]}')
+}
 process.exit(fs.existsSync(path.join(dir, 'fail-' + name)) ? 1 : 0)
 `
 
@@ -55,7 +58,7 @@ export interface HookRepo {
   clearRequests(): void
   commit(args: string[]): RunResult
   push(args: string[]): RunResult
-  check(): RunResult
+  check(args?: string[]): RunResult
   records(): string[]
   remove(): void
 }
@@ -167,7 +170,7 @@ export function createHookRepo(): HookRepo {
     },
     commit: (args) => spawn(['git', ...IDENTITY, 'commit', ...args], repo, stubDir),
     push: (args) => spawn(['git', 'push', ...args], repo, stubDir),
-    check: () => spawn(['bun', 'run', 'check'], repo, stubDir),
+    check: (args = []) => spawn(['bun', 'run', 'check', ...args], repo, stubDir),
     records: () =>
       fs.existsSync(recordsPath)
         ? fs.readdirSync(recordsPath).filter((name) => /^[0-9a-f]{64}\.json$/.test(name)).sort()

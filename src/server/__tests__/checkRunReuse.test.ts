@@ -10,7 +10,6 @@ import path from 'node:path'
 import { runGit } from '../git/gitCommand'
 import { runCheck, type CheckStepSpec, type SpawnRequest } from '../../../scripts/lib/checkRun'
 import { writePlannedReports } from '../../../scripts/lib/junitReports'
-import { writeRetriesRecord } from '../../../scripts/lib/realTmuxRetries'
 import { computeContentKey } from '../checks/checkKey'
 import { readRecord, recordsDir, writeRecord, type CaseProfile, type CheckRecord } from '../checks/checkRecords'
 
@@ -89,7 +88,7 @@ describe('record fields (task 3.4)', () => {
     expect(record!.caseProfile).toBeUndefined()
   })
 
-  test('malformed retries or profile drop only themselves', () => {
+  test('a malformed profile drops only itself', () => {
     const dir = recordsDir(repo)
     fs.mkdirSync(dir, { recursive: true })
     const k = key()
@@ -97,7 +96,7 @@ describe('record fields (task 3.4)', () => {
       path.join(dir, `${k}.json`),
       JSON.stringify({
         key: k, at: new Date().toISOString(), worktree: repo, steps: [],
-        retries: [{ file: 3 }], caseProfile: 'half',
+        caseProfile: 'half',
       })
     )
     const record = readRecord(dir, k)
@@ -116,15 +115,19 @@ describe('record fields (task 3.4)', () => {
       spawn: async (request) => {
         const reports = request.env.KAWAI_TEST_JUNIT_DIR
         if (request.command.includes('test') && reports !== undefined) {
-          writePlannedReports(reports, ['0-parallel-x.junit.xml'])
-          writeRetriesRecord(reports, [{ file, failures: ['coalescing > orders output'] }])
+          const replaces = '0-real-tmux-x.junit.xml'
+          const report = '1-real-tmux-rerun-x.junit.xml'
+          writePlannedReports(reports, [replaces, report], [{ tier: 'real-tmux', file, report, replaces }])
+          const junit = (result: string) => `<testsuites><testsuite file="${file}"><testsuite name="coalescing" line="1"><testcase name="orders output">${result}</testcase></testsuite></testsuite></testsuites>`
+          fs.writeFileSync(path.join(reports, replaces), junit('<failure/>'))
+          fs.writeFileSync(path.join(reports, report), junit(''))
         }
         return 0
       },
     })
     expect(outcome.kind).toBe('passed')
     const record = readRecord(recordsDir(repo), key())
-    expect(record?.retries).toEqual([{ file, failures: ['coalescing > orders output'] }])
+    expect(record?.retries).toEqual([{ tier: 'real-tmux', file, failures: ['coalescing > orders output'] }])
     expect(record?.caseProfile).toBe('reduced')
   })
 

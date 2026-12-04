@@ -17,10 +17,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { initPlanRepository, serveDeltas, validateUntilReady } from './fixtures/planWalkthrough'
+import { clickTeamTab, ensureSessions } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 async function createChat(page: Page, root: string, name: string, group: string) {
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Project Path').fill(root)
@@ -134,7 +136,7 @@ test('inspect, approve, a stale second-tab approval, a linked task, and completi
     await expect(panel.getByTestId('plan-revision-list')).toContainText('Revision 2 — In review')
 
     // 3. A linked task from the task form: In progress.
-    await page.getByTestId('team-tab-tasks').click()
+    await clickTeamTab(page, 'tasks')
     const tasks = page.getByTestId('team-tasks')
     await tasks.locator('summary', { hasText: 'New task' }).click()
     await tasks.getByLabel('Task title').fill('Build the plan API')
@@ -146,7 +148,7 @@ test('inspect, approve, a stale second-tab approval, a linked task, and completi
     await tasks.getByTestId('task-create-button').click()
     await expect(tasks.getByRole('button', { name: 'Mark done' })).toBeVisible()
     // The Plans tab opens on its list (the URL names no plan).
-    await page.getByTestId('team-tab-plans').click()
+    await clickTeamTab(page, 'plans')
     const plans = page.getByTestId('team-plans')
     const row = plans.getByTestId('plan-list').getByRole('button', { name: /Wave C/ })
     await expect(row).toContainText('In progress')
@@ -160,7 +162,7 @@ test('inspect, approve, a stale second-tab approval, a linked task, and completi
     await plans.getByTestId('plan-change-plan-api').getByRole('button', { name: 'Build the plan API' }).click()
     await page.getByTestId('team-tasks').getByRole('button', { name: 'Mark done' }).click()
     await expect(page.getByTestId('team-tasks').getByRole('button', { name: 'Reopen' })).toBeVisible()
-    await page.getByTestId('team-tab-plans').click()
+    await clickTeamTab(page, 'plans')
     await row.click()
     await expect(plans.getByTestId('plan-change-plan-api').getByTestId('plan-change-status')).toHaveText('Done')
 

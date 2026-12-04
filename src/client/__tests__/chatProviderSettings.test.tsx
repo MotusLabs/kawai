@@ -2,14 +2,22 @@
 // the client): a write-only editor over /api/settings/credentials. A fake
 // server keeps the store's VALUES server-side only and answers with
 // value-free listings, so every assertion that no value renders back is
-// against a server that really holds one.
+// against a server that really holds one. The name rows (refuse-proto-env-name)
+// go further: the form talks to the real credential routes over a real store.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { CredentialListing, CredentialListingRow } from '@shared/credentials'
 import SettingsModal from '../components/SettingsModal'
 import ChatProviderSettings, { type ChatProviderSettingsHandle } from '../components/ChatProviderSettings'
 import { STORE_NAME } from '../../server/chat/credentialStoreDocument'
+import { CredentialComposition } from '../../server/chat/credentialComposition'
+import { createCredentialStore } from '../../server/chat/credentialStore'
+import { mountCredentialRoutes } from '../../server/routes/credentials'
+import { Hono } from 'hono'
 import { createRef } from 'react'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 interface Recorded {
   method: string
@@ -24,6 +32,8 @@ let requests: Recorded[]
 let store: Map<string, { kind: 'launch-env' | 'secret-source'; value: string }>
 let failNext: { status: number; code: string; error: string } | null
 let durable: boolean
+/** Homes of the real servers a test started (removed after each test). */
+let serverHomes: string[]
 
 function listing(): CredentialListing {
   const rows: CredentialListingRow[] = [...store.entries()].map(([name, entry]) => ({
@@ -36,6 +46,7 @@ beforeEach(() => {
   requests = []
   failNext = null
   durable = true
+  serverHomes = []
   store = new Map([['ANTHROPIC_AUTH_TOKEN', { kind: 'secret-source', value: SECRET }], ['ANTHROPIC_BASE_URL', { kind: 'launch-env', value: 'https://gw.example' }]])
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -67,7 +78,28 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch
+  for (const home of serverHomes) fs.rmSync(home, { recursive: true, force: true })
 })
+
+/** The real credential routes over a real store in a disposable home — the
+ * form's server. The component has no name rule of its own (A3,
+ * refuse-proto-env-name), so these rows take their refusals from the server
+ * code, never from a hand-written answer. */
+function realServer(): { storePath: string; names: () => string[] } {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-cred-form-'))
+  serverHomes.push(home)
+  const storePath = path.join(home, '.kawai', 'credentials.json')
+  const store = createCredentialStore(storePath, { retainSecretNames: { retainSecretName: () => {} } })
+  const app = new Hono()
+  mountCredentialRoutes(app, {
+    store, composition: new CredentialComposition({ store, seed: {} }),
+    registered: () => new Set(), migration: () => ({ state: 'none', text: null, skipped: [], ignored: [] }),
+  })
+  const other = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).includes('/api/settings/credentials') ? app.request(String(input), init) : other(input, init)) as typeof fetch
+  return { storePath, names: () => store.list().entries.map(entry => entry.name).sort() }
+}
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 6; i++) await Promise.resolve()
@@ -236,8 +268,10 @@ describe('ChatProviderSettings — the write-only credential section', () => {
   })
 
   // Every Object.prototype name the store's launch-env name grammar accepts
-  // (constructor, __proto__, toString, …): an untouched row reads no
-  // inherited value through the one typed-value accessor (F2).
+  // (constructor, toString, …): an untouched row reads no inherited value
+  // through the one typed-value accessor (F2). __proto__ is not one of them:
+  // the store refuses the name (refuse-proto-env-name), so its form row below
+  // is the refusal.
   const PROTOTYPE_NAMES = Object.getOwnPropertyNames(Object.prototype).filter(name => STORE_NAME.test(name)).sort()
   const untouchedRow = (name: string) => async () => {
     store.set(name, { kind: 'launch-env', value: 'zq-stored' })
@@ -270,7 +304,54 @@ describe('ChatProviderSettings — the write-only credential section', () => {
   test('an untouched __defineSetter__ row starts empty with Set disabled, and Enter and Save write nothing (F2)', untouchedRow('__defineSetter__'))
   test('an untouched __lookupGetter__ row starts empty with Set disabled, and Enter and Save write nothing (F2)', untouchedRow('__lookupGetter__'))
   test('an untouched __lookupSetter__ row starts empty with Set disabled, and Enter and Save write nothing (F2)', untouchedRow('__lookupSetter__'))
-  test('an untouched __proto__ row starts empty with Set disabled, and Enter and Save write nothing (F2)', untouchedRow('__proto__'))
+  // The form against the real server: type a name and a value, pick the kind, Add.
+  const addVariable = async (name: string, kind: 'launch-env' | 'secret-source' = 'launch-env') => {
+    const server = realServer()
+    const renderer = await render()
+    await type(byLabel(renderer, 'New variable name'), name)
+    await type(byLabel(renderer, 'New variable value'), SECRET)
+    await act(async () => { byLabel(renderer, 'New variable kind').props.onChange({ target: { value: kind } }) })
+    await click(byTestId(renderer, 'credential-add')[0]!)
+    return { renderer, server }
+  }
+  const INVALID_NAME = 'The variable name is not a valid environment variable name.'
+
+  // @covers: provider-credentials › `__proto__` is not a credential or launch-env name › Store writes refuse `__proto__`
+  test('the form shows the server\'s invalid-name refusal for __proto__ as either kind, and nothing is stored', async () => {
+    for (const kind of ['launch-env', 'secret-source'] as const) {
+      const { renderer, server } = await addVariable('__proto__', kind)
+      const alert = byTestId(renderer, 'chat-provider-error')[0]!
+      expect({ kind, role: alert.props.role, text: alert.children.join('') }).toEqual({ kind, role: 'alert', text: INVALID_NAME })
+      // No row and no store file; the typed name stays. As after any
+      // refusal, the typed value stays in its own password input, nowhere else.
+      expect(byTestId(renderer, 'credential-row-__proto__')).toHaveLength(0)
+      expect(alert.children.join('')).not.toContain(SECRET)
+      expect(byLabel(renderer, 'New variable value').props.type).toBe('password')
+      expect(byLabel(renderer, 'New variable value').props.value).toBe(SECRET)
+      expect(byLabel(renderer, 'New variable name').props.value).toBe('__proto__')
+      expect(server.names()).toEqual([])
+      expect(fs.existsSync(server.storePath)).toBe(false)
+      renderer.unmount()
+    }
+  })
+
+  const savedRow = (name: string) => async () => {
+    const { renderer, server } = await addVariable(name)
+    expect(byTestId(renderer, 'chat-provider-error')).toHaveLength(0)
+    expect(byTestId(renderer, 'credential-outcome')[0]!.children.join('')).toBe('Saved. It applies at the next agent launch.')
+    const row = byTestId(renderer, `credential-row-${name}`)[0]!
+    expect(row.findAll((n) => typeof n.type === 'string' && n.props.className === 'text-muted')[0]!.children.join(''))
+      .toBe('Launch variable · set · Saved here')
+    // Listed by name only, on screen and in a fresh input.
+    expect(rendered(renderer)).not.toContain(SECRET)
+    expect(byLabel(renderer, `New value for ${name}`).props.value).toBe('')
+    expect(server.names()).toEqual([name])
+    expect(JSON.parse(fs.readFileSync(server.storePath, 'utf8'))).toEqual({ version: 1, entries: { [name]: { kind: 'launch-env', value: SECRET } } })
+    renderer.unmount()
+  }
+  test('the form saves constructor as a launch variable and lists it by name only', savedRow('constructor'))
+  test('the form saves prototype as a launch variable and lists it by name only', savedRow('prototype'))
+  test('the form saves a mixed-case legacy name as a launch variable and lists it by name only', savedRow('Mixed_Legacy_Name'))
   test('an untouched constructor row starts empty with Set disabled, and Enter and Save write nothing (F2)', untouchedRow('constructor'))
   test('an untouched hasOwnProperty row starts empty with Set disabled, and Enter and Save write nothing (F2)', untouchedRow('hasOwnProperty'))
   test('an untouched isPrototypeOf row starts empty with Set disabled, and Enter and Save write nothing (F2)', untouchedRow('isPrototypeOf'))
@@ -279,9 +360,27 @@ describe('ChatProviderSettings — the write-only credential section', () => {
   test('an untouched toString row starts empty with Set disabled, and Enter and Save write nothing (F2)', untouchedRow('toString'))
   test('an untouched valueOf row starts empty with Set disabled, and Enter and Save write nothing (F2)', untouchedRow('valueOf'))
 
-  test('the prototype-name table covers constructor and __proto__', () => {
+  const REFUSED = '__proto__'
+  test('the prototype-name table covers constructor and every other admitted Object.prototype name, with __proto__ refused', () => {
     // Exactly the names with a literal test above: a runtime adding one fails here.
-    expect(PROTOTYPE_NAMES).toEqual(['__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__', '__proto__', 'constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', 'toString', 'valueOf'])
+    expect(PROTOTYPE_NAMES).toEqual(['__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__', 'constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', 'toString', 'valueOf'])
+    // The rule itself refuses the exact spelling, whatever the table above.
+    expect(STORE_NAME.test(REFUSED)).toBe(false)
+  })
+
+  test('a __proto__ migration skip says the name is not a variable name, never that the store holds it', async () => {
+    const base = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/api/settings/credentials')) return base(input, init)
+      return Response.json({
+        store: { ok: true }, rows: [],
+        migration: { state: 'complete', text: null, skipped: ['OLD_NAME', '__proto__'], ignored: [] },
+      } satisfies CredentialListing)
+    }) as typeof fetch
+    const renderer = await render()
+    expect(byTestId(renderer, 'credential-migration-skipped')[0]!.children.join(''))
+      .toBe('Legacy Settings OLD_NAME not migrated: the store already holds OLD_NAME. Legacy Settings __proto__ not migrated: __proto__ is not a valid variable name.')
+    renderer.unmount()
   })
 
   test('the listing shows a store failure, migration skips, and a collision by name only', async () => {

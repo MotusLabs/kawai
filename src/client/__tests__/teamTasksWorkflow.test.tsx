@@ -17,7 +17,8 @@ const summary = (id: string, extra: Partial<TeamTaskSummary> = {}): TeamTaskSumm
 })
 const row = (id: string, extra: Partial<TeamTaskRow> = {}): TeamTaskRow => ({
   id, title: `Task ${id}`, status: 'open', stage: 'unstarted', accountable: null, groupId: null, worktree: null,
-  waitingReason: null, needsReevaluation: false, acknowledgement: null, nextAction: null, requiresHuman: false, ...extra,
+  waitingReason: null, needsReevaluation: false, acknowledgement: null, nextAction: null, requiresHuman: false,
+  stageSince: '2026-10-14T00:00:00.000Z', reworkRounds: 0, planId: null, reworkStuck: false, ...extra,
 })
 
 const tasks = [summary('a'), summary('b', { status: 'blocked' }), summary('c', { status: 'done' }), summary('d')]

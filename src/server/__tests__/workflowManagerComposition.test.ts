@@ -61,7 +61,7 @@ async function open(router: ChatConnections, repo: string) {
 
 const digests = (s: Snapshot) => s.workflow!.digests.map(d => ({ date: d.localDate, kind: d.kind })).sort((a, b) => a.date.localeCompare(b.date))
 
-// @covers: process-reports › Daily digests complement agent reports › Restart after scheduled time
+// @covers: process-recommendations › Each team receives one daily reassessment digest › Restart after scheduled time
 // @covers: process-recommendations › Recommendations share the existing Metrics and report surfaces › Agent reads advice
 test('CP2: the manager starts and stops the digest scheduler; DG-8, DG-1 and DG-4 reach the Metrics subscription; commands route; agents read', async () => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-workflow-manager-')))

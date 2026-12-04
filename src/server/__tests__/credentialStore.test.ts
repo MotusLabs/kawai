@@ -121,7 +121,7 @@ describe('name admission', () => {
     expect(store.resolve(name)).toBe('v')
   })
 
-  const invalidAnywhere = ['1abc', 'a-b', 'a b', '', 'a.b']
+  const invalidAnywhere = ['1abc', 'a-b', 'a b', '', 'a.b', '__proto__']
   test.each(invalidAnywhere)('name %j is invalid for both kinds', async (name) => {
     const store = createCredentialStore(sp())
     await expectCodeAsync(store.set(name, 'v', 'launch-env'), 'invalid-name')
@@ -181,6 +181,8 @@ const malformedDocs: [string, string][] = [
   ['non-string value', '{"version":1,"entries":{"A":{"kind":"launch-env","value":1}}}'],
   ['nul in stored value', '{"version":1,"entries":{"A":{"kind":"launch-env","value":"a\\u0000b"}}}'],
   ['invalid stored name', '{"version":1,"entries":{"1bad":{"kind":"launch-env","value":"v"}}}'],
+  ['stored __proto__ launch-env name', '{"version":1,"entries":{"__proto__":{"kind":"launch-env","value":"v"}}}'],
+  ['stored __proto__ secret-source name', '{"version":1,"entries":{"__proto__":{"kind":"secret-source","value":"v"}}}'],
   ['secret-source lowercase name', '{"version":1,"entries":{"api_key":{"kind":"secret-source","value":"v"}}}'],
 ]
 
@@ -514,41 +516,30 @@ describe('missing parents', () => {
 // CORE R3 corrections: own-entry preservation (B-1), fixed ensureParent boundary
 // (B-2), missing-not-unreadable parents (N-1), single descriptor close (N-2),
 // and refuse-before-parent-creation (N-3).
-describe('B-1 own-entry preservation (admit reserved names)', () => {
-  test('__proto__ set roundtrips through disk, list, resolve, and a fresh factory', async () => {
-    const store = createCredentialStore(sp())
-    expect(await store.set('__proto__', 'v1', 'launch-env')).toEqual({
-      applied: true,
-      durable: true,
-    })
-    const parsed = JSON.parse(realFs.readFileSync(sp(), 'utf8'))
-    expect(Object.keys(parsed.entries)).toContain('__proto__')
-    expect(parsed.entries['__proto__']).toEqual({ kind: 'launch-env', value: 'v1' })
-    expect(store.list().entries.map((entry) => entry.name)).toContain('__proto__')
-    expect(store.resolve('__proto__')).toBe('v1')
-    const fresh = createCredentialStore(sp())
-    expect(fresh.resolve('__proto__')).toBe('v1')
-    expect(fresh.list().entries.map((entry) => entry.name)).toContain('__proto__')
+describe('B-1 own-entry preservation (reserved names)', () => {
+  // __proto__ is not a variable name (refuse-proto-env-name A1): the store
+  // refuses it at every admission and a document holding it is malformed.
+  // The names-through-sources table is credentialProtoName.test.ts.
+  test('__proto__ is an invalid name: set, reclassify, and clear refuse it and write nothing', async () => {
+    const { collaborator, names } = recorder()
+    const store = createCredentialStore(sp(), { retainSecretNames: collaborator })
+    await expectCodeAsync(store.set('__proto__', 'v1', 'launch-env'), 'invalid-name')
+    await expectCodeAsync(store.set('__proto__', 'v1', 'secret-source'), 'invalid-name')
+    await expectCodeAsync(store.reclassify('__proto__', 'launch-env'), 'invalid-name')
+    await expectCodeAsync(store.clear('__proto__'), 'invalid-name')
+    expect(names).toEqual([])
+    expect(realFs.existsSync(sp())).toBe(false)
   })
 
-  test('a stored own __proto__ survives an unrelated set', async () => {
+  test('a document holding __proto__ reads as malformed: an unrelated set refuses and the bytes stand', async () => {
     const raw =
       '{"version":1,"entries":{"__proto__":{"kind":"launch-env","value":"p"},"b":{"kind":"launch-env","value":"q"}}}'
-    realFs.writeFileSync(sp(), raw)
-    realFs.chmodSync(sp(), 0o600)
+    writeRaw(sp(), raw)
     const store = createCredentialStore(sp())
-    expect(store.status()).toEqual({ ok: true })
-    expect(store.resolve('__proto__')).toBe('p')
-    expect((await store.set('c', 'r', 'launch-env')).applied).toBe(true)
-    const parsed = JSON.parse(realFs.readFileSync(sp(), 'utf8'))
-    expect(Object.keys(parsed.entries).sort()).toEqual(['__proto__', 'b', 'c'])
-    expect(parsed.entries['__proto__']).toEqual({ kind: 'launch-env', value: 'p' })
-    expect(store.resolve('__proto__')).toBe('p')
-    expect(store.list().entries.map((entry) => entry.name).sort()).toEqual([
-      '__proto__',
-      'b',
-      'c',
-    ])
+    expect(store.status()).toEqual({ ok: false, reason: 'malformed' })
+    expect(store.resolve('b')).toBeUndefined()
+    await expectCodeAsync(store.set('c', 'r', 'launch-env'), 'malformed')
+    expect(realFs.readFileSync(sp(), 'utf8')).toBe(raw)
   })
 
   test('constructor and toString control keys roundtrip as own entries', async () => {

@@ -19,6 +19,7 @@ import type { ChatConnection } from '../chat/ChatConnections'
 import type { TeamIdentity } from './teamIdentity'
 import { WorkspaceRead } from './workspaceRead'
 import { runTeamSetup, setupPreview } from './teamSetup'
+import { acknowledgeRework, setReworkThreshold, type ReworkCommandHost } from './reworkCommands'
 
 type WorkspaceClientMessage = Extract<ClientMessage, { type: `team-workspace-${string}` }>
 
@@ -189,8 +190,21 @@ export class WorkspaceConnections {
     if (result.created.length > 0) this.publish(team.teamId)
   }
 
+  /** The rework commands' host (team-workspace-redesign D5): a stale ack also refreshes its sender. */
+  private get rework(): ReworkCommandHost {
+    return {
+      manager: this.manager,
+      publish: (team, refresh) => {
+        if (refresh) this.lastSent.get(refresh.connection)?.delete(refresh.teamPath)
+        this.publish(team.teamId)
+      },
+    }
+  }
+
   async handle(connection: ChatConnection, message: WorkspaceClientMessage) {
     if (message.type === 'team-workspace-approval-default-set') return this.setApprovalDefault(connection, message)
+    if (message.type === 'team-workspace-rework-threshold-set') return setReworkThreshold(this.rework, connection, message)
+    if (message.type === 'team-workspace-rework-ack') return acknowledgeRework(this.rework, connection, message)
     if (message.type === 'team-workspace-setup-preview') return this.setupPreview(connection, message.teamPath)
     if (message.type === 'team-workspace-setup-run') return this.setupRun(connection, message.teamPath)
     const { teamPath } = message

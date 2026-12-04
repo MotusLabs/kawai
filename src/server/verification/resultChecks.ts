@@ -13,7 +13,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { runGitAsync, type GitCommandResult } from '../git/gitCommand'
-import { RECORDS_DIR_NAME, recordsForTree } from '../checks/checkRecords'
+import { RECORDS_DIR_NAME, UNREADABLE_RETRIES_NOTE, inspectTreeCheckRecords, type CheckRecord } from '../checks/checkRecords'
 import { testTitles } from '../checks/testTitles'
 import { parseCitation, type CitationOutcome, type CoverageMap } from '../../shared/coverageMaps'
 import type { ResultCheckFacts, ResultHeadRelation } from '../../shared/teamTasks'
@@ -268,22 +268,30 @@ async function readRecorded(
   if (!commonResult.ok) return { ...base, note: 'the repository check records are unreadable' }
   const common = commonResult.stdout.trim()
   const dir = path.isAbsolute(common) ? common : path.join(repoRoot, common)
-  let records: ReturnType<typeof recordsForTree>
+  let scan: ReturnType<typeof inspectTreeCheckRecords>
   try {
-    records = recordsForTree(path.join(dir, RECORDS_DIR_NAME), tree)
+    scan = inspectTreeCheckRecords(path.join(dir, RECORDS_DIR_NAME), tree)
   } catch {
     return { ...base, note: 'the check records could not be read' }
   }
   const showResult = await git(['show', `${sha}:.bun-version`], { cwd: repoRoot })
   const commitBun = showResult.ok ? trimmed(showResult) : null
-  if (records.length === 0) {
-    return { ...base, commitBun, status: 'warn', note: 'no full check passed for this tree' }
-  }
-  const newest = records[0]
-  const matching = records.find(record =>
-    (commitBun === null || record.bun === commitBun) && record.platform === host.platform && record.arch === host.arch)
+  const { passes, unreadableRetries } = scan
+  const matches = (record: Pick<CheckRecord, 'bun' | 'platform' | 'arch'>) =>
+    (commitBun === null || record.bun === commitBun) && record.platform === host.platform && record.arch === host.arch
+  const matching = passes.find(matches)
   if (matching !== undefined) {
-    return { status: 'pass', recordBun: matching.bun, recordAt: matching.at, commitBun, note: null }
+    const retries = matching.retries ?? []
+    const note = retries.length === 0 ? null
+      : `passed after retrying ${retries.length} file${retries.length === 1 ? '' : 's'}: ${retries.map(({ file, tier }) => `${file} (${tier})`).join(', ')}`
+    return { status: 'pass', recordBun: matching.bun, recordAt: matching.at, commitBun, note }
+  }
+  const newest = passes[0]
+  if (unreadableRetries.some(matches) || (newest === undefined && unreadableRetries.length > 0)) {
+    return { ...base, status: 'warn', commitBun, note: UNREADABLE_RETRIES_NOTE }
+  }
+  if (newest === undefined) {
+    return { ...base, commitBun, status: 'warn', note: 'no full check passed for this tree' }
   }
   const note = commitBun !== null
     ? `the newest pass ran under Bun ${newest.bun}; the commit pins ${commitBun}`

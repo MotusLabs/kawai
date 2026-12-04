@@ -44,7 +44,7 @@ const push = (recommendations: ProcessRecommendationDetail[]) => act(() => {
 })
 
 const mount = () => {
-  const location = { teamKey: '/repo', tab: 'metrics' as const, window: '7d' }
+  const location = { teamKey: '/repo', tab: 'insights' as const, window: '7d' }
   useTeamLocationStore.setState({ location })
   let renderer!: TestRenderer.ReactTestRenderer
   act(() => {

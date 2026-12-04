@@ -44,7 +44,7 @@ test('the default handler names the recommendation for the team\'s Metrics view 
   ;(globalThis as { window?: unknown }).window = { location }
   openAdviceInMetrics('rec-9')
   expect(useMetricsStore.getState().revealedAdvice).toEqual({ '/repo': 'rec-9' })
-  expect(location.hash).toBe(teamHashOf({ teamKey: '/repo', tab: 'metrics' }))
+  expect(location.hash).toBe(teamHashOf({ teamKey: '/repo', tab: 'insights' }))
   // Off a team page nothing is named or moved.
   const away = { hash: '#/chat/1' }
   ;(globalThis as { window?: unknown }).window = { location: away }

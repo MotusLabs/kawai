@@ -86,10 +86,26 @@ export function exercisesProblems(declarations: readonly RealTmuxDeclaration[], 
   return problems
 }
 
+/** Find the merge-base using only the local tracking ref. */
+export function findMergeBase(cwd: string): string | null {
+  const base = runGit(['merge-base', 'HEAD', SELECTION_BASE_REF], { cwd })
+  return base.ok ? base.stdout.trim() || null : null
+}
+
+/** Only these candidate test files may rerun. An ignored but untracked file
+ * is still untracked, and a failed diff or index read proves no file safe. */
+export function changedTestFiles(cwd: string, mergeBase: string, files: string[]): string[] {
+  const diff = runGit(['--literal-pathspecs', 'diff', '--name-only', '--no-renames', '-z', mergeBase, '--', ...files], { cwd })
+  const index = runGit(['--literal-pathspecs', 'ls-files', '--cached', '-z', '--', ...files], { cwd })
+  if (!diff.ok || !index.ok) return files
+  const changed = new Set(diff.stdout.split('\0'))
+  const tracked = new Set(index.stdout.split('\0'))
+  return files.filter((file) => changed.has(file) || !tracked.has(file))
+}
+
 /** The merge-base and the changed set; a null merge-base means every file runs. */
 export function changedSet(cwd: string): { mergeBase: string | null; changed: string[] } {
-  const base = runGit(['merge-base', 'HEAD', SELECTION_BASE_REF], { cwd })
-  const mergeBase = base.ok ? base.stdout.trim() || null : null
+  const mergeBase = findMergeBase(cwd)
   if (mergeBase === null) return { mergeBase: null, changed: [] }
   const diff = runGit(['diff', '--name-only', '--no-renames', '-z', mergeBase, '--'], { cwd })
   const untracked = runGit(['ls-files', '--others', '--exclude-standard', '-z'], { cwd })

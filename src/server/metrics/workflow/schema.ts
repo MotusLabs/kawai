@@ -146,8 +146,8 @@ export const WORKFLOW_TABLES = [
   'process_digests', 'process_digest_misses', 'process_experiments', 'process_experiment_members',
 ] as const
 
-// Placeholder until team-workspace-redesign's migration 32 lands: renumber to the next free version at that merge.
-export const WORKFLOW_MIGRATION_VERSION = 32
+// After team-workspace-redesign's migration 32 (`team-rework-settings`).
+export const WORKFLOW_MIGRATION_VERSION = 33
 
 export const processWorkflowMigration: Migration = {
   version: WORKFLOW_MIGRATION_VERSION,

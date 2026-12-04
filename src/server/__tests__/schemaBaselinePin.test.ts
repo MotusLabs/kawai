@@ -42,7 +42,8 @@
 // nullable `handoff_id` on drafts and revisions (with `lineage_id` on drafts);
 // migration 30 (`decision-bound-task-publication`) adds the decision publication link and receipt table;
 // migration 31 (`process-quota-history-and-advice`) the quota history and the
-// recommendation, assessment, evidence, and gap tables.
+// recommendation, assessment, evidence, and gap tables; migration 32
+// (`team-rework-settings`) the team settings and rework acknowledgement tables.
 import { expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { initDatabase } from '../db'
@@ -669,9 +670,18 @@ const migration31: SchemaShape['tables'] = {
   },
 }
 
+// Migration 32 (`team-rework-settings`, team-workspace-redesign D5): the team settings row and the rework acknowledgement ledger.
+const migration32: SchemaShape['tables'] = {
+  team_settings: { columns: [column('team_id', 0, 1), integer('rework_alert_rounds'), column('updated_at')], indexes: [] },
+  rework_acks: {
+    columns: [keyPart('team_id', 1), keyPart('command_id', 2), column('task_id'), integer('rounds'), optional('note'), column('created_at'), column('response_json')],
+    indexes: [{ name: 'rework_acks_task', unique: 0, columns: ['team_id', 'task_id'] }],
+  },
+}
+
 test('a fresh database opened by this build has the same shape plus each migration\'s delta and schema_migrations', () => {
   const session = initDatabase({ path: ':memory:' })
-  const added = { ...migration2, ...migration3, ...migration4, ...migration5, ...migration6, ...migration7, ...migration8, ...migration9, ...migration10, ...migration11And21, ...migration13, ...migration16, ...migration17, ...migration19, ...migration20, ...migration22, ...migration24, ...migration25, ...migration26, ...migration29, ...migration30, ...migration31, ...(migrationWorkflow as SchemaShape['tables']) }
+  const added = { ...migration2, ...migration3, ...migration4, ...migration5, ...migration6, ...migration7, ...migration8, ...migration9, ...migration10, ...migration11And21, ...migration13, ...migration16, ...migration17, ...migration19, ...migration20, ...migration22, ...migration24, ...migration25, ...migration26, ...migration29, ...migration30, ...migration31, ...migration32, ...(migrationWorkflow as SchemaShape['tables']) }
   expect(Object.keys(added).filter(table => table in expected.tables)).toEqual([])
   // Migration 20's: the submitter's nullable coverage map (independent-
   // verification D4), appended after the baseline columns.

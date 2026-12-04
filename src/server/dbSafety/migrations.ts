@@ -48,6 +48,7 @@ import { resultAuthorMigration } from '../team/resultAuthorMigration'
 import { taskHandoffMigration } from '../team/taskHandoffSchema'
 import { decisionPublicationMigration } from '../plans/decisions/decisionPublicationSchema'
 import { processAdviceMigration } from '../metrics/recommendations/schema'
+import { reworkSettingsMigration } from '../team/reworkStore'
 import { processWorkflowMigration } from '../metrics/workflow/schema'
 import type { BackupFile } from './backupFiles'
 import type { BackupOutcome } from './backups'
@@ -149,6 +150,10 @@ export const MIGRATIONS: readonly Migration[] = [
   // process-quota-history-and-incident-advice D3/D5: durable per-team quota
   // history and the incident advice stores. New tables only.
   processAdviceMigration,
+  // team-workspace-redesign D5: the team's rework alert threshold and the
+  // human's rework acknowledgement ledger. Additive, no backfill: absent
+  // rows read as the defaults.
+  reworkSettingsMigration,
   // process-workflow-observability D3/D5/D6: decisions, interventions, report
   // references, digests and misses, experiments, settings and scheduler state.
   processWorkflowMigration,

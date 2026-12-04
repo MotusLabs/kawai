@@ -72,7 +72,8 @@ const ChatProviderSettings = forwardRef<ChatProviderSettingsHandle, ChatProvider
     const [listing, setListing] = useState<CredentialListing | null>(null)
     // Typed replacement values per variable; always start empty (write-only).
     // A Map, never a plain object: a variable named `constructor` or
-    // `__proto__` must not read an inherited value (F2).
+    // `toString` must not read an inherited value (F2). (__proto__ is not a
+    // store name at all: the server refuses it, refuse-proto-env-name.)
     const [typed, setTyped] = useState<ReadonlyMap<string, string>>(() => new Map())
     /** The one accessor for a row's typed value: input, Set, Enter, and Save. */
     const typedOf = (name: string): string => typed.get(name) ?? ''
@@ -183,7 +184,10 @@ const ChatProviderSettings = forwardRef<ChatProviderSettingsHandle, ChatProvider
         )}
         {migration && migration.skipped.length > 0 && (
           <p className="mb-2 text-[10px] text-muted" data-testid="credential-migration-skipped">
-            {migration.skipped.map((name) => `Legacy Settings ${name} not migrated: the store already holds ${name}.`).join(' ')}
+            {migration.skipped.map((name) => (name === '__proto__'
+              // The one skip that is not a store collision (refuse-proto-env-name).
+              ? `Legacy Settings ${name} not migrated: ${name} is not a valid variable name.`
+              : `Legacy Settings ${name} not migrated: the store already holds ${name}.`)).join(' ')}
           </p>
         )}
         {migration && migration.ignored.length > 0 && (

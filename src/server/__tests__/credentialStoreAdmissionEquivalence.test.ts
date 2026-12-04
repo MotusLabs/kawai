@@ -38,10 +38,11 @@ const countReads = (counter: { reads: number }) =>
   }) as unknown as Partial<CredentialFsDeps>
 
 // Probes straddling both grammars: accepted mixed-case legacy shapes, leading
-// underscores, digits-first, separators, whitespace, empty, dots.
+// underscores, digits-first, separators, whitespace, empty, dots, and the one
+// legacy shape both refuse by name (refuse-proto-env-name: __proto__).
 const TABLE_A_PROBES = [
   'http_proxy', 'HTTP_PROXY', '_x', 'a1_B', 'A', '_', '1abc', 'a-b', 'a b',
-  '', 'a.b', 'A-B', '9_lives',
+  '', 'a.b', 'A-B', '9_lives', '__proto__', '__PROTO__',
 ]
 
 describe('store admission equivalence', () => {

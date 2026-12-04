@@ -1,7 +1,7 @@
 // Where an attention or summary link goes (team-workspace D11): the workspace
 // holds no action of its own, so a link navigates to where the existing one
-// lives — a task's detail, the Mailbox row for a message (Retry/Discard/Hand
-// off), or the chat whose card is waiting. A decision card carrying its plan
+// lives — a task's detail, the Conversations › Delivery row for a message
+// (Retry/Discard/Hand off), or the chat whose card is waiting. A decision card carrying its plan
 // and a `plan` link open the plan instead (plan-supervision D13), and name
 // the detail's scroll target (D15) in the plans store's `reveal`.
 import type { AttentionLink } from '@shared/teamWorkspace'
@@ -34,11 +34,11 @@ export function openAttentionLink(
       navigate({ teamKey, tab: 'tasks', id: link.id })
       return
     case 'message': {
-      // The Mailbox row opens expanded so its constraints and actions show.
+      // The Delivery row opens expanded so its constraints and actions show.
       const workspace = useTeamWorkspaceStore.getState()
       const expanded = workspace.views[teamKey]?.tabs.mailbox.expanded ?? []
       if (!expanded.includes(link.id)) workspace.setExpanded(teamKey, 'mailbox', [...expanded, link.id])
-      navigate({ teamKey, tab: 'mailbox' })
+      navigate({ teamKey, tab: 'conversations', sub: 'delivery' })
       return
     }
     case 'chat':
@@ -57,11 +57,11 @@ export function openAttentionLink(
       openParticipantChat(link.id)
       return
     case 'audit':
-      // The Audit tab, on the linked call when one is named (execution-safety-recovery D10).
+      // Outbound audit, on the linked call when one is named (execution-safety-recovery D10).
       navigate(link.id ? { teamKey, tab: 'audit', id: link.id } : { teamKey, tab: 'audit' })
       return
     case 'plan': {
-      // The Plans tab's plan detail (plan-supervision D13); with a change,
+      // The Plans area's plan detail (plan-supervision D13); with a change,
       // the detail scrolls to that change's row (D15) through the store's
       // one-shot reveal target.
       const planId = link.planId ?? link.id

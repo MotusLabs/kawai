@@ -28,6 +28,7 @@ const input = (exhaustion: ExhaustionFact[]): AttentionInput => ({
 const items = (...facts: ExhaustionFact[]) => attentionItems(input(facts)).filter(item => item.kind === 'context-exhausted')
 
 describe('the context-exhausted attention item', () => {
+  // @covers: team-workspace › The attention queue lists exhausted sessions › Item with a dropped message
   test('a noted episode waits on the dispatcher and opens the dropped message', () => {
     expect(items(fact())).toEqual([{
       id: `context-exhausted:dev-1:${FLAGGED}`,
@@ -41,6 +42,7 @@ describe('the context-exhausted attention item', () => {
     }])
   })
 
+  // @covers: team-workspace › The attention queue lists exhausted sessions › Item without mail
   test('a human-created session flagged with no task needs the human and opens the chat', () => {
     expect(items(fact({ taskStatus: null, newestDispatchAt: null, droppedState: null },
       { taskId: null, droppedId: null, recipientSession: null, noteId: null }))).toEqual([{

@@ -51,7 +51,7 @@ test('the audit tab mounts the view: it subscribes, follows the URL call id, and
   expect(useTeamAuditStore.getState().views['/repo']?.selected).toBeNull()
 
   // Another tab unmounts the view and ends its subscription.
-  act(() => renderer.root.findByProps({ 'data-testid': 'team-tab-tasks' }).props.onClick())
+  act(() => renderer.root.findByProps({ 'data-testid': 'team-area-tasks' }).props.onClick())
   update()
   expect(has('team-audit')).toBe(false)
   expect(sent).toContainEqual({ type: 'team-audit-close', teamPath: '/repo' })

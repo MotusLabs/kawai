@@ -130,6 +130,21 @@ export class FindingStore {
     }))
   }
 
+  /**
+   * Every structured submission the ledger counted when recorded, replaced
+   * ones included, in ledger order — the stage clock folds the ledger as of
+   * past instants (team-workspace-redesign D4), when a later-replaced row
+   * still counted.
+   */
+  countedSubmissionsEver(taskId: string): LedgerSubmission[] {
+    return (this.db.prepare(`SELECT id, result_id, ledger_seq, contract_identity, created_at FROM team_task_findings
+      WHERE task_id = ? AND structured = 1 AND counted = 1 ORDER BY ledger_seq`)
+      .all(taskId) as Record<string, unknown>[]).map(row => ({
+      id: String(row.id), resultId: String(row.result_id), ledgerSeq: Number(row.ledger_seq),
+      contractIdentity: text(row.contract_identity), createdAt: String(row.created_at), items: this.itemsOf(String(row.id)),
+    }))
+  }
+
   events(taskId: string): LedgerEvent[] {
     return (this.db.prepare('SELECT * FROM team_task_finding_events WHERE task_id = ? ORDER BY ledger_seq')
       .all(taskId) as Record<string, unknown>[]).map(row => ({

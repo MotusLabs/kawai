@@ -20,9 +20,12 @@ import type {
 } from '../../shared/teamWorkspace'
 import { attentionItemId } from '../../shared/teamWorkspace'
 import type { OutboundViolationGroup } from '../outbound/service'
+import { requestDetail } from './attentionDetail'
+import { reworkStuckItems, type ReworkStuckFact } from './reworkStuck'
+import { taskFlow, withFlow } from './workspaceFlow'
 import { outboundAttentionItems } from './workspaceOutbound'
 import { teamTaskStage } from '../../shared/teamTaskStage'
-import type { TeamMessage, WaitingConstraint, WaitingReason } from '../../shared/team'
+import type { TeamMessage, WaitingReason } from '../../shared/team'
 import type { TeamTaskSummary } from '../../shared/teamTasks'
 import type { ChatSessionRecord } from '../db'
 import type { ChatSessionManager } from '../chat/ChatSessionManager'
@@ -32,7 +35,7 @@ import { exhaustionAttentionItems, type ExhaustionFact } from './workspaceExhaus
 import { CAPACITY_CONSTRAINT_KINDS, capacityConstraintLabel, morningSummary } from './workspaceSummary'
 import {
   decisionQuestionItems, planConditionItems, planFixItems, planPromotionItems, planStallItems, planStopItems,
-  type PlanAttentionFact, type PlanSummaryRows,
+  type PlanAttentionFact,
 } from './planAttention'
 import {
   planCheckpointDecisionItems, planHoldOverdueItems, planPauseOverdueItems, revisionControlFactsOf, type RevisionControlAttentionFact,
@@ -171,7 +174,7 @@ export function taskRows(input: {
   revisionsOf: (taskId: string, sessionId: string) => { delivered: number | null; acknowledged: number | null }
   /** A running execution owns the task, so Kawai, not the human, accepts its result. */
   ownedByExecution?: (taskId: string) => boolean
-}): TeamTaskRow[] {
+}): Array<Omit<TeamTaskRow, 'stageSince' | 'reworkRounds' | 'planId' | 'reworkStuck'>> {
   const { summaries, waiting, attention, nameOf, revisionsOf, ownedByExecution } = input
   const humanBlocked = new Set(
     attention.filter(item => item.requiresHuman && item.impact.taskId).map(item => item.impact.taskId!)
@@ -225,6 +228,8 @@ export interface AttentionInput {
   handoffs?: HandoffAttentionFact[]
   /** Published handoffs of open tasks with their follow-up facts (owner-publication-handoff D5, D8). */
   handoffFollowUps?: HandoffFollowUpFact[]
+  /** Each task's rework facts against the team's threshold and acknowledgements (team-workspace-redesign D5). */
+  reworkStuck?: ReworkStuckFact[]
 }
 
 /** One attention source: a pure function over the input (D5's registry). */
@@ -247,6 +252,7 @@ const requestItems: AttentionSource = ({ sessions, taskTitle }) =>
         nextAction: request.kind === 'approval' ? 'Answer approval' : 'Answer question',
         link: { kind: 'chat' as const, id: record.sessionId },
         requiresHuman: true,
+        detail: requestDetail(record.sessionId, request),
       }
     })
   )
@@ -318,6 +324,8 @@ export const ATTENTION_SOURCES: readonly AttentionSource[] = [
   // revision-control D13: the owner's overdue holds and pauses, and the checkpoint decisions.
   planHoldOverdueItems, planPauseOverdueItems, planCheckpointDecisionItems,
   handoffItems,
+  // team-workspace-redesign D5: tasks going around the review loop past the threshold.
+  ({ reworkStuck }) => reworkStuckItems(reworkStuck ?? []),
 ]
 
 /** Every attention item the current state yields, in a stable order. */
@@ -394,8 +402,9 @@ export class WorkspaceRead {
         ...(fixes ? { fixes } : {}),
       }]
     })
+    const flow = taskFlow(store, teamId, summaries)
     const attention = attentionItems({
-      sessions, messages, waiting, taskTitle, nameOf, pendingAcceptance,
+      sessions, messages, waiting, taskTitle, nameOf, pendingAcceptance, reworkStuck: flow.stuck,
       // The audit records' unacknowledged violations (execution-safety-recovery D10).
       outboundViolations: manager.outboundAudit.violationGroups(teamId),
       // The plan sources' facts, gathered over the supervision reads (plan-supervision D13).
@@ -423,7 +432,8 @@ export class WorkspaceRead {
       acknowledged: store.acknowledgements.highest(taskId, sessionId),
     })
     return {
-      tasks: taskRows({ summaries, waiting, attention, nameOf, revisionsOf, ownedByExecution }),
+      tasks: withFlow(taskRows({ summaries, waiting, attention, nameOf, revisionsOf, ownedByExecution }), flow),
+      reworkAlertRounds: flow.threshold,
       attention,
       members: memberRows(catalog, records, groupId =>
         manager.groupProfileCounts(teamId, groupId), approvalDefault),

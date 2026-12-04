@@ -8,6 +8,7 @@ import { Script } from '../fixtures/codexTranscript'
 import { killChat } from './support/chatHeader'
 import type { ChatImage } from '../../src/shared/chatImages'
 import type { ServerMessage } from '../../src/shared/types'
+import { ensureSessions } from './support/teamAreas'
 
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 test.use({ imageServerEnvironment: { AGENTBOARD_CHAT_FIXTURE: '1' } })
@@ -22,6 +23,7 @@ async function paste(page: Page) {
 
 async function create(page: Page, project: string, name: string, profile?: string, navigate = true) {
   if (navigate) await page.goto('/')
+  await ensureSessions(page)
   await page.getByRole('button', { name: 'New session', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Session' })
   await dialog.getByLabel('Session kind').selectOption('chat')
