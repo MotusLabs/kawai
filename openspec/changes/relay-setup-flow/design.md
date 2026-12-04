@@ -59,8 +59,9 @@ Source pin: `f52963d0ab20d5ff9693fcd941e3c3f17970aa26`.
   `src/client/components/ChatProviderSettings.tsx` (replaced by
   `provider-credential-store`'s credential section).
 - Existing e2e specs touching this surface: `tests/e2e/chat-profiles.spec.ts`,
-  `tests/e2e/settings-provider.spec.ts`, `tests/e2e/new-session-defaults.spec.ts`
-  (fixture-gated on `AGENTBOARD_CHAT_FIXTURE`).
+  `tests/e2e/settings-provider.spec.ts`, `tests/e2e/new-session-defaults.spec.ts`.
+  Only `chat-profiles.spec.ts` and `settings-provider.spec.ts` are fixture-gated
+  on `AGENTBOARD_CHAT_FIXTURE`; `new-session-defaults.spec.ts` is ungated.
 - Absent: a models-list adapter, `connectionDiagnostics.ts`, a connection
   test module, and a catalog-edit API.
 
@@ -217,6 +218,13 @@ list evidence from a superseded credential generation (never consulted).
 - **PR1 — Redaction before every sink:** seeded unshaped sentinels, split
   across chunk boundaries and overlapping, never reach a log line, wire
   frame, client payload, stderr echo, or result card. Fixed seed, 200 cases.
+  A byte-level reference model drives the composed test card (the real
+  tester, with only the owned spawn doubled). It uses multibyte, chained,
+  nested, and short values, splits at every kind of byte offset, and stops
+  stdout at every byte offset under an undecided end, plus clean, close,
+  and timeout ends. Stderr is cut short at any byte or front-cut. A
+  character shows only when no occurrence covers it and the capture's end
+  is decided; otherwise the card withholds it. Fixed seed, 200 cases.
 - **PT1 — Test purity:** seeded test outcomes (all D9 rows) leave the
   database row counts and the limit/cooldown state unchanged. Fixed seed,
   100 cases.
@@ -287,7 +295,7 @@ list evidence from a superseded credential generation (never consulted).
 ### Verification
 - V1: Tables SW, LP, CT, D9, MA run verbatim as table-driven tests; P4, P5, PR1, PT1 run as seeded properties through `propertyCases`; the D9 completeness model-based test runs.
 - V2: SFW1-SFW5 run through the production composition, and each named mutant fails its test.
-- V3: Preserved workflows pass: the existing profile catalog, creation gate, availability probe, limit predicate (package and Kawai), runtime event projection, and New Session dialog tests, plus the fixture-gated `tests/e2e/chat-profiles.spec.ts` and `tests/e2e/new-session-defaults.spec.ts` in CI's fixture step.
+- V3: Preserved workflows pass: the existing profile catalog, creation gate, availability probe, limit predicate (package and Kawai), runtime event projection, and New Session dialog tests, plus the fixture-gated `tests/e2e/chat-profiles.spec.ts` in CI's chat fixture step and the ungated `tests/e2e/new-session-defaults.spec.ts` in CI's isolated main e2e step.
 - V4: Citation preflight zero unresolved; the clean committed head passes `bun run check --full-properties` (pinned Bun 1.4.3); `bun scripts/verify-result.ts` exits 0; the agent-runtime package tests run through `bun run test <files>`.
 - V5: Browser checks run only through the CI fixture path or a disposable checkout, database, and spare port with CI's fixture setup; never `bun run test:e2e` and never live data.
 

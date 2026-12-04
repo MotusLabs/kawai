@@ -48,7 +48,7 @@ setup — never `bun run test:e2e`, never live data.
 
 ## 6. Final validation
 
-- [ ] 6.1 Affected existing workflows: profile catalog, creation gate, availability probe, limit predicate (package and Kawai), runtime event projection, New Session dialog tests; fixture-gated `tests/e2e/chat-profiles.spec.ts` and `tests/e2e/new-session-defaults.spec.ts` in CI's fixture step (V3, V5). Verify: all pass; any updated selector is listed in the result.
+- [ ] 6.1 Affected existing workflows: profile catalog, creation gate, availability probe, limit predicate (package and Kawai), runtime event projection, New Session dialog tests; fixture-gated `tests/e2e/chat-profiles.spec.ts` in CI's chat fixture step and the ungated `tests/e2e/new-session-defaults.spec.ts` in CI's isolated main e2e step (V3, V5). Verify: all pass; any updated selector is listed in the result.
 - [ ] 6.2 Document the setup surface, replace-mode preview, listing, preview, connection test, classes, and availability in `docs/claude-session-profiles.md` and the relevant `docs/architecture/` bullet. Verify: review against this change's deltas.
 - [ ] 6.3 Final campaign: citation preflight (zero unresolved), clean committed head `bun run check --full-properties` (pinned Bun 1.4.3, umask 022, via suite-run), `bun scripts/verify-result.ts` exit 0, one complete result with the coverage map. Verify: V1–V5.
 - [ ] 6.4 After review passes: sync and archive in one commit. Verify: `openspec validate --specs --strict` passes.
