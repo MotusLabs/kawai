@@ -315,6 +315,82 @@ installs no Claude Code CLI, so the spec skips there and records the gap;
 for other CLI versions this document claims parity of mechanism with the
 token path, not measured exposure.
 
+## Relay setup
+
+The New Session dialog and Settings → Chat carry the relay setup surface
+(`relay-setup-flow`). It writes only through Kawai's own paths and never
+holds a credential value outside the credential store.
+
+- **Add relay provider** edits one provider of `~/.kawai/providers.json`:
+  base URL (absolute `http(s)`, no credentials, query, or fragment), token
+  variable, header bindings, and model ids. Typed values go to the
+  credential store as `secret-source` entries; the file receives names
+  only. The whole resulting file is validated by the production parser and
+  refused whole, naming the field (`POST /api/chat/catalog/providers`).
+- A save carries the stamp the editor read. If either user-level file
+  changed since then, the save is a conflict and writes nothing. The file is
+  staged durably beside the target, credentials are imported, and then it
+  is renamed. A crash before the rename leaves the previous file serving.
+  Saves are serialized within the server and, across processes, by
+  `~/.kawai/.providers.json.lock`, which holds its owner's pid. A lock whose
+  pid is dead is an orphan and is cleared when found. At startup, temp files
+  from a dead writer are swept and an orphan lock is cleared.
+- A save that would stop offering an id writes nothing until the operator
+  confirms exactly those ids. The first user-level save replaces the
+  shipped catalog, so every shipped id it drops is listed. A later edit that
+  removes a model key lists that key. The check runs against the global
+  picker (the user and shipped levels); project layers are untouched.
+- `GET /api/chat/profiles` adds `sources`:
+  - every catalog file with its status (loaded, missing, or rejected with
+    the full reason and the supported setting to use instead);
+  - each credential variable's presence and source;
+  - migration skips and launch-env collisions.
+
+  Rejections render as alerts. A catalog `ANTHROPIC_CUSTOM_HEADERS` entry is
+  refused with directions to `headers` and Settings → Credentials.
+- **Preview configuration** (`GET /api/chat/profiles/preview`) composes
+  the profile exactly as creation does (`claudeSpawnLaunch` plus
+  `launchFields`). It shows:
+  - each profile-controlled field with the catalog file it came from;
+  - the wire model per tier;
+  - setting sources and the executable;
+  - credential and header variables by name, presence, and source;
+  - a warning when a nearer layer overrides a field.
+
+  Transport pins show presence only, and no value is ever shown.
+- **Test connection** (`POST /api/chat/profiles/test`, Claude runtime
+  only) runs one print-mode request through the resolved executable with
+  persistence off. It uses the same credential gate as creation and runs
+  in its own process group, which is killed and reaped on every exit.
+  - Limits: one 30 s budget, and one test per provider (a second reports
+    busy).
+  - It writes nothing: no session, transcript, wire log, row, limit event,
+    or cooldown.
+  - Output is redacted with the exact credential snapshot before it leaves
+    the server. A text holding a credential value shorter than four
+    characters is withheld whole behind a fixed notice. So is a text whose
+    JSON escapes, at any nesting level, spell a character of a credential
+    value (an echoed value with a backslash, quote, control, or non-ASCII
+    character), or one that a capture cut inside an escape.
+  - The result is one class: limit, missing credential, success, timeout,
+    network failure, model not in the catalog, gateway auth failure,
+    virtual-key restriction, unknown refusal, relay error, header
+    configuration error, or cancelled.
+  - An auth class needs a documented structured error type. The table in
+    `src/server/chat/connectionDiagnostics.ts` has Anthropic, LiteLLM, and
+    Bifrost types, with sources pinned on 2026-12-02. Prose is never
+    evidence.
+  - A Codex profile reports "not supported" beside its login check.
+- **Model availability.** The picker marks a profile "not in the provider's
+  catalog" only when the provider served a complete, valid Anthropic-format
+  `{base URL}/v1/models` list that lacks the profile's wire model.
+  - Any failure, a redirect, more than 10 pages or 10,000 ids, or more than
+    5 s means unknown, and nothing is marked.
+  - Results are cached per provider, catalog layer and stamp, credential
+    generation, and server boot: for 5 minutes, or 60 s when the result is
+    unknown.
+  - Availability never blocks creation.
+
 ## Credential store
 
 Chat credentials you enter in **Settings → Chat** live in one server-owned

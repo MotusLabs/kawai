@@ -4,10 +4,18 @@
 // sequence per Kawai driver across every inner package driver it builds
 // (a respawn's fresh package stream continues Kawai's), `evt-<uuid>` ids and
 // an empty `at` for an unknown time. A package `caller` decision is Kawai's
-// `user`; an error event carries its message only.
+// `user`. An error event carries its message and, when the runtime stated
+// structured failure evidence that is not limit-shaped, the connection class
+// (relay-setup-flow 4.4): the same D9 classifier the connection test uses,
+// with the spawn's credential snapshot redacting the message first.
 import type { AgentEvent, AgentNotification, LimitEvent, QuotaReport } from '@motuslabs/agent-runtime'
 import type { ChatEvent, ChatNotification, ChatUsageReport, ChatUsageSource } from '../../../shared/chat'
 import type { ChatLimitSignal } from '../limitSignals'
+import type { ProviderEnvSnapshot } from '../chatProviderEnv'
+import { liveDiagnostic, type ListEvidence } from '../connectionDiagnostics'
+import { ConnectionRedactor, snapshotSecrets } from '../connectionRedactor'
+import { liveListEvidence } from '../modelsList'
+import type { ClaudeSpawnLaunch } from './claudeRuntimeLaunch'
 
 /** A chat event without the identity fields the sequencer adds. */
 export type ChatEventDraft = ChatEvent extends infer E ? (E extends ChatEvent ? Omit<E, 'id' | 'sequence' | 'at'> : never) : never
@@ -27,7 +35,32 @@ export class ChatEventSequencer {
  * it. Request events are the adapter's (policy and card input); this maps the
  * conversation events.
  */
-export function chatDraftOf(event: AgentEvent): ChatEventDraft | null {
+/** The spawn a live failure belongs to (relay-setup-flow 4.4): its redaction and model-list evidence. */
+export interface LiveFailureContext {
+  /** Exact-snapshot redaction of the spawn's credential values. */
+  redact?: (text: string) => string
+  /** The list evidence of the spawn's provider and credential generation, read at the failure. */
+  list?: () => { evidence: ListEvidence | null; generation: string | null } | null
+}
+
+/** One Claude spawn's failure context: its profile, path, credential snapshot, and composed launch. */
+export function liveFailureContext(input: {
+  profileId?: string
+  projectPath: string
+  profileCatalogHome?: string
+  snapshot?: ProviderEnvSnapshot
+  spawn: ClaudeSpawnLaunch
+}): LiveFailureContext {
+  const redactor = new ConnectionRedactor(snapshotSecrets({ snapshotEnv: input.snapshot?.env, childEnv: input.spawn.launch.childEnv }))
+  const snapshot = input.snapshot ?? { env: {}, storeSourced: new Set<string>() }
+  const ctx = { projectPath: input.projectPath, ...(input.profileCatalogHome ? { homeDir: input.profileCatalogHome } : {}) }
+  return {
+    redact: text => redactor.redact(text),
+    list: () => liveListEvidence({ profileId: input.profileId ?? 'default', ctx, snapshot, spawn: input.spawn }),
+  }
+}
+
+export function chatDraftOf(event: AgentEvent, context?: LiveFailureContext): ChatEventDraft | null {
   switch (event.type) {
     case 'turn_started':
       return { type: 'turn_started', turnId: event.turnId, ...(event.trigger ? { trigger: event.trigger } : {}) }
@@ -60,8 +93,17 @@ export function chatDraftOf(event: AgentEvent): ChatEventDraft | null {
       return { type: 'turn_interrupted', turnId: event.turnId }
     case 'notice':
       return { type: 'notice', text: event.text, ...(event.kind ? { kind: event.kind } : {}) }
-    case 'error':
-      return { type: 'error', message: event.error.message }
+    case 'error': {
+      const redact = context?.redact ?? ((text: string) => text)
+      // Classified before redaction (the status and type come from the
+      // structured evidence, never from the message text); shown after it.
+      const diagnostic = liveDiagnostic(event.error.evidence, event.error.message, context?.list?.() ?? undefined)
+      return {
+        type: 'error',
+        message: redact(event.error.message),
+        ...(diagnostic ? { diagnostic: { ...diagnostic, evidence: redact(diagnostic.evidence), notes: diagnostic.notes.map(redact) } } : {}),
+      }
+    }
     default:
       return null
   }

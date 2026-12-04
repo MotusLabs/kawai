@@ -40,7 +40,8 @@ export function settleResult(host: ResultSettlementHost, message: SDKResultMessa
   host.open.remove([turn, ...absorbed])
   const failed = message.subtype !== 'success' || message.is_error
   if (!failed && message.subtype === 'success') turn.finalText = message.result
-  const error: AgentErrorInfo | null = failed ? { category: 'provider', message: resultErrorText(message) } : null
+  const evidence = turn.failureEvidence
+  const error: AgentErrorInfo | null = failed ? { category: 'provider', message: resultErrorText(message), ...(evidence ? { evidence } : {}) } : null
   const result = host.open.settle(turn, failed ? 'failed' : 'success', error, message.subtype, message)
   for (const queued of absorbed) {
     queued.settled = true

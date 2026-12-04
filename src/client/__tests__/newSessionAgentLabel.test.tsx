@@ -58,11 +58,14 @@ function installCatalogs(expectedPath: string, profiles: typeof CATALOG) {
   const requested: string[] = []
   const profilesUrl = `/api/chat/profiles?projectPath=${encodeURIComponent(expectedPath)}`
   const groupsUrl = `/api/chat/groups?projectPath=${encodeURIComponent(expectedPath)}`
+  // The picker's model-availability marks (relay-setup-flow D10), same path.
+  const availabilityUrl = `/api/chat/profiles/availability?projectPath=${encodeURIComponent(expectedPath)}`
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input)
     requested.push(url)
     if (url === profilesUrl) return Response.json({ profiles, errors: [] })
     if (url === groupsUrl) return Response.json({ groups: [], errors: [] })
+    if (url === availabilityUrl) return Response.json({ absent: [] })
     throw new Error(`unexpected catalog request: ${url}`)
   }) as unknown as typeof fetch
   return requested
@@ -243,9 +246,10 @@ describe('NewSessionModal agent label (new-session-ai-agent-label)', () => {
     ])
     expect(dialog.counts().profile).toBe(1)
     // The double asserted every request's path; both catalogs answered for
-    // the initialized path and nothing else was requested.
+    // the initialized path, the availability marks followed the profile
+    // catalog for the same path, and nothing else was requested.
     expect(dialog.requested.filter(url => url.startsWith('/api/chat/profiles')))
-      .toEqual(['/api/chat/profiles?projectPath=%2Fbase'])
+      .toEqual(['/api/chat/profiles?projectPath=%2Fbase', '/api/chat/profiles/availability?projectPath=%2Fbase'])
     expect(dialog.requested.filter(url => url.startsWith('/api/chat/groups')))
       .toEqual(['/api/chat/groups?projectPath=%2Fbase'])
     dialog.unmount()

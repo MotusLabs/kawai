@@ -13,6 +13,7 @@
 // Each message row carries its event's original string as `copyText`
 // (copy-chat-message-markdown D1): user and assistant `text`, peer `body`.
 import type { ChatEvent } from '@shared/chat'
+import { CLASS_LABELS } from '../providerSetup/ProfilePreviewPanel'
 import { workspaceContextLabel } from '@shared/planWorkspace'
 import { snippetLabel } from '@shared/sessionSearch'
 import type { SendClientMessage, Session } from '@shared/types'
@@ -227,7 +228,13 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
         </p>
       }
       case 'notice': return <p key={event.id} data-anchor-id={event.id} className="text-chat-meta text-secondary">{event.text}</p>
-      case 'error': return <p key={event.id} data-anchor-id={event.id} role="alert" className="text-chat-body text-chat-danger">{event.message}</p>
+      case 'error': return event.diagnostic
+        // A live connection failure's class and evidence (relay-setup-flow 4.4).
+        ? <div key={event.id} data-anchor-id={event.id} role="alert" className="text-chat-body text-chat-danger">
+            <p>{event.message}</p>
+            <p className="text-xs" data-testid="error-diagnostic">{CLASS_LABELS[event.diagnostic.class] ?? event.diagnostic.class}: {event.diagnostic.evidence}</p>
+          </div>
+        : <p key={event.id} data-anchor-id={event.id} role="alert" className="text-chat-body text-chat-danger">{event.message}</p>
       case 'turn_interrupted': return <p key={event.id} className="text-chat-meta text-secondary">Turn stopped</p>
       case 'request_resolved': {
         // Who decided: policy grants, the auto-answer deadline, and the

@@ -15,7 +15,7 @@ import {
   withoutCredentials,
   type ChatProviderEnv,
 } from './chatProviderEnv'
-import { setEnvEntry } from './credentialComposition'
+import { resolutionEnv, setEnvEntry } from './credentialComposition'
 import { catalogRegisteredNames, RegisteredNameRefusal, StoreTransportRefusal, type RegistryContext } from './secretNameRegistry'
 import { CODEX_PROVIDER_LABEL, resolveCodexHome, type CodexLaunchConfiguration } from './codexProfiles'
 import {
@@ -374,6 +374,25 @@ export function profileCredential(
   if (profile?.authTokenEnv === undefined) return undefined
   const providerLabel = catalog.providers.get(profile.providerId)?.label ?? profile.providerId
   return { providerLabel, authTokenEnv: profile.authTokenEnv }
+}
+
+/**
+ * The creation gate's credential refusal (openrouter-provider D4), shared by
+ * session creation and the connection test (relay-setup-flow D8): a profile
+ * whose provider declares a token variable needs it set in the resolution
+ * environment; nothing else substitutes. Undefined when the gate passes or
+ * the provider declares no token.
+ */
+export function credentialGateRefusal(
+  id: string,
+  ctx: ProfileCatalogContext,
+  providerEnv: Record<string, string>
+): string | undefined {
+  const credential = profileCredential(id, ctx)
+  if (!credential) return undefined
+  return resolutionEnv(providerEnv)[credential.authTokenEnv]?.trim()
+    ? undefined
+    : `Provider ${credential.providerLabel} needs ${credential.authTokenEnv} in the server environment.`
 }
 
 /** The zone a profile's provider writes zone-less reset times in, if configured. */

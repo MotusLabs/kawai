@@ -142,7 +142,7 @@ function validateEnv(
   const env: Record<string, string> = {}
   for (const [name, raw] of pairs) {
     if (!CONTROLLED.has(name)) {
-      return `${file}: ${subject} env variable "${name}" is not profile-controlled; catalog files carry routing and model configuration only, never credentials.`
+      return `${file}: ${subject} env variable "${name}" is not profile-controlled; ${name === 'ANTHROPIC_CUSTOM_HEADERS' ? 'ANTHROPIC_CUSTOM_HEADERS is not allowed in catalog files; bind header names to credential variables with "headers" in a user-level providers.json, and import its value in Settings → Credentials.' : 'catalog files carry routing and model configuration only, never credentials.'}`
     }
     if (typeof raw !== 'string') {
       return `${file}: ${subject} env value for "${name}" must be a string.`

@@ -59,8 +59,9 @@ Source pin: `f52963d0ab20d5ff9693fcd941e3c3f17970aa26`.
   `src/client/components/ChatProviderSettings.tsx` (replaced by
   `provider-credential-store`'s credential section).
 - Existing e2e specs touching this surface: `tests/e2e/chat-profiles.spec.ts`,
-  `tests/e2e/settings-provider.spec.ts`, `tests/e2e/new-session-defaults.spec.ts`
-  (fixture-gated on `AGENTBOARD_CHAT_FIXTURE`).
+  `tests/e2e/settings-provider.spec.ts`, `tests/e2e/new-session-defaults.spec.ts`.
+  Only `chat-profiles.spec.ts` and `settings-provider.spec.ts` are fixture-gated
+  on `AGENTBOARD_CHAT_FIXTURE`; `new-session-defaults.spec.ts` is ungated.
 - Absent: a models-list adapter, `connectionDiagnostics.ts`, a connection
   test module, and a catalog-edit API.
 
@@ -90,9 +91,16 @@ Source pin: `f52963d0ab20d5ff9693fcd941e3c3f17970aa26`.
 
 **F1 — Replace mode stays honest (SW5).** Until the held install modes
 land, the first user-level save on an install without user files makes the
-shipped catalog disappear for every id the new file does not define. The
-editor computes that difference through the production resolution, shows it,
-and writes only after the operator confirms. Alternatives rejected: (a)
+shipped catalog disappear for every id the new file does not define, and a
+later save can remove an offered model key. Every save (r2, decision-ceef9609)
+compares the current and candidate global picker offers through the
+production resolution with no project path, using the real sibling
+`profiles.json` and the effective shipped catalog (embedded fallback
+included); the synthesized `default` is always offered and never listed.
+Under the save serialization and before any write, the editor shows the
+exact set of offered ids the candidate removes and writes only when the
+operator confirms exactly that set. Project-layer offers are outside this
+guard: the editor owns only the user-level file. Alternatives rejected: (a)
 copying the shipped catalog into the user file silently, which brings back
 the copy-to-override problem without saying so; (b) blocking the write path
 on the held lineage, which would hold every unheld group too. Offering an
@@ -131,7 +139,7 @@ per profile and returns them only to the requesting client.
 | SW2 | two saves race; the second carries the stamp the first replaced | the second gets `conflict` with the current stamp; nothing partial lands |
 | SW3 | crash between temp-file write and rename | the previous catalog keeps serving; no temp file is left beside the target after restart |
 | SW4 | editor save with a token value and a header value | the catalog entry holds variable names only; the values are in the credential store only |
-| SW5 | first save on an install with no user-level file | a preview lists every shipped id that would stop being offered; unconfirmed → nothing written; confirmed → file written and the listing shows replace in effect |
+| SW5 | first save on an install with no user-level file, or any save removing an offered id | a preview lists every id that would stop being offered in the global picker (shipped Codex ids included, `default` never); unconfirmed or a different set → nothing written; confirmed → file written and the listing shows replace in effect |
 | SW6 | save into an existing user file | only the edited entry changes (other entries byte-preserved after re-serialization) |
 
 ### Listing and preview table LP
@@ -210,6 +218,19 @@ list evidence from a superseded credential generation (never consulted).
 - **PR1 — Redaction before every sink:** seeded unshaped sentinels, split
   across chunk boundaries and overlapping, never reach a log line, wire
   frame, client payload, stderr echo, or result card. Fixed seed, 200 cases.
+  A byte-level reference model drives the composed test card (the real
+  tester, with only the owned spawn doubled). It uses multibyte, chained,
+  nested, and short values, splits at every kind of byte offset, and stops
+  stdout at every byte offset under an undecided end, plus clean, close,
+  and timeout ends. Stderr is cut short at any byte or front-cut. A
+  character shows only when no occurrence covers it and the capture's end
+  is decided; otherwise the card withholds it. Fixed seed, 200 cases.
+  A third seeded property echoes values that hold backslashes, quotes,
+  controls, and non-ASCII characters through zero to two relay JSON
+  encodings and the CLI's frame. The encodings are standard, ASCII-escaped
+  in either hex case, and HTML-safe. The stream, tail, and complete text
+  are split, cut, and ended anywhere. A test-side unescaper must find no
+  value character at any decode level. Fixed seed, 200 cases.
 - **PT1 — Test purity:** seeded test outcomes (all D9 rows) leave the
   database row counts and the limit/cooldown state unchanged. Fixed seed,
   100 cases.
@@ -280,7 +301,7 @@ list evidence from a superseded credential generation (never consulted).
 ### Verification
 - V1: Tables SW, LP, CT, D9, MA run verbatim as table-driven tests; P4, P5, PR1, PT1 run as seeded properties through `propertyCases`; the D9 completeness model-based test runs.
 - V2: SFW1-SFW5 run through the production composition, and each named mutant fails its test.
-- V3: Preserved workflows pass: the existing profile catalog, creation gate, availability probe, limit predicate (package and Kawai), runtime event projection, and New Session dialog tests, plus the fixture-gated `tests/e2e/chat-profiles.spec.ts` and `tests/e2e/new-session-defaults.spec.ts` in CI's fixture step.
+- V3: Preserved workflows pass: the existing profile catalog, creation gate, availability probe, limit predicate (package and Kawai), runtime event projection, and New Session dialog tests, plus the fixture-gated `tests/e2e/chat-profiles.spec.ts` in CI's chat fixture step and the ungated `tests/e2e/new-session-defaults.spec.ts` in CI's isolated main e2e step.
 - V4: Citation preflight zero unresolved; the clean committed head passes `bun run check --full-properties` (pinned Bun 1.4.3); `bun scripts/verify-result.ts` exits 0; the agent-runtime package tests run through `bun run test <files>`.
 - V5: Browser checks run only through the CI fixture path or a disposable checkout, database, and spare port with CI's fixture setup; never `bun run test:e2e` and never live data.
 
@@ -406,7 +427,53 @@ fetch, spawn, request, cancellation, and cleanup. One test at a time per
 provider; a second concurrent request is reported **busy** (no queue). The
 process group is killed and reaped on **every** exit path — timeout, error,
 cancel, and after success — never only on timeout. Captured output is
-bounded (tail cap) before storage.
+bounded (tail cap) before storage, and every part is redacted before the cap
+cuts it: a cut inside a value would leave a fragment no exact match finds. A
+bounded raw buffer (the owned stderr tail) may already begin mid-value, so a
+leading proper suffix of any credential value is removed as a span merged with
+the complete-value spans of the same original buffer (a fragment that also
+begins another complete value never hides its remainder), and short-value
+withholding reads that original buffer.
+
+Release never depends on where output was read or cut: no character of any
+credential occurrence in the raw output is shown, at any read boundary,
+front cut, or end. Matching runs on raw text only. The stdout stream keeps
+the last (longest value − 1) raw characters behind its emission cursor, so an
+occurrence that began inside already emitted text is still found whole. It
+emits only text that no unfinished occurrence can cover, and stdout is decoded
+across reads, so a split character stays whole. Stdout is complete only after
+the leader exits unsignalled and stdout reaches a clean end of file. A result
+frame read first, a close, a signal, a timeout, or a cancel leaves the end
+undecided, and so do bytes still pending in the stdout decoder (an incomplete
+character): that character is never decoded into text, so no made-up
+replacement hides the value prefix before it. A replacement character in
+decoded stdout while a value is not ASCII withholds the whole output, as for
+stderr. Stderr's end is never observed, so its tail always counts as
+undecided. An undecided end's trailing value prefix is withheld as a span.
+The stderr tail is withheld whole when it cannot show its text is safe: it
+holds a short value; its front was cut while a short value exists or a value
+is longer than the tail; or a replacement character appears while a value is
+not ASCII. The outcome is selected apart from release.
+
+Release also reads what the card would display under a changed
+representation. The output is the CLI's stream-JSON, which may hold a relay's
+JSON body, so an echoed value with a backslash, quote, control, or non-ASCII
+character is not its literal spelling there. One check covers every card
+text, and live error rows too: a text is shown only when its literal
+characters are its only reading for the credentials. The check decodes JSON
+string escapes level by level, up to eight levels. A text is withheld whole
+behind the fixed notice when any of these holds:
+- a decoded escape is a character of any value;
+- escapes remain after eight levels;
+- an undecided end stops inside an escape.
+When the check passes, every value character of every reading is a literal
+character, which the exact pass already covers at every read, cut, and end.
+Each finished stdout line, and the unfinished one at its end, is checked
+before the tail cap, because an escape never spans a raw newline. The
+redacted stderr tail and every complete text are checked as displayed.
+A front-cut stderr tail shows only whole lines, because a cut inside an
+escape leaves remnants no reading can place. With no newline in it, the tail
+is withheld whole.
 
 **Redaction before every sink.** The classifier's redactor holds the full
 credential snapshot — every store value, the composed token, every composed
@@ -417,7 +484,11 @@ frame, client payload, stderr echo, non-JSON output fragment, spawn
 exception message, or result card. Exact-value redaction must be safe across
 stream chunks (values split across reads) — an implementation obligation
 with its own tests (D12), covering unshaped sentinels, overlapping values,
-and bounded buffers.
+and bounded buffers. Every nonempty value counts. A value shorter than four
+characters cannot be cut out of prose without leaving it inferable from the
+gap, so a text holding one is withheld whole behind a fixed notice (a
+stream that meets one replaces its whole output with the notice); the class
+still shows, since it comes from structured evidence.
 
 The test is **transient**: no session, no transcript, no wire log, no
 database row; the result is held in memory per profile and delivered to the

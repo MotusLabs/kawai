@@ -56,6 +56,7 @@ import { existsSync } from 'node:fs'
 import { isExistingDirectory, resolveProjectDirectory } from '../paths'
 import type { SessionRegistry } from '../SessionRegistry'
 import type { ChatQueryFactory } from './provider/claudeDriverTypes'
+import type { ClaudeSpawnInput } from './provider/claudeRuntimeLaunch'
 import { createChatDriver, type ChatDriverSharedOptions } from './provider/createChatDriver'
 import type { ChatAgentDriver, ChatRuntime, ChatSendOutcome } from './provider/driver'
 import { chatAuthErrorMessage, hasClaudeAuth, hasClaudeAuthIn } from './chatAuth'
@@ -71,6 +72,7 @@ import type { ChatWorkerStore } from './chatWorkerStore'
 import type { ChatTaskStore } from './chatTaskStore'
 import {
   resolveClaudeProfile,
+  credentialGateRefusal,
   profileCredential,
   profileLimitResetTimeZone,
   claudeLaunchKey,
@@ -3336,19 +3338,42 @@ export class ChatSessionManager {
    * naming `authTokenEnv` authenticates only with that variable — never the
    * host login or another credential (openrouter-provider D4).
    */
+  /**
+   * Creation's spawn inputs for a profile at a path, for the setup surface's
+   * preview and connection test (relay-setup-flow F2): the same credential
+   * snapshot, catalog home, and verified executable a session would get. The
+   * registry is read-only here — a preview or test observes registered names
+   * without persisting any (I1). A failed executable check leaves the path
+   * unset; the caller reports it.
+   */
+  async setupSpawnInput(profileId: string, projectPath: string): Promise<ClaudeSpawnInput> {
+    let executable: ClaudeExecutableCheck | null = null
+    try {
+      executable = await this.checkExecutable()
+    } catch {
+      executable = null
+    }
+    const registry = this.registryContext()
+    return {
+      claudeProfileId: profileId,
+      projectPath,
+      getProviderEnv: () => this.providerEnv(),
+      getProviderEnvSnapshot: () => this.providerSnapshot(),
+      ...(registry ? { retainedNamesDb: { ...registry, setAppSetting: () => {} } } : {}),
+      ...(this.options.profileCatalogHome ? { profileCatalogHome: this.options.profileCatalogHome } : {}),
+      ...(executable ? { claudeExecutablePath: executable.path } : {}),
+      injected: false,
+    }
+  }
+
   private authRefusal(
     profileId: string = 'default',
     projectPath?: string,
     launch?: ChatLaunchConfiguration
   ): string | undefined {
     if (this.options.authCheck) return this.options.authCheck() ? undefined : chatAuthErrorMessage()
-    const credential = profileCredential(profileId, this.catalogCtx(projectPath))
-    if (credential) {
-      const value = effectiveChatEnv(this.providerEnv())[credential.authTokenEnv]
-      return value?.trim()
-        ? undefined
-        : `Provider ${credential.providerLabel} needs ${credential.authTokenEnv} in the server environment.`
-    }
+    const ctx = this.catalogCtx(projectPath)
+    if (profileCredential(profileId, ctx)) return credentialGateRefusal(profileId, ctx, this.providerEnv())
     // The explicit launch environment alone (F8): a key the launch withholds
     // (registered, or blanked by the store) never authenticates the gate.
     return hasClaudeAuthIn(envOfLaunch(launch ?? this.launchFor(profileId, projectPath))) ? undefined : chatAuthErrorMessage()

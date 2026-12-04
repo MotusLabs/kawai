@@ -140,6 +140,12 @@ export interface ProfileCatalog {
   families: ReadonlyMap<string, string>
   /** Per-file validation failures; the rest of the catalog still resolves. */
   errors: string[]
+  /**
+   * The file each whole-file rejection belongs to (relay-setup-flow D7):
+   * unreadable or invalid JSON, a parser refusal, or an HP7 header rejection.
+   * An embedded shipped default's rejection keys as `embedded:<kind>`.
+   */
+  fileErrors: ReadonlyMap<string, string>
 }
 
 /** A profile's model family: the catalog's, else the id itself (D4). */
@@ -313,6 +319,12 @@ export function resolveProfileCatalog(
   const mergeLevels = (skip: { has(file: string): boolean }) => {
     const merger = new CatalogMerger()
     const errors: string[] = []
+    const fileErrors = new Map<string, string>()
+    const fail = (level: CatalogLevel, error: string) => {
+      errors.push(error)
+      const embedded = error.startsWith(level.kind === 'providers' ? EMBEDDED_PROVIDER_CATALOG_SOURCE : EMBEDDED_PROFILE_CATALOG_SOURCE)
+      fileErrors.set(embedded ? `embedded:${level.kind}` : level.file, error)
+    }
     // Families (starter-team-setup D4) come from trusted levels only — the
     // parsers refuse `family` elsewhere — keyed by model key and by provider,
     // nearer trusted levels winning, so a re-home keeps the key's lineage.
@@ -325,12 +337,12 @@ export function resolveProfileCatalog(
       if (level.kind === 'providers') {
         const read = readCatalogJson(level.file, level.embeddedFallback ? { value: EMBEDDED_PROVIDER_CATALOG } : undefined)
         if (!read.ok) {
-          errors.push(read.error)
+          fail(level, read.error)
           continue
         }
         const parsed = parseProviderCatalogValue(read.value, read.fromMissing ? EMBEDDED_PROVIDER_CATALOG_SOURCE : level.file, level.trusted)
         if (!parsed.ok) {
-          errors.push(parsed.error)
+          fail(level, parsed.error)
           continue
         }
         for (const [providerId, provider] of parsed.providers) {
@@ -351,7 +363,7 @@ export function resolveProfileCatalog(
         ? { value: EMBEDDED_PROFILE_CATALOG, source: EMBEDDED_PROFILE_CATALOG_SOURCE }
         : undefined)
       if (!parsed.ok) {
-        errors.push(parsed.error)
+        fail(level, parsed.error)
         continue
       }
       for (const [id, entry] of parsed.entries) {
@@ -360,7 +372,7 @@ export function resolveProfileCatalog(
       merger.addProfiles(level.file, level.shipped ?? false, parsed.entries, level.tier, level.trusted)
     }
     merger.finish()
-    return { merger, errors, keyFamily, providerFamily }
+    return { merger, errors, fileErrors, keyFamily, providerFamily }
   }
   // A trusted file whose `headers` break D2 is rejected whole (relay-headers
   // HP7): merge again without it until no file is newly rejected — at most
@@ -374,6 +386,7 @@ export function resolveProfileCatalog(
   }
   const { merger, keyFamily, providerFamily } = merged
   const errors = [...merged.errors, ...rejected.values(), ...merger.errors]
+  const fileErrors = new Map([...merged.fileErrors, ...rejected])
 
   const profiles = new Map<string, CatalogProfile>()
   const providers = new Map<string, CatalogProvider>()
@@ -445,7 +458,7 @@ export function resolveProfileCatalog(
   for (const [id, profile] of profiles) {
     families.set(id, keyFamily.get(id) ?? (profile.runtime === 'codex' ? undefined : providerFamily.get(profile.providerId)) ?? id)
   }
-  return { profiles, providers, merged: merger.providers, credentialNames, families, errors }
+  return { profiles, providers, merged: merger.providers, credentialNames, families, errors, fileErrors }
 }
 
 /**
