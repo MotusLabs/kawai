@@ -482,7 +482,7 @@ describe('seeded properties', () => {
 })
 
 describe('the seam fixture', () => {
-  test('a lane starts from the seed, its own batch and the live foreign lane only, on a fresh bench; a batch shares one base and execution while each lane keeps its own change, task and second commit', async () => {
+  test('a lane\'s start commit carries its own batch and the live foreign lane only, with no worktree link and nothing from an earlier batch, on a fresh bench; a batch shares one base and execution while each lane keeps its own change, task and second commit', async () => {
     expect(h.tasks.store.list(matrix.world.team.teamId)).toHaveLength(0)
     const seen: Lane[] = []
     await overLanes(4, async (lane, _k, others) => {
