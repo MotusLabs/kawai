@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { ChatBackgroundTask, ChatEvent, ChatWireDirection, ChatWorker } from '../../shared/chat'
 import { ChatSessionManager } from '../chat/ChatSessionManager'
-import { fixtureQueryFactory, relayProbeTarget } from '../chat/developmentFixture'
+import { fixtureQueryFactory, fixtureRelayOrigin, relayProbeTarget } from '../chat/developmentFixture'
 import type { ClaudeChatDriverOptions } from '../chat/provider/claudeRuntime'
 import { createChatDriver } from '../chat/provider/createChatDriver'
 import type { ChatAgentDriver } from '../chat/provider/driver'
@@ -391,7 +391,9 @@ describe('development fixture relay probe settlement', () => {
         profileCatalogHome: path.join(tempDir, 'home'), availabilityProbe: async () => {},
         queryFactory: fixtureQueryFactory,
         getProviderEnvSnapshot: () => ({
-          env: { RELAY_TOKEN: 'token-sentinel-x', RELAY_VK: 'vk-sentinel-x' },
+          // The fixture setup's opt-in (fixture-relay F2): the snapshot pins
+          // the exact relay origin this run's probe may forward credentials to.
+          env: { RELAY_TOKEN: 'token-sentinel-x', RELAY_VK: 'vk-sentinel-x', AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: `http://127.0.0.1:${relay.port}` },
           storeSourced: new Set(['RELAY_TOKEN', 'RELAY_VK']),
         }),
       })
@@ -426,10 +428,13 @@ describe('development fixture relay probe settlement', () => {
   }, 60_000)
 })
 
-// The probe's loopback guard (fixture-relay I2): the composed base URL must
-// be loopback before any fetch happens, and a redirect must not move the
-// request off the machine. Both refusals settle the turn like any failed
-// request — a failed assistant frame, then the error result.
+// The probe's credential boundary (fixture-relay I2, fix round F2): the
+// composed headers leave only for the exact origin the fixture setup opted
+// in — AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN, port included. Without the
+// opt-in, with a base on another loopback port, or with a non-loopback base,
+// nothing is fetched and the turn fails closed. A redirect must not move the
+// request off the machine either. Every refusal settles the turn like any
+// failed request — a failed assistant frame, then the error result.
 describe('development fixture relay probe guard', () => {
   /** One probe turn against a composed environment, with fetch spied out. */
   async function runProbe(env: Record<string, string>): Promise<{ messages: SDKMessage[]; fetchCalls: unknown[] }> {
@@ -455,13 +460,35 @@ describe('development fixture relay probe guard', () => {
     }
   }
 
+  /** The probe turn's failed assistant text, joined. */
+  function failedText(messages: SDKMessage[]): string {
+    const failed = messages.find(message => message.type === 'assistant')
+    const blocks = ((failed?.message as { content?: Array<{ type?: string; text?: string }> } | undefined)?.content ?? [])
+    return blocks.map(block => block.text ?? '').join('')
+  }
+
+  test('a loopback base with no opted-in relay receives nothing, even with a token', async () => {
+    const { messages, fetchCalls } = await runProbe({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:4319/v1', ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x' })
+    expect(fetchCalls).toEqual([])
+    expect(failedText(messages)).toContain('forwards no credentials')
+    expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+  })
+
   test('a non-loopback base is refused without any fetch, and the turn fails closed', async () => {
     const { messages, fetchCalls } = await runProbe({ ANTHROPIC_BASE_URL: 'http://10.9.8.7:8080/v1', ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x' })
     expect(fetchCalls).toEqual([])
-    const failed = messages.find(message => message.type === 'assistant')
-    const blocks = ((failed?.message as { content?: Array<{ type?: string; text?: string }> } | undefined)?.content ?? [])
-    expect(blocks.map(block => block.text ?? '').join('')).toContain('loopback only')
+    expect(failedText(messages)).toContain('forwards no credentials')
     expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+  })
+
+  test('a non-loopback opt-in pins nothing: the matching base still gets no fetch', async () => {
+    const { messages, fetchCalls } = await runProbe({
+      AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://10.9.8.7:8080',
+      ANTHROPIC_BASE_URL: 'http://10.9.8.7:8080/v1',
+      ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
+    })
+    expect(fetchCalls).toEqual([])
+    expect(failedText(messages)).toContain('forwards no credentials')
   })
 
   test('a missing base is refused the same way', async () => {
@@ -470,13 +497,71 @@ describe('development fixture relay probe guard', () => {
     expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
   })
 
+  test('a loopback base on a port the opt-in does not name is refused without any fetch', async () => {
+    const opted = Bun.serve({ port: 0, fetch: () => new Response('opted') })
+    const other = Bun.serve({ port: 0, fetch: () => new Response('other') })
+    try {
+      const { messages, fetchCalls } = await runProbe({
+        AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: `http://127.0.0.1:${opted.port}`,
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${other.port}/v1`,
+        ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
+      })
+      expect(fetchCalls).toEqual([])
+      expect(failedText(messages)).toContain('not the opted-in fixture relay origin')
+      expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+    } finally {
+      opted.stop(true)
+      other.stop(true)
+    }
+  })
+
+  test('the opted-in origin receives the composed credentials, and nothing else answers', async () => {
+    const seen: Array<Record<string, string>> = []
+    const relay = Bun.serve({ port: 0, fetch: (request) => {
+      if (new URL(request.url).pathname !== '/v1/messages') return new Response('not found', { status: 404 })
+      seen.push(Object.fromEntries(request.headers.entries()))
+      return Response.json({ content: [{ type: 'text', text: 'opted-relay-ok' }] })
+    } })
+    try {
+      const queue = new TurnQueue()
+      const query = fixtureQueryFactory({ prompt: queue, options: { env: {
+        AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: `http://127.0.0.1:${relay.port}`,
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${relay.port}/`,
+        ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
+        ANTHROPIC_CUSTOM_HEADERS: 'x-bf-vk: vk-sentinel-x',
+      } } })
+      queue.push(userMessage('relay-runtime-probe opted'))
+      const messages: SDKMessage[] = []
+      for await (const message of query) {
+        messages.push(message)
+        if (message.type === 'result') break
+      }
+      query.close()
+      expect(seen.length).toBeGreaterThanOrEqual(1)
+      for (const headers of seen) {
+        expect(headers.authorization).toBe('Bearer token-sentinel-x')
+        expect(headers['x-bf-vk']).toBe('vk-sentinel-x')
+      }
+      const reply = messages.find(message => message.type === 'assistant')
+      const blocks = ((reply?.message as { content?: Array<{ type?: string; text?: string }> } | undefined)?.content ?? [])
+      expect(blocks.map(block => block.text ?? '').join('')).toBe('opted-relay-ok')
+      expect(messages.at(-1)).toMatchObject({ subtype: 'success' })
+    } finally {
+      relay.stop(true)
+    }
+  })
+
   test('a loopback redirect is not followed: the target saw nothing and the turn fails', async () => {
     const followed: string[] = []
     const target = Bun.serve({ port: 0, fetch: () => { followed.push('hit'); return new Response('nope') } })
     const redirector = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${target.port}/v1/messages` } }) })
     try {
-      const { messages, fetchCalls } = await runProbe({ ANTHROPIC_BASE_URL: `http://127.0.0.1:${redirector.port}` })
+      const { messages, fetchCalls } = await runProbe({
+        AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: `http://127.0.0.1:${redirector.port}`,
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${redirector.port}`,
+      })
       expect(followed).toEqual([])
+      expect(fetchCalls.length).toBeGreaterThanOrEqual(1)
       const init = (fetchCalls[0] as [unknown, { redirect?: string } | undefined] | undefined)?.[1]
       expect(init?.redirect).toBe('error')
       expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
@@ -486,14 +571,32 @@ describe('development fixture relay probe guard', () => {
     }
   })
 
-  test('relayProbeTarget accepts loopback spellings and refuses everything else', () => {
-    expect(relayProbeTarget('http://127.0.0.1:4319/')).toBe('http://127.0.0.1:4319/v1/messages')
-    expect(relayProbeTarget('http://LOCALHOST:4319')).toBe('http://localhost:4319/v1/messages')
-    expect(relayProbeTarget('http://[::1]:4319')).toBe('http://[::1]:4319/v1/messages')
-    expect(relayProbeTarget('http://example.invalid:4319')).toBeNull()
-    expect(relayProbeTarget('file:///etc')).toBeNull()
-    expect(relayProbeTarget('')).toBeNull()
-    expect(relayProbeTarget(undefined)).toBeNull()
-    expect(relayProbeTarget('not a url')).toBeNull()
+  test('relayProbeTarget answers only the opted-in loopback origin, port included', () => {
+    expect(relayProbeTarget('http://127.0.0.1:4319/', 'http://127.0.0.1:4319')).toBe('http://127.0.0.1:4319/v1/messages')
+    expect(relayProbeTarget('http://LOCALHOST:4319', 'http://localhost:4319')).toBe('http://localhost:4319/v1/messages')
+    expect(relayProbeTarget('http://[::1]:4319', 'http://[::1]:4319')).toBe('http://[::1]:4319/v1/messages')
+    // No opt-in, wrong port, wrong host: every miss refuses.
+    expect(relayProbeTarget('http://127.0.0.1:4319/', null)).toBeNull()
+    expect(relayProbeTarget('http://127.0.0.1:4319/', 'http://127.0.0.1:4320')).toBeNull()
+    expect(relayProbeTarget('http://example.invalid:4319', 'http://example.invalid:4319')).toBeNull()
+    expect(relayProbeTarget('http://10.9.8.7:8080', 'http://10.9.8.7:8080')).toBeNull()
+    expect(relayProbeTarget('file:///etc', 'http://127.0.0.1:4319')).toBeNull()
+    expect(relayProbeTarget('', 'http://127.0.0.1:4319')).toBeNull()
+    expect(relayProbeTarget(undefined, 'http://127.0.0.1:4319')).toBeNull()
+    expect(relayProbeTarget('not a url', 'http://127.0.0.1:4319')).toBeNull()
+  })
+
+  test('fixtureRelayOrigin pins only a loopback http(s) origin', () => {
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://127.0.0.1:4319/base' })).toBe('http://127.0.0.1:4319')
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://localhost:4319' })).toBe('http://localhost:4319')
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://[::1]:4319' })).toBe('http://[::1]:4319')
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'https://127.0.0.1:4319' })).toBe('https://127.0.0.1:4319')
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://10.9.8.7:8080' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'https://relay.example.invalid' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'file:///tmp' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'not a url' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: '' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: '   ' })).toBeNull()
+    expect(fixtureRelayOrigin({})).toBeNull()
   })
 })

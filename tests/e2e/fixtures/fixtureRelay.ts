@@ -108,11 +108,13 @@ export async function startFixtureRelay(script: RelayScript, host = '127.0.0.1')
  * --version (the manager's baseline probe) and, when invoked for a connection
  * test or a session probe, performs one request with its composed child
  * environment and reports the two stream-json frames — success or the failed
- * assistant message the CLI would report. Loopback only (fixture-relay I2),
- * mirroring the server fixture's relayProbeTarget: a base URL that is not
- * 127.0.0.1, ::1, or localhost is refused without any request, and the one
- * request follows no redirect. Sentinel values only; nothing leaves the
- * process beyond the loopback relay. */
+ * assistant message the CLI would report. Credential boundary (fixture-relay
+ * I2/F2), mirroring the server fixture's probe: the composed headers leave
+ * only for the exact origin the disposable setup opted in —
+ * AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN in the child environment, loopback,
+ * port included — and any other base, loopback or not, is refused without
+ * any request; the one request follows no redirect. Sentinel values only;
+ * nothing leaves the process beyond the opted-in relay. */
 export function stubClaudeCliSource(): string {
   return `#!/usr/bin/env bun
 if (process.argv.includes('--version')) { console.log('2.1.330 (Claude Code)'); process.exit(0) }
@@ -130,10 +132,20 @@ const base = (env.ANTHROPIC_BASE_URL ?? '').trim().replace(/\\/\+\$/, '')
 const modelArg = process.argv.find(argument => argument.startsWith('--model='))
 const modelIndex = process.argv.indexOf('--model')
 const model = (modelArg ? modelArg.slice('--model='.length) : modelIndex >= 0 ? process.argv[modelIndex + 1] : undefined) ?? env.ANTHROPIC_MODEL ?? 'stub'
+// The opted-in fixture relay origin (fixture-relay F2), resolved like the
+// server fixture's fixtureRelayOrigin: null unless the setup's variable
+// parses as an http(s) URL on loopback.
+const LOOPBACK = ['127.0.0.1', 'localhost', '::1']
+let allowedOrigin: string | null = null
+try {
+  const opted = new URL((env.AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN ?? '').trim().replace(/[/]+$/, ''))
+  const host = opted.hostname.toLowerCase().replace(/^\\[/, '').replace(/\]$/, '')
+  if ((opted.protocol === 'http:' || opted.protocol === 'https:') && LOOPBACK.includes(host)) allowedOrigin = opted.origin
+} catch { /* not a URL */ }
 let target: string | null = null
 try {
   const url = new URL(\`\${base}/v1/messages\`)
-  if ((url.protocol === 'http:' || url.protocol === 'https:') && ['127.0.0.1', '::1', 'localhost'].includes(url.hostname)) target = url.toString()
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && ['127.0.0.1', '::1', 'localhost'].includes(url.hostname) && allowedOrigin !== null && url.origin === allowedOrigin) target = url.toString()
 } catch { /* not a URL */ }
 let status = 502
 let body = ''
@@ -147,7 +159,9 @@ if (target) {
     body = await response.text()
   } catch (cause) { body = cause instanceof Error ? cause.message : String(cause) }
 } else {
-  body = 'refused: the stub CLI contacts loopback only'
+  body = allowedOrigin === null
+    ? 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN unset), so the stub CLI sends no credentials'
+    : 'refused: the composed base URL is not the opted-in fixture relay origin (loopback only)'
 }
 if (status >= 200 && status < 300) {
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'OK', total_cost_usd: 0, num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 } }))

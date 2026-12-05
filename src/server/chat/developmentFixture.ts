@@ -46,14 +46,48 @@ const hold = (ms: number) =>
   new Promise<void>(resolve =>
     setTimeout(resolve, Number(process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS ?? ms)))
 
-/** The relay probe's fetch target (fixture-relay I2): null unless the composed base URL parses as an http(s) URL on loopback — this fixture never carries a session request past the machine. */
-export function relayProbeTarget(baseUrl: string | undefined): string | null {
+/** Hosts the fixture's relay paths accept; both ends of the fixture
+ * conversation stay on the machine (fixture-relay I2). */
+const LOOPBACK_HOSTS = ['127.0.0.1', '::1', 'localhost']
+
+/** The origin a host header spelling reduces to: WHATWG URL keeps IPv6
+ * brackets in hostname, and every comparison here is origin equality. */
+function loopbackOriginOf(raw: string): string | null {
+  try {
+    const url = new URL(raw)
+    const host = url.hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '')
+    return /^https?:$/.test(url.protocol) && LOOPBACK_HOSTS.includes(host) ? url.origin : null
+  } catch { return null }
+}
+
+/**
+ * The origin the fixture setup opted this run's probe into (fixture-relay
+ * I2/F2): `AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN`, set by the disposable
+ * harness on the server it spawned, naming the relay's exact loopback origin,
+ * port included. Null unless it parses as an http(s) URL on loopback — an
+ * unset, malformed, or non-loopback opt-in pins nothing, and the probe then
+ * forwards no composed credential anywhere.
+ */
+export function fixtureRelayOrigin(env: Record<string, string | undefined> = process.env): string | null {
+  const raw = (env.AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN ?? '').trim().replace(/\/+$/, '')
+  return raw ? loopbackOriginOf(raw) : null
+}
+
+/**
+ * The relay probe's fetch target (fixture-relay I2/F2): the composed base
+ * URL's `/v1/messages`, but only when the fixture setup opted a relay origin
+ * in AND this base's origin equals it exactly — protocol, host, and port.
+ * Any other base — loopback or not, with or without an opt-in — returns
+ * null, and the probe forwards nothing: this fixture never carries a session
+ * request past the machine.
+ */
+export function relayProbeTarget(baseUrl: string | undefined, allowedOrigin: string | null): string | null {
+  if (!allowedOrigin) return null
   const base = (baseUrl ?? '').trim().replace(/\/+$/, '')
   if (!base) return null
   try {
     const url = new URL(`${base}/v1/messages`)
-    const host = url.hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '')
-    return /^https?:$/.test(url.protocol) && ['127.0.0.1', '::1', 'localhost'].includes(host) ? url.toString() : null
+    return loopbackOriginOf(url.toString()) === allowedOrigin ? url.toString() : null
   } catch { return null }
 }
 
@@ -107,8 +141,10 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
       // answer decides the frames, reported exactly as the CLI reports them (a
       // failed assistant message with its "API Error: NNN <body>" text, then the
       // error result), so Kawai's projection classifies the relay's real body.
-      // Loopback only (I2): relayProbeTarget refuses any other base without a
-      // request, and the fetch follows no redirect off the machine.
+      // Credential boundary (I2/F2): the composed headers leave only for the
+      // exact origin the fixture setup opted in (fixtureRelayOrigin, port
+      // included) — relayProbeTarget refuses any other base, loopback or not,
+      // without a request, and the fetch follows no redirect.
       const env = (options.env ?? {}) as Record<string, string | undefined>
       const headers: Record<string, string> = { 'content-type': 'application/json' }
       if (env.ANTHROPIC_AUTH_TOKEN) headers.authorization = `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`
@@ -117,7 +153,8 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
         const colon = line.indexOf(':')
         if (colon > 0) headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim()
       }
-      const target = relayProbeTarget(env.ANTHROPIC_BASE_URL)
+      const allowedOrigin = fixtureRelayOrigin(env)
+      const target = relayProbeTarget(env.ANTHROPIC_BASE_URL, allowedOrigin)
       let status = 502
       let body = ''
       if (target) {
@@ -130,7 +167,9 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
           body = await response.text()
         } catch (cause) { body = cause instanceof Error ? cause.message : String(cause) }
       } else {
-        body = `refused: the fixture probe contacts loopback only (ANTHROPIC_BASE_URL ${JSON.stringify(env.ANTHROPIC_BASE_URL ?? '')})`
+        body = allowedOrigin
+          ? 'refused: the composed base URL is not the opted-in fixture relay origin (loopback only)'
+          : 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN unset), so the probe forwards no credentials'
       }
       if (closed || turn !== generation) return
       if (status >= 200 && status < 300) {
