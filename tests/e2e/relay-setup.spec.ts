@@ -443,6 +443,22 @@ test('FR-4 shows a documented 403 restriction live and records no limit', async 
   // answer. A delivery that never happened leaves both proofs absent.
   await expect.poll(() => seenEvents.some(event => event.type === 'peer_message' && (event.body ?? '').includes(workSentinel)), { timeout: 15_000 }).toBe(true)
   await expect.poll(() => wireProof(workSentinel), { timeout: 15_000 }).toBe(true)
+  // The specific mail reached the settle path's verdict for this recipient
+  // (fixture-relay F4): held 'uncertain', reason receipt-unconfirmed. The
+  // production settle needs a receipt in the recipient's transcript; the
+  // development fixture — unlike a real CLI — writes no transcript file for
+  // the receipt scan (every fixture session shares the SDK session id
+  // 'fixture'), so this hold IS the delivery's settlement here. The row is
+  // polled to a settled state first, then the verdict's three parts are
+  // asserted softly before the limit checks, so a mutant that parks the
+  // mail fails on the state, the park count and the resume rows together,
+  // not only on a limit count; queued or claimed still fails the verdict.
+  await expect.poll(() => dbScalar(`SELECT state AS v FROM team_messages WHERE body LIKE '%${workSentinel}%'`), { timeout: 15_000 })
+    .toMatch(/^(delivered|uncertain|parked)$/)
+  expect.soft(dbCount('team_messages', `SELECT COUNT(*) AS n FROM team_messages WHERE body LIKE '%${workSentinel}%' AND park_count > 0`)).toBe(0)
+  expect.soft(dbCount('team_messages', `SELECT COUNT(*) AS n FROM team_messages WHERE tags LIKE '%"resume"%'`)).toBe(0)
+  expect(dbScalar(`SELECT state || '|' || COALESCE(reason,'') || '|' || COALESCE(claimed_by,'') || '|' || CAST(park_count AS TEXT) AS v FROM team_messages WHERE body LIKE '%${workSentinel}%'`))
+    .toMatch(/^uncertain\|receipt-unconfirmed-after-delivery\|chat-.+\|0$/)
   // The row shows the class and its evidence; the echoed header sentinel in
   // the message prose is redacted.
   const diagnostic = page.getByTestId('error-diagnostic')
@@ -469,18 +485,6 @@ test('FR-4 shows a documented 403 restriction live and records no limit', async 
   // claimed, or queued mail.
   expect(dbCount('profile_limit_events', 'SELECT COUNT(*) AS n FROM profile_limit_events')).toBe(0)
   expect(dbCount('team_messages', "SELECT COUNT(*) AS n FROM team_messages WHERE state IN ('parked','claimed','queued')")).toBe(0)
-  // The specific mail reached the settle path's verdict for this recipient
-  // (fixture-relay F4): held 'uncertain', reason receipt-unconfirmed. The
-  // production settle needs a receipt in the recipient's transcript; the
-  // development fixture — unlike a real CLI — writes no transcript file for
-  // the receipt scan (every fixture session shares the SDK session id
-  // 'fixture'), so this hold IS the delivery's settlement here. Any park
-  // count means the refusal parked it; queued or claimed means the delivery
-  // never settled; 'delivered' would mean the receipt path misread.
-  await expect.poll(() => dbScalar(`SELECT state || '|' || COALESCE(reason,'') || '|' || COALESCE(claimed_by,'') || '|' || CAST(park_count AS TEXT) AS v FROM team_messages WHERE body LIKE '%${workSentinel}%'`), { timeout: 15_000 })
-    .toMatch(/^uncertain\|receipt-unconfirmed-after-delivery\|chat-.+\|0$/)
-  // No resume may exist for parked work anywhere on this team.
-  expect(dbCount('team_messages', `SELECT COUNT(*) AS n FROM team_messages WHERE tags LIKE '%"resume"%'`)).toBe(0)
   // The session keeps working after the refusal: a marker this transcript has
   // never carried, so FR-3's persisted reply cannot satisfy the wait.
   await send(page, 'relay-runtime-probe recover-ok')
