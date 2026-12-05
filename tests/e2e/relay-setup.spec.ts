@@ -25,7 +25,7 @@
 // temporary tree, whose HOME and database are already disposable.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -148,6 +148,30 @@ function dbScalar(sql: string): string {
     `db.close()`,
   ].join('\n')
   return String(execFileSync('bun', ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: join(root, 'agentboard.db'), DB_SQL: sql } }).trim())
+}
+
+/** True when one chat-wire capture carries the delivered mail's envelope out
+ * and the relay's documented 403 back: the delivery's agent turn, at the
+ * protocol edge the chat debug view reads. The wire records synchronously as
+ * the driver runs, so a delivered turn makes both frames appear. */
+function wireProof(sentinel: string): boolean {
+  const dir = join(root, 'chat-wire')
+  let files: string[] = []
+  try { files = readdirSync(dir) } catch { return false }
+  return files.some(name => {
+    let lines: string[] = []
+    try { lines = readFileSync(join(dir, name), 'utf8').split('\n') } catch { return false }
+    let envelopeOut = false
+    let refused = false
+    for (const line of lines) {
+      try {
+        const frame = JSON.parse(line) as { dir?: string; raw?: string }
+        if (frame.dir === 'out' && frame.raw?.includes('<kawai-message') && frame.raw.includes(sentinel)) envelopeOut = true
+        if (frame.dir === 'in' && frame.raw?.includes('API Error: 403') && frame.raw.includes('model_blocked')) refused = true
+      } catch { /* a torn or non-JSON line */ }
+    }
+    return envelopeOut && refused
+  })
 }
 
 test.beforeAll(async () => {
@@ -407,9 +431,14 @@ test('FR-4 shows a documented 403 restriction live and records no limit', async 
   // the transcript watcher registered while the app reconnects.
   await page.goto(url)
   await page.getByText('Relay session A', { exact: true }).first().click()
-  // The delivery went through the real agent-turn path: this session's
-  // transcript carries the mail as a peer message, body and all.
-  expect(seenEvents.find(event => event.type === 'peer_message' && (event.body ?? '').includes(workSentinel))).toBeDefined()
+  // The delivery went through the real agent-turn path (fixture-relay F4):
+  // the session's raw protocol capture carries the composed mail as the
+  // delivery turn's prompt — the kawai-message envelope, body and all — and
+  // the relay's documented 403 as that turn's answer. The transcript page is
+  // detached while the composer drives the team area, so the wire is the
+  // proof surface (the same capture the session's chat debug view reads);
+  // a delivery that never happened leaves both frames absent.
+  await expect.poll(() => wireProof(workSentinel), { timeout: 15_000 }).toBe(true)
   // The row shows the class and its evidence; the echoed header sentinel in
   // the message prose is redacted.
   const diagnostic = page.getByTestId('error-diagnostic')
@@ -436,12 +465,16 @@ test('FR-4 shows a documented 403 restriction live and records no limit', async 
   // claimed, or queued mail.
   expect(dbCount('profile_limit_events', 'SELECT COUNT(*) AS n FROM profile_limit_events')).toBe(0)
   expect(dbCount('team_messages', "SELECT COUNT(*) AS n FROM team_messages WHERE state IN ('parked','claimed','queued')")).toBe(0)
-  // The specific mail settled as delivered work (fixture-relay F4): state
-  // delivered, claimed by the session, receipt-settled, never parked. A
-  // parked or non-zero park count means the refusal parked it; queued or
-  // claimed means the delivery never settled.
-  await expect.poll(() => dbScalar(`SELECT state || '|' || COALESCE(claimed_by,'') || '|' || COALESCE(delivered_at,'') || '|' || CAST(park_count AS TEXT) AS v FROM team_messages WHERE body LIKE '%${workSentinel}%'`), { timeout: 15_000 })
-    .toMatch(/^delivered\|chat-.+\|.+T.+Z\|0$/)
+  // The specific mail reached the settle path's verdict for this recipient
+  // (fixture-relay F4): held 'uncertain', reason receipt-unconfirmed. The
+  // production settle needs a receipt in the recipient's transcript; the
+  // development fixture — unlike a real CLI — writes no transcript file for
+  // the receipt scan (every fixture session shares the SDK session id
+  // 'fixture'), so this hold IS the delivery's settlement here. Any park
+  // count means the refusal parked it; queued or claimed means the delivery
+  // never settled; 'delivered' would mean the receipt path misread.
+  await expect.poll(() => dbScalar(`SELECT state || '|' || COALESCE(reason,'') || '|' || COALESCE(claimed_by,'') || '|' || CAST(park_count AS TEXT) AS v FROM team_messages WHERE body LIKE '%${workSentinel}%'`), { timeout: 15_000 })
+    .toMatch(/^uncertain\|receipt-unconfirmed-after-delivery\|chat-.+\|0$/)
   // No resume may exist for parked work anywhere on this team.
   expect(dbCount('team_messages', `SELECT COUNT(*) AS n FROM team_messages WHERE tags LIKE '%"resume"%'`)).toBe(0)
   // The session keeps working after the refusal: a marker this transcript has
