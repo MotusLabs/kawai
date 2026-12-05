@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import type { ChatBackgroundTask, ChatEvent, ChatWireDirection, ChatWorker } from '../../shared/chat'
-import { fixtureQueryFactory } from '../chat/developmentFixture'
+import { ChatSessionManager } from '../chat/ChatSessionManager'
+import { fixtureQueryFactory, relayProbeTarget } from '../chat/developmentFixture'
 import type { ClaudeChatDriverOptions } from '../chat/provider/claudeRuntime'
 import { createChatDriver } from '../chat/provider/createChatDriver'
 import type { ChatAgentDriver } from '../chat/provider/driver'
 import { TurnQueue } from '../chat/TurnQueue'
+import { initDatabase } from '../db'
+import { SessionRegistry } from '../SessionRegistry'
 
 // The fixture drives Kawai's production composition (createChatDriver ->
 // claudeRuntime.ts -> package core), as the manager does; every driver is
@@ -336,5 +342,158 @@ describe('development fixture background turn', () => {
     // D7: nothing but turns ever held the session at working.
     expect(statuses.at(-1)).toBe('waiting')
     driver.kill()
+  })
+})
+
+// The relay probe runs through the manager's real send path (the launch env
+// the driver composed, the relay's scripted 200), so the settlement contract
+// is exercised where it broke: a probe turn that returns without a result
+// frame stays bound, the next send's result is dropped as a finished turn's,
+// and both turns hang. Each turn here must run against the relay AND land a
+// usage row — the second one detects the dropped result.
+describe('development fixture relay probe settlement', () => {
+  let tempDir: string
+  let db: ReturnType<typeof initDatabase>
+  let managers: ChatSessionManager[]
+
+  beforeEach(() => {
+    tempDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-fr-probe-')))
+    fs.mkdirSync(path.join(tempDir, 'home', '.kawai'), { recursive: true })
+    fs.mkdirSync(path.join(tempDir, 'project'), { recursive: true })
+    db = initDatabase({ path: path.join(tempDir, 'test.db') })
+    managers = []
+  })
+  afterEach(() => {
+    for (const manager of managers.splice(0)) manager.shutdown()
+    db.close()
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  test('a probe turn settles with a result so the next turn runs and settles', async () => {
+    const seen: Array<Record<string, string>> = []
+    const relay = Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        if (new URL(request.url).pathname !== '/v1/messages') return new Response('not found', { status: 404 })
+        seen.push(Object.fromEntries(request.headers.entries()))
+        return Response.json({ content: [{ type: 'text', text: 'relay-ok' }] })
+      },
+    })
+    try {
+      fs.writeFileSync(path.join(tempDir, 'home', '.kawai', 'providers.json'), JSON.stringify({
+        relay: {
+          label: 'Relay', authTokenEnv: 'RELAY_TOKEN', headers: { 'x-bf-vk': 'RELAY_VK' },
+          env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${relay.port}` }, models: { 'relay-a': { model: 'relay-model-1' } },
+        },
+      }))
+      const manager = new ChatSessionManager({
+        db, registry: new SessionRegistry(), onEvent: () => {}, authCheck: () => true,
+        profileCatalogHome: path.join(tempDir, 'home'), availabilityProbe: async () => {},
+        queryFactory: fixtureQueryFactory,
+        getProviderEnvSnapshot: () => ({
+          env: { RELAY_TOKEN: 'token-sentinel-x', RELAY_VK: 'vk-sentinel-x' },
+          storeSourced: new Set(['RELAY_TOKEN', 'RELAY_VK']),
+        }),
+      })
+      managers.push(manager)
+      const created = await manager.createAvailableSession({ projectPath: path.join(tempDir, 'project'), claudeProfileId: 'relay-a' })
+      if (!created.ok) throw new Error(created.error)
+      // The driver spawns a real child for the CLI stand-in; under a loaded
+      // parallel batch a turn can take seconds, so the waits outrun the
+      // runner's default 20 s and the test carries its own budget.
+      const waitFor = async (check: () => boolean, label: string) => {
+        const start = Date.now()
+        while (!check()) {
+          if (Date.now() - start > 15000) throw new Error(`Timed out waiting for ${label}`)
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+      }
+      expect(await manager.send(created.session.id, 'relay-runtime-probe one')).toEqual({ ok: true })
+      await waitFor(() => manager.turnUsage.forSession(created.session.id).length >= 1, 'the first turn')
+      // The spawn path and the turn loop both deliver the first prompt, so
+      // the relay may see it twice; each request still carries the composed
+      // launch environment. (The stale run returns before any frames.)
+      expect(seen.length).toBeGreaterThanOrEqual(1)
+      expect(await manager.send(created.session.id, 'relay-runtime-probe two')).toEqual({ ok: true })
+      await waitFor(() => manager.turnUsage.forSession(created.session.id).length >= 2, 'the second turn')
+      expect(seen.length).toBeGreaterThanOrEqual(2)
+      const uncomposed = seen.filter((headers) =>
+        headers.authorization !== 'Bearer token-sentinel-x' || headers['x-bf-vk'] !== 'vk-sentinel-x')
+      expect(uncomposed).toEqual([])
+    } finally {
+      relay.stop(true)
+    }
+  }, 60_000)
+})
+
+// The probe's loopback guard (fixture-relay I2): the composed base URL must
+// be loopback before any fetch happens, and a redirect must not move the
+// request off the machine. Both refusals settle the turn like any failed
+// request — a failed assistant frame, then the error result.
+describe('development fixture relay probe guard', () => {
+  /** One probe turn against a composed environment, with fetch spied out. */
+  async function runProbe(env: Record<string, string>): Promise<{ messages: SDKMessage[]; fetchCalls: unknown[] }> {
+    const fetchCalls: unknown[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (...args: unknown[]) => {
+      fetchCalls.push(args)
+      throw new Error('no network in this test')
+    }) as unknown as typeof fetch
+    try {
+      const queue = new TurnQueue()
+      const query = fixtureQueryFactory({ prompt: queue, options: { env } })
+      queue.push(userMessage('relay-runtime-probe guard'))
+      const messages: SDKMessage[] = []
+      for await (const message of query) {
+        messages.push(message)
+        if (message.type === 'result') break
+      }
+      query.close()
+      return { messages, fetchCalls }
+    } finally {
+      globalThis.fetch = original
+    }
+  }
+
+  test('a non-loopback base is refused without any fetch, and the turn fails closed', async () => {
+    const { messages, fetchCalls } = await runProbe({ ANTHROPIC_BASE_URL: 'http://10.9.8.7:8080/v1', ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x' })
+    expect(fetchCalls).toEqual([])
+    const failed = messages.find(message => message.type === 'assistant')
+    const blocks = ((failed?.message as { content?: Array<{ type?: string; text?: string }> } | undefined)?.content ?? [])
+    expect(blocks.map(block => block.text ?? '').join('')).toContain('loopback only')
+    expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+  })
+
+  test('a missing base is refused the same way', async () => {
+    const { messages, fetchCalls } = await runProbe({})
+    expect(fetchCalls).toEqual([])
+    expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+  })
+
+  test('a loopback redirect is not followed: the target saw nothing and the turn fails', async () => {
+    const followed: string[] = []
+    const target = Bun.serve({ port: 0, fetch: () => { followed.push('hit'); return new Response('nope') } })
+    const redirector = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${target.port}/v1/messages` } }) })
+    try {
+      const { messages, fetchCalls } = await runProbe({ ANTHROPIC_BASE_URL: `http://127.0.0.1:${redirector.port}` })
+      expect(followed).toEqual([])
+      const init = (fetchCalls[0] as [unknown, { redirect?: string } | undefined] | undefined)?.[1]
+      expect(init?.redirect).toBe('error')
+      expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+    } finally {
+      target.stop(true)
+      redirector.stop(true)
+    }
+  })
+
+  test('relayProbeTarget accepts loopback spellings and refuses everything else', () => {
+    expect(relayProbeTarget('http://127.0.0.1:4319/')).toBe('http://127.0.0.1:4319/v1/messages')
+    expect(relayProbeTarget('http://LOCALHOST:4319')).toBe('http://localhost:4319/v1/messages')
+    expect(relayProbeTarget('http://[::1]:4319')).toBe('http://[::1]:4319/v1/messages')
+    expect(relayProbeTarget('http://example.invalid:4319')).toBeNull()
+    expect(relayProbeTarget('file:///etc')).toBeNull()
+    expect(relayProbeTarget('')).toBeNull()
+    expect(relayProbeTarget(undefined)).toBeNull()
+    expect(relayProbeTarget('not a url')).toBeNull()
   })
 })

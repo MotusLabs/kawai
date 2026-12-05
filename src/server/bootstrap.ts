@@ -34,7 +34,7 @@ import { ChatWorkerStore } from './chat/chatWorkerStore'
 import { ChatImageStore } from './chat/images/ChatImageStore'
 import { createChatImageRoutes } from './routes/chatImages'
 import { ChatTaskStore } from './chat/chatTaskStore'
-import { chatFixtureEnabled, fixtureQueryFactory } from './chat/developmentFixture'
+import { chatFixtureEnabled, fixtureExecutableOptions, fixtureQueryFactory } from './chat/developmentFixture'
 import { WorkspaceCoordinator } from './workspace/workspaceCoordinator'
 import { WorkspaceWatcher, createNodeWatcherHost } from './workspace/workspaceWatcher'
 import { SessionRefreshLoop } from './refresh/SessionRefreshLoop'
@@ -218,7 +218,7 @@ export function startServer(): void {
     // (team-workspace-pages D1); read lazily, like the refresh above.
     workspaceRepositories: () =>
       workspaceCoordinatorInstance.getSnapshot()?.repositories.map(repository => repository.commonDir) ?? [],
-    ...(chatFixtureEnabled ? { queryFactory: fixtureQueryFactory, authCheck: () => true } : {}),
+    ...(chatFixtureEnabled ? { queryFactory: fixtureQueryFactory, authCheck: () => true, ...fixtureExecutableOptions() } : {}),
   })
   const chatConnections = new ChatConnections(chatSessionManager, chatWireLogs, message => broadcast(message))
   // Restore persisted rows before checking whether the development fixture exists.

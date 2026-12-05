@@ -4,24 +4,58 @@
 // the real stream-json protocol for the chat debug view. The activity turns
 // (thinking / tool / retry) hold each phase long enough to watch the
 // indicator's timer tick; the context turn climbs the meter toward the
-// compaction threshold and drops it across a compact_boundary; the worker turn
-// spawns a subagent (with a nested one) through task frames. Tests shrink
-// the holds via AGENTBOARD_CHAT_FIXTURE_HOLD_MS. Tool turns exercise short
-// Bash handles; "tool fail" adds a failed result and a project-relative Read;
-// "prompt-too-long" ends the turn with the CLI's context-exhaustion result.
+// compaction threshold; the worker turn spawns a subagent through task frames.
+// Tests shrink the holds via AGENTBOARD_CHAT_FIXTURE_HOLD_MS.
 import type { Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { ClaudeExecutableCheck } from './claudeExecutable'
 import type { ChatQueryFactory } from './provider/claudeDriverTypes'
 
 export const chatFixtureEnabled =
   process.env.NODE_ENV === 'development' && process.env.AGENTBOARD_CHAT_FIXTURE === '1'
 
+/**
+ * The chat-manager options the development fixture adds (fixture-relay r2
+ * I4): with fixture mode on AND the operator's KAWAI_CLAUDE_PATH set, an
+ * executable check that verifies that stand-in the way a real install is
+ * verified, so the setup surface's connection test composes and spawns
+ * exactly as it would outside fixture mode. The gate is conjunctive: with
+ * either side unset the options are empty and bootstrap's chat options are
+ * unchanged — no fixture run demands a Claude install.
+ */
+export function fixtureExecutableOptions(
+  env: Record<string, string | undefined> = process.env,
+  enabled: boolean = chatFixtureEnabled,
+): { executableCheck?: () => Promise<ClaudeExecutableCheck> } {
+  if (!enabled) return {}
+  const configured = (env.KAWAI_CLAUDE_PATH ?? '').trim()
+  if (!configured) return {}
+  // Resolved at call time, not linked here: tests that stub claudeExecutable
+  // register partial namespaces (indexHandlers stubs the spawn-holding check),
+  // and a static import would break every consumer of this module against one.
+  return {
+    executableCheck: () =>
+      import('./claudeExecutable').then(m => m.checkClaudeExecutable(path.resolve(configured))),
+  }
+}
+
 /** Hold a phase for human-scale watching unless a test collapses all holds. */
 const hold = (ms: number) =>
   new Promise<void>(resolve =>
     setTimeout(resolve, Number(process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS ?? ms)))
+
+/** The relay probe's fetch target (fixture-relay I2): null unless the composed base URL parses as an http(s) URL on loopback — this fixture never carries a session request past the machine. */
+export function relayProbeTarget(baseUrl: string | undefined): string | null {
+  const base = (baseUrl ?? '').trim().replace(/\/+$/, '')
+  if (!base) return null
+  try {
+    const url = new URL(`${base}/v1/messages`)
+    const host = url.hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '')
+    return /^https?:$/.test(url.protocol) && ['127.0.0.1', '::1', 'localhost'].includes(host) ? url.toString() : null
+  } catch { return null }
+}
 
 /** Every real CLI result reports the turn's usage; a result without it is recorded as unknown, not zero. */
 const resultUsage = { usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }
@@ -64,9 +98,60 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
   const run = async (text: string) => {
     const turn = generation
     // Session metadata opens every turn in a real stream; the fixture reports
-    // the same model each time so the header badge (chat-session-model D1)
-    // lights up like a live agent's would.
+    // the same model each time so the header badge (chat-session-model D1) lights.
     push({ type: 'system', subtype: 'init', model: 'claude-sonnet-4-5', capabilities: ['interrupt_receipt_v1', 'interrupt_cancel_queued_v1'] })
+    if (/relay-runtime-probe/i.test(text)) {
+      // The fixture relay probe (fixture-relay FR-D1 b): this fixture carries
+      // the session's request with the composed launch environment (options.env),
+      // so Kawai's composition is proven to the HTTP edge. The relay's scripted
+      // answer decides the frames, reported exactly as the CLI reports them (a
+      // failed assistant message with its "API Error: NNN <body>" text, then the
+      // error result), so Kawai's projection classifies the relay's real body.
+      // Loopback only (I2): relayProbeTarget refuses any other base without a
+      // request, and the fetch follows no redirect off the machine.
+      const env = (options.env ?? {}) as Record<string, string | undefined>
+      const headers: Record<string, string> = { 'content-type': 'application/json' }
+      if (env.ANTHROPIC_AUTH_TOKEN) headers.authorization = `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`
+      else if (env.ANTHROPIC_API_KEY) headers['x-api-key'] = env.ANTHROPIC_API_KEY
+      for (const line of (env.ANTHROPIC_CUSTOM_HEADERS ?? '').split('\n')) {
+        const colon = line.indexOf(':')
+        if (colon > 0) headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim()
+      }
+      const target = relayProbeTarget(env.ANTHROPIC_BASE_URL)
+      let status = 502
+      let body = ''
+      if (target) {
+        try {
+          const response = await fetch(target, {
+            method: 'POST', headers, redirect: 'error',
+            body: JSON.stringify({ model: options.model ?? 'relay-model', max_tokens: 16, messages: [{ role: 'user', content: text }] }),
+          })
+          status = response.status
+          body = await response.text()
+        } catch (cause) { body = cause instanceof Error ? cause.message : String(cause) }
+      } else {
+        body = `refused: the fixture probe contacts loopback only (ANTHROPIC_BASE_URL ${JSON.stringify(env.ANTHROPIC_BASE_URL ?? '')})`
+      }
+      if (closed || turn !== generation) return
+      if (status >= 200 && status < 300) {
+        let reply = 'The relay answered.'
+        try {
+          const parsed = JSON.parse(body) as { content?: Array<{ type?: string; text?: string }> }
+          const replyText = parsed.content?.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n')
+          if (replyText) reply = replyText
+        } catch { /* the scripted body need not parse */ }
+        assistant(reply)
+        // Every turn settles with a result frame (the shared one below, or
+        // this one): a turn left open binds the next send to it, and that
+        // send's own result is then dropped as a finished turn's, hanging both.
+        push({ type: 'result', subtype: 'success', result: '', total_cost_usd: 0, num_turns: 1, ...resultUsage, ...echo() })
+        return
+      }
+      const message = `API Error: ${status} ${body}`
+      push({ type: 'assistant', message: { id: crypto.randomUUID(), role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: message }] }, error: 'api_error' })
+      push({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [message], total_cost_usd: 0, num_turns: 1, ...resultUsage, ...echo() })
+      return
+    }
     // Activity turns hold the initial request first so the "Waiting for
     // model…" phase is long enough to observe in a browser.
     if (/thinking|tool|retry/i.test(text)) {
@@ -380,9 +465,8 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
       return { still_queued: [], ...(cancelQueued ? { cancelled: [] } : {}) }
     },
     // The background-task controls (background tasks D3/D4), shaped like the
-    // real CLI's runtime surface: getTaskOutput reads the scenario's real
-    // output file (the long task keeps appending, so the polled tail grows),
-    // stopTask settles through the normal notification.
+    // real CLI's runtime surface: getTaskOutput reads the scenario's real output
+    // file (the long task appends, so the tail grows); stopTask settles normally.
     getTaskOutput: async (taskId: string) => {
       const task = backgroundTasks.get(taskId)
       if (!task) throw new Error(`Unknown task: ${taskId}`)
