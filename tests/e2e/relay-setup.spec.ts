@@ -18,9 +18,14 @@
 // the other fixture specs): a save here replaces the shipped catalog at the
 // user level, which must never leak into another spec's server. It runs only
 // in CI's fixture step or the same setup in a disposable checkout, never
-// `bun run test:e2e`, never live data, never a non-loopback host.
+// `bun run test:e2e`, never live data, never a non-loopback host. One
+// read-only touch is unavoidable: until a test fills Project Path, the
+// dialog queries with the workspace root, and the server's project-layer
+// walk reads /home/coder/.kawai/providers.json as an untrusted project
+// layer and rejects it whole (names only, never a value; nothing is
+// written; the session rows themselves use the disposable project).
 import { expect, test, type Page } from '@playwright/test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,6 +35,14 @@ import { ServerProcess } from './fixtures/serverProcess'
 test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture step')
 
 test.describe.configure({ mode: 'serial' })
+
+// The production build registers a service worker with skipWaiting +
+// clientsClaim (registerType 'autoUpdate'), and workbox-window reloads the
+// page when a worker claims it — a few seconds after the first load in a
+// fresh context, landing mid-dialog. These rows drive long dialog flows, so
+// the spec blocks service workers entirely; the app serves and behaves
+// without one.
+test.use({ serviceWorkers: 'block' })
 
 // The stub Claude Code CLI the connection test resolves through
 // KAWAI_CLAUDE_PATH: it answers --version (the manager's baseline probe) and,
@@ -104,15 +117,34 @@ let relayHandle: Awaited<ReturnType<typeof startFixtureRelay>> | null = null
 /** Diagnostic texts the transcript carried, per error event (the live row
  * renders class and evidence; its payload also carries the notes). */
 const seenDiagnostics: string[] = []
+/** Client-side exceptions and the setup API's responses, for failure reports. */
+const clientErrors: string[] = []
+const apiResponses: string[] = []
 
 function watchTranscript(page: Page): void {
+  page.on('pageerror', error => { clientErrors.push(`pageerror: ${error}`) })
+  page.on('console', message => { if (message.type() === 'error') clientErrors.push(`console: ${message.text()}`) })
+  page.on('response', response => {
+    const url = response.url()
+    if (url.includes('/api/chat/catalog/providers') || url.includes('/api/chat/profiles')) apiResponses.push(`${response.status()} ${url}`)
+    if (url.includes('/api/chat/profiles/test')) {
+      void response.text().then(text => apiResponses.push(`test body: ${text.slice(0, 400)}`)).catch(() => { /* the body may be gone */ })
+    }
+  })
   page.on('websocket', socket => socket.on('framereceived', frame => {
     try {
       const message = JSON.parse(String(frame.payload)) as { type?: string; events?: Array<{ type?: string; diagnostic?: { class?: string; evidence?: string; notes?: string[] }; message?: string }> }
       if (message.type !== 'chat-events') return
       for (const event of message.events ?? []) {
-        if (event.type !== 'error' || !event.diagnostic) continue
-        seenDiagnostics.push(JSON.stringify({ message: event.message ?? '', ...event.diagnostic }))
+        if (event.type === 'error' && event.diagnostic) {
+          seenDiagnostics.push(JSON.stringify({ message: event.message ?? '', ...event.diagnostic }))
+          continue
+        }
+        // Turn lifecycle frames, for failure reports: a stuck phase indicator
+        // against a settled server is a delivery race, not a projection gap.
+        if (event.type === 'turn_started' || event.type === 'turn_completed' || event.type === 'turn_interrupted' || event.type === 'status') {
+          seenDiagnostics.push(`frame: ${JSON.stringify({ type: event.type, at: Date.now() })}`)
+        }
       }
     } catch { /* non-JSON frame */ }
   }))
@@ -182,6 +214,18 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await server.stop({ tmuxRoot: join(root, 'tmux') })
   await relayHandle?.close()
+  if (test.info().status === 'failed' || test.info().status === 'timedOut') {
+    // Keep the disposable instance's evidence beside the failure report: the
+    // server log, the saved catalog, and the raw protocol frames with their
+    // session rows (a delivery question needs both sides of the wire).
+    try {
+      mkdirSync('test-results/fr-artifacts', { recursive: true })
+      copyFileSync(join(root, 'server.log'), 'test-results/fr-artifacts/server.log')
+      copyFileSync(join(home, '.kawai', 'providers.json'), 'test-results/fr-artifacts/providers.json')
+      cpSync(join(root, 'chat-wire'), 'test-results/fr-artifacts/chat-wire', { recursive: true })
+      copyFileSync(join(root, 'agentboard.db'), 'test-results/fr-artifacts/agentboard.db')
+    } catch { /* copy whatever exists */ }
+  }
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -217,6 +261,17 @@ async function send(page: Page, text: string) {
   await page.getByRole('button', { name: 'Send', exact: true }).click()
 }
 
+/** Surface the captured client state on a failure (the page snapshot does
+ * not carry console errors or the setup API's responses). */
+// eslint-disable-next-line no-empty-pattern -- Playwright's hook signature requires a destructuring pattern as the first argument; the fixtures object stays unused
+test.afterEach(({}, testInfo) => {
+  if (testInfo.status === 'failed' || testInfo.status === 'timedOut') {
+    const description = `errors=${JSON.stringify(clientErrors.slice(-5))} api=${JSON.stringify(apiResponses.slice(-8))} frames=${JSON.stringify(seenDiagnostics.slice(-14))}`
+    testInfo.annotations.push({ type: 'client', description })
+    console.log(`[client] ${testInfo.title}: ${description}`)
+  }
+})
+
 test('FR-1 configures the relay through the editor and confirms the replace-mode preview', async ({ page }) => {
   const dialog = await openDialog(page)
   await dialog.getByLabel('Session kind').selectOption('chat')
@@ -241,7 +296,12 @@ test('FR-1 configures the relay through the editor and confirms the replace-mode
   const preview = dialog.getByTestId('replace-preview')
   await expect(preview).toContainText('replaces the shipped catalog')
   await preview.getByRole('button', { name: 'Confirm and save', exact: true }).click()
-  await expect(dialog.getByText('Saved. The provider is offered in the profile picker.')).toBeVisible()
+  // The "Saved." status is a transient flash: the save immediately refreshes
+  // the catalog, which unmounts and remounts the setup section. The durable
+  // observable is the picker now offering the saved provider's profiles.
+  const profile = dialog.getByLabel('Profile')
+  await expect(profile.locator('option', { hasText: 'Relay A' })).toHaveCount(1)
+  await expect(profile.locator('option', { hasText: 'Relay B' })).toHaveCount(1)
   // The user catalog holds the variable names only; the values went to the
   // owner-only credential store beside it.
   const catalog = readFileSync(join(home, '.kawai', 'providers.json'), 'utf8')
@@ -262,14 +322,15 @@ test("FR-2 tests each model's connection, and the relay saw the composed token a
   const profile = dialog.getByLabel('Profile')
   await expect(profile.locator('option', { hasText: 'Relay A' })).toHaveCount(1)
   await profile.selectOption(PROFILE_A)
-  const panel = dialog.getByTestId('profile-preview')
-  await panel.getByRole('button', { name: 'Test connection', exact: true }).click()
-  await expect(dialog.getByTestId('connection-test-card')).toContainText('Connected')
+  await dialog.getByRole('button', { name: 'Test connection', exact: true }).click()
+  // The card waits for the server's full test budget: the spawn chain is two
+  // cold bun processes plus the relay round-trip, well past a default expect.
+  await expect(dialog.getByTestId('connection-test-card')).toContainText('Connected', { timeout: 35_000 })
   // relay-b: success beside the note that the provider's list lacks its ID.
   await profile.selectOption(PROFILE_B)
   await expect(dialog.getByTestId('connection-test-card')).toHaveCount(0)
-  await panel.getByRole('button', { name: 'Test connection', exact: true }).click()
-  await expect(dialog.getByTestId('connection-test-card')).toContainText('Connected')
+  await dialog.getByRole('button', { name: 'Test connection', exact: true }).click()
+  await expect(dialog.getByTestId('connection-test-card')).toContainText('Connected', { timeout: 35_000 })
   await expect(dialog.getByTestId('connection-test-card')).toContainText('lacks the model ID')
   // The stub CLI ran on the composed launch environment, so the relay saw
   // both bindings on every test request; the models requests prove the same
@@ -289,25 +350,26 @@ test("FR-2 tests each model's connection, and the relay saw the composed token a
 test('FR-3 creates a session on the provider and the relay saw the composed request', async ({ page }) => {
   await createChatSession(page, PROFILE_A, 'Relay session A')
   await expect(page.getByTestId('chat-profile')).toHaveText('E2E Relay · Relay A')
-  await send(page, 'relay runtime probe ok')
+  await send(page, 'relay-runtime-probe ok')
   await expect(page.getByTestId('chat-transcript')).toContainText(OK_REPLY)
-  const sent = relayHandle!.requestsTo('/v1/messages').filter(request => request.body.includes('relay runtime probe ok'))
+  const sent = relayHandle!.requestsTo('/v1/messages').filter(request => request.body.includes('relay-runtime-probe ok'))
   expect(sent.length).toBeGreaterThanOrEqual(1)
   for (const request of sent) {
     expect(request.headers['x-bf-vk']).toBe(VK)
     expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`)
-    expect(request.body).toContain('relay runtime probe ok')
+    expect(request.body).toContain('relay-runtime-probe ok')
   }
 })
 
 // @covers: provider-setup › Live failures classify like tested ones › A documented restriction shows its class live
 test('FR-4 shows a documented 403 restriction live and records no limit', async ({ page }) => {
   await openSession(page, 'Relay session A')
-  await send(page, 'relay runtime probe restrict-403')
+  await send(page, 'relay-runtime-probe restrict-403')
   // The row shows the class and its evidence; the echoed header sentinel in
   // the message prose is redacted.
   const diagnostic = page.getByTestId('error-diagnostic')
-  await expect(diagnostic).toHaveText('Virtual-key restriction: evidence: HTTP 403 documented type model_blocked (bifrost)')
+  // The full budget: a reload-then-send flow must not fail on delivery lag.
+  await expect(diagnostic).toHaveText('Virtual-key restriction: evidence: HTTP 403 documented type model_blocked (bifrost)', { timeout: 20_000 })
   const row = page.getByRole('alert').filter({ hasText: 'Virtual-key restriction' })
   await expect(row).toContainText('‹redacted›')
   await expect(row).not.toContainText(VK)
@@ -320,14 +382,14 @@ test('FR-4 shows a documented 403 restriction live and records no limit', async 
     expect(text).not.toContain('limit')
   }
   // The session keeps working after the refusal.
-  await send(page, 'relay runtime probe ok')
+  await send(page, 'relay-runtime-probe ok')
   await expect(page.getByTestId('chat-transcript')).toContainText(OK_REPLY)
 })
 
 // @covers: provider-setup › Live failures classify like tested ones › A prose-only 403 shows the unknown live
 test('FR-5 shows a prose-only 403 as the evidence-qualified unknown with the list note', async ({ page }) => {
   await openSession(page, 'Relay session A')
-  await send(page, 'relay runtime probe prose-403')
+  await send(page, 'relay-runtime-probe prose-403')
   const diagnostic = page.getByTestId('error-diagnostic').last()
   await expect(diagnostic).toContainText('Refused (cause unknown)')
   await expect(diagnostic).toContainText('without a documented structured type')
@@ -357,8 +419,8 @@ test('FR-6 keeps the sentinel values off every diagnostic surface', async ({ pag
   // The preview shows names with presence, never values.
   const profile = dialog.getByLabel('Profile')
   await profile.selectOption(PROFILE_A)
+  await dialog.getByRole('button', { name: 'Preview configuration', exact: true }).click()
   const panel = dialog.getByTestId('profile-preview')
-  await panel.getByRole('button', { name: 'Preview configuration', exact: true }).click()
   await expect(panel).toContainText(TOKEN_VAR)
   // Neither sentinel appears anywhere in the page text, and every captured
   // diagnostic payload redacted the values both failures echoed.
@@ -386,7 +448,7 @@ test('FR-7 marks the absent model in the picker and still allows creating a sess
   await dialog.getByLabel('Display Name').fill('Relay session B')
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(page.getByTestId('chat-profile')).toHaveText('E2E Relay · Relay B')
-  await send(page, 'relay runtime probe ok')
+  await send(page, 'relay-runtime-probe ok')
   await expect(page.getByTestId('chat-transcript')).toContainText(OK_REPLY)
 })
 
