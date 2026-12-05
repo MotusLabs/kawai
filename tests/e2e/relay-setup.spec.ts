@@ -441,8 +441,8 @@ test('FR-4 shows a documented 403 restriction live and records no limit', async 
   // the same data the chat debug view reads — carries the envelope as the
   // delivery turn's prompt and the relay's documented 403 as that turn's
   // answer. A delivery that never happened leaves both proofs absent.
-  await expect.poll(() => seenEvents.some(event => event.type === 'peer_message' && (event.body ?? '').includes(workSentinel)), { timeout: 15_000 }).toBe(true)
   await expect.poll(() => wireProof(workSentinel), { timeout: 15_000 }).toBe(true)
+  await expect.poll(() => seenEvents.some(event => event.type === 'peer_message' && (event.body ?? '').includes(workSentinel)), { timeout: 15_000 }).toBe(true)
   // The specific mail reached the settle path's verdict for this recipient
   // (fixture-relay F4): held 'uncertain', reason receipt-unconfirmed. The
   // production settle needs a receipt in the recipient's transcript; the
