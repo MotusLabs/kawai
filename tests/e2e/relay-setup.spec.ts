@@ -421,23 +421,27 @@ test('FR-4 shows a documented 403 restriction live and records no limit', async 
   // such a turn lands on this specific mail, and a delivery that never
   // happened leaves the row un-settled.
   const workSentinel = `mail-work-${run}`
-  await page.evaluate(path => { window.location.hash = `#/team/${encodeURIComponent(path)}/conversations/threads` }, project)
-  const composer = page.getByTestId('team-messages').getByTestId('message-composer')
+  // The composer runs on a second page so this page stays attached to the
+  // session's transcript: the delivery turn's events — the peer message
+  // announcing the mail, the refusal's error event — then arrive live on
+  // the watcher, instead of behind an attach replay that the recipient
+  // transcript a fixture session never wrote cannot rebuild.
+  const team = await page.context().newPage()
+  await team.goto(url)
+  await team.evaluate(path => { window.location.hash = `#/team/${encodeURIComponent(path)}/conversations/threads` }, project)
+  const composer = team.getByTestId('team-messages').getByTestId('message-composer')
   await composer.getByLabel('Recipient').selectOption({ label: 'Relay session A' })
   await composer.getByLabel('Message body').fill(`relay-runtime-probe restrict-403 ${workSentinel}`)
   await composer.getByRole('button', { name: 'Send message', exact: true }).click()
-  await expect(page.getByTestId('team-messages')).toContainText(workSentinel)
-  // Back to the transcript the delivery turns in: a plain navigation keeps
-  // the transcript watcher registered while the app reconnects.
-  await page.goto(url)
-  await page.getByText('Relay session A', { exact: true }).first().click()
-  // The delivery went through the real agent-turn path (fixture-relay F4):
-  // the session's raw protocol capture carries the composed mail as the
-  // delivery turn's prompt — the kawai-message envelope, body and all — and
-  // the relay's documented 403 as that turn's answer. The transcript page is
-  // detached while the composer drives the team area, so the wire is the
-  // proof surface (the same capture the session's chat debug view reads);
-  // a delivery that never happened leaves both frames absent.
+  await expect(team.getByTestId('team-messages')).toContainText(workSentinel)
+  await team.close()
+  // The delivery went through the real agent-turn path, on two surfaces
+  // (fixture-relay F4): this page's live transcript carries the mail as a
+  // peer message, body and all, and the session's raw protocol capture —
+  // the same data the chat debug view reads — carries the envelope as the
+  // delivery turn's prompt and the relay's documented 403 as that turn's
+  // answer. A delivery that never happened leaves both proofs absent.
+  await expect.poll(() => seenEvents.some(event => event.type === 'peer_message' && (event.body ?? '').includes(workSentinel)), { timeout: 15_000 }).toBe(true)
   await expect.poll(() => wireProof(workSentinel), { timeout: 15_000 }).toBe(true)
   // The row shows the class and its evidence; the echoed header sentinel in
   // the message prose is redacted.
