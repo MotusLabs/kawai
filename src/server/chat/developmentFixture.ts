@@ -13,10 +13,36 @@ import type { Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { ClaudeExecutableCheck } from './claudeExecutable'
 import type { ChatQueryFactory } from './provider/claudeDriverTypes'
 
 export const chatFixtureEnabled =
   process.env.NODE_ENV === 'development' && process.env.AGENTBOARD_CHAT_FIXTURE === '1'
+
+/**
+ * The chat-manager options the development fixture adds (fixture-relay r2
+ * I4): with fixture mode on AND the operator's KAWAI_CLAUDE_PATH set, an
+ * executable check that verifies that stand-in the way a real install is
+ * verified, so the setup surface's connection test composes and spawns
+ * exactly as it would outside fixture mode. The gate is conjunctive: with
+ * either side unset the options are empty and bootstrap's chat options are
+ * unchanged — no fixture run demands a Claude install.
+ */
+export function fixtureExecutableOptions(
+  env: Record<string, string | undefined> = process.env,
+  enabled: boolean = chatFixtureEnabled,
+): { executableCheck?: () => Promise<ClaudeExecutableCheck> } {
+  if (!enabled) return {}
+  const configured = (env.KAWAI_CLAUDE_PATH ?? '').trim()
+  if (!configured) return {}
+  // Resolved at call time, not linked here: tests that stub claudeExecutable
+  // register partial namespaces (indexHandlers stubs the spawn-holding check),
+  // and a static import would break every consumer of this module against one.
+  return {
+    executableCheck: () =>
+      import('./claudeExecutable').then(m => m.checkClaudeExecutable(path.resolve(configured))),
+  }
+}
 
 /** Hold a phase for human-scale watching unless a test collapses all holds. */
 const hold = (ms: number) =>
