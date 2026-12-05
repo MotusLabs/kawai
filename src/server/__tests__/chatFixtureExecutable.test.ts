@@ -3,7 +3,7 @@
 // check verifies the stand-in the way a real install is verified — both gate
 // sides are pinned here, with the failure paths the real check reports.
 import fs from 'node:fs'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'bun:test'
