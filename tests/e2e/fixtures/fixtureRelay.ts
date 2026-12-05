@@ -5,7 +5,10 @@
 // can assert the composed token and header bindings arrived. Sentinel values
 // only: the relay holds no credentials itself, it answers what the spec's
 // scripts tell it. The relay binds 127.0.0.1 on a spare port and refuses any
-// other host (assertLoopback), so nothing it serves leaves the machine.
+// other host (assertLoopback), so nothing it serves leaves the machine. The
+// module also carries the stub Claude CLI the spec writes to KAWAI_CLAUDE_PATH
+// (stubClaudeCliSource): loopback-only on its side too, so neither end of the
+// fixture conversation can reach past 127.0.0.1.
 import http from 'node:http'
 import type { AddressInfo, IncomingHttpHeaders } from 'node:net'
 
@@ -99,4 +102,55 @@ export async function startFixtureRelay(script: RelayScript, host = '127.0.0.1')
     requestsTo: prefix => recorded.filter(request => request.url.startsWith(prefix)),
     close: () => new Promise(resolve => server.close(() => resolve())),
   }
+}
+
+/** The stub Claude Code CLI the spec writes to KAWAI_CLAUDE_PATH: it answers
+ * --version (the manager's baseline probe) and, when invoked for a connection
+ * test or a session probe, performs one request with its composed child
+ * environment and reports the two stream-json frames — success or the failed
+ * assistant message the CLI would report. Loopback only (fixture-relay I2),
+ * mirroring the server fixture's relayProbeTarget: a base URL that is not
+ * 127.0.0.1, ::1, or localhost is refused without any request, and the one
+ * request follows no redirect. Sentinel values only; nothing leaves the
+ * process beyond the loopback relay. */
+export function stubClaudeCliSource(): string {
+  return `#!/usr/bin/env bun
+if (process.argv.includes('--version')) { console.log('2.1.330 (Claude Code)'); process.exit(0) }
+const env = process.env
+const headers: Record<string, string> = { 'content-type': 'application/json' }
+if (env.ANTHROPIC_AUTH_TOKEN) headers.authorization = \`Bearer \${env.ANTHROPIC_AUTH_TOKEN}\`
+else if (env.ANTHROPIC_API_KEY) headers['x-api-key'] = env.ANTHROPIC_API_KEY
+for (const line of (env.ANTHROPIC_CUSTOM_HEADERS ?? '').split('\\n')) {
+  const colon = line.indexOf(':')
+  if (colon > 0) headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim()
+}
+console.log(JSON.stringify({ type: 'system', subtype: 'init', cwd: process.cwd(), model: env.ANTHROPIC_MODEL ?? 'stub' }))
+const base = (env.ANTHROPIC_BASE_URL ?? '').trim().replace(/\\/\+\$/, '')
+let target: string | null = null
+try {
+  const url = new URL(\`\${base}/v1/messages\`)
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && ['127.0.0.1', '::1', 'localhost'].includes(url.hostname)) target = url.toString()
+} catch { /* not a URL */ }
+let status = 502
+let body = ''
+if (target) {
+  try {
+    const response = await fetch(target, {
+      method: 'POST', headers, redirect: 'error',
+      body: JSON.stringify({ model: env.ANTHROPIC_MODEL ?? 'stub', max_tokens: 16, messages: [{ role: 'user', content: 'Reply with the single word OK' }] }),
+    })
+    status = response.status
+    body = await response.text()
+  } catch (cause) { body = cause instanceof Error ? cause.message : String(cause) }
+} else {
+  body = 'refused: the stub CLI contacts loopback only'
+}
+if (status >= 200 && status < 300) {
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'OK', total_cost_usd: 0, num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 } }))
+} else {
+  const text = \`API Error: \${status} \${body}\`
+  console.log(JSON.stringify({ type: 'assistant', message: { id: 'msg_stub', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }] }, error: 'api_error' }))
+  console.log(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [text], total_cost_usd: 0, num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 } }))
+}
+`
 }
