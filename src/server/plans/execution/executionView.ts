@@ -4,7 +4,9 @@
 // round with its CI (flaky names marked) and verdict, the landing fact, and
 // the expandable effects, and the convergence counts by review (review-
 // convergence decision 9), and the revisions the execution held with their
-// publication rows (plan-revision-apply D4, D6). Pure reads; no policy.
+// publication rows (plan-revision-apply D4, D6). Pure reads; no policy. The
+// attempt count and the visible round's attempt come from the store's
+// narrowed reads: the view loads no attempt manifest.
 import type { ExecutionChangeView, RoundCiView, WaitingReason } from '../../../shared/planExecution'
 import { convergenceOf, SIGNAL_LABELS } from '../../../shared/reviewConvergence'
 import { FindingStore } from '../../team/findingStore'
@@ -131,8 +133,7 @@ export function executionViews(store: ExecutionStore, planId: string, reads: Exe
     changes: store.changes(execution.id).map(row => {
       const rounds = store.rounds(execution.id, row.change)
       const latest = rounds.at(-1) ?? null
-      const attemptId = latest?.attemptId ?? null
-      const attempt = attemptId === null ? null : store.attempts(execution.id, row.change).find(entry => entry.id === attemptId) ?? null
+      const attempt = latest === null ? null : store.attemptMetadata(execution.id, row.change, latest.attemptId)
       const effects = store.effectsOf(execution.id).filter(effect => effect.change === row.change)
       const landing = store.landings(planId).find(fact => fact.change === row.change) ?? null
       return {
@@ -153,7 +154,7 @@ export function executionViews(store: ExecutionStore, planId: string, reads: Exe
         fixRounds: row.fixRounds,
         generation: row.generation,
         passedAt: row.passedAt,
-        attempts: store.attempts(execution.id, row.change).length,
+        attempts: store.attemptSummary(execution.id, row.change).count,
         attempt: attempt === null ? null : {
           id: attempt.id, number: attempt.number, kind: attempt.kind, assignmentId: attempt.assignmentId,
           manifestHash: attempt.manifestHash, createdAt: attempt.createdAt,

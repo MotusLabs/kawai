@@ -3,7 +3,8 @@
 // with their plan-content facts (dependencies, group, guidance, acceptance),
 // the standing effects, and attempt counts. Pure reads over the stores; the
 // planner is pure over the snapshot, so a tick after a restart resumes from
-// exactly these rows.
+// exactly these rows. A tick loads no attempt manifest: each change's count,
+// newest attempt and owed marker come from the store's narrowed read.
 import type { ChangeState, ChangeStep } from '../../../shared/planExecution'
 import type { ActiveHold } from '../../../shared/planRevisionControl'
 import type { OpenPauseTarget } from '../revisionControl/holdGate'
@@ -100,6 +101,7 @@ export function executionSnapshot(teamId: string, main: string, executions: Exec
   holdsOf: (planId: string) => ActiveHold[] = () => [], openTargetsOf: (planId: string) => OpenPauseTarget[] = () => []): ExecutionSnapshot {
   const running = [...executions.runningForTeam(teamId), ...executions.settlingForTeam(teamId)]
   const contentOf = new Map<string, PlanContent>()
+  const attempts = new Map<string, number>()
   const planned: PlannedExecution[] = running.map(execution => {
     let content = contentOf.get(execution.planId)
     if (content === undefined) {
@@ -114,51 +116,44 @@ export function executionSnapshot(teamId: string, main: string, executions: Exec
       setupEffects: effects.filter(effect => effect.change === null),
       holds: holdsOf(execution.planId),
       openTargets: openTargetsOf(execution.planId),
-      changes: executions.changes(execution.id).map(row => ({
-        executionId: row.executionId,
-        change: row.change,
-        state: row.state,
-        step: row.step,
-        generation: row.generation,
-        taskId: row.taskId,
-        worktree: row.worktree,
-        branch: row.branch,
-        baselineCommit: row.baselineCommit,
-        prNumber: row.prNumber,
-        passedAt: row.passedAt,
-        dependsOn: facts.get(row.change)?.dependsOn ?? [],
-        group: row.groupOverride ?? facts.get(row.change)?.group ?? null,
-        newestAttempt: (() => {
-          const attempt = executions.attempts(row.executionId, row.change).at(-1)
-          return attempt === undefined ? null : { number: attempt.number, kind: attempt.kind }
-        })(),
-        // The owed marker is derived, never stored (H″ O1): an unstamped row
-        // whose assignment carries its exact key is out, never owed.
-        newestAttemptOwed: (() => {
-          const attempt = executions.attempts(row.executionId, row.change).at(-1)
-          if (attempt === undefined || row.taskId === null) return false
-          return attemptStatus(attempt, assignmentKeysOf(row.taskId), executions.rounds(row.executionId, row.change)) === 'owed'
-        })(),
-        task: row.taskId === null ? null : { status: taskStatusOf(row.taskId), revision: taskRevisionOf(row.taskId), results: resultsOf(row.taskId), assignment: assignmentOf(row.taskId) },
-        ...(() => {
-          const round = executions.rounds(row.executionId, row.change).at(-1) ?? null
-          return { round, roundEffects: round === null ? [] : effects.filter(effect => effect.roundId === round.id) }
-        })(),
-        landing: (() => {
-          const fact = executions.landings(execution.planId).find(entry => entry.change === row.change)
-          return fact ? { mergeSha: fact.mergeSha, postCi: fact.postCi as unknown, mechanism: fact.mechanism } : null
-        })(),
-        landingEffect: effects.filter(effect => effect.change === row.change && LANDING_KINDS.has(effect.kind)).at(-1) ?? null,
-      })),
+      changes: executions.changes(execution.id).map(row => {
+        // One narrowed read per change: the count, the newest attempt and its owed marker never load a manifest.
+        const summary = executions.attemptSummary(row.executionId, row.change)
+        const newest = summary.newest
+        const rounds = executions.rounds(row.executionId, row.change)
+        const round = rounds.at(-1) ?? null
+        attempts.set(`${row.executionId}:${row.change}`, summary.count)
+        return {
+          executionId: row.executionId,
+          change: row.change,
+          state: row.state,
+          step: row.step,
+          generation: row.generation,
+          taskId: row.taskId,
+          worktree: row.worktree,
+          branch: row.branch,
+          baselineCommit: row.baselineCommit,
+          prNumber: row.prNumber,
+          passedAt: row.passedAt,
+          dependsOn: facts.get(row.change)?.dependsOn ?? [],
+          group: row.groupOverride ?? facts.get(row.change)?.group ?? null,
+          newestAttempt: newest === null ? null : { number: newest.number, kind: newest.kind },
+          // The owed marker is derived, never stored (H″ O1): an unstamped row
+          // whose assignment carries its exact key is out, never owed.
+          newestAttemptOwed: newest !== null && row.taskId !== null && attemptStatus(newest, assignmentKeysOf(row.taskId), rounds) === 'owed',
+          task: row.taskId === null ? null : { status: taskStatusOf(row.taskId), revision: taskRevisionOf(row.taskId), results: resultsOf(row.taskId), assignment: assignmentOf(row.taskId) },
+          round,
+          roundEffects: round === null ? [] : effects.filter(effect => effect.roundId === round.id),
+          landing: (() => {
+            const fact = executions.landings(execution.planId).find(entry => entry.change === row.change)
+            return fact ? { mergeSha: fact.mergeSha, postCi: fact.postCi as unknown, mechanism: fact.mechanism } : null
+          })(),
+          landingEffect: effects.filter(effect => effect.change === row.change && LANDING_KINDS.has(effect.kind)).at(-1) ?? null,
+        }
+      }),
     }
   })
   const effects = planned.flatMap(execution => executions.effectsOf(execution.row.id))
     .filter(effect => effect.state === 'pending' || effect.state === 'running' || effect.state === 'unknown')
-  const attempts = new Map<string, number>()
-  for (const execution of planned) {
-    for (const change of execution.changes) {
-      attempts.set(`${change.executionId}:${change.change}`, executions.attempts(change.executionId, change.change).length)
-    }
-  }
   return { teamId, main, executions: planned, effects, attempts }
 }

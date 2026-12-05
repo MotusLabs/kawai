@@ -17,8 +17,8 @@
 import { logger } from '../../logger'
 import type { AttemptKind, AttemptManifest, CiCheck, ExecutionOutcome } from '../../../shared/planExecution'
 import {
-  changeHolderId, mapAttempt, mapChange, mapExecution, mapLanding, mapRound, mapSlot,
-  type AttemptRow, type ChangeRow, type ExecutionRow, type LandingRow, type RoundRow, type SlotRow,
+  attemptFacts, attemptMetadataOf, changeHolderId, mapAttempt, mapAttemptFacts, mapAttemptMetadata, mapChange, mapExecution, mapLanding, mapRound, mapSlot,
+  type AttemptMetadata, type AttemptRow, type AttemptSummary, type ChangeRow, type ExecutionRow, type LandingRow, type RoundRow, type SlotRow,
 } from './executionRows'
 import { ExecutionConflict, mapConstraint, patchAssignments, type ChangeGuard, type ChangePatch, type NewExecution } from './executionPatch'
 import { ExecutionEffectStore } from './executionEffectStore'
@@ -91,33 +91,31 @@ export class ExecutionStore extends ExecutionEffectStore {
     return this.execution(id)!
   }
 
-  execution(id: string): ExecutionRow | null {
-    const row = this.db.prepare('SELECT * FROM plan_executions WHERE id = ?').get(id) as Record<string, unknown> | null
-    return row ? mapExecution(row) : null
+  /** The first row `sql` selects, mapped; null without one. */
+  private one<T>(map: (row: Record<string, unknown>) => T, sql: string, ...params: string[]): T | null {
+    const row = this.db.prepare(sql).get(...params) as Record<string, unknown> | null
+    return row ? map(row) : null
   }
+
+  /** Every row `sql` selects, mapped. */
+  private all<T>(map: (row: Record<string, unknown>) => T, sql: string, ...params: string[]): T[] {
+    return (this.db.prepare(sql).all(...params) as Array<Record<string, unknown>>).map(map)
+  }
+
+  execution(id: string): ExecutionRow | null { return this.one(mapExecution, 'SELECT * FROM plan_executions WHERE id = ?', id) }
 
   /** The plan's running execution, if any. */
-  running(planId: string): ExecutionRow | null {
-    const row = this.db.prepare("SELECT * FROM plan_executions WHERE plan_id = ? AND state = 'running'").get(planId) as Record<string, unknown> | null
-    return row ? mapExecution(row) : null
-  }
+  running(planId: string): ExecutionRow | null { return this.one(mapExecution, "SELECT * FROM plan_executions WHERE plan_id = ? AND state = 'running'", planId) }
 
   /** The plan's newest execution by start order (D2's default selection). */
-  latestForPlan(planId: string): ExecutionRow | null {
-    const row = this.db.prepare('SELECT * FROM plan_executions WHERE plan_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(planId) as Record<string, unknown> | null
-    return row ? mapExecution(row) : null
-  }
+  latestForPlan(planId: string): ExecutionRow | null { return this.one(mapExecution, 'SELECT * FROM plan_executions WHERE plan_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1', planId) }
 
-  runningForTeam(teamId: string): ExecutionRow[] {
-    return (this.db.prepare("SELECT * FROM plan_executions WHERE team_id = ? AND state = 'running' ORDER BY started_at, rowid").all(teamId) as Array<Record<string, unknown>>)
-      .map(mapExecution)
-  }
+  runningForTeam(teamId: string): ExecutionRow[] { return this.all(mapExecution, "SELECT * FROM plan_executions WHERE team_id = ? AND state = 'running' ORDER BY started_at, rowid", teamId) }
 
   /** Finished executions still holding a `landing` change: a merge running at Stop settles after it (D12). */
   settlingForTeam(teamId: string): ExecutionRow[] {
-    return (this.db.prepare(`SELECT * FROM plan_executions e WHERE team_id = ? AND state <> 'running'
-      AND EXISTS (SELECT 1 FROM plan_execution_changes c WHERE c.execution_id = e.id AND c.state = 'landing') ORDER BY started_at, rowid`)
-      .all(teamId) as Array<Record<string, unknown>>).map(mapExecution)
+    return this.all(mapExecution, `SELECT * FROM plan_executions e WHERE team_id = ? AND state <> 'running'
+      AND EXISTS (SELECT 1 FROM plan_execution_changes c WHERE c.execution_id = e.id AND c.state = 'landing') ORDER BY started_at, rowid`, teamId)
   }
 
   /** Run `body` in one transaction on the store's connection (Stop's commit, D12). */
@@ -126,16 +124,10 @@ export class ExecutionStore extends ExecutionEffectStore {
   }
 
   /** Every team holding a running execution (the runtime's boot wake, D5). */
-  runningTeams(): string[] {
-    return (this.db.prepare("SELECT DISTINCT team_id FROM plan_executions WHERE state = 'running'").all() as Array<{ team_id: string }>)
-      .map(row => row.team_id)
-  }
+  runningTeams(): string[] { return this.all(row => String(row.team_id), "SELECT DISTINCT team_id FROM plan_executions WHERE state = 'running'") }
 
   /** Every execution of a plan, newest first. */
-  executionsOf(planId: string): ExecutionRow[] {
-    return (this.db.prepare('SELECT * FROM plan_executions WHERE plan_id = ? ORDER BY started_at DESC, rowid DESC').all(planId) as Array<Record<string, unknown>>)
-      .map(mapExecution)
-  }
+  executionsOf(planId: string): ExecutionRow[] { return this.all(mapExecution, 'SELECT * FROM plan_executions WHERE plan_id = ? ORDER BY started_at DESC, rowid DESC', planId) }
 
   /**
    * Finish a running execution: its changes give up ownership and any slot
@@ -158,33 +150,18 @@ export class ExecutionStore extends ExecutionEffectStore {
 
   // --- changes ---
 
-  changes(executionId: string): ChangeRow[] {
-    return (this.db.prepare('SELECT * FROM plan_execution_changes WHERE execution_id = ? ORDER BY position').all(executionId) as Array<Record<string, unknown>>)
-      .map(mapChange)
-  }
+  changes(executionId: string): ChangeRow[] { return this.all(mapChange, 'SELECT * FROM plan_execution_changes WHERE execution_id = ? ORDER BY position', executionId) }
 
-  change(executionId: string, change: string): ChangeRow | null {
-    const row = this.db.prepare('SELECT * FROM plan_execution_changes WHERE execution_id = ? AND change = ?').get(executionId, change) as Record<string, unknown> | null
-    return row ? mapChange(row) : null
-  }
+  change(executionId: string, change: string): ChangeRow | null { return this.one(mapChange, 'SELECT * FROM plan_execution_changes WHERE execution_id = ? AND change = ?', executionId, change) }
 
   /** The row owning a change for the team, whatever the plan (D3, D7). */
-  ownerOf(teamId: string, change: string): ChangeRow | null {
-    const row = this.db.prepare('SELECT * FROM plan_execution_changes WHERE team_id = ? AND change = ? AND owns = 1').get(teamId, change) as Record<string, unknown> | null
-    return row ? mapChange(row) : null
-  }
+  ownerOf(teamId: string, change: string): ChangeRow | null { return this.one(mapChange, 'SELECT * FROM plan_execution_changes WHERE team_id = ? AND change = ? AND owns = 1', teamId, change) }
 
   /** The owning row whose task is this one, if any (D7's ownership guards). */
-  ownerOfTask(taskId: string): ChangeRow | null {
-    const row = this.db.prepare('SELECT * FROM plan_execution_changes WHERE task_id = ? AND owns = 1').get(taskId) as Record<string, unknown> | null
-    return row ? mapChange(row) : null
-  }
+  ownerOfTask(taskId: string): ChangeRow | null { return this.one(mapChange, 'SELECT * FROM plan_execution_changes WHERE task_id = ? AND owns = 1', taskId) }
 
   /** Every change the team's running executions own. */
-  ownedChanges(teamId: string): ChangeRow[] {
-    return (this.db.prepare('SELECT * FROM plan_execution_changes WHERE team_id = ? AND owns = 1 ORDER BY execution_id, position').all(teamId) as Array<Record<string, unknown>>)
-      .map(mapChange)
-  }
+  ownedChanges(teamId: string): ChangeRow[] { return this.all(mapChange, 'SELECT * FROM plan_execution_changes WHERE team_id = ? AND owns = 1 ORDER BY execution_id, position', teamId) }
 
   /**
    * Move one change, guarded by its state and generation: null (nothing
@@ -217,10 +194,7 @@ export class ExecutionStore extends ExecutionEffectStore {
 
   // --- the landing slot ---
 
-  slot(teamId: string): SlotRow | null {
-    const row = this.db.prepare('SELECT * FROM plan_landing_slots WHERE team_id = ?').get(teamId) as Record<string, unknown> | null
-    return row ? mapSlot(row) : null
-  }
+  slot(teamId: string): SlotRow | null { return this.one(mapSlot, 'SELECT * FROM plan_landing_slots WHERE team_id = ?', teamId) }
 
   private takeSlot(teamId: string, holderId: string, at: string, kind = 'change'): void {
     const insert = () => this.db.prepare('INSERT INTO plan_landing_slots (team_id, holder_kind, holder_id, since) VALUES (?, ?, ?, ?)')
@@ -303,7 +277,7 @@ export class ExecutionStore extends ExecutionEffectStore {
   }
 
   private allAttempts(executionId: string, change: string): AttemptRow[] {
-    return (this.db.prepare('SELECT * FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number').all(executionId, change) as Array<Record<string, unknown>>).map(mapAttempt)
+    return this.all(mapAttempt, 'SELECT * FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number', executionId, change)
   }
 
   /** The tasks an Apply's removal of the change retired (its publication rows, CH9/CH10). */
@@ -312,10 +286,35 @@ export class ExecutionStore extends ExecutionEffectStore {
       .all(executionId, change) as Array<{ task_id: string }>).map(row => row.task_id))
   }
 
+  /**
+   * The change's current attempts without their manifests: how many, and the
+   * newest's facts, in one statement while no Apply retired a task of the
+   * change (the common path: it selects no manifest). A retired task reads
+   * the full current rows instead, as every reader did (changeIncarnation.ts).
+   */
+  attemptSummary(executionId: string, change: string): AttemptSummary {
+    const current = this.retiredTasks(executionId, change).size === 0 ? null : this.attempts(executionId, change)
+    if (current !== null) return { count: current.length, newest: current.map(attemptFacts).at(-1) ?? null }
+    const row = this.one(row => ({ count: Number(row.total), newest: mapAttemptFacts(row) }), `SELECT (SELECT COUNT(*) FROM plan_execution_attempts WHERE execution_id = ? AND change = ?) AS total,
+      id, execution_id, change, number, kind, assignment_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1`, executionId, change, executionId, change)
+    return row ?? { count: 0, newest: null }
+  }
+
+  /**
+   * The current attempt `attemptId`'s metadata — the row without its
+   * manifest — or null when the change has no such current attempt (the
+   * view's visible round, executionView.ts); `attemptSummary`'s rule applies.
+   */
+  attemptMetadata(executionId: string, change: string, attemptId: string): AttemptMetadata | null {
+    const current = this.retiredTasks(executionId, change).size === 0 ? null : this.attempts(executionId, change)
+    if (current !== null) return current.filter(attempt => attempt.id === attemptId).map(attemptMetadataOf)[0] ?? null
+    return this.one(mapAttemptMetadata, `SELECT id, execution_id, change, number, kind, assignment_id, manifest_hash, created_at
+      FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND id = ?`, executionId, change, attemptId)
+  }
+
   /** The execution's newest attempt across its changes. */
   latestAttempt(executionId: string): AttemptRow | null {
-    const row = this.db.prepare('SELECT * FROM plan_execution_attempts WHERE execution_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(executionId) as Record<string, unknown> | null
-    return row ? mapAttempt(row) : null
+    return this.one(mapAttempt, 'SELECT * FROM plan_execution_attempts WHERE execution_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', executionId)
   }
 
   /** One change's newest attempt — the document pin's manifest, worktree-scoped (plan-workspace 2.4, O1). */
@@ -342,22 +341,17 @@ export class ExecutionStore extends ExecutionEffectStore {
     return this.landings(input.planId).find(landing => landing.change === input.change)!
   }
 
-  landings(planId: string): LandingRow[] {
-    return (this.db.prepare('SELECT * FROM plan_change_landings WHERE plan_id = ? ORDER BY landed_at, rowid').all(planId) as Array<Record<string, unknown>>)
-      .map(mapLanding)
-  }
+  landings(planId: string): LandingRow[] { return this.all(mapLanding, 'SELECT * FROM plan_change_landings WHERE plan_id = ? ORDER BY landed_at, rowid', planId) }
 
   /** The team's landing facts since `since` (the summary window, plan-supervision D13). */
   landingsSince(teamId: string, since: string): LandingRow[] {
-    return (this.db.prepare('SELECT * FROM plan_change_landings WHERE team_id = ? AND landed_at >= ? ORDER BY landed_at, rowid')
-      .all(teamId, since) as Array<Record<string, unknown>>).map(mapLanding)
+    return this.all(mapLanding, 'SELECT * FROM plan_change_landings WHERE team_id = ? AND landed_at >= ? ORDER BY landed_at, rowid', teamId, since)
   }
 
   /** The team's change rows stopped since `since` (the summary window, plan-supervision D13), with their execution's plan. */
   stoppedChangesSince(teamId: string, since: string): Array<ChangeRow & { planId: string }> {
-    return (this.db.prepare(`SELECT c.*, e.plan_id AS plan_id FROM plan_execution_changes c JOIN plan_executions e ON e.id = c.execution_id
-      WHERE c.team_id = ? AND c.state = 'stopped' AND c.updated_at >= ? ORDER BY c.updated_at, c.rowid`)
-      .all(teamId, since) as Array<Record<string, unknown>>).map(row => ({ ...mapChange(row), planId: String(row.plan_id) }))
+    return this.all(row => ({ ...mapChange(row), planId: String(row.plan_id) }), `SELECT c.*, e.plan_id AS plan_id FROM plan_execution_changes c JOIN plan_executions e ON e.id = c.execution_id
+      WHERE c.team_id = ? AND c.state = 'stopped' AND c.updated_at >= ? ORDER BY c.updated_at, c.rowid`, teamId, since)
   }
 
   // --- rounds (D9/D10/D11) ---
@@ -397,13 +391,10 @@ export class ExecutionStore extends ExecutionEffectStore {
     })()
   }
 
-  round(id: string): RoundRow | null {
-    const row = this.db.prepare('SELECT * FROM plan_execution_rounds WHERE id = ?').get(id) as Record<string, unknown> | null
-    return row ? mapRound(row) : null
-  }
+  round(id: string): RoundRow | null { return this.one(mapRound, 'SELECT * FROM plan_execution_rounds WHERE id = ?', id) }
 
   rounds(executionId: string, change: string): RoundRow[] {
-    const rows = (this.db.prepare('SELECT * FROM plan_execution_rounds WHERE execution_id = ? AND change = ? ORDER BY number').all(executionId, change) as Array<Record<string, unknown>>).map(mapRound)
+    const rows = this.all(mapRound, 'SELECT * FROM plan_execution_rounds WHERE execution_id = ? AND change = ? ORDER BY number', executionId, change)
     if (this.retiredTasks(executionId, change).size === 0) return rows
     return currentRounds(rows, this.allAttempts(executionId, change), this.attempts(executionId, change))
   }
