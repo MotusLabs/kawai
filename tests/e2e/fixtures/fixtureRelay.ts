@@ -126,6 +126,10 @@ for (const line of (env.ANTHROPIC_CUSTOM_HEADERS ?? '').split('\\n')) {
 }
 console.log(JSON.stringify({ type: 'system', subtype: 'init', cwd: process.cwd(), model: env.ANTHROPIC_MODEL ?? 'stub' }))
 const base = (env.ANTHROPIC_BASE_URL ?? '').trim().replace(/\\/\+\$/, '')
+// The model the way a real CLI resolves it: the --model argv first, then the environment.
+const modelArg = process.argv.find(argument => argument.startsWith('--model='))
+const modelIndex = process.argv.indexOf('--model')
+const model = (modelArg ? modelArg.slice('--model='.length) : modelIndex >= 0 ? process.argv[modelIndex + 1] : undefined) ?? env.ANTHROPIC_MODEL ?? 'stub'
 let target: string | null = null
 try {
   const url = new URL(\`\${base}/v1/messages\`)
@@ -137,7 +141,7 @@ if (target) {
   try {
     const response = await fetch(target, {
       method: 'POST', headers, redirect: 'error',
-      body: JSON.stringify({ model: env.ANTHROPIC_MODEL ?? 'stub', max_tokens: 16, messages: [{ role: 'user', content: 'Reply with the single word OK' }] }),
+      body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with the single word OK' }] }),
     })
     status = response.status
     body = await response.text()
