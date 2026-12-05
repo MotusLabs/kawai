@@ -104,18 +104,37 @@ export async function startFixtureRelay(script: RelayScript, host = '127.0.0.1')
   }
 }
 
+/** The 127.0.0.1 origin a stub pin must name (the relay's bind, A2):
+ * null for anything else. Applied when the harness bakes a pin and again
+ * when the generated stub runs, so neither an invalid bake nor a runtime
+ * surprise can widen the destination. */
+function pinOrigin(raw: string): string | null {
+  try {
+    const url = new URL(raw.trim().replace(/\/+$/, ''))
+    return /^https?:$/.test(url.protocol) && url.hostname.toLowerCase() === '127.0.0.1'
+      ? url.origin
+      : null
+  } catch { return null }
+}
+
 /** The stub Claude Code CLI the spec writes to KAWAI_CLAUDE_PATH: it answers
  * --version (the manager's baseline probe) and, when invoked for a connection
  * test or a session probe, performs one request with its composed child
  * environment and reports the two stream-json frames — success or the failed
  * assistant message the CLI would report. Credential boundary (fixture-relay
  * I2/F2), mirroring the server fixture's probe: the composed headers leave
- * only for the exact origin the disposable setup opted in —
- * AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN in the child environment, loopback,
- * port included — and any other base, loopback or not, is refused without
- * any request; the one request follows no redirect. Sentinel values only;
- * nothing leaves the process beyond the opted-in relay. */
-export function stubClaudeCliSource(): string {
+ * only for the exact `pin` origin the harness bakes into the script at write
+ * time — a channel the child's composed environment and argv can neither set
+ * nor replace — and any other base, loopback or not, is refused without any
+ * request; the one request follows no redirect. The pin must name the relay's
+ * literal 127.0.0.1 origin, port included; anything else refuses generation,
+ * and the generated stub refuses again at run time. Sentinel values only;
+ * nothing leaves the process beyond the pinned relay. */
+export function stubClaudeCliSource(pin: string): string {
+  const baked = pinOrigin(pin)
+  if (!baked) {
+    throw new Error(`The stub CLI's relay pin must be an http(s) 127.0.0.1 origin; ${JSON.stringify(pin)} is refused.`)
+  }
   return `#!/usr/bin/env bun
 if (process.argv.includes('--version')) { console.log('2.1.330 (Claude Code)'); process.exit(0) }
 const env = process.env
@@ -132,20 +151,20 @@ const base = (env.ANTHROPIC_BASE_URL ?? '').trim().replace(/\\/+$/, '')
 const modelArg = process.argv.find(argument => argument.startsWith('--model='))
 const modelIndex = process.argv.indexOf('--model')
 const model = (modelArg ? modelArg.slice('--model='.length) : modelIndex >= 0 ? process.argv[modelIndex + 1] : undefined) ?? env.ANTHROPIC_MODEL ?? 'stub'
-// The opted-in fixture relay origin (fixture-relay F2), resolved like the
-// server fixture's fixtureRelayOrigin: null unless the setup's variable
-// parses as an http(s) URL on loopback.
-const LOOPBACK = ['127.0.0.1', 'localhost', '::1']
+// The relay pin the fixture harness baked into this stub at write time
+// (fixture-relay F2): neither this child's composed environment nor its
+// argv can set or replace it. Validated once more here; anything but the
+// relay's 127.0.0.1 origin refuses without a request.
+const PIN = '${baked}'
 let allowedOrigin: string | null = null
 try {
-  const opted = new URL((env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN ?? '').trim().replace(/[/]+$/, ''))
-  const host = opted.hostname.toLowerCase().replace(/^\\[/, '').replace(/]$/, '')
-  if ((opted.protocol === 'http:' || opted.protocol === 'https:') && LOOPBACK.includes(host)) allowedOrigin = opted.origin
+  const pin = new URL(PIN)
+  if ((pin.protocol === 'http:' || pin.protocol === 'https:') && pin.hostname === '127.0.0.1') allowedOrigin = pin.origin
 } catch { /* not a URL */ }
 let target: string | null = null
 try {
   const url = new URL(\`\${base}/v1/messages\`)
-  if ((url.protocol === 'http:' || url.protocol === 'https:') && ['127.0.0.1', '::1', 'localhost'].includes(url.hostname) && allowedOrigin !== null && url.origin === allowedOrigin) target = url.toString()
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && url.hostname === '127.0.0.1' && allowedOrigin !== null && url.origin === allowedOrigin) target = url.toString()
 } catch { /* not a URL */ }
 let status = 502
 let body = ''
@@ -160,8 +179,8 @@ if (target) {
   } catch (cause) { body = cause instanceof Error ? cause.message : String(cause) }
 } else {
   body = allowedOrigin === null
-    ? 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN unset), so the stub CLI sends no credentials'
-    : 'refused: the composed base URL is not the opted-in fixture relay origin (loopback only)'
+    ? 'refused: the baked relay pin is not a 127.0.0.1 origin, so the stub CLI sends no credentials'
+    : 'refused: the composed base URL is not the pinned fixture relay origin (127.0.0.1 only)'
 }
 if (status >= 200 && status < 300) {
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'OK', total_cost_usd: 0, num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 } }))

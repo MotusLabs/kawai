@@ -379,6 +379,10 @@ describe('development fixture relay probe settlement', () => {
         return Response.json({ content: [{ type: 'text', text: 'relay-ok' }] })
       },
     })
+    // The harness pin travels in the server environment, as the disposable
+    // harness sets it at spawn (fixture-relay F2); restored below.
+    const originalPin = process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
+    process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = `http://127.0.0.1:${relay.port}`
     try {
       fs.writeFileSync(path.join(tempDir, 'home', '.kawai', 'providers.json'), JSON.stringify({
         relay: {
@@ -391,8 +395,9 @@ describe('development fixture relay probe settlement', () => {
         profileCatalogHome: path.join(tempDir, 'home'), availabilityProbe: async () => {},
         queryFactory: fixtureQueryFactory,
         getProviderEnvSnapshot: () => ({
-          // The fixture setup's opt-in (fixture-relay F2): the snapshot pins
-          // the exact relay origin this run's probe may forward credentials to.
+          // The composed launch environment (production's resolution shape).
+          // Its copy of the harness variable rides along and is inert: the
+          // probe reads the pin from the server environment alone.
           env: { RELAY_TOKEN: 'token-sentinel-x', RELAY_VK: 'vk-sentinel-x', AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${relay.port}` },
           storeSourced: new Set(['RELAY_TOKEN', 'RELAY_VK']),
         }),
@@ -423,6 +428,8 @@ describe('development fixture relay probe settlement', () => {
         headers.authorization !== 'Bearer token-sentinel-x' || headers['x-bf-vk'] !== 'vk-sentinel-x')
       expect(uncomposed).toEqual([])
     } finally {
+      if (originalPin === undefined) delete process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
+      else process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = originalPin
       relay.stop(true)
     }
   }, 60_000)
@@ -436,17 +443,23 @@ describe('development fixture relay probe settlement', () => {
 // request off the machine either. Every refusal settles the turn like any
 // failed request — a failed assistant frame, then the error result.
 describe('development fixture relay probe guard', () => {
-  /** One probe turn against a composed environment, with fetch spied out. */
-  async function runProbe(env: Record<string, string>): Promise<{ messages: SDKMessage[]; fetchCalls: unknown[] }> {
+  /** One probe turn against a composed environment, with fetch spied out.
+   * The harness pin travels the way production carries it — the server's own
+   * `AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN` (undefined deletes it) — set here
+   * and restored afterwards; the composed `env` never carries the authority. */
+  async function runProbe(composed: Record<string, string>, pin?: string): Promise<{ messages: SDKMessage[]; fetchCalls: unknown[] }> {
     const fetchCalls: unknown[] = []
     const original = globalThis.fetch
     globalThis.fetch = (async (...args: unknown[]) => {
       fetchCalls.push(args)
       throw new Error('no network in this test')
     }) as unknown as typeof fetch
+    const originalPin = process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
+    if (pin === undefined) delete process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
+    else process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = pin
     try {
       const queue = new TurnQueue()
-      const query = fixtureQueryFactory({ prompt: queue, options: { env } })
+      const query = fixtureQueryFactory({ prompt: queue, options: { env: composed } })
       queue.push(userMessage('relay-runtime-probe guard'))
       const messages: SDKMessage[] = []
       for await (const message of query) {
@@ -457,6 +470,8 @@ describe('development fixture relay probe guard', () => {
       return { messages, fetchCalls }
     } finally {
       globalThis.fetch = original
+      if (originalPin === undefined) delete process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
+      else process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = originalPin
     }
   }
 
@@ -483,10 +498,9 @@ describe('development fixture relay probe guard', () => {
 
   test('a non-loopback opt-in pins nothing: the matching base still gets no fetch', async () => {
     const { messages, fetchCalls } = await runProbe({
-      AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://10.9.8.7:8080',
       ANTHROPIC_BASE_URL: 'http://10.9.8.7:8080/v1',
       ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
-    })
+    }, 'http://10.9.8.7:8080')
     expect(fetchCalls).toEqual([])
     expect(failedText(messages)).toContain('forwards no credentials')
   })
@@ -502,10 +516,9 @@ describe('development fixture relay probe guard', () => {
     const other = Bun.serve({ port: 0, fetch: () => new Response('other') })
     try {
       const { messages, fetchCalls } = await runProbe({
-        AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${opted.port}`,
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${other.port}/v1`,
         ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
-      })
+      }, `http://127.0.0.1:${opted.port}`)
       expect(fetchCalls).toEqual([])
       expect(failedText(messages)).toContain('not the opted-in fixture relay origin')
       expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
@@ -515,13 +528,45 @@ describe('development fixture relay probe guard', () => {
     }
   })
 
-  test('the opted-in origin receives the composed credentials, and nothing else answers', async () => {
+  test('a composed opt-in cannot move the harness pin: the override is refused without any fetch', async () => {
+    // The finding's reproduction (fixture-relay F2): the harness pins port A
+    // in the server environment, while the composed launch environment — a
+    // seed, store entry, or catalog env block — carries both the fixture
+    // variable and the base URL on port B. The pin is read from the server
+    // environment alone, so the composed pair match each other and still
+    // receive nothing: no fetch, no connection, fail closed.
+    const { messages, fetchCalls } = await runProbe({
+      AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://127.0.0.1:43202',
+      ANTHROPIC_BASE_URL: 'http://127.0.0.1:43202/v1',
+      ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
+    }, 'http://127.0.0.1:43201')
+    expect(fetchCalls).toEqual([])
+    expect(failedText(messages)).toContain('not the opted-in fixture relay origin')
+    expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+  })
+
+  test('a pin on a localhost spelling binds nothing: the matching composed base is refused too', async () => {
+    // The fixture relay binds 127.0.0.1 alone (A2), so only that literal
+    // spelling pins: a localhost opt-in names another stack and pins nothing.
+    const { fetchCalls } = await runProbe({
+      ANTHROPIC_BASE_URL: 'http://localhost:43203/v1',
+      ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
+    }, 'http://localhost:43203')
+    expect(fetchCalls).toEqual([])
+  })
+
+  test('the pinned origin receives the composed credentials, and nothing else answers', async () => {
     const seen: Array<Record<string, string>> = []
     const relay = Bun.serve({ port: 0, fetch: (request) => {
       if (new URL(request.url).pathname !== '/v1/messages') return new Response('not found', { status: 404 })
       seen.push(Object.fromEntries(request.headers.entries()))
       return Response.json({ content: [{ type: 'text', text: 'opted-relay-ok' }] })
     } })
+    // The harness pin rides in the server environment; the composed launch
+    // environment carries a copy of the variable (as production's resolution
+    // would) and the probe must still read the pin from the server alone.
+    const originalPin = process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
+    process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = `http://127.0.0.1:${relay.port}`
     try {
       const queue = new TurnQueue()
       const query = fixtureQueryFactory({ prompt: queue, options: { env: {
@@ -547,6 +592,8 @@ describe('development fixture relay probe guard', () => {
       expect(blocks.map(block => block.text ?? '').join('')).toBe('opted-relay-ok')
       expect(messages.at(-1)).toMatchObject({ subtype: 'success' })
     } finally {
+      if (originalPin === undefined) delete process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
+      else process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = originalPin
       relay.stop(true)
     }
   })
@@ -557,9 +604,8 @@ describe('development fixture relay probe guard', () => {
     const redirector = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${target.port}/v1/messages` } }) })
     try {
       const { messages, fetchCalls } = await runProbe({
-        AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${redirector.port}`,
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${redirector.port}`,
-      })
+      }, `http://127.0.0.1:${redirector.port}`)
       expect(followed).toEqual([])
       expect(fetchCalls.length).toBeGreaterThanOrEqual(1)
       const init = (fetchCalls[0] as [unknown, { redirect?: string } | undefined] | undefined)?.[1]
@@ -571,10 +617,12 @@ describe('development fixture relay probe guard', () => {
     }
   })
 
-  test('relayProbeTarget answers only the opted-in loopback origin, port included', () => {
+  test('relayProbeTarget answers only the pinned 127.0.0.1 origin, port included', () => {
     expect(relayProbeTarget('http://127.0.0.1:4319/', 'http://127.0.0.1:4319')).toBe('http://127.0.0.1:4319/v1/messages')
-    expect(relayProbeTarget('http://LOCALHOST:4319', 'http://localhost:4319')).toBe('http://localhost:4319/v1/messages')
-    expect(relayProbeTarget('http://[::1]:4319', 'http://[::1]:4319')).toBe('http://[::1]:4319/v1/messages')
+    // The relay binds 127.0.0.1 alone: a localhost or IPv6 spelling of the
+    // same port is a different origin and refuses even against its own pin.
+    expect(relayProbeTarget('http://LOCALHOST:4319', 'http://localhost:4319')).toBeNull()
+    expect(relayProbeTarget('http://[::1]:4319', 'http://[::1]:4319')).toBeNull()
     // No opt-in, wrong port, wrong host: every miss refuses.
     expect(relayProbeTarget('http://127.0.0.1:4319/', null)).toBeNull()
     expect(relayProbeTarget('http://127.0.0.1:4319/', 'http://127.0.0.1:4320')).toBeNull()
@@ -586,11 +634,12 @@ describe('development fixture relay probe guard', () => {
     expect(relayProbeTarget('not a url', 'http://127.0.0.1:4319')).toBeNull()
   })
 
-  test('fixtureRelayOrigin pins only a loopback http(s) origin', () => {
+  test('fixtureRelayOrigin pins only an http(s) origin on the literal 127.0.0.1 bind', () => {
     expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://127.0.0.1:4319/base' })).toBe('http://127.0.0.1:4319')
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://localhost:4319' })).toBe('http://localhost:4319')
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://[::1]:4319' })).toBe('http://[::1]:4319')
     expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'https://127.0.0.1:4319' })).toBe('https://127.0.0.1:4319')
+    // A localhost or IPv6 spelling names another stack than the relay's bind.
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://localhost:4319' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://[::1]:4319' })).toBeNull()
     expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://10.9.8.7:8080' })).toBeNull()
     expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'https://relay.example.invalid' })).toBeNull()
     expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'file:///tmp' })).toBeNull()

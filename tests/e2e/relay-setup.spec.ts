@@ -180,8 +180,6 @@ test.beforeAll(async () => {
   mkdirSync(project, { recursive: true })
   mkdirSync(workspace, { recursive: true })
   mkdirSync(join(root, 'tmux'), { recursive: true })
-  writeFileSync(stubPath, stubClaudeCliSource(), { mode: 0o755 })
-  chmodSync(stubPath, 0o755)
   // The relay scripts every outcome the rows read, keyed by the probe prompt:
   // a documented Bifrost restriction whose body echoes the header sentinel, a
   // prose-only refusal whose body names the token sentinel, FR-4's distinct
@@ -206,6 +204,12 @@ test.beforeAll(async () => {
   const port = await sparePort()
   url = `http://127.0.0.1:${port}`
   test.info().annotations.push({ type: 'relay', description: relayHandle.baseUrl })
+  // The stub CLI is generated only now that the relay's exact origin exists:
+  // the harness bakes that origin into the script as its pin (fixture-relay
+  // F2), a channel the stub child's composed environment and argv can
+  // neither set nor replace.
+  writeFileSync(stubPath, stubClaudeCliSource(relayHandle.baseUrl), { mode: 0o755 })
+  chmodSync(stubPath, 0o755)
   // The server runs from the disposable workspace (not the checkout): its
   // cwd is what the dialog seeds Project Path from, so no catalog request
   // ever walks a directory outside this run's temporary tree.
@@ -216,10 +220,10 @@ test.beforeAll(async () => {
       HOME: home,
       NODE_ENV: 'development',
       AGENTBOARD_CHAT_FIXTURE: '1',
-      // The fixture setup's credential opt-in (fixture-relay F2): the probe
-      // and the stub CLI forward composed credentials only to this exact
-      // origin, so neither end of the fixture conversation sends a token to
-      // any other loopback port.
+      // The probe's credential authority (fixture-relay F2): the harness
+      // owns the pin, and the probe reads it from this server process
+      // environment — the one state the launch composition cannot set or
+      // replace. The stub CLI's pin is baked into its generated script.
       AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: relayHandle!.baseUrl,
       PORT: String(port),
       HOSTNAME: '127.0.0.1',

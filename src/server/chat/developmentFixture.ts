@@ -46,9 +46,11 @@ const hold = (ms: number) =>
   new Promise<void>(resolve =>
     setTimeout(resolve, Number(process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS ?? ms)))
 
-/** Hosts the fixture's relay paths accept; both ends of the fixture
- * conversation stay on the machine (fixture-relay I2). */
-const LOOPBACK_HOSTS = ['127.0.0.1', '::1', 'localhost']
+/** The one host the fixture's relay paths accept: the disposable relay binds
+ * 127.0.0.1 alone (fixture-relay I2/F2), so only that literal spelling pins
+ * or matches an origin — a localhost or IPv6 spelling names another stack
+ * and refuses. */
+const LOOPBACK_HOSTS = ['127.0.0.1']
 
 /** The origin a host header spelling reduces to: WHATWG URL keeps IPv6
  * brackets in hostname, and every comparison here is origin equality. */
@@ -63,10 +65,14 @@ function loopbackOriginOf(raw: string): string | null {
 /**
  * The origin the fixture setup opted this run's probe into (fixture-relay
  * I2/F2): `AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN`, set by the disposable
- * harness on the server it spawned, naming the relay's exact loopback origin,
- * port included. Null unless it parses as an http(s) URL on loopback — an
- * unset, malformed, or non-loopback opt-in pins nothing, and the probe then
- * forwards no composed credential anywhere.
+ * harness on the server it spawned, naming the relay's exact 127.0.0.1
+ * origin, port included. The default environment is the server's own — the
+ * one state the launch composition cannot write (a seed, store entry, or
+ * catalog env block merges over it per variable into a launch's composed
+ * copy, never back into process.env), so the pin stays harness-owned. Null
+ * unless it parses as an http(s) URL on literal 127.0.0.1 — an unset,
+ * malformed, non-loopback, or other-spelling opt-in pins nothing, and the
+ * probe then forwards no composed credential anywhere.
  */
 export function fixtureRelayOrigin(env: Record<string, string | undefined> = process.env): string | null {
   const raw = (env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN ?? '').trim().replace(/\/+$/, '')
@@ -142,9 +148,13 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
       // failed assistant message with its "API Error: NNN <body>" text, then the
       // error result), so Kawai's projection classifies the relay's real body.
       // Credential boundary (I2/F2): the composed headers leave only for the
-      // exact origin the fixture setup opted in (fixtureRelayOrigin, port
-      // included) — relayProbeTarget refuses any other base, loopback or not,
-      // without a request, and the fetch follows no redirect.
+      // exact origin the fixture setup opted in, and the opt-in is read from
+      // the server's own environment (fixtureRelayOrigin's default), never
+      // from this composed options.env — the composition can shadow a value
+      // in a launch's env copy, so reading the pin there would let a seed or
+      // store entry aim the composed credentials at another loopback port.
+      // relayProbeTarget refuses any other base, loopback or not, without a
+      // request, and the fetch follows no redirect.
       const env = (options.env ?? {}) as Record<string, string | undefined>
       const headers: Record<string, string> = { 'content-type': 'application/json' }
       if (env.ANTHROPIC_AUTH_TOKEN) headers.authorization = `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`
@@ -153,7 +163,7 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
         const colon = line.indexOf(':')
         if (colon > 0) headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim()
       }
-      const allowedOrigin = fixtureRelayOrigin(env)
+      const allowedOrigin = fixtureRelayOrigin()
       const target = relayProbeTarget(env.ANTHROPIC_BASE_URL, allowedOrigin)
       let status = 502
       let body = ''
@@ -168,8 +178,8 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
         } catch (cause) { body = cause instanceof Error ? cause.message : String(cause) }
       } else {
         body = allowedOrigin
-          ? 'refused: the composed base URL is not the opted-in fixture relay origin (loopback only)'
-          : 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN unset), so the probe forwards no credentials'
+          ? 'refused: the composed base URL is not the opted-in fixture relay origin (127.0.0.1 only)'
+          : 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN unset on the server), so the probe forwards no credentials'
       }
       if (closed || turn !== generation) return
       if (status >= 200 && status < 300) {
