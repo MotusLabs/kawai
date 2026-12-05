@@ -154,7 +154,7 @@ export function executionViews(store: ExecutionStore, planId: string, reads: Exe
         fixRounds: row.fixRounds,
         generation: row.generation,
         passedAt: row.passedAt,
-        attempts: store.attemptSummary(execution.id, row.change).count,
+        attempts: store.attemptCount(execution.id, row.change),
         attempt: attempt === null ? null : {
           id: attempt.id, number: attempt.number, kind: attempt.kind, assignmentId: attempt.assignmentId,
           manifestHash: attempt.manifestHash, createdAt: attempt.createdAt,

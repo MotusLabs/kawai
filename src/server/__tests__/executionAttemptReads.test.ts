@@ -4,9 +4,10 @@
 // keep their results — counts, the newest attempt and its owed marker, the
 // visible round's attempt identity and hash — while the statements the store
 // issues for them select no manifest. A tap on the bench's connection records
-// the text of every statement the store prepares, so a narrowed read that
-// went back to `SELECT *` or named `manifest_json` fails here, and so does
-// one that merely stopped decoding (poisoned payloads).
+// the SQL of every statement the store sends, whichever connection method
+// carries it, so a narrowed read that went back to a wildcard — bare or
+// qualified — or named `manifest_json` fails here, and so does one that
+// merely stopped decoding (poisoned payloads).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Database } from 'bun:sqlite'
 import fs from 'node:fs'
@@ -23,24 +24,33 @@ import { teamSnapshot } from '../plans/execution/teamSnapshot'
 import { TaskService } from '../team/TaskService'
 import { applyBench, type ApplyBench } from './applyBench'
 
-/** An `ExecutionStore` on the bench's live connection that records the text of every statement it prepares or execs while `read` runs. */
+/**
+ * An `ExecutionStore` on the bench's live connection that records the SQL
+ * the store sends while `read` runs: the first string argument of any
+ * connection method (`prepare`, `query`, `exec`, `run`, …), prefixed with the
+ * method's name. A statement is recorded when the store sends it, so a
+ * statement object kept from before a read and run inside it would escape
+ * the tap; the store keeps none.
+ */
 class TappedStore {
   readonly statements: string[] = []
   private recording = false
+  readonly db: Database
   readonly store: ExecutionStore
   constructor(db: Database) {
-    this.store = new ExecutionStore(new Proxy(db, {
+    this.db = new Proxy(db, {
       get: (target, property, receiver) => {
         const value = Reflect.get(target, property, receiver)
         if (typeof value !== 'function') return value
         return (...args: unknown[]) => {
-          if (this.recording && (property === 'prepare' || property === 'exec')) this.statements.push(`${String(property)}: ${String(args[0]).replace(/\s+/g, ' ')}`)
+          if (this.recording && typeof args[0] === 'string') this.statements.push(`${String(property)}: ${args[0].replace(/\s+/g, ' ')}`)
           return value.apply(target, args)
         }
       },
-    }))
+    })
+    this.store = new ExecutionStore(this.db)
   }
-  /** `body`'s result and the statements it issued through the tapped store. */
+  /** `body`'s result and the statements it issued through the tapped connection. */
   read<T>(body: (store: ExecutionStore) => T): { value: T; statements: string[] } {
     this.statements.length = 0
     this.recording = true
@@ -52,17 +62,45 @@ class TappedStore {
   }
 }
 
-/** A statement the store prepared that reads the attempts table. */
-const attemptSelect = (sql: string): boolean => /^prepare: SELECT\b/.test(sql) && sql.includes('plan_execution_attempts')
-/** An attempt read that selects every column loads each manifest payload without naming it. */
-const loadsPayload = (sql: string): boolean => attemptSelect(sql) && (sql.includes('manifest_json') || /SELECT \*/.test(sql))
+/** A recorded statement's SQL: its text without the connection method's prefix. */
+const sqlOf = (statement: string): string => statement.replace(/^[a-z]+: /, '')
+/** Whether `sql` returns rows to the caller: a SELECT, alone or behind a CTE, or a write's RETURNING. */
+const returns = (sql: string): boolean => /^\s*(?:select|with)\b/i.test(sql) || /\breturning\b/i.test(sql)
+/** A statement that returns rows of the attempts table. */
+const attemptRead = (statement: string): boolean => returns(sqlOf(statement)) && /\bplan_execution_attempts\b/i.test(sqlOf(statement))
+/**
+ * An attempt read that selects a manifest: it names the column, or keeps a
+ * `*` outside `COUNT(*)` — bare or qualified (`a.*`), which selects the
+ * column without naming it.
+ */
+const loadsPayload = (statement: string): boolean => {
+  const sql = sqlOf(statement)
+  return attemptRead(statement) && (/manifest_json/i.test(sql) || sql.replace(/count\s*\(\s*\*\s*\)/gi, '').includes('*'))
+}
 
-/** The read did read attempts, at most `atMost` statements' worth, and on the common path none of them selects a manifest. */
+// The reads the store sends, as its SQL spells them: the gate every narrowed
+// read checks first (a removed change's retired tasks), then the narrowed
+// projections and the full reader's one statement.
+const GATE = "SELECT task_id FROM plan_execution_publication_changes WHERE execution_id = ? AND change = ? AND class = 'removed' AND task_id IS NOT NULL"
+const SUMMARY = 'SELECT (SELECT COUNT(*) FROM plan_execution_attempts WHERE execution_id = ? AND change = ?) AS total, id, execution_id, change, number, kind, assignment_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1'
+const COUNT = 'SELECT COUNT(*) AS total FROM plan_execution_attempts WHERE execution_id = ? AND change = ?'
+const METADATA = 'SELECT id, execution_id, change, number, kind, assignment_id, manifest_hash, created_at FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND id = ?'
+const NEWEST = 'SELECT id, execution_id, change, number, kind, assignment_id, manifest_json, manifest_hash, created_at FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1'
+const FULL = 'SELECT * FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number'
+const sent = (...statements: string[]): string[] => statements.map(sql => `prepare: ${sql}`)
+
+/** The read did read attempts, at most `atMost` statements' worth, and none of them selects a manifest. */
 function expectNoPayload(statements: string[], atMost: number): void {
-  const attemptReads = statements.filter(attemptSelect)
+  const attemptReads = statements.filter(attemptRead)
   expect(attemptReads.filter(loadsPayload)).toEqual([])
   expect(attemptReads.length).toBeGreaterThan(0)
   expect(attemptReads.length).toBeLessThanOrEqual(atMost)
+}
+
+/** Make every stored manifest of the execution's attempts undecodable — all but the newest row of `ui` when `keepNewest`. */
+function poison(executionId: string, keepNewest = false): void {
+  const scope = keepNewest ? " AND change = 'ui' AND number < (SELECT MAX(number) FROM plan_execution_attempts WHERE execution_id = ? AND change = 'ui')" : ''
+  wired.bench.db.db.prepare(`UPDATE plan_execution_attempts SET manifest_json = '{not json' WHERE execution_id = ?${scope}`).run(...(keepNewest ? [executionId, executionId] : [executionId]))
 }
 
 let wired: ApplyBench
@@ -129,8 +167,9 @@ describe('the snapshot and the view read attempts without their manifests (A1, I
     const world = await owedFixWorld()
     const tap = new TappedStore(wired.bench.db.db)
     const snapshot = snapshotOf(tap)
-    // Two changes in the running execution, one narrowed attempt read each.
+    // Two changes in the running execution, one narrowed attempt read each: count and newest facts in one statement.
     expectNoPayload(snapshot.statements, 2)
+    expect(snapshot.statements.filter(attemptRead)).toEqual(sent(SUMMARY, SUMMARY))
     expect(snapshot.value.attempts.get(`${world.executionId}:ui`)).toBe(2)
     expect(planned(snapshot.value, 'ui')).toMatchObject({
       executionId: world.executionId, newestAttempt: { number: 2, kind: 'fix' }, newestAttemptOwed: true,
@@ -198,10 +237,65 @@ describe('the snapshot and the view read attempts without their manifests (A1, I
     const world = await owedFixWorld()
     const tap = new TappedStore(wired.bench.db.db)
     const before = { snapshot: snapshotOf(tap).value, view: viewOf(tap, world.planId).value }
-    wired.bench.db.db.prepare("UPDATE plan_execution_attempts SET manifest_json = '{not json' WHERE execution_id = ?").run(world.executionId)
+    poison(world.executionId)
     const after = { snapshot: snapshotOf(tap).value, view: viewOf(tap, world.planId).value }
     expect(after.snapshot).toEqual(before.snapshot)
     expect(after.view).toEqual(before.view)
+  })
+
+  test('the view\'s count is a count alone: with every stored manifest undecodable the view issues one COUNT per change and one metadata read for the change with a round', async () => {
+    const world = await owedFixWorld()
+    const tap = new TappedStore(wired.bench.db.db)
+    poison(world.executionId)
+    const view = viewOf(tap, world.planId)
+    expect(changeView(view.value, 'ui')).toMatchObject({ attempts: 2, attempt: { id: world.implement.id } })
+    expect(changeView(view.value, 'api')).toMatchObject({ attempts: 0, attempt: null })
+    expect(view.statements.filter(attemptRead).map(sqlOf).sort()).toEqual([COUNT, COUNT, METADATA].sort())
+  })
+
+  test('the guard itself: it flags a wildcard — bare or qualified — a named manifest column, a CTE and a RETURNING, from every connection method, and passes a count, a projection and a write', async () => {
+    const table: Array<[statement: string, loads: boolean]> = [
+      [`prepare: ${FULL}`, true],
+      ['query: select a.* from plan_execution_attempts a where a.execution_id = ?', true],
+      [`exec: ${FULL}`, true],
+      ['run: select a.manifest_json from plan_execution_attempts a', true],
+      ['prepare: WITH rows AS (SELECT * FROM plan_execution_attempts) SELECT id FROM rows', true],
+      ['prepare: SELECT e.id, a.* FROM plan_execution_attempts a JOIN plan_executions e ON e.id = a.execution_id', true],
+      ['prepare: INSERT INTO plan_execution_attempts (id) VALUES (?) RETURNING *', true],
+      [`prepare: ${COUNT}`, false],
+      [`prepare: ${SUMMARY}`, false],
+      [`prepare: ${METADATA}`, false],
+      ['prepare: INSERT INTO plan_execution_attempts (id, manifest_json) VALUES (?, ?)', false],
+      ['prepare: UPDATE plan_execution_attempts SET assignment_id = ? WHERE id = ?', false],
+      ['prepare: SELECT * FROM plan_execution_rounds WHERE execution_id = ?', false],
+    ]
+    expect(table.map(([statement]) => ({ statement, loads: loadsPayload(statement) }))).toEqual(table.map(([statement, loads]) => ({ statement, loads })))
+    // The same reads through the tapped connection: one per method that carries SQL.
+    const tap = new TappedStore(wired.bench.db.db)
+    const live = tap.read(() => [
+      tap.db.prepare('SELECT * FROM plan_execution_attempts WHERE id = ?').all('none'),
+      tap.db.query('select a.* from plan_execution_attempts a where a.id = ?').all('none'),
+      tap.db.exec("SELECT manifest_json FROM plan_execution_attempts WHERE id = 'none'"),
+      tap.db.run("SELECT manifest_json FROM plan_execution_attempts WHERE id = 'none'"),
+    ])
+    expect(live.statements.filter(loadsPayload).map(statement => statement.split(':')[0])).toEqual(['prepare', 'query', 'exec', 'run'])
+  })
+
+  test('the count and the newest row are read alone: with every earlier payload undecodable the count is a COUNT, and the newest row equals the full reader\'s last row — the one manifest the read selects', async () => {
+    const world = await owedFixWorld()
+    const before = wired.executions.attempts(world.executionId, 'ui')
+    poison(world.executionId, true)
+    const tap = new TappedStore(wired.bench.db.db)
+    const count = tap.read(store => store.attemptCount(world.executionId, 'ui'))
+    const newest = tap.read(store => store.latestAttemptForChange(world.executionId, 'ui'))
+    expect(count.value).toBe(before.length)
+    expect(count.statements.filter(attemptRead)).toEqual(sent(COUNT))
+    expect(newest.value).toEqual(before.at(-1) ?? null)
+    expect(newest.statements.filter(attemptRead)).toEqual(sent(NEWEST))
+    // An empty change: nothing to count, no newest row, and still no manifest selected.
+    expect(tap.read(store => [store.attemptCount(world.executionId, 'api'), store.latestAttemptForChange(world.executionId, 'api')])).toEqual({
+      value: [0, null], statements: sent(GATE, COUNT, GATE, NEWEST),
+    })
   })
 
   // @covers: plan-revision-apply › Each choice publishes or dispatches as recorded › A removed change is cancelled
@@ -255,19 +349,27 @@ describe('the snapshot and the view read attempts without their manifests (A1, I
     wired.executions.insertAttempt({ executionId, change: 'ui', kind: 'fix', assignmentId: null, manifestHash: 'mh-legacy', manifest: legacyManifest(planId, executionId) })
     const tap = new TappedStore(wired.bench.db.db)
     const ids = () => (wired.bench.db.db.prepare("SELECT id FROM plan_execution_attempts WHERE execution_id = ? AND change = 'ui' ORDER BY number").all(executionId) as Array<{ id: string }>).map(row => row.id)
-    /** `attemptSummary` and `attemptMetadata` beside `attempts()`: the same count, newest and per-id rows; a payload statement only off the common path. */
+    /**
+     * Every narrowed read beside `attempts()`: the same count, newest facts, newest row and per-id rows.
+     * On the common path the newest row's manifest is the one payload selected; off it each narrowed read is the full reader's own statement.
+     */
     const expectNarrowed = (common: boolean) => {
       const all = ids()
-      const read = tap.read(store => ({ summary: store.attemptSummary(executionId, 'ui'), metadata: all.map(id => store.attemptMetadata(executionId, 'ui', id)) }))
+      const read = tap.read(store => ({
+        summary: store.attemptSummary(executionId, 'ui'), count: store.attemptCount(executionId, 'ui'), newestRow: store.latestAttemptForChange(executionId, 'ui'),
+        metadata: all.map(id => store.attemptMetadata(executionId, 'ui', id)),
+      }))
       const current = wired.executions.attempts(executionId, 'ui')
       const newest = current.at(-1)
       expect(read.value.summary).toEqual({ count: current.length, newest: newest ? factsOf(newest) : null })
+      expect(read.value.count).toBe(current.length)
+      expect(read.value.newestRow).toEqual(newest ?? null)
       expect(read.value.metadata).toEqual(all.map(id => {
         const row = current.find(entry => entry.id === id)
         return row ? withoutManifest(row) : null
       }))
-      if (common) expectNoPayload(read.statements, 1 + all.length)
-      else expect(read.statements.filter(loadsPayload)).not.toEqual([])
+      // Off the common path each of the four reads, and every per-id metadata read, is the full reader's own statement.
+      expect(read.statements.filter(loadsPayload)).toEqual(common ? sent(NEWEST) : sent(...Array.from({ length: 3 + all.length }, () => FULL)))
       return { count: current.length, numbers: current.map(row => row.number) }
     }
     expect(expectNarrowed(true)).toEqual({ count: 2, numbers: [1, 2] })

@@ -85,6 +85,29 @@ async function implementing(executionId: string, planId: string) {
 const setMail = (id: string, state: string, deliveredAt: string | null = null) =>
   bench.db.db.prepare('UPDATE team_messages SET state = ?, delivered_at = ?, claimed_by = ? WHERE id = ?').run(state, deliveredAt, deliveredAt ? 'dev' : null, id)
 
+/**
+ * `body` over an `ExecutionStore` on a proxy of the bench's connection, which
+ * records the SQL of every statement the store sends in it. `loadsPayload`
+ * names a statement that returns rows of the attempts table with a wildcard
+ * outside `COUNT(*)` — bare or qualified — or the manifest column.
+ */
+function tapped<T>(body: (executions: ExecutionStore, statements: string[]) => T): { value: T; statements: string[] } {
+  const statements: string[] = []
+  const connection = new Proxy(bench.db.db, {
+    get: (target, property, receiver) => {
+      const value = Reflect.get(target, property, receiver)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        if (typeof args[0] === 'string') statements.push(String(args[0]).replace(/\s+/g, ' '))
+        return value.apply(target, args)
+      }
+    },
+  })
+  return { value: body(new ExecutionStore(connection), statements), statements }
+}
+const loadsPayload = (sql: string): boolean => /^\s*(?:select|with)\b/i.test(sql) && /\bplan_execution_attempts\b/i.test(sql)
+  && (/manifest_json/i.test(sql) || sql.replace(/count\s*\(\s*\*\s*\)/gi, '').includes('*'))
+
 async function supervise(planId: string, change: string) {
   return readPlanSupervision(reads(), teamId(), planId, NOW).find(entry => entry.change === change)!
 }
@@ -282,6 +305,23 @@ describe('the agent-held stage (O3′)', () => {
     expect(input.attempt).toEqual({ kind: 'fix', status: 'owed' })
     expect(input.instruction).toBeNull()
     expect((await supervise(planId, 'api')).stage).toBe('kawai')
+  })
+
+  test('the supervision read needs no manifest: with every stored payload undecodable it returns the same output, and selects neither the manifest column nor a wildcard', async () => {
+    const { planId, executionId } = await started()
+    const { taskId } = await implementing(executionId, planId)
+    executions.insertAttempt({ executionId, change: 'api', kind: 'fix', assignmentId: null, manifest: manifest(executionId, taskId), manifestHash: 'mh' })
+    const before = await supervise(planId, 'api')
+    bench.db.db.prepare("UPDATE plan_execution_attempts SET manifest_json = '{not json'").run()
+    const poisoned = tapped((executions, statements) => ({
+      read: readPlanSupervision({ ...reads(), executions }, teamId(), planId, NOW).find(entry => entry.change === 'api')!,
+      attempt: readSupervisionInputs({ ...reads(), executions }, teamId(), planId)!.inputs.find(entry => entry.change === 'api')!.attempt,
+      statements,
+    }))
+    expect(poisoned.value.read).toEqual(before)
+    expect(poisoned.value.attempt).toEqual({ kind: 'fix', status: 'owed' })
+    expect(poisoned.value.statements.filter(loadsPayload)).toEqual([])
+    expect(poisoned.value.statements.some(sql => /\bplan_execution_attempts\b/i.test(sql))).toBe(true)
   })
 
   test('a gating change whose update attempt went out is agent-held at the attempt', async () => {

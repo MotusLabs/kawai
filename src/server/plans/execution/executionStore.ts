@@ -286,40 +286,42 @@ export class ExecutionStore extends ExecutionEffectStore {
       .all(executionId, change) as Array<{ task_id: string }>).map(row => row.task_id))
   }
 
-  /**
-   * The change's current attempts without their manifests: how many, and the
-   * newest's facts, in one statement while no Apply retired a task of the
-   * change (the common path: it selects no manifest). A retired task reads
-   * the full current rows instead, as every reader did (changeIncarnation.ts).
-   */
+  /** The narrowed reads' fallback (changeIncarnation.ts): null while no Apply retired a task of the change, else the full current rows, as every reader read before. */
+  private fallbackRows(executionId: string, change: string): AttemptRow[] | null {
+    return this.retiredTasks(executionId, change).size === 0 ? null : this.attempts(executionId, change)
+  }
+
+  /** The change's current attempts without their manifests: how many and the newest's facts, in one statement (the executor's snapshot). */
   attemptSummary(executionId: string, change: string): AttemptSummary {
-    const current = this.retiredTasks(executionId, change).size === 0 ? null : this.attempts(executionId, change)
+    const current = this.fallbackRows(executionId, change)
     if (current !== null) return { count: current.length, newest: current.map(attemptFacts).at(-1) ?? null }
     const row = this.one(row => ({ count: Number(row.total), newest: mapAttemptFacts(row) }), `SELECT (SELECT COUNT(*) FROM plan_execution_attempts WHERE execution_id = ? AND change = ?) AS total,
       id, execution_id, change, number, kind, assignment_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1`, executionId, change, executionId, change)
     return row ?? { count: 0, newest: null }
   }
 
-  /**
-   * The current attempt `attemptId`'s metadata — the row without its
-   * manifest — or null when the change has no such current attempt (the
-   * view's visible round, executionView.ts); `attemptSummary`'s rule applies.
-   */
+  /** How many current attempts the change has: the count alone (the execution view's count). */
+  attemptCount(executionId: string, change: string): number {
+    const current = this.fallbackRows(executionId, change)
+    return current === null ? this.one(row => Number(row.total), 'SELECT COUNT(*) AS total FROM plan_execution_attempts WHERE execution_id = ? AND change = ?', executionId, change) ?? 0 : current.length
+  }
+
+  /** The current attempt `attemptId`'s metadata — its row without the manifest — or null when the change has no such current attempt (the view's visible round, executionView.ts). */
   attemptMetadata(executionId: string, change: string, attemptId: string): AttemptMetadata | null {
-    const current = this.retiredTasks(executionId, change).size === 0 ? null : this.attempts(executionId, change)
+    const current = this.fallbackRows(executionId, change)
     if (current !== null) return current.filter(attempt => attempt.id === attemptId).map(attemptMetadataOf)[0] ?? null
-    return this.one(mapAttemptMetadata, `SELECT id, execution_id, change, number, kind, assignment_id, manifest_hash, created_at
-      FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND id = ?`, executionId, change, attemptId)
+    return this.one(mapAttemptMetadata, 'SELECT id, execution_id, change, number, kind, assignment_id, manifest_hash, created_at FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND id = ?', executionId, change, attemptId)
   }
 
-  /** The execution's newest attempt across its changes. */
-  latestAttempt(executionId: string): AttemptRow | null {
-    return this.one(mapAttempt, 'SELECT * FROM plan_execution_attempts WHERE execution_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', executionId)
-  }
-
-  /** One change's newest attempt — the document pin's manifest, worktree-scoped (plan-workspace 2.4, O1). */
+  /**
+   * One change's newest current attempt with its manifest — the document
+   * pin's manifest, worktree-scoped (plan-workspace 2.4, O1). On the common
+   * path one statement reads that row alone: no earlier attempt is decoded
+   * to reach the newest.
+   */
   latestAttemptForChange(executionId: string, change: string): AttemptRow | null {
-    return this.attempts(executionId, change).at(-1) ?? null
+    const current = this.fallbackRows(executionId, change)
+    return current === null ? this.one(mapAttempt, 'SELECT id, execution_id, change, number, kind, assignment_id, manifest_json, manifest_hash, created_at FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1', executionId, change) : current.at(-1) ?? null
   }
 
   /**
