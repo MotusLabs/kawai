@@ -14,7 +14,7 @@ The Team page shell and its areas, Today, Conversations (Threads and Delivery), 
   - The team switcher (`TeamSwitcher.tsx`) keeps the area when switching teams.
   - The rail (`TeamRail.tsx`) groups the eight areas by work: Today; Plans, Tasks, Conversations, Strategy; Agents, Insights, Outbound audit. It shows Today's human count, the open plans, and a Strategy marker while a revision is in review.
   - The theme lives in `--team-*` tokens set on the shell root.
-  - Area layouts: Tasks offers Board (one column per flow stage), List and Tree (the default). A Board card opens a side sheet beside the columns that expands to the page.
+  - Area layouts: Tasks offers Board (one column per flow stage), List and Tree (the default). A Board card opens a side sheet beside the columns that expands to the page. The Tasks search also finds tasks by id in every layout (team-task-id-search; see the Task UI bullet in `tasks.md`): rows and Board cards show the short id, marked under an id search, and say when only the id search lists them past the filters.
   - Plans' detail leads with open decisions, then the change pipeline, with in-page section links (buttons, since the hash is the route). Usage is shown by provider, one row per profile and never a total.
   - Strategy leads with a banner for the revision in review (`StrategyBanner.tsx`): proposer, changed sections, impact on plans, **Review changes**, and **Approve**, which sends the review's own `strategy-approve`. The overview reads as an outlined document, and a review highlights the changed sections.
   - Agents has group cards with the group detail and the approval default and rework threshold in its header (`AgentsView.tsx`).
