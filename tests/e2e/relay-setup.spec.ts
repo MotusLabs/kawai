@@ -86,7 +86,7 @@ let url = ''
 let relayHandle: Awaited<ReturnType<typeof startFixtureRelay>> | null = null
 
 /** Every chat event the watched transcripts delivered, oldest first; rows assert over the whole. */
-const seenEvents: Array<{ type: string; message?: string; diagnostic?: { class?: string; evidence?: string; notes?: string[] } }> = []
+const seenEvents: Array<{ type: string; message?: string; body?: string; diagnostic?: { class?: string; evidence?: string; notes?: string[] } }> = []
 /** Client-side exceptions and the setup API's responses, for failure reports. */
 const clientErrors: string[] = []
 const apiResponses: string[] = []
@@ -111,10 +111,10 @@ function watchTranscript(page: Page): void {
   })
   page.on('websocket', socket => socket.on('framereceived', frame => {
     try {
-      const message = JSON.parse(String(frame.payload)) as { type?: string; events?: Array<{ type?: string; message?: string; diagnostic?: { class?: string; evidence?: string; notes?: string[] } }> }
+      const message = JSON.parse(String(frame.payload)) as { type?: string; events?: Array<{ type?: string; message?: string; body?: string; diagnostic?: { class?: string; evidence?: string; notes?: string[] } }> }
       if (message.type !== 'chat-events') return
       for (const event of message.events ?? []) {
-        seenEvents.push({ type: event.type ?? '', message: event.message, diagnostic: event.diagnostic })
+        seenEvents.push({ type: event.type ?? '', message: event.message, body: event.body, diagnostic: event.diagnostic })
       }
     } catch { /* non-JSON frame */ }
   }))
@@ -133,6 +133,21 @@ function dbCount(table: string, sql: string): number {
     `db.close()`,
   ].join('\n')
   return Number(execFileSync('bun', ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: join(root, 'agentboard.db'), DB_TABLE: table, DB_SQL: sql } }).trim())
+}
+
+/** One scalar from the disposable instance's database (a row state, a
+ * composite read), the same isolation rule as dbCount; a missing table or
+ * row reads as the literal `missing`. */
+function dbScalar(sql: string): string {
+  const script = [
+    `import { Database } from 'bun:sqlite'`,
+    `const db = new Database(process.env.DB_PATH)`,
+    `db.exec('PRAGMA busy_timeout = 5000')`,
+    `const has = db.query("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='team_messages'").get()`,
+    `console.log(String(has?.n ? (db.query(process.env.DB_SQL).get() ?? {}).v ?? 'missing' : 'missing'))`,
+    `db.close()`,
+  ].join('\n')
+  return String(execFileSync('bun', ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: join(root, 'agentboard.db'), DB_SQL: sql } }).trim())
 }
 
 test.beforeAll(async () => {
@@ -177,6 +192,11 @@ test.beforeAll(async () => {
       HOME: home,
       NODE_ENV: 'development',
       AGENTBOARD_CHAT_FIXTURE: '1',
+      // The fixture setup's credential opt-in (fixture-relay F2): the probe
+      // and the stub CLI forward composed credentials only to this exact
+      // origin, so neither end of the fixture conversation sends a token to
+      // any other loopback port.
+      AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: relayHandle!.baseUrl,
       PORT: String(port),
       HOSTNAME: '127.0.0.1',
       AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'),
@@ -369,7 +389,27 @@ test('FR-3 creates a session on the provider and the relay saw the composed requ
 // @covers: provider-setup › Live failures classify like tested ones › A documented restriction shows its class live
 test('FR-4 shows a documented 403 restriction live and records no limit', async ({ page }) => {
   await openSession(page, 'Relay session A')
-  await send(page, 'relay-runtime-probe restrict-403')
+  // The 403 arrives as held mail (fixture-relay F4): the human composes a
+  // sentinel work item to this session in the Conversations composer, the
+  // dispatcher delivers it through the real agent-turn path, and the
+  // delivery's own turn is the turn the relay refuses. A diagnostic-only
+  // turn must settle its work unparked — a regression parking held work on
+  // such a turn lands on this specific mail, and a delivery that never
+  // happened leaves the row un-settled.
+  const workSentinel = `mail-work-${run}`
+  await page.evaluate(path => { window.location.hash = `#/team/${encodeURIComponent(path)}/conversations/threads` }, project)
+  const composer = page.getByTestId('team-messages').getByTestId('message-composer')
+  await composer.getByLabel('Recipient').selectOption({ label: 'Relay session A' })
+  await composer.getByLabel('Message body').fill(`relay-runtime-probe restrict-403 ${workSentinel}`)
+  await composer.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect(page.getByTestId('team-messages')).toContainText(workSentinel)
+  // Back to the transcript the delivery turns in: a plain navigation keeps
+  // the transcript watcher registered while the app reconnects.
+  await page.goto(url)
+  await page.getByText('Relay session A', { exact: true }).first().click()
+  // The delivery went through the real agent-turn path: this session's
+  // transcript carries the mail as a peer message, body and all.
+  expect(seenEvents.find(event => event.type === 'peer_message' && (event.body ?? '').includes(workSentinel))).toBeDefined()
   // The row shows the class and its evidence; the echoed header sentinel in
   // the message prose is redacted.
   const diagnostic = page.getByTestId('error-diagnostic')
@@ -396,6 +436,14 @@ test('FR-4 shows a documented 403 restriction live and records no limit', async 
   // claimed, or queued mail.
   expect(dbCount('profile_limit_events', 'SELECT COUNT(*) AS n FROM profile_limit_events')).toBe(0)
   expect(dbCount('team_messages', "SELECT COUNT(*) AS n FROM team_messages WHERE state IN ('parked','claimed','queued')")).toBe(0)
+  // The specific mail settled as delivered work (fixture-relay F4): state
+  // delivered, claimed by the session, receipt-settled, never parked. A
+  // parked or non-zero park count means the refusal parked it; queued or
+  // claimed means the delivery never settled.
+  await expect.poll(() => dbScalar(`SELECT state || '|' || COALESCE(claimed_by,'') || '|' || COALESCE(delivered_at,'') || '|' || CAST(park_count AS TEXT) AS v FROM team_messages WHERE body LIKE '%${workSentinel}%'`), { timeout: 15_000 })
+    .toMatch(/^delivered\|chat-.+\|.+T.+Z\|0$/)
+  // No resume may exist for parked work anywhere on this team.
+  expect(dbCount('team_messages', `SELECT COUNT(*) AS n FROM team_messages WHERE tags LIKE '%"resume"%'`)).toBe(0)
   // The session keeps working after the refusal: a marker this transcript has
   // never carried, so FR-3's persisted reply cannot satisfy the wait.
   await send(page, 'relay-runtime-probe recover-ok')
