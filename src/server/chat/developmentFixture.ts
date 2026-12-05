@@ -62,14 +62,14 @@ function loopbackOriginOf(raw: string): string | null {
 
 /**
  * The origin the fixture setup opted this run's probe into (fixture-relay
- * I2/F2): `AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN`, set by the disposable
+ * I2/F2): `AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN`, set by the disposable
  * harness on the server it spawned, naming the relay's exact loopback origin,
  * port included. Null unless it parses as an http(s) URL on loopback — an
  * unset, malformed, or non-loopback opt-in pins nothing, and the probe then
  * forwards no composed credential anywhere.
  */
 export function fixtureRelayOrigin(env: Record<string, string | undefined> = process.env): string | null {
-  const raw = (env.AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN ?? '').trim().replace(/\/+$/, '')
+  const raw = (env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN ?? '').trim().replace(/\/+$/, '')
   return raw ? loopbackOriginOf(raw) : null
 }
 
@@ -169,7 +169,7 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
       } else {
         body = allowedOrigin
           ? 'refused: the composed base URL is not the opted-in fixture relay origin (loopback only)'
-          : 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN unset), so the probe forwards no credentials'
+          : 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN unset), so the probe forwards no credentials'
       }
       if (closed || turn !== generation) return
       if (status >= 200 && status < 300) {

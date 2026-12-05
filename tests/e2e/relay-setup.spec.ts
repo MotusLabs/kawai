@@ -220,7 +220,7 @@ test.beforeAll(async () => {
       // and the stub CLI forward composed credentials only to this exact
       // origin, so neither end of the fixture conversation sends a token to
       // any other loopback port.
-      AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: relayHandle!.baseUrl,
+      AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: relayHandle!.baseUrl,
       PORT: String(port),
       HOSTNAME: '127.0.0.1',
       AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'),

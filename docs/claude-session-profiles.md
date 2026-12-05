@@ -404,7 +404,7 @@ holds a credential value outside the credential store.
   is carried by the development chat fixture's relay probe
   (`developmentFixture.ts`) with the launch environment the driver
   composed, forwarded only to the loopback origin the fixture setup opts
-  in (`AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN` — exact match, port included;
+  in (`AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN` — exact match, port included;
   the stub CLI enforces the same pin), so composition is proven to the
   HTTP edge; the CLI's own request path is covered only where a real CLI
   installs (`tests/e2e/relay-headers-sentinel.spec.ts`). Install modes,

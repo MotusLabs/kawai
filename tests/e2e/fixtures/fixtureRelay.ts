@@ -111,7 +111,7 @@ export async function startFixtureRelay(script: RelayScript, host = '127.0.0.1')
  * assistant message the CLI would report. Credential boundary (fixture-relay
  * I2/F2), mirroring the server fixture's probe: the composed headers leave
  * only for the exact origin the disposable setup opted in —
- * AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN in the child environment, loopback,
+ * AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN in the child environment, loopback,
  * port included — and any other base, loopback or not, is refused without
  * any request; the one request follows no redirect. Sentinel values only;
  * nothing leaves the process beyond the opted-in relay. */
@@ -127,7 +127,7 @@ for (const line of (env.ANTHROPIC_CUSTOM_HEADERS ?? '').split('\\n')) {
   if (colon > 0) headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim()
 }
 console.log(JSON.stringify({ type: 'system', subtype: 'init', cwd: process.cwd(), model: env.ANTHROPIC_MODEL ?? 'stub' }))
-const base = (env.ANTHROPIC_BASE_URL ?? '').trim().replace(/\\/\+\$/, '')
+const base = (env.ANTHROPIC_BASE_URL ?? '').trim().replace(/\\/+$/, '')
 // The model the way a real CLI resolves it: the --model argv first, then the environment.
 const modelArg = process.argv.find(argument => argument.startsWith('--model='))
 const modelIndex = process.argv.indexOf('--model')
@@ -138,8 +138,8 @@ const model = (modelArg ? modelArg.slice('--model='.length) : modelIndex >= 0 ? 
 const LOOPBACK = ['127.0.0.1', 'localhost', '::1']
 let allowedOrigin: string | null = null
 try {
-  const opted = new URL((env.AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN ?? '').trim().replace(/[/]+$/, ''))
-  const host = opted.hostname.toLowerCase().replace(/^\\[/, '').replace(/\]$/, '')
+  const opted = new URL((env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN ?? '').trim().replace(/[/]+$/, ''))
+  const host = opted.hostname.toLowerCase().replace(/^\\[/, '').replace(/]$/, '')
   if ((opted.protocol === 'http:' || opted.protocol === 'https:') && LOOPBACK.includes(host)) allowedOrigin = opted.origin
 } catch { /* not a URL */ }
 let target: string | null = null
@@ -160,7 +160,7 @@ if (target) {
   } catch (cause) { body = cause instanceof Error ? cause.message : String(cause) }
 } else {
   body = allowedOrigin === null
-    ? 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN unset), so the stub CLI sends no credentials'
+    ? 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN unset), so the stub CLI sends no credentials'
     : 'refused: the composed base URL is not the opted-in fixture relay origin (loopback only)'
 }
 if (status >= 200 && status < 300) {

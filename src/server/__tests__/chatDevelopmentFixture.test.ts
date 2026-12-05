@@ -393,7 +393,7 @@ describe('development fixture relay probe settlement', () => {
         getProviderEnvSnapshot: () => ({
           // The fixture setup's opt-in (fixture-relay F2): the snapshot pins
           // the exact relay origin this run's probe may forward credentials to.
-          env: { RELAY_TOKEN: 'token-sentinel-x', RELAY_VK: 'vk-sentinel-x', AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: `http://127.0.0.1:${relay.port}` },
+          env: { RELAY_TOKEN: 'token-sentinel-x', RELAY_VK: 'vk-sentinel-x', AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${relay.port}` },
           storeSourced: new Set(['RELAY_TOKEN', 'RELAY_VK']),
         }),
       })
@@ -430,7 +430,7 @@ describe('development fixture relay probe settlement', () => {
 
 // The probe's credential boundary (fixture-relay I2, fix round F2): the
 // composed headers leave only for the exact origin the fixture setup opted
-// in — AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN, port included. Without the
+// in — AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN, port included. Without the
 // opt-in, with a base on another loopback port, or with a non-loopback base,
 // nothing is fetched and the turn fails closed. A redirect must not move the
 // request off the machine either. Every refusal settles the turn like any
@@ -483,7 +483,7 @@ describe('development fixture relay probe guard', () => {
 
   test('a non-loopback opt-in pins nothing: the matching base still gets no fetch', async () => {
     const { messages, fetchCalls } = await runProbe({
-      AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://10.9.8.7:8080',
+      AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://10.9.8.7:8080',
       ANTHROPIC_BASE_URL: 'http://10.9.8.7:8080/v1',
       ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
     })
@@ -502,7 +502,7 @@ describe('development fixture relay probe guard', () => {
     const other = Bun.serve({ port: 0, fetch: () => new Response('other') })
     try {
       const { messages, fetchCalls } = await runProbe({
-        AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: `http://127.0.0.1:${opted.port}`,
+        AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${opted.port}`,
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${other.port}/v1`,
         ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
       })
@@ -525,7 +525,7 @@ describe('development fixture relay probe guard', () => {
     try {
       const queue = new TurnQueue()
       const query = fixtureQueryFactory({ prompt: queue, options: { env: {
-        AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: `http://127.0.0.1:${relay.port}`,
+        AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${relay.port}`,
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${relay.port}/`,
         ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
         ANTHROPIC_CUSTOM_HEADERS: 'x-bf-vk: vk-sentinel-x',
@@ -557,7 +557,7 @@ describe('development fixture relay probe guard', () => {
     const redirector = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${target.port}/v1/messages` } }) })
     try {
       const { messages, fetchCalls } = await runProbe({
-        AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: `http://127.0.0.1:${redirector.port}`,
+        AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${redirector.port}`,
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${redirector.port}`,
       })
       expect(followed).toEqual([])
@@ -587,16 +587,16 @@ describe('development fixture relay probe guard', () => {
   })
 
   test('fixtureRelayOrigin pins only a loopback http(s) origin', () => {
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://127.0.0.1:4319/base' })).toBe('http://127.0.0.1:4319')
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://localhost:4319' })).toBe('http://localhost:4319')
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://[::1]:4319' })).toBe('http://[::1]:4319')
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'https://127.0.0.1:4319' })).toBe('https://127.0.0.1:4319')
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'http://10.9.8.7:8080' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'https://relay.example.invalid' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'file:///tmp' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: 'not a url' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: '' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_FIXTURE_RELAY_ORIGIN: '   ' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://127.0.0.1:4319/base' })).toBe('http://127.0.0.1:4319')
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://localhost:4319' })).toBe('http://localhost:4319')
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://[::1]:4319' })).toBe('http://[::1]:4319')
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'https://127.0.0.1:4319' })).toBe('https://127.0.0.1:4319')
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://10.9.8.7:8080' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'https://relay.example.invalid' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'file:///tmp' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'not a url' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: '' })).toBeNull()
+    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: '   ' })).toBeNull()
     expect(fixtureRelayOrigin({})).toBeNull()
   })
 })
