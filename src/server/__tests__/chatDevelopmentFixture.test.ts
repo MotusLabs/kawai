@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { ChatBackgroundTask, ChatEvent, ChatWireDirection, ChatWorker } from '../../shared/chat'
 import { ChatSessionManager } from '../chat/ChatSessionManager'
-import { fixtureQueryFactory } from '../chat/developmentFixture'
+import { fixtureQueryFactory, relayProbeTarget } from '../chat/developmentFixture'
 import type { ClaudeChatDriverOptions } from '../chat/provider/claudeRuntime'
 import { createChatDriver } from '../chat/provider/createChatDriver'
 import type { ChatAgentDriver } from '../chat/provider/driver'
@@ -424,4 +424,76 @@ describe('development fixture relay probe settlement', () => {
       relay.stop(true)
     }
   }, 60_000)
+})
+
+// The probe's loopback guard (fixture-relay I2): the composed base URL must
+// be loopback before any fetch happens, and a redirect must not move the
+// request off the machine. Both refusals settle the turn like any failed
+// request — a failed assistant frame, then the error result.
+describe('development fixture relay probe guard', () => {
+  /** One probe turn against a composed environment, with fetch spied out. */
+  async function runProbe(env: Record<string, string>): Promise<{ messages: SDKMessage[]; fetchCalls: unknown[] }> {
+    const fetchCalls: unknown[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (...args: unknown[]) => {
+      fetchCalls.push(args)
+      throw new Error('no network in this test')
+    }) as unknown as typeof fetch
+    try {
+      const queue = new TurnQueue()
+      const query = fixtureQueryFactory({ prompt: queue, options: { env } })
+      queue.push(userMessage('relay-runtime-probe guard'))
+      const messages: SDKMessage[] = []
+      for await (const message of query) {
+        messages.push(message)
+        if (message.type === 'result') break
+      }
+      query.close()
+      return { messages, fetchCalls }
+    } finally {
+      globalThis.fetch = original
+    }
+  }
+
+  test('a non-loopback base is refused without any fetch, and the turn fails closed', async () => {
+    const { messages, fetchCalls } = await runProbe({ ANTHROPIC_BASE_URL: 'http://10.9.8.7:8080/v1', ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x' })
+    expect(fetchCalls).toEqual([])
+    const failed = messages.find(message => message.type === 'assistant')
+    const blocks = ((failed?.message as { content?: Array<{ type?: string; text?: string }> } | undefined)?.content ?? [])
+    expect(blocks.map(block => block.text ?? '').join('')).toContain('loopback only')
+    expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+  })
+
+  test('a missing base is refused the same way', async () => {
+    const { messages, fetchCalls } = await runProbe({})
+    expect(fetchCalls).toEqual([])
+    expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+  })
+
+  test('a loopback redirect is not followed: the target saw nothing and the turn fails', async () => {
+    const followed: string[] = []
+    const target = Bun.serve({ port: 0, fetch: () => { followed.push('hit'); return new Response('nope') } })
+    const redirector = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${target.port}/v1/messages` } }) })
+    try {
+      const { messages, fetchCalls } = await runProbe({ ANTHROPIC_BASE_URL: `http://127.0.0.1:${redirector.port}` })
+      expect(followed).toEqual([])
+      const init = (fetchCalls[0] as [unknown, { redirect?: string } | undefined] | undefined)?.[1]
+      expect(init?.redirect).toBe('error')
+      expect(messages.at(-1)).toMatchObject({ subtype: 'error_during_execution', is_error: true })
+    } finally {
+      target.stop(true)
+      redirector.stop(true)
+    }
+  })
+
+  test('relayProbeTarget accepts loopback spellings and refuses everything else', () => {
+    expect(relayProbeTarget('http://127.0.0.1:4319/')).toBe('http://127.0.0.1:4319/v1/messages')
+    expect(relayProbeTarget('http://LOCALHOST:4319')).toBe('http://localhost:4319/v1/messages')
+    expect(relayProbeTarget('http://[::1]:4319')).toBe('http://[::1]:4319/v1/messages')
+    expect(relayProbeTarget('http://example.invalid:4319')).toBeNull()
+    expect(relayProbeTarget('file:///etc')).toBeNull()
+    expect(relayProbeTarget('')).toBeNull()
+    expect(relayProbeTarget(undefined)).toBeNull()
+    expect(relayProbeTarget('not a url')).toBeNull()
+  })
 })
