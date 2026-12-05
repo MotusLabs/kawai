@@ -106,6 +106,11 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
           if (replyText) reply = replyText
         } catch { /* the scripted body need not parse */ }
         assistant(reply)
+        // Every turn the fixture opens settles with a result frame (the
+        // shared one below, or this one): a turn left open binds the next
+        // send to it, and that send's own result is then dropped as a
+        // finished turn's, hanging both turns.
+        push({ type: 'result', subtype: 'success', result: '', total_cost_usd: 0, num_turns: 1, ...resultUsage, ...echo() })
         return
       }
       const message = `API Error: ${status} ${body}`
