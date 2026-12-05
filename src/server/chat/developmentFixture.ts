@@ -4,24 +4,98 @@
 // the real stream-json protocol for the chat debug view. The activity turns
 // (thinking / tool / retry) hold each phase long enough to watch the
 // indicator's timer tick; the context turn climbs the meter toward the
-// compaction threshold and drops it across a compact_boundary; the worker turn
-// spawns a subagent (with a nested one) through task frames. Tests shrink
-// the holds via AGENTBOARD_CHAT_FIXTURE_HOLD_MS. Tool turns exercise short
-// Bash handles; "tool fail" adds a failed result and a project-relative Read;
-// "prompt-too-long" ends the turn with the CLI's context-exhaustion result.
+// compaction threshold; the worker turn spawns a subagent through task frames.
+// Tests shrink the holds via AGENTBOARD_CHAT_FIXTURE_HOLD_MS.
 import type { Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { ClaudeExecutableCheck } from './claudeExecutable'
 import type { ChatQueryFactory } from './provider/claudeDriverTypes'
 
 export const chatFixtureEnabled =
   process.env.NODE_ENV === 'development' && process.env.AGENTBOARD_CHAT_FIXTURE === '1'
 
+/**
+ * The chat-manager options the development fixture adds (fixture-relay r2
+ * I4): with fixture mode on AND the operator's KAWAI_CLAUDE_PATH set, an
+ * executable check that verifies that stand-in the way a real install is
+ * verified, so the setup surface's connection test composes and spawns
+ * exactly as it would outside fixture mode. The gate is conjunctive: with
+ * either side unset the options are empty and bootstrap's chat options are
+ * unchanged — no fixture run demands a Claude install.
+ */
+export function fixtureExecutableOptions(
+  env: Record<string, string | undefined> = process.env,
+  enabled: boolean = chatFixtureEnabled,
+): { executableCheck?: () => Promise<ClaudeExecutableCheck> } {
+  if (!enabled) return {}
+  const configured = (env.KAWAI_CLAUDE_PATH ?? '').trim()
+  if (!configured) return {}
+  // Resolved at call time, not linked here: tests that stub claudeExecutable
+  // register partial namespaces (indexHandlers stubs the spawn-holding check),
+  // and a static import would break every consumer of this module against one.
+  return {
+    executableCheck: () =>
+      import('./claudeExecutable').then(m => m.checkClaudeExecutable(path.resolve(configured))),
+  }
+}
+
 /** Hold a phase for human-scale watching unless a test collapses all holds. */
 const hold = (ms: number) =>
   new Promise<void>(resolve =>
     setTimeout(resolve, Number(process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS ?? ms)))
+
+/** The one host the fixture's relay paths accept: the disposable relay binds
+ * 127.0.0.1 alone (fixture-relay I2/F2), so only that literal spelling pins
+ * or matches an origin — a localhost or IPv6 spelling names another stack
+ * and refuses. */
+const LOOPBACK_HOSTS = ['127.0.0.1']
+
+/** The origin a host header spelling reduces to: WHATWG URL keeps IPv6
+ * brackets in hostname, and every comparison here is origin equality. */
+function loopbackOriginOf(raw: string): string | null {
+  try {
+    const url = new URL(raw)
+    const host = url.hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '')
+    return /^https?:$/.test(url.protocol) && LOOPBACK_HOSTS.includes(host) ? url.origin : null
+  } catch { return null }
+}
+
+/**
+ * The origin the fixture setup opted this run's probe into (fixture-relay
+ * I2/F2): `AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN`, set by the disposable
+ * harness on the server it spawned, naming the relay's exact 127.0.0.1
+ * origin, port included. The default environment is the server's own — the
+ * one state the launch composition cannot write (a seed, store entry, or
+ * catalog env block merges over it per variable into a launch's composed
+ * copy, never back into process.env), so the pin stays harness-owned. Null
+ * unless it parses as an http(s) URL on literal 127.0.0.1 — an unset,
+ * malformed, non-loopback, or other-spelling opt-in pins nothing, and the
+ * probe then forwards no composed credential anywhere.
+ */
+export function fixtureRelayOrigin(env: Record<string, string | undefined> = process.env): string | null {
+  const raw = (env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN ?? '').trim().replace(/\/+$/, '')
+  return raw ? loopbackOriginOf(raw) : null
+}
+
+/**
+ * The relay probe's fetch target (fixture-relay I2/F2): the composed base
+ * URL's `/v1/messages`, but only when the fixture setup opted a relay origin
+ * in AND this base's origin equals it exactly — protocol, host, and port.
+ * Any other base — loopback or not, with or without an opt-in — returns
+ * null, and the probe forwards nothing: this fixture never carries a session
+ * request past the machine.
+ */
+export function relayProbeTarget(baseUrl: string | undefined, allowedOrigin: string | null): string | null {
+  if (!allowedOrigin) return null
+  const base = (baseUrl ?? '').trim().replace(/\/+$/, '')
+  if (!base) return null
+  try {
+    const url = new URL(`${base}/v1/messages`)
+    return loopbackOriginOf(url.toString()) === allowedOrigin ? url.toString() : null
+  } catch { return null }
+}
 
 /** Every real CLI result reports the turn's usage; a result without it is recorded as unknown, not zero. */
 const resultUsage = { usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }
@@ -64,9 +138,69 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
   const run = async (text: string) => {
     const turn = generation
     // Session metadata opens every turn in a real stream; the fixture reports
-    // the same model each time so the header badge (chat-session-model D1)
-    // lights up like a live agent's would.
+    // the same model each time so the header badge (chat-session-model D1) lights.
     push({ type: 'system', subtype: 'init', model: 'claude-sonnet-4-5', capabilities: ['interrupt_receipt_v1', 'interrupt_cancel_queued_v1'] })
+    if (/relay-runtime-probe/i.test(text)) {
+      // The fixture relay probe (fixture-relay FR-D1 b): this fixture carries
+      // the session's request with the composed launch environment (options.env),
+      // so Kawai's composition is proven to the HTTP edge. The relay's scripted
+      // answer decides the frames, reported exactly as the CLI reports them (a
+      // failed assistant message with its "API Error: NNN <body>" text, then the
+      // error result), so Kawai's projection classifies the relay's real body.
+      // Credential boundary (I2/F2): the composed headers leave only for the
+      // exact origin the fixture setup opted in, and the opt-in is read from
+      // the server's own environment (fixtureRelayOrigin's default), never
+      // from this composed options.env — the composition can shadow a value
+      // in a launch's env copy, so reading the pin there would let a seed or
+      // store entry aim the composed credentials at another loopback port.
+      // relayProbeTarget refuses any other base, loopback or not, without a
+      // request, and the fetch follows no redirect.
+      const env = (options.env ?? {}) as Record<string, string | undefined>
+      const headers: Record<string, string> = { 'content-type': 'application/json' }
+      if (env.ANTHROPIC_AUTH_TOKEN) headers.authorization = `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`
+      else if (env.ANTHROPIC_API_KEY) headers['x-api-key'] = env.ANTHROPIC_API_KEY
+      for (const line of (env.ANTHROPIC_CUSTOM_HEADERS ?? '').split('\n')) {
+        const colon = line.indexOf(':')
+        if (colon > 0) headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim()
+      }
+      const allowedOrigin = fixtureRelayOrigin()
+      const target = relayProbeTarget(env.ANTHROPIC_BASE_URL, allowedOrigin)
+      let status = 502
+      let body = ''
+      if (target) {
+        try {
+          const response = await fetch(target, {
+            method: 'POST', headers, redirect: 'error',
+            body: JSON.stringify({ model: options.model ?? 'relay-model', max_tokens: 16, messages: [{ role: 'user', content: text }] }),
+          })
+          status = response.status
+          body = await response.text()
+        } catch (cause) { body = cause instanceof Error ? cause.message : String(cause) }
+      } else {
+        body = allowedOrigin
+          ? 'refused: the composed base URL is not the opted-in fixture relay origin (127.0.0.1 only)'
+          : 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN unset on the server), so the probe forwards no credentials'
+      }
+      if (closed || turn !== generation) return
+      if (status >= 200 && status < 300) {
+        let reply = 'The relay answered.'
+        try {
+          const parsed = JSON.parse(body) as { content?: Array<{ type?: string; text?: string }> }
+          const replyText = parsed.content?.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n')
+          if (replyText) reply = replyText
+        } catch { /* the scripted body need not parse */ }
+        assistant(reply)
+        // Every turn settles with a result frame (the shared one below, or
+        // this one): a turn left open binds the next send to it, and that
+        // send's own result is then dropped as a finished turn's, hanging both.
+        push({ type: 'result', subtype: 'success', result: '', total_cost_usd: 0, num_turns: 1, ...resultUsage, ...echo() })
+        return
+      }
+      const message = `API Error: ${status} ${body}`
+      push({ type: 'assistant', message: { id: crypto.randomUUID(), role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: message }] }, error: 'api_error' })
+      push({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [message], total_cost_usd: 0, num_turns: 1, ...resultUsage, ...echo() })
+      return
+    }
     // Activity turns hold the initial request first so the "Waiting for
     // model…" phase is long enough to observe in a browser.
     if (/thinking|tool|retry/i.test(text)) {
@@ -380,9 +514,8 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
       return { still_queued: [], ...(cancelQueued ? { cancelled: [] } : {}) }
     },
     // The background-task controls (background tasks D3/D4), shaped like the
-    // real CLI's runtime surface: getTaskOutput reads the scenario's real
-    // output file (the long task keeps appending, so the polled tail grows),
-    // stopTask settles through the normal notification.
+    // real CLI's runtime surface: getTaskOutput reads the scenario's real output
+    // file (the long task appends, so the tail grows); stopTask settles normally.
     getTaskOutput: async (taskId: string) => {
       const task = backgroundTasks.get(taskId)
       if (!task) throw new Error(`Unknown task: ${taskId}`)

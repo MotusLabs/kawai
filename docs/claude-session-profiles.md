@@ -390,6 +390,28 @@ holds a credential value outside the credential store.
     generation, and server boot: for 5 minutes, or 60 s when the result is
     unknown.
   - Availability never blocks creation.
+- **Integration e2e** (`fixture-relay`): `tests/e2e/relay-setup.spec.ts`
+  runs in CI's fixture step against a loopback relay helper
+  (`tests/e2e/fixtures/fixtureRelay.ts` — `127.0.0.1` on a spare port,
+  scripted outcomes, header capture, sentinel values only), proving the
+  rows end to end: the editor save with its replace-mode preview, the
+  per-model connection test through the real spawn path, a session
+  reaching the relay with the composed token and bound header, a
+  documented virtual-key 403 shown live as a virtual-key restriction with
+  no limit event, a prose-only 403 as the evidence-qualified unknown with
+  the model-list note, redacted sentinels on every diagnostic surface, and
+  the absent-model mark that never blocks creation. The session's request
+  is carried by the development chat fixture's relay probe
+  (`developmentFixture.ts`) with the launch environment the driver
+  composed, forwarded only to the 127.0.0.1 origin the fixture setup opts
+  in (`AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN`, read from the server's own
+  environment rather than the composed launch environment, so a seed or
+  store entry cannot aim it elsewhere — exact match, port included; the
+  stub CLI's pin is baked into its generated script by the fixture
+  harness), so composition is proven to the
+  HTTP edge; the CLI's own request path is covered only where a real CLI
+  installs (`tests/e2e/relay-headers-sentinel.spec.ts`). Install modes,
+  templates, retained defaults, retire, and degrade remain held.
 
 ## Credential store
 
