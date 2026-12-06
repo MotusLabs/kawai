@@ -78,9 +78,9 @@ export function commitAttemptSend(deps: AttemptSendDeps, input: { executionId: s
   return deps.executions.db.transaction(() => {
     const execution = deps.executions.execution(input.executionId)
     const change = deps.executions.change(input.executionId, input.change)
-    const attempt = deps.executions.attempts(input.executionId, input.change).at(-1)
+    const attempt = deps.executions.latestAttemptForChange(input.executionId, input.change)
     if (execution === null || execution.state !== 'running' || change === null || change.state === 'cancelled' || change.state === 'landed') return false
-    if (attempt === undefined || attempt.id !== attemptId) return false
+    if (attempt === null || attempt.id !== attemptId) return false
     if (attempt.manifest.plan.revision !== execution.revision || attempt.manifest.plan.contentHash !== execution.contentHash) return false
     const { worktree, branch, baselineCommit, taskId } = change
     if (worktree === null || branch === null || baselineCommit === null || taskId === null) return false
@@ -134,7 +134,7 @@ export function commitAttemptInsert(deps: { executions: ExecutionStore; plans: P
     const execution = deps.executions.execution(input.executionId)
     const change = deps.executions.change(input.executionId, input.change)
     if (execution === null || change === null || change.state === 'cancelled' || change.state === 'landed') return null
-    if ((deps.executions.attempts(input.executionId, input.change).at(-1)?.id ?? null) !== read.newestId) return null
+    if ((deps.executions.latestAttemptFacts(input.executionId, input.change)?.id ?? null) !== read.newestId) return null
     if ((deps.executions.rounds(input.executionId, input.change).at(-1)?.id ?? null) !== read.roundId) return null
     if (deps.taskRevisionOf(facts.taskId) !== read.taskRevision) return null
     const content = deps.plans.revision(execution.planId, execution.revision)?.content

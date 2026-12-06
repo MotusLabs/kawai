@@ -12,7 +12,8 @@ import { DecisionService } from '../plans/decisions/DecisionService'
 import { DecisionStore } from '../plans/decisions/decisionStore'
 import { decisionReplyGuard } from '../plans/decisions/decisionReplyGuard'
 import { attemptStatus } from '../plans/execution/attemptStatus'
-import { regateFacts, regateRefusal } from '../plans/execution/regateRefuted'
+import { ExecutionStore } from '../plans/execution/executionStore'
+import { regateFacts, regateRefusal, regateRefuted } from '../plans/execution/regateRefuted'
 import { TeamMailbox } from '../team/TeamMailbox'
 import { blocking, type SubmittedDisposition, type SubmittedFinding } from '../../shared/findingsLedger'
 import { createMatrixBench, createMatrixWorld, removeMatrixWorld, startedExecution, submitWork, type MatrixBench, type MatrixWorld } from './executionMatrixHarness'
@@ -38,6 +39,31 @@ afterEach(() => { h.executor.close(); h.bench.db.close() })
 
 const row = (executionId: string, change: string) => h.executions.change(executionId, change)!
 const rounds = (executionId: string, change: string) => h.executions.rounds(executionId, change)
+
+/**
+ * `body` over an `ExecutionStore` on a proxy of the bench's connection, which
+ * records the SQL of every statement the store sends in it. `loadsPayload`
+ * names a statement that returns rows of the attempts table with a wildcard
+ * outside `COUNT(*)` — bare or qualified — or the manifest column.
+ */
+function tapped<T>(body: (executions: ExecutionStore, statements: string[]) => T): { value: T; statements: string[] } {
+  const statements: string[] = []
+  const connection = new Proxy(h.bench.db.db, {
+    get: (target, property, receiver) => {
+      const value = Reflect.get(target, property, receiver)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        if (typeof args[0] === 'string') statements.push(String(args[0]).replace(/\s+/g, ' '))
+        return value.apply(target, args)
+      }
+    },
+  })
+  return { value: body(new ExecutionStore(connection), statements), statements }
+}
+const loadsPayload = (sql: string): boolean => /^\s*(?:select|with)\b/i.test(sql) && /\bplan_execution_attempts\b/i.test(sql)
+  && (/manifest_json/i.test(sql) || sql.replace(/count\s*\(\s*\*\s*\)/gi, '').includes('*'))
+/** The store's one-row read of a change's newest attempt, with its manifest. */
+const NEWEST_ROW = 'SELECT id, execution_id, change, number, kind, assignment_id, manifest_json, manifest_hash, created_at FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1'
 
 /** R1 reviewed with one accepted P1 per file; its round failed; the fix handoff was claimed by the developer. */
 async function failedOn(change: string, files: string[]) {
@@ -228,5 +254,30 @@ describe('rejected disputes re-gate the failed round (D8)', () => {
       await h.tick(crashing)
       expect(rounds(executionId, 'rg-crash').filter(round => round.regateOf === failed.id)).toHaveLength(1)
     } finally { crashing.close() }
+  })
+
+  test('the re-gate reads no attempt but the newest fix row: with every earlier stored manifest undecodable the facts are unchanged, the step re-gates once, and the one payload it selects is that row\'s own', async () => {
+    const { executionId, taskId, planId, failed } = await failedOn('rg-poison', ['src/a.ts'])
+    await rejectDispute(planId, taskId, 'F1', 'rg-poison-1')
+    expect(refusal(executionId, 'rg-poison')).toBeNull()
+    const before = facts(executionId, 'rg-poison')
+    expect(before!.fixAttempt).toEqual({ status: 'out', answersRound: failed.id })
+    // The implement row's manifest — earlier than the fix the re-gate judges — is undecodable from here on.
+    const newest = h.executions.latestAttemptForChange(executionId, 'rg-poison')!
+    expect(newest.kind).toBe('fix')
+    h.bench.db.db.prepare("UPDATE plan_execution_attempts SET manifest_json = '{not json' WHERE execution_id = ? AND change = ? AND id <> ?").run(executionId, 'rg-poison', newest.id)
+    const read = tapped((executions, statements) => ({ facts: regateFacts({ executions, tasks: h.tasks.store }, row(executionId, 'rg-poison')), statements }))
+    expect(read.value.facts).toEqual(before)
+    const step = tapped((executions, statements) => ({
+      written: regateRefuted({ team: matrix.world.team, executions, tasks: h.tasks.store, mail: h.mail, now: () => new Date() }, row(executionId, 'rg-poison')), statements,
+    }))
+    expect(step.value.written).toBe(true)
+    // Each read: the newest row's kind from the facts, then that row alone with its manifest for the round it answers.
+    expect(read.statements.filter(loadsPayload)).toEqual([NEWEST_ROW])
+    expect(step.statements.filter(loadsPayload)).toEqual([NEWEST_ROW])
+    const all = rounds(executionId, 'rg-poison')
+    expect(all.filter(round => round.regateOf === failed.id)).toHaveLength(1)
+    expect(all.at(-1)).toMatchObject({ regateOf: failed.id, outcome: 'pass', resultId: failed.resultId, commitSha: failed.commitSha })
+    expect(row(executionId, 'rg-poison')).toMatchObject({ state: 'gating', fixRounds: 0 })
   })
 })
