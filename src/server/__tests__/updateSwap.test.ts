@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { extractTarball, swapInstallPaths } from '../updates/updateSwap'
+import { recoverInterruptedSwap, SWAP_DONE, SWAP_PENDING, writeSwapRecord } from '../updates/updateSwapRecovery'
 import { propertyCases } from './helpers/propertyCases'
 
 const TWO_PATHS = ['bin/kawai', 'dist/client']
@@ -167,9 +168,12 @@ describe('property PU: swap all-or-restore', () => {
     const runs = propertyCases(CASES)
     for (let index = 0; index < CASES; index += 1) {
       const layout = LAYOUTS[Math.floor(rand() * LAYOUTS.length)]!
-      // Each path costs at most two forward renames (aside, place); index
-      // 2 * paths means "no failure".
-      const failAt = Math.floor(rand() * (2 * layout.livePaths.length + 1))
+      // Renames per run: the record's two, then at most two per path; a fault
+      // index past them means "no failure". `faults` 2 also fails the next
+      // rename, which is the rollback's undo of the failed placement (or of
+      // the last placed path).
+      const failAt = Math.floor(rand() * (2 * layout.livePaths.length + 3))
+      const faults = rand() < 0.5 ? 1 : 2
       if (index >= runs) continue
       fs.rmSync(root, { recursive: true, force: true })
       fs.rmSync(stagedRoot, { recursive: true, force: true })
@@ -183,7 +187,7 @@ describe('property PU: swap all-or-restore', () => {
       let calls = 0
       const rename = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
         calls += 1
-        if (calls === failAt + 1) throw new Error(`injected failure at rename ${failAt}`)
+        if (calls > failAt && calls <= failAt + faults) throw new Error(`injected failure at rename ${calls - 1}`)
         return realRename(from, to)
       })
       let message = 'no error'
@@ -196,7 +200,7 @@ describe('property PU: swap all-or-restore', () => {
       }
 
       const after = snapshot(root)
-      const label = `case ${index} (${layout.name}, fail at ${failAt})`
+      const label = `case ${index} (${layout.name}, fail at ${failAt} x${faults})`
       if (message === 'no error') {
         const expected: Record<string, string> = {}
         for (const live of layout.livePaths) {
@@ -204,11 +208,146 @@ describe('property PU: swap all-or-restore', () => {
           else expected[live] = '#!/bin/sh\n# new\n'
         }
         expect({ label, after }).toEqual({ label, after: expected })
-      } else {
-        expect({ label, message: message.includes('restored unchanged') }).toEqual({ label, message: true })
+      } else if (message.includes('restored unchanged')) {
         expect({ label, after }).toEqual({ label, after: before })
+      } else {
+        // An undo failed: the report must say so, and the next run's recovery
+        // must bring back every original byte before changing anything.
+        expect({ label, notRestored: message.includes('NOT restored') }).toEqual({ label, notRestored: true })
+        recoverInterruptedSwap(root, layout.livePaths)
+        expect({ label, recovered: snapshot(root) }).toEqual({ label, recovered: before })
       }
     }
+  })
+})
+
+describe('I5 dual faults and recovery (note-60201bc3)', () => {
+  /** Fail the renames whose 1-based call numbers are listed; the rest run. */
+  function failRenames(failing: number[]): { restore: () => void } {
+    const realRename = fs.renameSync.bind(fs)
+    let calls = 0
+    const spy = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      calls += 1
+      if (failing.includes(calls)) throw new Error(`injected rename fault ${calls}`)
+      return realRename(from, to)
+    })
+    return { restore: () => spy.mockRestore() }
+  }
+
+  test('dual fault: the third path\'s placement and its undo fail; the report says NOT restored and keeps the original client', () => {
+    seedTree(root, 'old', ['agentboard'])
+    seedTree(stagedRoot, 'new', ['kawai', 'agentboard'])
+    const before = snapshot(root)
+    // Renames: 1-2 record; 3 place bin/kawai (fresh); 4-5 bin/agentboard;
+    // 6 dist/client aside; 7 its placement (fails); then rollback in
+    // reverse, whose first rename (8) is dist/client's undo (fails).
+    const faults = failRenames([7, 8])
+    let error = ''
+    try {
+      swapInstallPaths({ root, stagedRoot, livePaths: LEGACY_PATHS })
+    } catch (cause) {
+      error = String((cause as Error).message)
+    } finally {
+      faults.restore()
+    }
+    expect(error).toContain('injected rename fault 7')
+    expect(error).toContain('injected rename fault 8')
+    expect(error).toContain('NOT restored')
+    expect(error).not.toContain('restored unchanged')
+    const aside = path.join(root, 'dist', 'client.update-aside')
+    expect(error).toContain(aside)
+    // The two binaries were put back; the original client survives only at its aside.
+    expect(fs.existsSync(path.join(root, 'dist', 'client'))).toBe(false)
+    expect(fs.readFileSync(path.join(aside, 'index.html'), 'utf8')).toBe('<html>old</html>')
+    expect(fs.readFileSync(path.join(root, 'bin', 'agentboard'), 'utf8')).toContain('old')
+    expect(fs.existsSync(path.join(root, 'bin', 'kawai'))).toBe(false)
+
+    // The retry: recovery puts the last original back before the new swap, which then lands.
+    seedTree(stagedRoot, 'new', ['kawai', 'agentboard'])
+    const seen: Array<Record<string, string>> = []
+    const realRename = fs.renameSync.bind(fs)
+    const watch = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(from).endsWith('.update-pending.tmp') && seen.length === 0) {
+        // The retry's own record, mid-write, is not part of the install.
+        const { [`${SWAP_PENDING}.tmp`]: _record, ...install } = snapshot(root)
+        seen.push(install)
+      }
+      return realRename(from, to)
+    })
+    try {
+      swapInstallPaths({ root, stagedRoot, livePaths: LEGACY_PATHS })
+    } finally {
+      watch.mockRestore()
+    }
+    // Before the retry recorded anything, the old install was whole again.
+    expect(seen).toEqual([before])
+    expect(snapshot(root)).toEqual({
+      'bin/agentboard': '#!/bin/sh\n# new\n',
+      'bin/kawai': '#!/bin/sh\n# new\n',
+      'dist/client/index.html': '<html>new</html>',
+    })
+  })
+
+  test('working-undo control: a failed third placement whose undo works reports restored unchanged', () => {
+    seedTree(root, 'old', ['agentboard'])
+    seedTree(stagedRoot, 'new', ['kawai', 'agentboard'])
+    const before = snapshot(root)
+    const faults = failRenames([7])
+    let error = ''
+    try {
+      swapInstallPaths({ root, stagedRoot, livePaths: LEGACY_PATHS })
+    } catch (cause) {
+      error = String((cause as Error).message)
+    } finally {
+      faults.restore()
+    }
+    expect(error).toContain('The previous install was restored unchanged')
+    expect(snapshot(root)).toEqual(before)
+  })
+
+  test('a crash before the swap completed: the next run puts every original back and removes fresh placements', () => {
+    seedTree(root, 'old', ['agentboard'])
+    const before = snapshot(root)
+    // The state a crash leaves after bin/kawai (fresh) and bin/agentboard were placed and dist/client moved aside.
+    writeSwapRecord(root, SWAP_PENDING, { livePaths: LEGACY_PATHS, fresh: ['bin/kawai'] })
+    fs.writeFileSync(path.join(root, 'bin', 'kawai'), 'new')
+    fs.renameSync(path.join(root, 'bin', 'agentboard'), path.join(root, 'bin', 'agentboard.update-aside'))
+    fs.writeFileSync(path.join(root, 'bin', 'agentboard'), 'new')
+    fs.renameSync(path.join(root, 'dist', 'client'), path.join(root, 'dist', 'client.update-aside'))
+    recoverInterruptedSwap(root, LEGACY_PATHS)
+    expect(snapshot(root)).toEqual(before)
+  })
+
+  test('a crash after the swap completed: stale asides go and the new install stays', () => {
+    seedTree(root, 'new', ['kawai', 'agentboard'])
+    fs.mkdirSync(path.join(root, 'dist', 'client.update-aside'))
+    fs.writeFileSync(path.join(root, 'dist', 'client.update-aside', 'index.html'), '<html>old</html>')
+    writeSwapRecord(root, SWAP_DONE, { livePaths: LEGACY_PATHS, fresh: [] })
+    const expected = snapshot(root)
+    delete expected['dist/client.update-aside/index.html']
+    delete expected[SWAP_DONE]
+    recoverInterruptedSwap(root, LEGACY_PATHS)
+    expect(snapshot(root)).toEqual(expected)
+  })
+
+  test('an unreadable record refuses the run and deletes nothing', () => {
+    seedTree(root, 'old')
+    fs.renameSync(path.join(root, 'dist', 'client'), path.join(root, 'dist', 'client.update-aside'))
+    fs.writeFileSync(path.join(root, SWAP_PENDING), '{not json')
+    const before = snapshot(root)
+    expect(swapError(() => recoverInterruptedSwap(root, TWO_PATHS))).toContain('could not be settled')
+    expect(snapshot(root)).toEqual(before)
+  })
+
+  test('an older updater\'s aside: put back when its live path is missing, kept and refused when both exist', () => {
+    seedTree(root, 'old')
+    fs.renameSync(path.join(root, 'dist', 'client'), path.join(root, 'dist', 'client.update-aside'))
+    recoverInterruptedSwap(root, TWO_PATHS)
+    expect(fs.readFileSync(path.join(root, 'dist', 'client', 'index.html'), 'utf8')).toBe('<html>old</html>')
+
+    fs.writeFileSync(path.join(root, 'bin', 'kawai.update-aside'), 'which one?')
+    expect(swapError(() => swapInstallPaths({ root, stagedRoot, livePaths: TWO_PATHS }))).toContain('inspect and remove')
+    expect(fs.readFileSync(path.join(root, 'bin', 'kawai.update-aside'), 'utf8')).toBe('which one?')
   })
 })
 

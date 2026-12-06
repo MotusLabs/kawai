@@ -277,7 +277,7 @@ In `SessionManager.ensureSession`, before the exact-match `has-session` check, a
 ### 4. Updater: accept both binary names; dual tarballs for a transition window
 - `installRoot.ts` accepts the basename `kawai` or `agentboard` and reports `binName`. The source-run target becomes `~/.kawai/app/bin/kawai`.
 - `updateDownload.ts` fetches `kawai-<platform>.tar.gz`, which always contains `bin/kawai`.
-- The swap's live paths come from the install root: `['bin/kawai', 'dist/client']`, plus `'bin/agentboard'` when `binName === 'agentboard'`. For a legacy root, the installer copies the staged `bin/kawai` to `bin/agentboard` in staging, so the all-or-restore swap covers all three paths. A live path that does not exist yet (the first `bin/kawai` in a legacy root) is moved in with nothing set aside, and restore removes it. This also covers roots created outside this repository.
+- The swap's live paths come from the install root: `['bin/kawai', 'dist/client']`, plus `'bin/agentboard'` when `binName === 'agentboard'`. For a legacy root, the installer copies the staged `bin/kawai` to `bin/agentboard` in staging, so the all-or-restore swap covers all three paths. A live path that does not exist yet (the first `bin/kawai` in a legacy root) is moved in with nothing set aside, and restore removes it. This also covers roots created outside this repository. Each path joins the rollback as soon as its original moves aside, before its placement. The report says "restored unchanged" only when every undo succeeded; otherwise it carries the forward and undo errors, says the install was NOT restored, and names each original's recovery path. An intent record in the root (`.update-pending`, renamed `.update-swapped` once every path is placed, removed after the asides) lets the next swap settle leftovers first. If the record says pending, every kept original returns and every fresh placement goes. If it says swapped, the stale asides go. An unreadable record, or an unrecorded aside beside its live path, refuses with nothing deleted (I5; note-60201bc3, `updateSwapRecovery.ts`). Under a persistent fault on the undo rename itself, I5 holds only through that next run: the install stays broken in between, and the report says so.
 - `release.yml` builds `package/kawai-<platform>/bin/kawai`. The publish job derives `agentboard-<platform>.tar.gz` from the same artifact by copying `bin/kawai` to `bin/agentboard`, so both are identical and no extra upload is needed. `scripts/release-checksums.sh` takes the tarball base names and requires all eight.
 
 Old updaters fetch `agentboard-<platform>.tar.gz`, swap `bin/agentboard`, and restart into the new build, which from then on fetches the Kawai tarball and, in a legacy root, refreshes both names.
@@ -509,8 +509,10 @@ was killed. Seed `0x4b415734`; 100 cases.
 
 **Property PU (swap all-or-restore).** For seeded failure points over the
 two- and three-path swaps, either every live path holds the new build or
-every live path holds the old one (a path absent before stays absent).
-Seed `0x4b415735`; 100 cases.
+every live path holds the old one (a path absent before stays absent). A
+seeded half of the cases also fails the next rename (the rollback's undo):
+those report NOT restored, and the next run's recovery brings back every old
+byte. Seed `0x4b415735`; 100 cases.
 
 ## Implementation contract
 

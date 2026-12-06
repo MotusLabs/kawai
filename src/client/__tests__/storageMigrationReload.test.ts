@@ -44,6 +44,7 @@ function freshLoad(mapFile: string, setMode: 'ok' | 'alters'): Load {
 
 describe('K3 and K3a across fresh loads', () => {
   // @covers: runtime-naming › Browser settings carry over to the Kawai storage keys › A failed copy keeps the legacy settings
+  // @covers: runtime-naming › Browser settings carry over to the Kawai storage keys › An unusable new value keeps the legacy settings
   test('K3a: after an altered write, every fresh load keeps both keys and hydrates the legacy settings', () => {
     const mapFile = persistentMap({ 'agentboard-settings': LEGACY_BYTES })
 
