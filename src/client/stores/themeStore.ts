@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { safeStorage } from '../utils/storage'
+import { withLegacyFallback } from '../utils/legacyStorage'
 
 export type Theme = 'dark' | 'light'
 
@@ -19,8 +20,8 @@ export const useThemeStore = create<ThemeState>()(
         set((state) => ({ theme: state.theme === 'dark' ? 'light' : 'dark' })),
     }),
     {
-      name: 'agentboard-theme',
-      storage: createJSONStorage(() => safeStorage),
+      name: 'kawai-theme',
+      storage: createJSONStorage(() => withLegacyFallback(safeStorage, 'agentboard-theme')),
     }
   )
 )

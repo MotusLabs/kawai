@@ -31,14 +31,14 @@ async function sendMarkdown(page: Page) {
 }
 
 function storedSettings(page: Page) {
-  return page.evaluate(() => JSON.parse(localStorage.getItem('agentboard-settings') ?? '{}').state ?? {})
+  return page.evaluate(() => JSON.parse(localStorage.getItem('kawai-settings') ?? '{}').state ?? {})
 }
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     if (sessionStorage.getItem('chat-font-size-seeded')) return
     sessionStorage.setItem('chat-font-size-seeded', '1')
-    localStorage.removeItem('agentboard-settings')
+    localStorage.removeItem('kawai-settings')
   })
 })
 
@@ -87,7 +87,7 @@ test.describe('on a touch device', () => {
 
   test('the composer stays at 16px when the chat font size is smaller', async ({ page }) => {
     await page.addInitScript(() => {
-      localStorage.setItem('agentboard-settings', JSON.stringify({ state: { chatFontSize: 13 }, version: 7 }))
+      localStorage.setItem('kawai-settings', JSON.stringify({ state: { chatFontSize: 13 }, version: 7 }))
     })
     await createChat(page, 'Touch font chat')
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)

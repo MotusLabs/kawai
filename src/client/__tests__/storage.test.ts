@@ -135,7 +135,7 @@ describe('createTabStorage', () => {
   })
 
   test('throws when called with an unexpected key in non-production environments', () => {
-    const tab = createTabStorage('agentboard-session')
+    const tab = createTabStorage('kawai-session')
     expect(() => tab.getItem('unexpected-key')).toThrow(/unexpected key/)
   })
 })

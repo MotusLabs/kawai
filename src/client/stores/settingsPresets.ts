@@ -135,7 +135,7 @@ export function migratePersistedSettings(persistedState: unknown, version: numbe
       defaultPresetId = customPreset.id
     }
 
-    console.info('[agentboard:settings] Migrated from v0 to v2')
+    console.info('[kawai:settings] Migrated from v0 to v2')
     return {
       ...state,
       commandPresets: presets,
@@ -155,7 +155,7 @@ export function migratePersistedSettings(persistedState: unknown, version: numbe
                      validPresets.some(p => p.id === 'codex')
 
   if (!hasBuiltIns || validPresets.length === 0) {
-    console.warn('[agentboard:settings] Invalid presets, resetting to defaults')
+    console.warn('[kawai:settings] Invalid presets, resetting to defaults')
     return {
       ...state,
       commandPresets: DEFAULT_PRESETS,
@@ -175,7 +175,7 @@ export function migratePersistedSettings(persistedState: unknown, version: numbe
   const finalPresets = [...trimmedPresets, ...missingBuiltIns]
 
   if (version < 7) {
-    console.info(`[agentboard:settings] Migrated from v${version} to v7`)
+    console.info(`[kawai:settings] Migrated from v${version} to v7`)
   }
 
   return {

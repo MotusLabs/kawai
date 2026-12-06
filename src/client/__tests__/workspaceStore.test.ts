@@ -138,7 +138,7 @@ describe('workspaceStore collapse state', () => {
   test('collapse state persists to storage and survives rehydration', async () => {
     useWorkspaceStore.getState().toggleSectionCollapsed('/repo/.git::/repo')
     // persist middleware writes synchronously through safeStorage.
-    const raw = storage.getItem('agentboard-workspace')
+    const raw = storage.getItem('kawai-workspace')
     expect(raw).toBeTruthy()
     const persisted = JSON.parse(raw as string) as {
       state: { collapsedSectionIds: string[] }
@@ -153,7 +153,7 @@ describe('workspaceStore collapse state', () => {
     expect(store.isSectionCollapsed('fallback::workspace')).toBe(true)
     expect(store.isSectionCollapsed('fallback::remote')).toBe(true)
 
-    const raw = storage.getItem('agentboard-workspace')
+    const raw = storage.getItem('kawai-workspace')
     expect(raw).toBeTruthy()
     const persisted = JSON.parse(raw as string) as {
       state: { collapsedSectionIds: string[] }
@@ -170,7 +170,7 @@ describe('workspaceStore collapse state', () => {
 
   test('unknown persisted collapse ids are harmless', () => {
     storage.setItem(
-      'agentboard-workspace',
+      'kawai-workspace',
       JSON.stringify({
         state: { collapsedSectionIds: ['gone-worktree-id'] },
         version: 0,
@@ -198,7 +198,7 @@ describe('workspaceStore collapse state', () => {
     ).toBe(false)
 
     // The expansion marker persists; the collapse list stays empty.
-    const raw = storage.getItem('agentboard-workspace')
+    const raw = storage.getItem('kawai-workspace')
     expect(raw).toBeTruthy()
     const persisted = JSON.parse(raw as string) as {
       state: { collapsedSectionIds: string[]; archiveSectionExpanded: boolean }

@@ -6,6 +6,7 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 import { parseQuestionAutoAnswerMinutes } from '@shared/chatQuestionAutoAnswer'
 import { QUESTION_AUTO_ANSWER_DEFAULT_MINUTES } from '@shared/types'
 import { safeStorage } from '../utils/storage'
+import { withLegacyFallback } from '../utils/legacyStorage'
 // The command-preset model and the localStorage migration live beside the
 // store in `settingsPresets.ts`; their public names are re-exported below so
 // existing importers keep their import paths.
@@ -267,7 +268,7 @@ export const useSettingsStore = create<SettingsState>()(
       addPreset: (preset) => {
         const { commandPresets } = get()
         if (commandPresets.length >= MAX_PRESETS) {
-          console.warn('[agentboard:settings] Max presets reached')
+          console.warn('[kawai:settings] Max presets reached')
           return
         }
         const existingIds = new Set(commandPresets.map(p => p.id))
@@ -290,8 +291,8 @@ export const useSettingsStore = create<SettingsState>()(
       },
     }),
     {
-      name: 'agentboard-settings',
-      storage: createJSONStorage(() => safeStorage),
+      name: 'kawai-settings',
+      storage: createJSONStorage(() => withLegacyFallback(safeStorage, 'agentboard-settings')),
       version: 7,
       // The question auto-answer wait mirrors server state (question-auto-
       // answer D5): only the running server's value is true, so it is never

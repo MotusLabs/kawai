@@ -53,7 +53,7 @@ async function paneMetrics(page: Page) {
 /** Fresh layout preferences: the share assertions assume no stored fractions. */
 async function clearPersistedLayout(page: Page) {
   await page.evaluate(() => {
-    localStorage.removeItem('agentboard-settings')
+    localStorage.removeItem('kawai-settings')
   })
 }
 

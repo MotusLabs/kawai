@@ -176,9 +176,9 @@ test('the header steps down by its own width without clipping a control', async 
   await page.setViewportSize({ width: 1000, height: 800 })
   await expect(page.getByTestId('chat-view').locator('header')).toHaveAttribute('data-layout', 'full')
   await page.evaluate(() => {
-    const raw = JSON.parse(localStorage.getItem('agentboard-settings') ?? '{"state":{},"version":7}')
+    const raw = JSON.parse(localStorage.getItem('kawai-settings') ?? '{"state":{},"version":7}')
     raw.state.sidebarWidth = 400
-    localStorage.setItem('agentboard-settings', JSON.stringify(raw))
+    localStorage.setItem('kawai-settings', JSON.stringify(raw))
   })
   await page.reload()
   await page.locator('[data-session-id^="chat-"]').filter({ hasText: 'Header widths' }).first().click()
