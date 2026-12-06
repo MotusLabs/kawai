@@ -294,13 +294,13 @@ async function overLanes(count: number, body: (lane: Lane, k: number, others: Ot
   }
 }
 
-/** The round id the landing effect names for `ref`; every invalid one leaves the same-commit rounds in place. */
-function referenced(lane: Lane, built: Built, head: string, ref: Ref, others: Others): string | null {
+/** The round id the landing effect names for `ref`; every invalid one leaves the same-commit rounds in place. A foreign lane asserts the identity its reference names, with the case label: another change refuses with the same round-mismatch as another execution, so the outcome alone cannot tell the two apart. */
+function referenced(lane: Lane, built: Built, head: string, ref: Ref, others: Others, label: string): string | null {
   if (ref === 'valid') return built.authorizing.id
   if (ref === 'null') return null
   if (ref === 'missing') return `round-missing-${seq++}`
-  if (ref === 'foreign-execution') return round(others.foreign.lane, others.foreign.result, head).id
-  if (ref === 'foreign-change') return round(others.sibling.lane, others.sibling.result, head).id
+  if (ref === 'foreign-execution') { const foreign = others.foreign.lane; expect({ execution: foreign.executionId === lane.executionId, change: foreign.change === lane.change }, label).toEqual({ execution: false, change: false }); return round(foreign, others.foreign.result, head).id }
+  if (ref === 'foreign-change') { const sibling = others.sibling.lane; expect({ execution: sibling.executionId === lane.executionId, change: sibling.change === lane.change }, label).toEqual({ execution: true, change: false }); return round(sibling, others.sibling.result, head).id }
   const off = built.rounds.find(entry => entry.commitSha !== head)
   return off?.id ?? round(lane, built.authorizing.resultId, lane.commits[head === lane.commits[0] ? 1 : 0]).id
 }
@@ -309,7 +309,7 @@ function referenced(lane: Lane, built: Built, head: string, ref: Ref, others: Ot
 async function seamCase(lane: Lane, others: Others, hist: History, ref: Ref, label: string): Promise<{ built: Built; humanPick: string }> {
   const built = await build(lane, hist)
   const head = lane.commits[hist.head]
-  const roundId = referenced(lane, built, head, ref, others)
+  const roundId = referenced(lane, built, head, ref, others, label)
   const humanPick = built.results[hist.humanPick % built.results.length]!
   await prepare(lane, hist.status, hist.pin, built.authorizing.resultId, humanPick)
   const before = snapshot(lane)
