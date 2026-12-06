@@ -1,6 +1,6 @@
 // The shared top bar (team-workspace-redesign D1): both shells render it, so
-// the Sessions | Team switch sits in the same place in either mode. Team
-// mode fills its left side with the context heading and team switcher and
+// the Sessions | Team switch sits at the left edge in either mode. Team
+// mode follows it with the context heading and team switcher and fills
 // its right side with the command palette button; Sessions keeps its own
 // navigator header below and adds only the switch and, after a chat was
 // opened from Team, Back to Team (when the pane is not a chat — a chat's
@@ -35,7 +35,7 @@ export default function TopBar({ mode, markers, onSessions, onTeam, teamAvailabl
   onTeam: () => void
   teamAvailable: boolean
   connectionStatus: ConnectionStatus
-  /** Left side content (Team: heading and team switcher). */
+  /** Content after the mode switch (Team: heading and team switcher). */
   start?: ReactNode
   /** Right side content before the connection state (Team: the palette button). */
   end?: ReactNode
@@ -44,8 +44,8 @@ export default function TopBar({ mode, markers, onSessions, onTeam, teamAvailabl
 }) {
   return <header data-testid={`top-bar-${mode}`}
     className={`flex shrink-0 items-center gap-2 border-b border-border bg-elevated px-2 ${compact ? 'min-h-[44px]' : 'h-[40px]'}`}>
-    <div className="flex min-w-0 flex-1 items-center gap-2">{start}</div>
     <ModeSwitch mode={mode} markers={markers} onSessions={onSessions} onTeam={onTeam} teamAvailable={teamAvailable} />
+    <div className="flex min-w-0 flex-1 items-center gap-2">{start}</div>
     <div className="flex shrink-0 items-center gap-2">
       {end}
       <span role="status" data-testid="connection-state" className="inline-flex items-center gap-1 text-xs text-secondary">
