@@ -1,12 +1,13 @@
 // legacyStorage.test.ts - Table K (K1–K6, K8, K9) verbatim for the browser
 // storage key rename (rename-agentboard-to-kawai Decision 7), over a fake
-// persistent `localStorage` whose `setItem` can throw `QuotaExceededError` or
-// silently drop the write while `getItem` and `removeItem` keep working.
+// persistent `localStorage` whose `setItem` can throw `QuotaExceededError`,
+// silently drop or alter the write, or race another tab's write, while
+// `getItem` and `removeItem` keep working.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { migrateLegacyStorageKeys, migrateStorageKey, STORAGE_KEY_RENAMES, withLegacyFallback, type StorageKeyOutcome } from '../utils/legacyStorage'
+import { migrateLegacyStorageKeys, migrateStorageKey, resetRetainedKeys, STORAGE_KEY_RENAMES, withLegacyFallback, type StorageKeyOutcome } from '../utils/legacyStorage'
 import { safeStorage } from '../utils/storage'
 
-type SetMode = 'ok' | 'throws' | 'drops' | 'alters'
+type SetMode = 'ok' | 'throws' | 'drops' | 'alters' | 'competes'
 
 class FakeStorage {
   readonly map = new Map<string, string>()
@@ -28,7 +29,8 @@ class FakeStorage {
       throw error
     }
     if (this.setMode === 'drops') return
-    this.map.set(key, this.setMode === 'alters' ? `${value}#` : value)
+    // 'competes': another tab writes the same key right after this write lands.
+    this.map.set(key, this.setMode === 'alters' ? `${value}#` : this.setMode === 'competes' ? OTHER_TAB_BYTES : value)
   }
 
   removeItem(key: string): void {
@@ -40,6 +42,7 @@ class FakeStorage {
 const globalAny = globalThis as { localStorage?: unknown }
 const originalLocalStorage = globalAny.localStorage
 afterEach(() => {
+  resetRetainedKeys()
   if (originalLocalStorage === undefined) delete globalAny.localStorage
   else globalAny.localStorage = originalLocalStorage
 })
@@ -49,6 +52,7 @@ const NEXT = 'kawai-settings'
 const NEW_BYTES = '{"state":{"chatFontSize":15},"version":7}'
 const LEGACY_BYTES = '{"state":{"chatFontSize":18},"version":7}'
 const MALFORMED = '{"state":{"chatFont'
+const OTHER_TAB_BYTES = '{"state":{"chatFontSize":21},"version":7}'
 
 interface Row {
   id: string
@@ -75,7 +79,7 @@ const TABLE_K: Row[] = [
   { id: 'K6', next: null, legacy: MALFORMED, outcome: 'migrated', hydrates: MALFORMED, after: { next: MALFORMED, legacy: null } },
   { id: 'K8', next: null, legacy: LEGACY_BYTES, setMode: 'throws', outcome: 'retained', hydrates: LEGACY_BYTES, after: { next: null, legacy: LEGACY_BYTES } },
   { id: 'K9 (read-back absent)', next: null, legacy: LEGACY_BYTES, setMode: 'drops', outcome: 'retained', hydrates: LEGACY_BYTES, after: { next: null, legacy: LEGACY_BYTES } },
-  { id: 'K9 (read-back differs)', next: null, legacy: LEGACY_BYTES, setMode: 'alters', outcome: 'retained', hydrates: LEGACY_BYTES, after: { next: null, legacy: LEGACY_BYTES } },
+  { id: 'K9 (read-back differs)', next: null, legacy: LEGACY_BYTES, setMode: 'alters', outcome: 'retained', hydrates: LEGACY_BYTES, after: { next: `${LEGACY_BYTES}#`, legacy: LEGACY_BYTES } },
 ]
 
 function seed(row: Row): FakeStorage {
@@ -130,6 +134,22 @@ describe('migrateStorageKey — table K', () => {
     reloaded.setMode = 'ok'
     expect(migrateStorageKey(LEGACY, NEXT)).toBe('migrated')
     expect({ next: reloaded.map.get(NEXT), legacy: reloaded.map.get(LEGACY) ?? null }).toEqual({ next: LEGACY_BYTES, legacy: null })
+  })
+
+  test('K9 competing-writer control: another tab\'s new-key bytes are kept, and this load hydrates the legacy bytes', () => {
+    const fake = seed({ id: 'K9', next: null, legacy: LEGACY_BYTES, setMode: 'competes' } as Row)
+    globalAny.localStorage = fake
+    expect(migrateStorageKey(LEGACY, NEXT)).toBe('retained')
+    // Neither persistent value is removed: the new key holds the other tab's bytes.
+    expect({ next: fake.map.get(NEXT), legacy: fake.map.get(LEGACY) }).toEqual({ next: OTHER_TAB_BYTES, legacy: LEGACY_BYTES })
+    expect(fake.removals).toEqual([])
+    expect(withLegacyFallback(safeStorage, LEGACY).getItem(NEXT)).toBe(LEGACY_BYTES)
+    // The next load finds the new key present (K3): it keeps it and drops the legacy key.
+    resetRetainedKeys()
+    fake.setMode = 'ok'
+    expect(migrateStorageKey(LEGACY, NEXT)).toBe('kept-new')
+    expect({ next: fake.map.get(NEXT), legacy: fake.map.get(LEGACY) ?? null }).toEqual({ next: OTHER_TAB_BYTES, legacy: null })
+    expect(withLegacyFallback(safeStorage, LEGACY).getItem(NEXT)).toBe(OTHER_TAB_BYTES)
   })
 
   test('the four keys migrate independently', () => {

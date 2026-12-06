@@ -1,19 +1,31 @@
 // @reads: src/client/main.tsx
 // storageMigrationEntry.test.ts - Ordering oracle K7 (rename-agentboard-to-kawai
-// Decision 7): the client entry imports the storage-key migration before
-// anything that loads a persisted store, and the four stores read the new
-// `kawai-*` keys with the legacy bytes as their fallback. The stores are
-// imported dynamically, after a fake `localStorage` holds legacy keys, in
-// the order `main.tsx` imports them.
+// Decision 7): the client entry actively imports the storage-key migration
+// before anything that loads a persisted store, and the four stores read the
+// new `kawai-*` keys. The scanner ignores commented-out imports, and the
+// hydration test runs the entry's own active imports that precede `./App`
+// (read from `main.tsx`, never listed by hand), so an entry without the
+// migration import leaves the legacy key in place and fails the persistence
+// assertions.
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const ENTRY = path.resolve(import.meta.dir, '../main.tsx')
+const CLIENT_DIR = path.resolve(import.meta.dir, '..')
+const ENTRY = path.join(CLIENT_DIR, 'main.tsx')
 
-/** The module specifiers of `main.tsx`'s top-level imports, in order. */
+/** The module specifiers of a module's active top-level imports, in order (comments removed first). */
 function entryImports(source: string): string[] {
-  return [...source.matchAll(/^import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/gm)].map((match) => match[1]!)
+  const active = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  return [...active.matchAll(/^import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/gm)].map((match) => match[1]!)
+}
+
+/** The entry's active imports that run before `./App`, as importable paths. */
+function importsBeforeApp(source: string): string[] {
+  const imports = entryImports(source)
+  const app = imports.indexOf('./App')
+  expect(app).toBeGreaterThan(-1)
+  return imports.slice(0, app).map((specifier) => (specifier.startsWith('.') ? path.join(CLIENT_DIR, specifier) : specifier))
 }
 
 class MapStorage {
@@ -27,30 +39,42 @@ class MapStorage {
 }
 
 describe('K7: migration before hydration through the client entry', () => {
-  test('main.tsx imports the storage migration first', () => {
+  test('main.tsx actively imports the storage migration first', () => {
     const imports = entryImports(fs.readFileSync(ENTRY, 'utf8'))
     expect(imports[0]).toBe('./storageMigration')
     expect(imports.indexOf('./App')).toBeGreaterThan(0)
   })
 
-  test('negative control: the import scanner sees a reordered entry', () => {
+  test('negative controls: the scanner sees a reordered entry and ignores a commented-out import', () => {
     expect(entryImports("import App from './App'\nimport './storageMigration'\n")).toEqual(['./App', './storageMigration'])
+    expect(entryImports("/* import './storageMigration' */\nimport React from 'react'\nimport App from './App'\n")).toEqual(['react', './App'])
+    expect(entryImports("// import './storageMigration'\nimport App from './App'\n")).toEqual(['./App'])
+    const disabled = "/*\nimport './storageMigration'\n*/\nimport App from './App'\n"
+    expect(importsBeforeApp(disabled)).toEqual([])
   })
 
-  test('legacy keys reach the four stores under the kawai-* names', async () => {
+  test('the entry imports move the legacy bytes to kawai-* before the four stores hydrate', async () => {
     const storage = new MapStorage()
-    storage.setItem('agentboard-settings', JSON.stringify({ state: { chatFontSize: 18 }, version: 7 }))
-    storage.setItem('agentboard-theme', JSON.stringify({ state: { theme: 'light' }, version: 0 }))
+    const settings = JSON.stringify({ state: { chatFontSize: 18 }, version: 7 })
+    const theme = JSON.stringify({ state: { theme: 'light' }, version: 0 })
+    storage.setItem('agentboard-settings', settings)
+    storage.setItem('agentboard-theme', theme)
     const globalAny = globalThis as { localStorage?: unknown; window?: unknown }
     globalAny.localStorage = storage
     globalAny.window ??= { localStorage: storage }
 
-    const { storageMigrationOutcomes } = await import('../storageMigration')
+    for (const module of importsBeforeApp(fs.readFileSync(ENTRY, 'utf8'))) await import(module)
     const { useSettingsStore } = await import('../stores/settingsStore')
     const { useThemeStore } = await import('../stores/themeStore')
     const { useWorkspaceStore } = await import('../stores/workspaceStore')
     const { useSessionStore } = await import('../stores/sessionStore')
 
+    // The copy is durable and the legacy keys are gone: the entry ran the migration.
+    expect(storage.getItem('kawai-settings')).toBe(settings)
+    expect(storage.getItem('kawai-theme')).toBe(theme)
+    expect(storage.getItem('agentboard-settings')).toBeNull()
+    expect(storage.getItem('agentboard-theme')).toBeNull()
+    const { storageMigrationOutcomes } = await import('../storageMigration')
     expect(storageMigrationOutcomes).toEqual({
       'kawai-settings': 'migrated',
       'kawai-theme': 'migrated',
@@ -59,8 +83,6 @@ describe('K7: migration before hydration through the client entry', () => {
     })
     expect(useSettingsStore.getState().chatFontSize).toBe(18)
     expect(useThemeStore.getState().theme).toBe('light')
-    expect(storage.getItem('agentboard-settings')).toBeNull()
-    expect(storage.getItem('agentboard-theme')).toBeNull()
     expect([
       useSettingsStore.persist.getOptions().name,
       useThemeStore.persist.getOptions().name,
