@@ -28,11 +28,15 @@ The system SHALL offer the profiles resolved from the catalog files for the sess
 - **THEN** the form reports the failure and does not silently replace a selected runtime with Default
 
 ### Requirement: Named profiles configure independent provider sessions
-Each named profile SHALL apply its predefined environment configuration to its agent session without changing the backend environment or other sessions. The session's environment SHALL be the backend environment merged with the effective global provider overrides, with profile settings taking precedence over conflicting user, project, or local Claude settings for the profile-controlled variables.
+Each named profile SHALL apply its predefined environment configuration to its agent session without changing the backend environment or other sessions. The session's environment SHALL be the backend environment merged per variable with the effective global provider overrides (the store's launch-env entry, else the KAWAI_CHAT_ENV seed value), with profile settings taking precedence over conflicting user, project, or local Claude settings for the profile-controlled variables.
 
 #### Scenario: Effective global provider overrides
 - **WHEN** the system assembles a session's environment
-- **THEN** the effective global provider overrides are the persisted Settings override when present, otherwise KAWAI_CHAT_ENV, merged over the backend environment
+- **THEN** each variable takes the credential store's launch-env entry when one exists — imported once from the persisted Settings map at upgrade — otherwise its KAWAI_CHAT_ENV value, merged per variable over the backend environment
+
+#### Scenario: A seed-only sibling key survives
+- **WHEN** KAWAI_CHAT_ENV holds two variables and the store holds a launch-env entry for only one of them
+- **THEN** the session carries the store's value for that variable and the seed's value for the other — composition is per variable, never wholesale
 
 #### Scenario: Default and named profiles over the merged environment
 - **WHEN** Default and a named profile session start from the merged environment
@@ -44,7 +48,7 @@ Each named profile SHALL apply its predefined environment configuration to its a
 
 #### Scenario: MiniMax and MiMo configuration
 - **WHEN** MiniMax or MiMo sessions start
-- **THEN** MiniMax uses https://api.minimax.io/anthropic starting on MiniMax-M3 with every Claude tier mapped to MiniMax-M3, and MiMo uses https://api.xiaomimimo.com/anthropic starting on mimo-v2.6-pro while mapping Sonnet to mimo-v2.6-flash and Opus, Haiku, and Fable to mimo-v2.6-pro
+- **THEN** MiniMax uses https://api.minimax.io/anthropic starting on MiniMax-M3 with every Claude tier mapped to MiniMax-M3, and MiMo uses https://api.xiaomimimo.com/anthropic starting on mimo-v2.6-pro[1m] while mapping Sonnet to mimo-v2.6-flash[1m] and Opus, Haiku, and Fable to mimo-v2.6-pro[1m], declaring 1M capacity and requesting a 300000-token auto-compact window unless a role overrides that preference
 
 #### Scenario: Kimi configuration
 - **WHEN** a Kimi chat session starts
@@ -61,3 +65,4 @@ Each named profile SHALL apply its predefined environment configuration to its a
 #### Scenario: Global provider settings coexist with profiles
 - **WHEN** global provider settings contain a gateway token, a base URL, and model overrides, and Default and GLM sessions start
 - **THEN** Default uses the global configuration, GLM uses its catalog routing and controlled model configuration, and both retain the global token without exposing it to clients
+

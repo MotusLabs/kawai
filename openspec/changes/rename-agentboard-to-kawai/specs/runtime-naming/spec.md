@@ -33,11 +33,14 @@ When a setting's value comes from a legacy `AGENTBOARD_<NAME>`, the server SHALL
 - **THEN** the deprecation warning does not contain the token
 
 ### Requirement: Default data lives in the Kawai home directory
-With no database-path or log-file override, the server SHALL keep its database at `~/.kawai/kawai.db`, its log at `~/.kawai/kawai.log`, and its sibling data (chat wire logs, chat worker and background-task state, database backups, the tmux server PID file) in `~/.kawai/`. That directory also holds the existing `groups/`, `routing/`, `teams.json`, `outbound.json`, and `profiles.json` files. An explicit database path SHALL be used as given, with no data migration or migration-record change.
+With no database-path or log-file override, the server SHALL keep its database at `~/.kawai/kawai.db`, its log at `~/.kawai/kawai.log`, and its sibling data (chat wire logs, chat images, chat worker and background-task state, database backups, the tmux server PID file) in `~/.kawai/`. That directory also holds the existing `groups/`, `routing/`, `teams.json`, `outbound.json`, and `profiles.json` files.
 
 #### Scenario: Fresh install uses the Kawai home
 - **WHEN** the server starts for the first time with neither `~/.kawai/kawai.db` nor `~/.agentboard/` present
 - **THEN** it creates `~/.kawai/kawai.db` and writes its log to `~/.kawai/kawai.log`
+
+### Requirement: An explicit database path is used as given
+When a database-path override is set, the server SHALL open or create that path as it does without this change, with no data migration and no migration-owned handling of the migration record. A record outside that database's own files SHALL be left unchanged, and a path that coincides with a default database or the record SHALL be initialized as an ordinary database and reported.
 
 #### Scenario: Explicit database path is honored
 - **WHEN** the server starts with `KAWAI_DB_PATH=/tmp/x/k.db`
@@ -52,7 +55,7 @@ With no database-path or log-file override, the server SHALL keep its database a
 - **THEN** it creates and opens `~/.kawai/kawai.db`, reports the record and the overlap, leaves the record unchanged, and moves no legacy entry
 
 ### Requirement: Legacy data directory is migrated on first start
-When default paths apply, `~/.kawai/kawai.db` is missing, and `~/.agentboard/agentboard.db` exists, the server SHALL, before opening the database, move the legacy database with its journal, log, chat wire logs, chat worker and background-task state, backups, tmux PID file, and dev TLS files into `~/.kawai/`, renaming `agentboard.db` and `agentboard.log` to their Kawai names. It SHALL NOT move `~/.agentboard/app`, `~/.agentboard/bin`, or files it does not recognize.
+When default paths apply, `~/.kawai/kawai.db` is missing, and `~/.agentboard/agentboard.db` exists, the server SHALL, before opening the database, move the legacy database with its journal, log, chat wire logs, chat images, chat worker and background-task state, backups, tmux PID file, and dev TLS files into `~/.kawai/`, renaming `agentboard.db` and `agentboard.log` to their Kawai names. It SHALL NOT move `~/.agentboard/app`, `~/.agentboard/bin`, or files it does not recognize.
 
 #### Scenario: Existing sessions survive the move
 - **WHEN** a server with chat sessions in `~/.agentboard/agentboard.db` restarts on the renamed build
@@ -97,14 +100,14 @@ The migration SHALL rename each backup file that the database backups wrote unde
 - **THEN** it moves with the directory and keeps its name
 
 ### Requirement: The migration never runs while another process holds the legacy database
-Before backing up or moving anything, the server SHALL check whether another process has the legacy database open. If one does, or if the check cannot be performed, it SHALL skip the migration, run this process on the legacy paths, and log why. A later start SHALL try again.
+Before backing up or moving anything, the server SHALL check whether another process has the legacy database open. If one does, or if the check cannot be performed, it SHALL skip the migration, run this process on the legacy paths, and log why. A later start SHALL try again. Otherwise it SHALL hold an exclusive lock on the legacy database from before the backup until the last entry has moved, so a process that opens it meanwhile waits or fails instead of using it.
 
 #### Scenario: Old instance still running
 - **WHEN** a legacy dev server on another port has `~/.agentboard/agentboard.db` open while the renamed build starts
 - **THEN** nothing is moved, the renamed build serves from the legacy paths, and the log names the reason
 
 ### Requirement: A data migration that cannot complete leaves the legacy data usable
-If any legacy entry cannot be moved, the server SHALL put back every moved entry, log the entry and cause, and run on the legacy `~/.agentboard/` paths; a migration interrupted by a crash SHALL be completed or rolled back at the next start. No partly migrated state SHALL remain. If putting an entry back fails, the server SHALL log both its paths, run on the legacy paths only if the legacy database is back, and otherwise exit naming the pre-rename backup. It SHALL NOT delete any entry.
+If any legacy entry cannot be moved, the server SHALL put back every moved entry, log the entry and cause, and run on the legacy paths; a migration interrupted by a crash SHALL be completed or rolled back at the next start. No partly migrated state SHALL remain. If an undo fails, the server SHALL log both its paths, run on the legacy paths only if the legacy database and any journal moved with it are back, and otherwise exit naming the pre-rename backup. It SHALL NOT delete any entry.
 
 #### Scenario: Cross-device move fails
 - **WHEN** `~/.kawai` is on a different filesystem and moving `agentboard.db` fails
@@ -119,7 +122,7 @@ If any legacy entry cannot be moved, the server SHALL put back every moved entry
 - **THEN** the next start either completes the move when the database already reached `~/.kawai/kawai.db` or puts the moved entries back and migrates again, and afterwards every entry exists at exactly one of its two paths
 
 ### Requirement: A damaged migration record stops startup
-With no database-path override, if the record of an interrupted data migration cannot be read, or it exists while neither `~/.kawai/kawai.db` nor `~/.agentboard/agentboard.db` exists, the server SHALL exit with an error before opening a database. The error SHALL name the record, both database paths with whether each exists, and the newest pre-rename backup found. The server SHALL NOT move any entry, and SHALL NOT open or create a database.
+With no database-path override, the server SHALL exit with an error before opening a database if the record of an interrupted data migration cannot be read, if it exists while neither database exists, or if `~/.kawai/kawai.db` exists but the record does not show the move finished. The error SHALL name the record, both database paths with whether each exists, and the newest pre-rename backup found. The server SHALL NOT move any entry, and SHALL NOT open or create a database.
 
 #### Scenario: Unreadable record with the migrated database present
 - **WHEN** `~/.kawai/kawai.db` exists, `~/.agentboard/agentboard.db` does not, and the migration record cannot be parsed
@@ -128,6 +131,10 @@ With no database-path override, if the record of an interrupted data migration c
 #### Scenario: Record with neither database present
 - **WHEN** a readable migration record exists and neither database file exists
 - **THEN** the server exits naming the record and its pre-rename backup, and no database is created
+
+#### Scenario: Readable record with both databases present
+- **WHEN** a readable migration record exists and both `~/.kawai/kawai.db` and `~/.agentboard/agentboard.db` exist
+- **THEN** the server exits naming the record and both paths, nothing moves, and both databases and the record are kept
 
 ### Requirement: The managed tmux session is named kawai
 With no `TMUX_SESSION` override, the managed tmux session SHALL be `kawai`, and per-connection sessions SHALL be `kawai-ws-<connection>`. At startup, if a session named exactly `agentboard` exists and none named `kawai` does, the server SHALL rename `agentboard` to `kawai`. Before the first session refresh, it SHALL rewrite stored window targets from `agentboard:` to `kawai:` whenever no `agentboard` session remains, so tracked sessions stay attached.
