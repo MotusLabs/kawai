@@ -201,7 +201,9 @@ export const config = {
   port: Number(process.env.PORT) || 4040,
   hostname: resolveBindHostname(),
   hostLabel,
-  tmuxSession: process.env.TMUX_SESSION || 'agentboard',
+  tmuxSession: process.env.TMUX_SESSION || 'kawai',
+  /** `TMUX_SESSION` names the managed session, so no legacy rename runs (T1). */
+  tmuxSessionOverridden: Boolean(process.env.TMUX_SESSION),
   defaultProjectDir,
   refreshIntervalMs: Number(process.env.REFRESH_INTERVAL_MS) || 2000,
   discoverPrefixes: (process.env.DISCOVER_PREFIXES || '')

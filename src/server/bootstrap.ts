@@ -14,6 +14,7 @@ import type { ServerWebSocket } from 'bun'
 import { Hono } from 'hono'
 import { staticAssetsMiddleware } from './staticAssets'
 import { config } from './config'
+import { LEGACY_TMUX_SESSION } from './tmuxFormat'
 import { logger, logLevel } from './logger'
 import { ensureTmux } from './prerequisites'
 import { checkPortAvailable, pruneOrphanedWsSessions } from './startupPreflight'
@@ -116,7 +117,17 @@ export function startServer(): void {
   // (filtered out of listings) when missing.
   try {
     const ensureResult = sessionManager.ensureSession()
-    // One-time: if an older agentboard booted the tmux daemon with leaked
+    // Stored targets follow the renamed session before the first refresh
+    // (T3), and again whenever an interrupted rename left them behind (T6).
+    if (ensureResult.rewriteLegacyTargets) {
+      const rewritten = db.rewriteWindowSessionPrefix(LEGACY_TMUX_SESSION, config.tmuxSession, {
+        clearTarget: ensureResult.renamedLegacySession,
+      })
+      if (ensureResult.renamedLegacySession || rewritten > 0) {
+        logger.info('tmux_legacy_targets_rewritten', { from: LEGACY_TMUX_SESSION, to: config.tmuxSession, rows: rewritten })
+      }
+    }
+    // One-time: if an older build booted the tmux daemon with leaked
     // launch env (NODE_ENV=production etc.), scrub it so new windows are clean.
     // Startup only — never per refresh tick (each unset is a tmux spawn).
     const scrubbedEnvVars = sessionManager.scrubLeakedGlobalEnvironment()

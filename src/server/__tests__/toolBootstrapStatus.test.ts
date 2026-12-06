@@ -110,7 +110,18 @@ test('F1: production bootstrap pushes a status-only commit to both warm team sub
       constructor(_unused: undefined, options: { mouseMode: boolean }) {
         expect(options.mouseMode).toBeBoolean()
       }
-      ensureSession() { return { canPruneWsSessions: false } }
+      ensureSession() {
+        // rename-agentboard-to-kawai T3: the session was just renamed, so
+        // bootstrap must point the stored target at the managed session
+        // before the first refresh.
+        database!.insertSession({
+          sessionId: 'renamed-target', logFilePath: '/tmp/renamed-target.jsonl', projectPath: '/tmp/p', slug: null,
+          agentType: 'claude', displayName: 'renamed-target', createdAt: '2026-12-01T00:00:00.000Z',
+          lastActivityAt: '2026-12-01T00:00:00.000Z', lastUserMessage: null, currentWindow: 'agentboard:@7',
+          isPinned: false, lastResumeError: null, lastKnownLogSize: null, isCodexExec: false, launchCommand: null,
+        })
+        return { canPruneWsSessions: false, rewriteLegacyTargets: true, renamedLegacySession: true }
+      }
       scrubLeakedGlobalEnvironment() { return [] }
     } })
     await replace('../sessionRefreshWorkerClient', { SessionRefreshWorkerClient: class extends Stoppable {} })
@@ -173,6 +184,7 @@ test('F1: production bootstrap pushes a status-only commit to both warm team sub
     expect(Reflect.get(actual, 'options')).toBe(suppliedOptions)
     expect(served).toBe(1)
     expect(preflights).toBe(2)
+    expect(db.getSessionById('renamed-target')?.currentWindow).toBe(`${config.tmuxSession}:@7`)
     await actual.whenRestored()
 
     const teams = [path.join(root, 'team-a'), path.join(root, 'team-b')]

@@ -175,7 +175,7 @@ abstract class TerminalProxyBase implements ITerminalProxy {
     const sanitized =
       this.options.connectionId.replace(/[^A-Za-z0-9_-]/g, '') || 'connection'
     this.pasteSeq += 1
-    return `agentboard-paste-${sanitized}-${this.pasteSeq}`
+    return `kawai-paste-${sanitized}-${this.pasteSeq}`
   }
 
   /**

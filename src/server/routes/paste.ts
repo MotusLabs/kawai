@@ -47,7 +47,7 @@ for item in items {
 
 for item in items {
   if let data = item.data(forType: .png), data.count > 0, (maxBytes <= 0 || data.count <= maxBytes) {
-    let path = NSTemporaryDirectory() + "agentboard-paste-" + UUID().uuidString + ".png"
+    let path = NSTemporaryDirectory() + "kawai-paste-" + UUID().uuidString + ".png"
     try data.write(to: URL(fileURLWithPath: path), options: .atomic)
     emit(path: path, isImage: true)
     exit(0)

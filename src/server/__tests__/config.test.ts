@@ -71,6 +71,7 @@ async function loadConfig(tag: string) {
     port: number
     hostname: string
     tmuxSession: string
+    tmuxSessionOverridden: boolean
     refreshIntervalMs: number
     discoverPrefixes: string[]
     pruneWsSessions: boolean
@@ -123,7 +124,8 @@ describe('config', () => {
     const config = await loadConfig('defaults')
     expect(config.port).toBe(4040)
     expect(config.hostname).toBe('127.0.0.1')
-    expect(config.tmuxSession).toBe('agentboard')
+    expect(config.tmuxSession).toBe('kawai')
+    expect(config.tmuxSessionOverridden).toBe(false)
     expect(config.refreshIntervalMs).toBe(2000)
     expect(config.discoverPrefixes).toEqual([])
     expect(config.pruneWsSessions).toBe(true)
@@ -191,6 +193,7 @@ describe('config', () => {
     expect(config.port).toBe(9090)
     expect(config.hostname).toBe('127.0.0.1')
     expect(config.tmuxSession).toBe('demo')
+    expect(config.tmuxSessionOverridden).toBe(true)
     expect(config.refreshIntervalMs).toBe(3000)
     expect(config.discoverPrefixes).toEqual(['alpha', 'beta', 'gamma'])
     expect(config.pruneWsSessions).toBe(false)

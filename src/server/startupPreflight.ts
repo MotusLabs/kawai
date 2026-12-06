@@ -1,7 +1,7 @@
 // Boot preflight run before anything binds or spawns: refuse to start when
 // the port already has a listener (exit 1 naming the owning process), and
-// prune orphaned per-connection tmux sessions (`<tmuxSession>-ws-*`, none
-// attached) left by a previous server process.
+// prune orphaned per-connection tmux sessions (`<tmuxSession>-ws-*` and the
+// legacy `agentboard-ws-*`, none attached) left by a previous server process.
 import { config } from './config'
 import { logger } from './logger'
 import {
@@ -9,6 +9,7 @@ import {
   splitTmuxFields,
   splitTmuxLines,
   withTmuxUtf8Flag,
+  wsSessionPrefixes,
 } from './tmuxFormat'
 
 export function checkPortAvailable(port: number): void {
@@ -47,10 +48,9 @@ export function pruneOrphanedWsSessions(): void {
     return
   }
 
-  const prefix = `${config.tmuxSession}-ws-`
-  if (!prefix) {
-    return
-  }
+  // Both the managed and the legacy `agentboard-ws-` prefixes (T7). A base
+  // session never carries a `-ws-` suffix, so none is ever matched (T8).
+  const prefixes = wsSessionPrefixes(config.tmuxSession)
 
   let result: ReturnType<typeof Bun.spawnSync>
   try {
@@ -92,7 +92,7 @@ export function pruneOrphanedWsSessions(): void {
     const parts = splitTmuxFields(line, 2)
     if (!parts) continue
     const [name, attachedRaw] = parts
-    if (!name || !name.startsWith(prefix)) continue
+    if (!name || !prefixes.some((prefix) => name.startsWith(prefix))) continue
     const attached = Number.parseInt(attachedRaw ?? '', 10)
     if (Number.isNaN(attached) || attached > 0) continue
     try {

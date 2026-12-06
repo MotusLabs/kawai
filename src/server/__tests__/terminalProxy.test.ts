@@ -480,7 +480,7 @@ describe('TerminalProxy', () => {
       'tmux',
       'load-buffer',
       '-b',
-      'agentboard-paste-abc-1',
+      'kawai-paste-abc-1',
       '-',
     ])
     expect(
@@ -496,7 +496,7 @@ describe('TerminalProxy', () => {
         '-d',
         '-p',
         '-b',
-        'agentboard-paste-abc-1',
+        'kawai-paste-abc-1',
         '-t',
         'agentboard-ws-abc',
       ],
@@ -534,7 +534,7 @@ describe('TerminalProxy', () => {
         '-d',
         '-p',
         '-b',
-        'agentboard-paste-abc-1',
+        'kawai-paste-abc-1',
         '-t',
         'external',
       ],

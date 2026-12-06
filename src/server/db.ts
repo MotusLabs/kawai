@@ -139,6 +139,15 @@ export interface SessionDatabase {
     tmuxWindow: string,
     extraPatch?: ClaimCurrentWindowPatch
   ) => AgentSessionRecord | null
+  /**
+   * Point stored window targets on session `from` at session `to` in one
+   * transaction (rename-agentboard-to-kawai Decision 3, T3/T6). With
+   * `clearTarget`, rows already on `to:` are first cleared (dead: `to` did
+   * not exist before the rename). A `from:` row whose `to:` counterpart
+   * exists is cleared, since tmux window ids are server-wide and the `to:`
+   * row is the live one; the rest are rewritten. Returns rows rewritten.
+   */
+  rewriteWindowSessionPrefix: (from: string, to: string, options?: { clearTarget?: boolean }) => number
   getSessionById: (sessionId: string) => AgentSessionRecord | null
   getSessionByLogPath: (logPath: string) => AgentSessionRecord | null
   getSessionByWindow: (tmuxWindow: string) => AgentSessionRecord | null
@@ -415,6 +424,26 @@ export function initDatabase(
         | undefined
       return row ? mapRow(row) : null
     },
+    rewriteWindowSessionPrefix: (from, to, options = {}) =>
+      db.transaction(() => {
+        const fromPrefix = `${from}:`
+        const toPrefix = `${to}:`
+        if (options.clearTarget) {
+          db.prepare(
+            'UPDATE agent_sessions SET current_window = NULL WHERE substr(current_window, 1, length($p)) = $p'
+          ).run({ $p: toPrefix })
+        }
+        db.prepare(
+          `UPDATE agent_sessions SET current_window = NULL
+           WHERE substr(current_window, 1, length($from)) = $from
+             AND EXISTS (SELECT 1 FROM agent_sessions live
+                         WHERE live.current_window = $to || substr(agent_sessions.current_window, length($from) + 1))`
+        ).run({ $from: fromPrefix, $to: toPrefix })
+        return db.prepare(
+          `UPDATE agent_sessions SET current_window = $to || substr(current_window, length($from) + 1)
+           WHERE substr(current_window, 1, length($from)) = $from`
+        ).run({ $from: fromPrefix, $to: toPrefix }).changes
+      })(),
     claimCurrentWindow: (sessionId, tmuxWindow, extraPatch) => {
       const fieldMap: Record<string, string> = {
         displayName: 'display_name',

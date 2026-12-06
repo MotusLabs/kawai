@@ -651,3 +651,35 @@ describe('sessionRefreshWorker', () => {
     }
   })
 })
+
+// Table T row T7 (discovery half) and T8 for the Kawai rename: per-connection
+// sessions under either prefix are never listed, the legacy placeholder name
+// is hidden like the current one, and a legacy base session with windows
+// stays visible (never dropped by name).
+describe('sessionRefreshWorker — legacy session names', () => {
+  // @covers: runtime-naming › Legacy per-connection tmux sessions are pruned › Leftover legacy viewer sessions are removed
+  test('T7/T8: both ws prefixes skipped, both placeholder names hidden, legacy base windows kept', async () => {
+    await loadWorker('refresh-legacy-names')
+    const listOutput = [
+      joinTmuxFields(['kawai', '1', 'work', '/p', '100', '1700000000', 'claude', '80', '24']),
+      joinTmuxFields(['kawai', '2', '__agentboard_root__', '/p', '100', '1700000000', BOOTSTRAP_WINDOW_COMMAND, '80', '24']),
+      joinTmuxFields(['kawai', '3', BOOTSTRAP_WINDOW_NAME, '/p', '100', '1700000000', BOOTSTRAP_WINDOW_COMMAND, '80', '24']),
+      joinTmuxFields(['kawai-ws-a', '1', 'view', '/p', '100', '1700000000', 'bash', '80', '24']),
+      joinTmuxFields(['agentboard-ws-b', '1', 'view', '/p', '100', '1700000000', 'bash', '80', '24']),
+      joinTmuxFields(['agentboard', '4', 'old-work', '/p', '100', '1700000000', 'claude', '80', '24']),
+    ].join('\n')
+    bunAny.spawnSync = ((args: string[]) => ({
+      exitCode: 0,
+      stdout: Buffer.from(getTmuxSubcommand(args) === 'list-windows' ? listOutput : ''),
+      stderr: Buffer.from(''),
+    }) as ReturnType<typeof Bun.spawnSync>) as typeof Bun.spawnSync
+
+    emitMessage({ id: '1', kind: 'refresh', managedSession: 'kawai', discoverPrefixes: [] })
+    const response = getLastResponse()
+    if (response.type !== 'result' || response.kind !== 'refresh') throw new Error('Unexpected response type')
+    expect(response.sessions.map((session) => [session.tmuxWindow, session.source]).sort()).toEqual([
+      ['agentboard:4', 'external'],
+      ['kawai:1', 'managed'],
+    ])
+  })
+})
