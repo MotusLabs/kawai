@@ -18,6 +18,12 @@ const indexNames = (target: Database): string[] =>
   (target.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('team_task_results_supersedes', 'team_task_findings_task') ORDER BY name`)
     .all() as Array<{ name: string }>).map(row => row.name)
 
+/** Every row of both indexed tables, as stored — the upgrade must not touch them. */
+const rowsOf = (target: Database): string => JSON.stringify({
+  results: target.prepare('SELECT * FROM team_task_results ORDER BY rowid').all(),
+  findings: target.prepare('SELECT * FROM team_task_findings ORDER BY rowid').all(),
+})
+
 /** A view of `target` that records every statement text prepared through it. */
 function recording(target: Database): { db: Database; prepared: string[] } {
   const prepared: string[] = []
@@ -54,15 +60,23 @@ test('a version-33 database gains both indexes, keeps its rows, and a second run
   expect(indexNames(db)).toEqual([])
   db.exec(`INSERT INTO team_task_results (id, team_id, task_id, summary, tests, task_revision, submitted_by_kind, submitted_by_session, supersedes_result_id, created_at)
     VALUES ('r1', 't', 'task', 's', '[]', 1, 'agent', 'sess', NULL, '2026-01-01'), ('r2', 't', 'task', 's', '[]', 1, 'agent', 'sess', 'r1', '2026-01-02')`)
-  const before = JSON.stringify(db.prepare('SELECT * FROM team_task_results ORDER BY rowid').all())
+  // Preexisting v33 finding rows the ledger carries: a legacy unstructured
+  // row (F1), a structured counted submission with its ledger order and
+  // contract identity, and an older counted submission the newer one replaced.
+  db.exec(`INSERT INTO team_task_findings (id, team_id, task_id, result_id, handoff_id, kind, verdict, findings, author_kind, author_session, created_at, structured, counted, contract_identity, ledger_seq, replaced_by)
+    VALUES ('f1', 't', 'task', 'r1', NULL, 'review', 'pass', 'ok', 'agent', 'older', '2026-01-01', 0, 0, NULL, NULL, NULL),
+      ('f2', 't', 'task', 'r1', 'handoff-1', 'review', 'fail', '[{"findingId":"F1","level":"P1"}]', 'agent', 'reviewer', '2026-01-02', 1, 1, 'r2#ab12cd34ef56', 1, 'f3'),
+      ('f3', 't', 'task', 'r1', 'handoff-2', 'review', 'fail', '[{"findingId":"F2","level":"P2"}]', 'agent', 'reviewer', '2026-01-03', 1, 1, 'r2#ab12cd34ef56', 2, NULL)`)
+  const before = rowsOf(db)
 
   migrateSchema(db, ':memory:', { backups: null })
   expect(readSchemaVersion(db)).toBe(34)
   expect(indexNames(db)).toEqual(['team_task_findings_task', 'team_task_results_supersedes'])
-  expect(JSON.stringify(db.prepare('SELECT * FROM team_task_results ORDER BY rowid').all())).toBe(before)
+  expect(rowsOf(db), 'the upgrade rewrote result or finding rows').toBe(before)
 
   const versions = JSON.stringify(db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all())
   migrateSchema(db, ':memory:', { backups: null })
+  expect(rowsOf(db), 'the repeat rewrote result or finding rows').toBe(before)
   expect(JSON.stringify(db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all())).toBe(versions)
 })
 
