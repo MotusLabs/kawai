@@ -1,8 +1,10 @@
 // updateInstaller.ts - the one update verb: discover the install root,
 // download and verify the platform tarball, extract into staging outside the
 // live root, and swap all-or-restore. Source runs never touch the git tree —
-// the release lands as a fresh install under ~/.agentboard/app. The restart
-// verb is injected by the caller (see the supervisor restart in Group 5).
+// the release lands as a fresh install under ~/.kawai/app. An install root
+// with a binary alias (a legacy root's second binary name) gets the staged
+// `bin/kawai` copied to that alias in staging, so one all-or-restore swap
+// covers every live path. The restart verb is injected by the caller.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -49,7 +51,7 @@ export async function installUpdate(options: InstallUpdateOptions): Promise<Inst
   // filesystem, so the swap's renames can never fail cross-device.
   const stagingParent = path.dirname(install.root)
   fs.mkdirSync(stagingParent, { recursive: true })
-  const stagingDir = fs.mkdtempSync(path.join(stagingParent, '.agentboard-update-'))
+  const stagingDir = fs.mkdtempSync(path.join(stagingParent, '.kawai-update-'))
 
   try {
     const verified = await downloadAndVerify({
@@ -59,12 +61,31 @@ export async function installUpdate(options: InstallUpdateOptions): Promise<Inst
       fetchImpl: options.fetchImpl,
     })
     await extractTarball({ tarballPath: verified.tarballPath, stagingDir })
-    swapInstallPaths({ root: install.root, stagedRoot: stagingDir })
+    stageBinaryAliases(stagingDir, install.binAliases)
+    swapInstallPaths({ root: install.root, stagedRoot: stagingDir, livePaths: install.livePaths })
     await options.restart?.()
     return { root: install.root, compiled: install.compiled }
   } finally {
     // Everything worth keeping has been renamed into the install root; the
     // leftovers here (tarball, emptied dirs) are garbage on both paths.
     fs.rmSync(stagingDir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Copy the staged `bin/kawai` (mode included) to each alias path in staging.
+ * A tarball without `bin/kawai` refuses the update before any live path moves.
+ */
+function stageBinaryAliases(stagingDir: string, aliases: readonly string[]): void {
+  const staged = path.join(stagingDir, 'bin', 'kawai')
+  for (const alias of aliases) {
+    try {
+      fs.copyFileSync(staged, path.join(stagingDir, alias))
+    } catch (cause) {
+      throw new UpdateError(
+        'ERR_UPDATE_TARBALL_EXTRACT',
+        `Staging ${alias} from ${staged} failed (${cause instanceof Error ? cause.message : String(cause)})`,
+      )
+    }
   }
 }

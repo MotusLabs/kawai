@@ -1,76 +1,149 @@
 // updateRestart.test.ts - supervisor detection and restart-verb selection:
 // each launch mode maps to its own verb, a failed verb surfaces the named
-// error, and bare mode exits after spawning the successor.
-import { describe, expect, test } from 'bun:test'
+// error, and bare mode exits after spawning the successor. Table U rows
+// U7-U9 (rename-agentboard-to-kawai Decision 5): the unit is the override
+// (new or legacy name), else the cgroup's own unit, else `kawai.service`; the
+// launchd label is the override, else `$XPC_SERVICE_NAME`; the adoption
+// drop-in is `50-kawai-update.conf` and replaces a stale legacy one.
+import { describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
   detectRestartContext,
+  LEGACY_UPDATE_DROP_IN_NAME,
   performRestart,
   planRestart,
   planRestartAfterInstall,
   planSystemdSourceAdoption,
   restartAfterInstall,
+  unitFromCgroup,
   writeSystemdSourceAdoption,
   type SpawnedCommand,
   type SpawnResult,
 } from '../updates/updateRestart'
+import { legacyEnvWarning, resetEnvWarnings } from '../env'
 
 const command = (result: SpawnResult): SpawnedCommand => ({ exited: Promise.resolve(result) })
+const okCommand = (): SpawnedCommand => command({ exitCode: 0, stderr: '' })
 
-describe('detectRestartContext', () => {
-  test('systemd is detected from $INVOCATION_ID', () => {
-    expect(detectRestartContext({ INVOCATION_ID: 'abc123' } as NodeJS.ProcessEnv)).toEqual({
-      mode: 'systemd',
-      systemdUnit: 'agentboard.service',
+const CGROUP_LEGACY = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/agentboard.service\n'
+const noCgroup = () => null
+const systemdEnv = { INVOCATION_ID: 'abc123' } as NodeJS.ProcessEnv
+
+describe('detectRestartContext, table U rows U7 and U8', () => {
+  const U7: Array<[string, NodeJS.ProcessEnv, string | null, string, number]> = [
+    ['KAWAI_SYSTEMD_UNIT', { ...systemdEnv, KAWAI_SYSTEMD_UNIT: 'custom.service', AGENTBOARD_SYSTEMD_UNIT: 'other.service' }, CGROUP_LEGACY, 'custom.service', 0],
+    ['legacy only', { ...systemdEnv, AGENTBOARD_SYSTEMD_UNIT: 'agentboard.service' }, null, 'agentboard.service', 1],
+    ['neither, cgroup *.service', systemdEnv, CGROUP_LEGACY, 'agentboard.service', 0],
+    ['neither', systemdEnv, null, 'kawai.service', 0],
+  ]
+  for (const [name, env, cgroup, unit, warnings] of U7) {
+    test(`U7 ${name}: restarts ${unit}`, () => {
+      resetEnvWarnings()
+      const warn = spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        expect(detectRestartContext(env, () => cgroup)).toEqual({ mode: 'systemd', systemdUnit: unit })
+        expect(warn.mock.calls.map((call) => String(call[0]))).toEqual(
+          warnings === 1 ? [legacyEnvWarning('SYSTEMD_UNIT')] : [],
+        )
+      } finally {
+        warn.mockRestore()
+        resetEnvWarnings()
+      }
     })
+  }
+
+  // @covers: runtime-naming › Restarts target the supervisor that launched the process › Legacy unit restarts itself
+  test('a legacy unit exporting AGENTBOARD_SYSTEMD_UNIT restarts agentboard.service', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const commands: string[][] = []
+    try {
+      const context = detectRestartContext({ ...systemdEnv, AGENTBOARD_SYSTEMD_UNIT: 'agentboard.service' }, noCgroup)
+      await restartAfterInstall(context, { root: '/opt/kawai', compiled: true }, {
+        spawn: (command) => { commands.push(command); return okCommand() },
+      })
+    } finally {
+      warn.mockRestore()
+      resetEnvWarnings()
+    }
+    expect(commands).toEqual([['systemctl', '--user', 'restart', 'agentboard.service']])
   })
 
-  test('systemd honors a pinned unit name', () => {
-    expect(
-      detectRestartContext({ INVOCATION_ID: 'abc', KAWAI_SYSTEMD_UNIT: 'kawai.service' } as NodeJS.ProcessEnv),
-    ).toEqual({ mode: 'systemd', systemdUnit: 'kawai.service' })
+  // @covers: runtime-naming › Restarts target the supervisor that launched the process › Legacy unit without an override
+  test('a legacy unit without an override restarts the unit its cgroup names, not kawai.service', async () => {
+    const commands: string[][] = []
+    const context = detectRestartContext(systemdEnv, () => CGROUP_LEGACY)
+    await restartAfterInstall(context, { root: '/opt/kawai', compiled: true }, {
+      spawn: (command) => { commands.push(command); return okCommand() },
+    })
+    expect(commands).toEqual([['systemctl', '--user', 'restart', 'agentboard.service']])
   })
 
-  test('launchd is detected from $XPC_SERVICE_NAME', () => {
-    expect(detectRestartContext({ XPC_SERVICE_NAME: 'com.agentboard' } as NodeJS.ProcessEnv)).toEqual({
-      mode: 'launchd',
-      launchdLabel: 'com.agentboard',
+  const U8: Array<[string, NodeJS.ProcessEnv, string]> = [
+    ['KAWAI_LAUNCHD_LABEL', { XPC_SERVICE_NAME: 'whatever', KAWAI_LAUNCHD_LABEL: 'com.custom' }, 'com.custom'],
+    ['legacy', { XPC_SERVICE_NAME: 'whatever', AGENTBOARD_LAUNCHD_LABEL: 'com.agentboard' }, 'com.agentboard'],
+    ['XPC_SERVICE_NAME', { XPC_SERVICE_NAME: 'com.agentboard' }, 'com.agentboard'],
+  ]
+  for (const [name, env, label] of U8) {
+    test(`U8 ${name}: kickstarts ${label}`, () => {
+      const warn = spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        expect(detectRestartContext(env, noCgroup)).toEqual({ mode: 'launchd', launchdLabel: label })
+      } finally {
+        warn.mockRestore()
+        resetEnvWarnings()
+      }
     })
-    expect(
-      detectRestartContext({ XPC_SERVICE_NAME: 'whatever', KAWAI_LAUNCHD_LABEL: 'com.kawai' } as NodeJS.ProcessEnv),
-    ).toEqual({ mode: 'launchd', launchdLabel: 'com.kawai' })
+  }
+
+  test('U8 none: a launchd context without a label kickstarts com.kawai', () => {
+    expect(planRestart({ mode: 'launchd' }, { uid: 501 }).command).toEqual(['launchctl', 'kickstart', '-k', 'gui/501/com.kawai'])
+  })
+
+  test('the cgroup step reads only the last segment, never the user manager', () => {
+    expect(unitFromCgroup(CGROUP_LEGACY)).toBe('agentboard.service')
+    expect(unitFromCgroup('0::/user.slice/user-1000.slice/user@1000.service/app.slice/kawai.service\n')).toBe('kawai.service')
+    expect(unitFromCgroup('0::/user.slice/user-1000.slice/user@1000.service\n')).toBeNull()
+    expect(unitFromCgroup('0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-r1.scope\n')).toBeNull()
+    expect(unitFromCgroup('12:pids:/system.slice/foo@bar.service\n')).toBe('foo@bar.service')
+    expect(unitFromCgroup('0::/\n')).toBeNull()
+  })
+
+  test('the cgroup step is skipped when an override is set', () => {
+    let reads = 0
+    detectRestartContext({ ...systemdEnv, KAWAI_SYSTEMD_UNIT: 'custom.service' }, () => { reads += 1; return CGROUP_LEGACY })
+    expect(reads).toBe(0)
   })
 
   test('anything else is bare', () => {
-    expect(detectRestartContext({})).toEqual({ mode: 'bare' })
+    expect(detectRestartContext({}, noCgroup)).toEqual({ mode: 'bare' })
   })
 })
 
 describe('planRestart', () => {
   test('systemd restarts its unit', () => {
-    const plan = planRestart({ mode: 'systemd', systemdUnit: 'agentboard.service' })
-    expect(plan.command).toEqual(['systemctl', '--user', 'restart', 'agentboard.service'])
+    const plan = planRestart({ mode: 'systemd', systemdUnit: 'kawai.service' })
+    expect(plan.command).toEqual(['systemctl', '--user', 'restart', 'kawai.service'])
     expect(plan.exitsAfterSpawn).toBe(false)
   })
 
   test('launchd kickstarts the agent for the current uid', () => {
-    const plan = planRestart({ mode: 'launchd', launchdLabel: 'com.agentboard' }, { uid: 501 })
-    expect(plan.command).toEqual(['launchctl', 'kickstart', '-k', 'gui/501/com.agentboard'])
+    const plan = planRestart({ mode: 'launchd', launchdLabel: 'com.kawai' }, { uid: 501 })
+    expect(plan.command).toEqual(['launchctl', 'kickstart', '-k', 'gui/501/com.kawai'])
     expect(plan.exitsAfterSpawn).toBe(false)
   })
 
   test('bare re-execs the binary with the same argv after a grace period', () => {
     const plan = planRestart(
       { mode: 'bare' },
-      { execPath: '/opt/agentboard/bin/agentboard', argv: ['--port', '4040'], bareDelayMs: 500 },
+      { execPath: '/opt/kawai/bin/kawai', argv: ['--port', '4040'], bareDelayMs: 500 },
     )
     expect(plan.command).toEqual([
       'sh',
       '-c',
       'sleep 0.5; exec "$0" "$@"',
-      '/opt/agentboard/bin/agentboard',
+      '/opt/kawai/bin/kawai',
       '--port',
       '4040',
     ])
@@ -80,19 +153,19 @@ describe('planRestart', () => {
   })
 
   test('bare can pin the successor working directory', () => {
-    const plan = planRestart({ mode: 'bare' }, { cwd: '/opt/agentboard' })
-    expect(plan.cwd).toBe('/opt/agentboard')
+    const plan = planRestart({ mode: 'bare' }, { cwd: '/opt/kawai' })
+    expect(plan.cwd).toBe('/opt/kawai')
   })
 })
 
 describe('planRestartAfterInstall', () => {
   test('a compiled install keeps its supervisor context', () => {
     const plan = planRestartAfterInstall(
-      detectRestartContext({ INVOCATION_ID: 'abc123' } as NodeJS.ProcessEnv),
-      { root: '/opt/agentboard', compiled: true },
+      detectRestartContext(systemdEnv, noCgroup),
+      { root: '/opt/kawai', compiled: true },
     )
     expect(plan.mode).toBe('systemd')
-    expect(plan.command).toEqual(['systemctl', '--user', 'restart', 'agentboard.service'])
+    expect(plan.command).toEqual(['systemctl', '--user', 'restart', 'kawai.service'])
     expect(plan.exitsAfterSpawn).toBe(false)
   })
 
@@ -101,8 +174,8 @@ describe('planRestartAfterInstall', () => {
     // it when this process exits (and Restart=always revives the source
     // build). The unit must be re-exec'd onto the installed binary itself.
     const plan = planRestartAfterInstall(
-      detectRestartContext({ INVOCATION_ID: 'abc123', KAWAI_SYSTEMD_UNIT: 'kawai.service' } as NodeJS.ProcessEnv),
-      { root: '/home/dev/.agentboard/app', compiled: false },
+      detectRestartContext({ ...systemdEnv, KAWAI_SYSTEMD_UNIT: 'kawai.service' }, noCgroup),
+      { root: '/home/dev/.kawai/app', compiled: false },
     )
     expect(plan.mode).toBe('systemd')
     expect(plan.command).toEqual([
@@ -120,8 +193,8 @@ describe('planRestartAfterInstall', () => {
     // Restarting the agent (or this bun process) would restart the source
     // build; the successor must be the release binary that just landed.
     const plan = planRestartAfterInstall(
-      detectRestartContext({ XPC_SERVICE_NAME: 'com.agentboard' } as NodeJS.ProcessEnv),
-      { root: '/home/dev/.agentboard/app', compiled: false },
+      detectRestartContext({ XPC_SERVICE_NAME: 'com.kawai' }, noCgroup),
+      { root: '/home/dev/.kawai/app', compiled: false },
       { bareDelayMs: 500 },
     )
     expect(plan.mode).toBe('bare')
@@ -129,64 +202,61 @@ describe('planRestartAfterInstall', () => {
       'sh',
       '-c',
       'sleep 0.5; exec "$0" "$@"',
-      '/home/dev/.agentboard/app/bin/agentboard',
+      '/home/dev/.kawai/app/bin/kawai',
     ])
     expect(plan.exitsAfterSpawn).toBe(true)
     // The successor runs from the install root so the cwd-relative client
     // bundle resolves to the fresh release, not the source checkout.
-    expect(plan.cwd).toBe('/home/dev/.agentboard/app')
+    expect(plan.cwd).toBe('/home/dev/.kawai/app')
   })
 
   test('a source install carries no source argv into the successor', () => {
     const plan = planRestartAfterInstall(
       { mode: 'bare' },
-      { root: '/home/dev/.agentboard/app', compiled: false },
+      { root: '/home/dev/.kawai/app', compiled: false },
       { execPath: '/usr/local/bin/bun', argv: ['src/server/index.ts'], bareDelayMs: 0 },
     )
     expect(plan.command).toEqual([
       'sh',
       '-c',
       'sleep 0; exec "$0" "$@"',
-      '/home/dev/.agentboard/app/bin/agentboard',
+      '/home/dev/.kawai/app/bin/kawai',
     ])
   })
 
   test('a compiled bare install also restarts from the install root', () => {
-    const plan = planRestartAfterInstall({ mode: 'bare' }, { root: '/opt/agentboard', compiled: true })
+    const plan = planRestartAfterInstall({ mode: 'bare' }, { root: '/opt/kawai', compiled: true })
     expect(plan.mode).toBe('bare')
-    expect(plan.cwd).toBe('/opt/agentboard')
+    expect(plan.cwd).toBe('/opt/kawai')
   })
 })
 
 describe('systemd source adoption', () => {
-  const systemd = detectRestartContext({ INVOCATION_ID: 'abc123' } as NodeJS.ProcessEnv)
-  const install = { root: '/home/dev/.agentboard/app', compiled: false }
+  const systemd = detectRestartContext(systemdEnv, noCgroup)
+  const install = { root: '/home/dev/.kawai/app', compiled: false }
 
   test('plans a drop-in pointing the unit at the installed release', () => {
     const adoption = planSystemdSourceAdoption(systemd, install, { homeDir: '/home/dev' })
-    expect(adoption.unitFile).toBe('agentboard.service')
+    expect(adoption.unitFile).toBe('kawai.service')
     expect(adoption.dropInPath).toBe(
-      '/home/dev/.config/systemd/user/agentboard.service.d/50-agentboard-update.conf',
+      '/home/dev/.config/systemd/user/kawai.service.d/50-kawai-update.conf',
     )
     expect(adoption.contents).toContain('[Service]')
-    expect(adoption.contents).toContain('WorkingDirectory=/home/dev/.agentboard/app')
+    expect(adoption.contents).toContain('WorkingDirectory=/home/dev/.kawai/app')
     // ExecStart is a list directive: the empty assignment must reset the
     // unit's own ExecStart immediately before the replacement is set, or
     // systemd rejects the unit for having two ExecStart entries.
     expect(adoption.contents).toContain(
-      'ExecStart=\nExecStart=/home/dev/.agentboard/app/bin/agentboard\n',
+      'ExecStart=\nExecStart=/home/dev/.kawai/app/bin/kawai\n',
     )
   })
 
   test('normalizes a suffix-less pinned unit and honors the pin', () => {
-    const pinned = detectRestartContext({
-      INVOCATION_ID: 'abc',
-      KAWAI_SYSTEMD_UNIT: 'kawai',
-    } as NodeJS.ProcessEnv)
+    const pinned = detectRestartContext({ ...systemdEnv, KAWAI_SYSTEMD_UNIT: 'custom' }, noCgroup)
     const adoption = planSystemdSourceAdoption(pinned, install, { homeDir: '/home/dev' })
-    expect(adoption.unitFile).toBe('kawai.service')
+    expect(adoption.unitFile).toBe('custom.service')
     expect(adoption.dropInPath).toBe(
-      '/home/dev/.config/systemd/user/kawai.service.d/50-agentboard-update.conf',
+      '/home/dev/.config/systemd/user/custom.service.d/50-kawai-update.conf',
     )
   })
 
@@ -194,11 +264,14 @@ describe('systemd source adoption', () => {
     const adoption = planSystemdSourceAdoption(systemd, install, { homeDir: '/home/dev' })
     const dirs: string[] = []
     const files: Array<{ path: string; contents: string }> = []
+    const removed: string[] = []
     writeSystemdSourceAdoption(adoption, {
       mkdir: (dir) => dirs.push(dir),
       writeFile: (file, contents) => files.push({ path: file, contents }),
+      removeFile: (file) => removed.push(file),
     })
-    expect(dirs).toEqual(['/home/dev/.config/systemd/user/agentboard.service.d'])
+    expect(removed).toEqual([`/home/dev/.config/systemd/user/kawai.service.d/${LEGACY_UPDATE_DROP_IN_NAME}`])
+    expect(dirs).toEqual(['/home/dev/.config/systemd/user/kawai.service.d'])
     expect(files).toHaveLength(1)
     expect(files[0]?.path).toBe(adoption.dropInPath)
     expect(files[0]?.contents).toBe(adoption.contents)
@@ -212,7 +285,8 @@ describe('systemd source adoption', () => {
     const plan = await restartAfterInstall(systemd, install, {
       homeDir: '/home/dev',
       mkdir: (dir) => dirs.push(dir),
-      writeFile: (file) => files.push(file),
+      writeFile: (file) => files.push(`write ${file}`),
+      removeFile: (file) => files.push(`remove ${file}`),
       spawn: (command) => {
         commands.push(command)
         return { exited: Promise.resolve({ exitCode: 0, stderr: '' }) }
@@ -220,12 +294,12 @@ describe('systemd source adoption', () => {
     })
     expect(plan.mode).toBe('systemd')
     expect(dirs).toEqual([adoption.dropInPath.slice(0, adoption.dropInPath.lastIndexOf('/'))])
-    expect(files).toEqual([adoption.dropInPath])
+    expect(files).toEqual([`write ${adoption.dropInPath}`, `remove ${adoption.staleDropInPath}`])
     expect(commands).toEqual([[
       'sh',
       '-c',
       'systemctl --user daemon-reload && exec systemctl --user restart "$0"',
-      'agentboard.service',
+      'kawai.service',
     ]])
   })
 
@@ -234,7 +308,7 @@ describe('systemd source adoption', () => {
     const commands: string[][] = []
     await restartAfterInstall(
       { mode: 'bare' },
-      { root: '/home/dev/.agentboard/app', compiled: false },
+      { root: '/home/dev/.kawai/app', compiled: false },
       {
         mkdir: () => { throw new Error('no adoption expected') },
         writeFile: () => files.push('unexpected'),
@@ -247,30 +321,50 @@ describe('systemd source adoption', () => {
     )
     expect(files).toEqual([])
     expect(commands).toHaveLength(1)
-    expect(commands[0]?.[0]).toBe('/home/dev/.agentboard/app')
+    expect(commands[0]?.[0]).toBe('/home/dev/.kawai/app')
+  })
+
+  test('U9: a stale 50-agentboard-update.conf is removed when the new drop-in is written', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-dropin-'))
+    try {
+      const legacyUnit = detectRestartContext({ ...systemdEnv, KAWAI_SYSTEMD_UNIT: 'agentboard.service' }, noCgroup)
+      const adoption = planSystemdSourceAdoption(legacyUnit, install, { homeDir: home })
+      const dropInDir = path.dirname(adoption.dropInPath)
+      fs.mkdirSync(dropInDir, { recursive: true })
+      fs.writeFileSync(path.join(dropInDir, '50-agentboard-update.conf'), '[Service]\nExecStart=\nExecStart=/old\n')
+      fs.writeFileSync(path.join(dropInDir, '10-operator.conf'), '[Service]\nEnvironment=A=1\n')
+      writeSystemdSourceAdoption(adoption)
+      expect(fs.readdirSync(dropInDir).sort()).toEqual(['10-operator.conf', '50-kawai-update.conf'])
+      expect(fs.readFileSync(adoption.dropInPath, 'utf8')).toBe(adoption.contents)
+      // A rerun with no stale file is a no-op.
+      writeSystemdSourceAdoption(adoption)
+      expect(fs.readdirSync(dropInDir).sort()).toEqual(['10-operator.conf', '50-kawai-update.conf'])
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true })
+    }
   })
 
   test('the generated drop-in passes systemd-analyze against a stock unit', async () => {
     const systemdAnalyze = Bun.which('systemd-analyze')
     if (systemdAnalyze === null) return // off-Linux: the reset-then-set shape is pinned above
     // Real install root so verify can check the ExecStart target exists.
-    const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agentboard-adoption-'))
+    const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-adoption-'))
     try {
       fs.mkdirSync(path.join(workRoot, 'app', 'bin'), { recursive: true })
-      const binPath = path.join(workRoot, 'app', 'bin', 'agentboard')
+      const binPath = path.join(workRoot, 'app', 'bin', 'kawai')
       fs.writeFileSync(binPath, '#!/bin/sh\nexec sleep 9999\n', { mode: 0o755 })
       const adoption = planSystemdSourceAdoption(systemd, { root: path.join(workRoot, 'app'), compiled: false }, { homeDir: '/home/dev' })
       const unitDir = path.join(workRoot, 'units')
-      fs.mkdirSync(path.join(unitDir, 'agentboard.service.d'), { recursive: true })
+      fs.mkdirSync(path.join(unitDir, 'kawai.service.d'), { recursive: true })
       // The stock shape from systemd/install.sh, running a source command.
       fs.writeFileSync(
-        path.join(unitDir, 'agentboard.service'),
-        '[Unit]\nDescription=Agentboard\n\n[Service]\nType=simple\n' +
+        path.join(unitDir, 'kawai.service'),
+        '[Unit]\nDescription=Kawai\n\n[Service]\nType=simple\n' +
           `WorkingDirectory=${workRoot}/kawai\n` +
           'ExecStart=/usr/local/bin/bun run start\n',
       )
-      fs.writeFileSync(path.join(unitDir, 'agentboard.service.d', '50-agentboard-update.conf'), adoption.contents)
-      const proc = Bun.spawn([systemdAnalyze, 'verify', path.join(unitDir, 'agentboard.service')], {
+      fs.writeFileSync(path.join(unitDir, 'kawai.service.d', '50-kawai-update.conf'), adoption.contents)
+      const proc = Bun.spawn([systemdAnalyze, 'verify', path.join(unitDir, 'kawai.service')], {
         stdout: 'pipe',
         stderr: 'pipe',
       })
@@ -289,14 +383,14 @@ describe('systemd source adoption', () => {
 
 describe('performRestart', () => {
   test('a supervisor verb that succeeds resolves', async () => {
-    await performRestart(planRestart({ mode: 'systemd', systemdUnit: 'agentboard.service' }), {
+    await performRestart(planRestart({ mode: 'systemd', systemdUnit: 'kawai.service' }), {
       spawn: () => command({ exitCode: 0, stderr: '' }),
     })
   })
 
   test('a failed supervisor verb surfaces the named error', async () => {
     let refusal: unknown
-    await performRestart(planRestart({ mode: 'systemd', systemdUnit: 'agentboard.service' }), {
+    await performRestart(planRestart({ mode: 'systemd', systemdUnit: 'kawai.service' }), {
       spawn: () => command({ exitCode: 1, stderr: 'Unit not found' }),
     }).catch((cause) => { refusal = cause })
     expect(String((refusal as Error).message)).toContain('ERR_UPDATE_RESTART_FAILED')
@@ -306,7 +400,7 @@ describe('performRestart', () => {
   test('a spawn that throws surfaces the named error', async () => {
     const throwing = (): SpawnedCommand => { throw new Error('ENOENT systemctl') }
     let refusal: unknown
-    await performRestart(planRestart({ mode: 'launchd', launchdLabel: 'com.agentboard' }, { uid: 501 }), { spawn: throwing })
+    await performRestart(planRestart({ mode: 'launchd', launchdLabel: 'com.kawai' }, { uid: 501 }), { spawn: throwing })
       .catch((cause) => { refusal = cause })
     expect(String((refusal as Error).message)).toContain('ERR_UPDATE_RESTART_FAILED')
     expect(String((refusal as Error).message)).toContain('ENOENT systemctl')
@@ -317,7 +411,7 @@ describe('performRestart', () => {
     const exits: number[] = []
     let successorResolved = false
     await performRestart(
-      planRestart({ mode: 'bare' }, { execPath: '/opt/agentboard/bin/agentboard', bareDelayMs: 0 }),
+      planRestart({ mode: 'bare' }, { execPath: '/opt/kawai/bin/kawai', bareDelayMs: 0 }),
       {
         // The successor never exits (it is a server); bare mode must not
         // wait for it.
@@ -336,7 +430,7 @@ describe('performRestart', () => {
   test('the successor working directory reaches the spawner', async () => {
     const spawned: Array<{ command: string[]; cwd?: string }> = []
     await performRestart(
-      planRestartAfterInstall({ mode: 'bare' }, { root: '/home/dev/.agentboard/app', compiled: false }, { bareDelayMs: 0 }),
+      planRestartAfterInstall({ mode: 'bare' }, { root: '/home/dev/.kawai/app', compiled: false }, { bareDelayMs: 0 }),
       {
         spawn: (command, cwd) => {
           spawned.push({ command, cwd })
@@ -346,6 +440,6 @@ describe('performRestart', () => {
       },
     )
     expect(spawned).toHaveLength(1)
-    expect(spawned[0]?.cwd).toBe('/home/dev/.agentboard/app')
+    expect(spawned[0]?.cwd).toBe('/home/dev/.kawai/app')
   })
 })

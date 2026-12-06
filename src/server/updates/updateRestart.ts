@@ -28,26 +28,65 @@ export interface RestartContext {
   launchdLabel?: string
 }
 
+/** The unit file the systemd installer generates (see systemd/install.sh). */
+export const DEFAULT_SYSTEMD_UNIT = 'kawai.service'
+/** The agent label the launchd installer generates (see launchd/install.sh). */
+export const DEFAULT_LAUNCHD_LABEL = 'com.kawai'
+/** The adoption drop-in's file name, and the legacy one it replaces. */
+export const UPDATE_DROP_IN_NAME = '50-kawai-update.conf'
+export const LEGACY_UPDATE_DROP_IN_NAME = '50-agentboard-update.conf'
+
+/**
+ * The unit a cgroup path names: its last segment when that ends in
+ * `.service` (`…/app.slice/agentboard.service` gives `agentboard.service`).
+ * A process in a scope or a slice names no unit, and the per-user manager
+ * (`user@<uid>.service`) is never this process's own unit.
+ */
+export function unitFromCgroup(cgroup: string): string | null {
+  for (const line of cgroup.split('\n')) {
+    const cgroupPath = line.split(':').slice(2).join(':').trim()
+    const last = cgroupPath.split('/').pop() ?? ''
+    if (last.endsWith('.service') && !/^user@\d+\.service$/.test(last)) return last
+  }
+  return null
+}
+
+function readOwnCgroup(): string | null {
+  if (process.platform !== 'linux') return null
+  try {
+    return fs.readFileSync('/proc/self/cgroup', 'utf8')
+  } catch {
+    return null
+  }
+}
+
 /**
  * Which supervisor launched this process. systemd sets `$INVOCATION_ID` for
  * every unit invocation; launchd provides the agent label as
- * `$XPC_SERVICE_NAME`. Installers may pin the exact unit/label through the
- * KAWAI_* overrides (legacy AGENTBOARD_* still read) when a deployment renames them.
+ * `$XPC_SERVICE_NAME`. The systemd unit is the `KAWAI_SYSTEMD_UNIT` override
+ * (its legacy name still read, through readEnv), else the unit this process's
+ * cgroup names, else `kawai.service`; the launchd label is the
+ * `KAWAI_LAUNCHD_LABEL` override (or its legacy name), else
+ * `$XPC_SERVICE_NAME` (rename-agentboard-to-kawai Decision 5, table U rows
+ * U7 and U8). The cgroup step restarts a legacy `agentboard.service` that
+ * never exported an override through its own unit.
  */
-export function detectRestartContext(env: NodeJS.ProcessEnv = process.env): RestartContext {
+export function detectRestartContext(
+  env: NodeJS.ProcessEnv = process.env,
+  readCgroup: () => string | null = readOwnCgroup,
+): RestartContext {
   if (env.INVOCATION_ID !== undefined && env.INVOCATION_ID !== '') {
-    return { mode: 'systemd', systemdUnit: readEnv('SYSTEMD_UNIT', env) || 'agentboard.service' }
+    const fromCgroup = () => {
+      const cgroup = readCgroup()
+      return cgroup === null ? null : unitFromCgroup(cgroup)
+    }
+    return { mode: 'systemd', systemdUnit: readEnv('SYSTEMD_UNIT', env) || fromCgroup() || DEFAULT_SYSTEMD_UNIT }
   }
   if (typeof env.XPC_SERVICE_NAME === 'string' && env.XPC_SERVICE_NAME !== '') {
     return { mode: 'launchd', launchdLabel: readEnv('LAUNCHD_LABEL', env) || env.XPC_SERVICE_NAME }
   }
   return { mode: 'bare' }
 }
-
-/** The unit file the systemd installer generates (see systemd/install.sh). */
-export const DEFAULT_SYSTEMD_UNIT = 'agentboard.service'
-/** The agent label the launchd installer generates (see launchd/install.sh). */
-export const DEFAULT_LAUNCHD_LABEL = 'com.agentboard'
 
 export interface PlanRestartOptions {
   execPath?: string
@@ -141,15 +180,17 @@ export function planRestartAfterInstall(
   if (install.compiled) return planRestart(context, withRoot)
   return planRestart(
     { mode: 'bare' },
-    { ...withRoot, execPath: path.join(install.root, 'bin', 'agentboard'), argv: [] },
+    { ...withRoot, execPath: path.join(install.root, 'bin', 'kawai'), argv: [] },
   )
 }
 
 export interface SystemdSourceAdoption {
   /** Unit file name, normalized to carry its `.service` suffix. */
   unitFile: string
-  /** Drop-in file the adoption writes (`<unit>.d/50-agentboard-update.conf`). */
+  /** Drop-in file the adoption writes (`<unit>.d/50-kawai-update.conf`). */
   dropInPath: string
+  /** A legacy drop-in in the same directory, removed once the new one is written. */
+  staleDropInPath: string
   /** Drop-in contents pointing the unit at the installed release. */
   contents: string
 }
@@ -160,6 +201,8 @@ export interface AdoptionIoOptions {
   /** Overridable fs for tests. */
   mkdir?: (dir: string) => void
   writeFile?: (file: string, contents: string) => void
+  /** Removes a file; a missing file is not an error. */
+  removeFile?: (file: string) => void
 }
 
 /**
@@ -176,17 +219,14 @@ export function planSystemdSourceAdoption(
   const rawUnit = context.systemdUnit ?? DEFAULT_SYSTEMD_UNIT
   const unitFile = rawUnit.includes('.') ? rawUnit : `${rawUnit}.service`
   const homeDir = options.homeDir ?? (process.env.HOME || process.env.USERPROFILE || '')
+  const dropInDir = path.join(homeDir, '.config/systemd/user', `${unitFile}.d`)
   return {
     unitFile,
-    dropInPath: path.join(
-      homeDir,
-      '.config/systemd/user',
-      `${unitFile}.d`,
-      '50-agentboard-update.conf',
-    ),
+    dropInPath: path.join(dropInDir, UPDATE_DROP_IN_NAME),
+    staleDropInPath: path.join(dropInDir, LEGACY_UPDATE_DROP_IN_NAME),
     contents:
-      '# Written by the agentboard in-app updater: this unit now runs the\n' +
-      '# release installed under the agentboard application directory.\n' +
+      '# Written by the Kawai in-app updater: this unit now runs the\n' +
+      '# release installed under the Kawai application directory.\n' +
       '[Service]\n' +
       `WorkingDirectory=${install.root}\n` +
       // ExecStart is a list directive: a bare assignment in a drop-in appends
@@ -194,19 +234,25 @@ export function planSystemdSourceAdoption(
       // ExecStart="). The empty assignment resets the list first; only the
       // final entry survives. WorkingDirectory is scalar and simply overrides.
       'ExecStart=\n' +
-      `ExecStart=${path.join(install.root, 'bin', 'agentboard')}\n`,
+      `ExecStart=${path.join(install.root, 'bin', 'kawai')}\n`,
   }
 }
 
-/** Write the adoption drop-in for a source run under systemd. */
+/**
+ * Write the adoption drop-in for a source run under systemd, then remove a
+ * legacy `50-agentboard-update.conf` beside it, so two drop-ins never fight
+ * over `ExecStart` (table U row U9).
+ */
 export function writeSystemdSourceAdoption(
   adoption: SystemdSourceAdoption,
   options: AdoptionIoOptions = {},
 ): void {
   const mkdir = options.mkdir ?? ((dir: string) => fs.mkdirSync(dir, { recursive: true }))
   const writeFile = options.writeFile ?? ((file, contents) => fs.writeFileSync(file, contents))
+  const removeFile = options.removeFile ?? ((file: string) => fs.rmSync(file, { force: true }))
   mkdir(path.dirname(adoption.dropInPath))
   writeFile(adoption.dropInPath, adoption.contents)
+  removeFile(adoption.staleDropInPath)
 }
 
 export interface SpawnResult {

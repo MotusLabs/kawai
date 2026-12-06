@@ -40,16 +40,16 @@ jobs:
         run: |
           set -euo pipefail
           for target in bun-darwin-arm64 bun-darwin-x64 bun-linux-x64 bun-linux-arm64; do
-            artifact="agentboard-${target#bun-}"
+            artifact="kawai-${target#bun-}"
             echo "Building $target -> $artifact"
             bun build src/server/index.ts src/server/sessionRefreshWorker.ts src/server/logMatchWorker.ts \
               src/server/team/routing/ruleWorker.ts \
               --define "process.env.KAWAI_BUILD_VERSION=\"$BUILD_VERSION\"" \
               --compile --target "$target" --outfile "$artifact"
             mkdir -p "package/$artifact/bin" "package/$artifact/dist"
-            mv "$artifact" "package/$artifact/bin/agentboard"
+            mv "$artifact" "package/$artifact/bin/kawai"
             cp -r dist/client "package/$artifact/dist/client"
-            chmod +x "package/$artifact/bin/agentboard"
+            chmod +x "package/$artifact/bin/kawai"
           done
 
       # Magic bytes via od rather than `file`: the runner image may not ship
@@ -58,8 +58,8 @@ jobs:
       - name: Sanity-check binary formats and sizes
         run: |
           set -euo pipefail
-          for artifact in agentboard-darwin-arm64 agentboard-darwin-x64 agentboard-linux-x64 agentboard-linux-arm64; do
-            bin="package/$artifact/bin/agentboard"
+          for artifact in kawai-darwin-arm64 kawai-darwin-x64 kawai-linux-x64 kawai-linux-arm64; do
+            bin="package/$artifact/bin/kawai"
             magic="$(od -An -tx1 -N4 "$bin" | tr -d ' \n')"
             case "$magic" in
               cffaedfe|cafebabe) echo "$artifact: Mach-O ok" ;;
@@ -94,19 +94,19 @@ jobs:
         run: |
           set -euo pipefail
           case "$(uname -m)" in
-            x86_64) native="agentboard-linux-x64" ;;
-            aarch64|arm64) native="agentboard-linux-arm64" ;;
+            x86_64) native="kawai-linux-x64" ;;
+            aarch64|arm64) native="kawai-linux-arm64" ;;
             *)
               echo "::error::Unknown runner architecture $(uname -m); cannot pick a binary to boot-test"
               exit 1
               ;;
           esac
-          cp "package/$native/bin/agentboard" "$RUNNER_TEMP/agentboard"
+          cp "package/$native/bin/kawai" "$RUNNER_TEMP/kawai"
           cd "$RUNNER_TEMP"
           log="$RUNNER_TEMP/$native-boot.log"
           # A random port: the smoke instance must never contend with
           # whatever the runner environment itself may be serving.
-          PORT=$((41000 + RANDOM % 20000)) ./agentboard >"$log" 2>&1 &
+          PORT=$((41000 + RANDOM % 20000)) ./kawai >"$log" 2>&1 &
           pid=$!
           booted=""
           for _ in $(seq 1 30); do
@@ -139,29 +139,29 @@ jobs:
           fi
           echo "$native: booted, reporting version $BUILD_VERSION"
 
-      - name: Upload agentboard-darwin-arm64
+      - name: Upload kawai-darwin-arm64
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
-          name: agentboard-darwin-arm64
-          path: package/agentboard-darwin-arm64/
+          name: kawai-darwin-arm64
+          path: package/kawai-darwin-arm64/
 
-      - name: Upload agentboard-darwin-x64
+      - name: Upload kawai-darwin-x64
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
-          name: agentboard-darwin-x64
-          path: package/agentboard-darwin-x64/
+          name: kawai-darwin-x64
+          path: package/kawai-darwin-x64/
 
-      - name: Upload agentboard-linux-x64
+      - name: Upload kawai-linux-x64
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
-          name: agentboard-linux-x64
-          path: package/agentboard-linux-x64/
+          name: kawai-linux-x64
+          path: package/kawai-linux-x64/
 
-      - name: Upload agentboard-linux-arm64
+      - name: Upload kawai-linux-arm64
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
-          name: agentboard-linux-arm64
-          path: package/agentboard-linux-arm64/
+          name: kawai-linux-arm64
+          path: package/kawai-linux-arm64/
 
   release:
     needs: build
@@ -184,28 +184,35 @@ jobs:
         id: version
         run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
 
+      - uses: ./.github/actions/setup-bun
+
+      # The "Upgrading from agentboard" section heads the release body during
+      # the rename transition; the action appends the generated changelog
+      # after it.
+      - name: Write the release notes header
+        run: bun scripts/release.ts upgrade-note "v${{ steps.version.outputs.version }}" > release-notes.md
+
+      # Each platform's kawai-<platform>.tar.gz, its raw binary, and the
+      # legacy agentboard-<platform>.tar.gz that already-installed updaters
+      # fetch during the rename transition. The legacy tarball copies
+      # bin/kawai from the same artifact, so both carry the same build.
       - name: Collect binaries and tarballs for GitHub Release
-        run: |
-          mkdir -p release-binaries
-          for platform in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
-            cp artifacts/agentboard-$platform/bin/agentboard release-binaries/agentboard-$platform
-            tar -czf release-binaries/agentboard-$platform.tar.gz \
-              -C artifacts/agentboard-$platform \
-              bin/agentboard dist/client
-          done
+        run: scripts/release-package.sh artifacts release-binaries
 
       # The updater's only trust anchor: a release without a complete
-      # checksum file is refused by design, so an incomplete manifest must
-      # fail the publish job here rather than ship.
+      # checksum file is refused by design, so an incomplete manifest (all
+      # eight tarballs) must fail the publish job here rather than ship.
       - name: Generate release checksums
-        run: scripts/release-checksums.sh release-binaries
+        run: scripts/release-checksums.sh release-binaries kawai agentboard
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
         with:
           files: |
-            release-binaries/agentboard-*
+            release-binaries/kawai-*
+            release-binaries/agentboard-*.tar.gz
             release-binaries/SHA256SUMS
+          body_path: release-notes.md
           generate_release_notes: true
           # Every merge ships, so each tag is a real release despite the
           # semver-prerelease shape of its -<build> suffix; without this the

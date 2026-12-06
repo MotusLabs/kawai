@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { $ } from "bun";
+import { upgradeNoteMarkdown } from "./releaseUpgradeNote";
 
 // Types
 interface Commit {
@@ -29,6 +30,19 @@ const green = (s: string) => `\x1b[32m${s}\x1b[0m`;
 const red = (s: string) => `\x1b[31m${s}\x1b[0m`;
 const yellow = (s: string) => `\x1b[33m${s}\x1b[0m`;
 const gray = (s: string) => `\x1b[90m${s}\x1b[0m`;
+
+// `release.ts upgrade-note <tag>`: print the release body's upgrade section
+// and exit, with no git or gh call (release.yml runs it in the publish job).
+if (process.argv[2] === "upgrade-note") {
+  try {
+    process.stdout.write(upgradeNoteMarkdown(process.argv[3] ?? ""));
+    process.exit(0);
+  } catch (error) {
+    console.error(red(`Error: ${error instanceof Error ? error.message : String(error)}`));
+    console.log(yellow("\nUsage: bun scripts/release.ts upgrade-note <tag>"));
+    process.exit(1);
+  }
+}
 
 const versionType = process.argv[2] as VersionType;
 const validVersionTypes: VersionType[] = ["patch", "minor", "major"];
@@ -360,7 +374,7 @@ async function prompt(message: string): Promise<boolean> {
 }
 
 async function main(): Promise<void> {
-  console.log(bold(blue(`\nagentboard release - ${versionType} version\n`)));
+  console.log(bold(blue(`\nkawai release - ${versionType} version\n`)));
 
   const isClean = await checkGitStatus();
   if (!isClean) process.exit(1);

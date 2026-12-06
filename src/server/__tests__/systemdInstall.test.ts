@@ -1,8 +1,12 @@
-// systemdInstall.test.ts - the retargeted systemd installer drives the
-// release binary: the generated unit's ExecStart is the installed binary
-// with Restart=always, a missing install downloads the platform tarball, an
-// existing one is reused, and systemctl is driven through daemon-reload →
-// enable → start.
+// systemdInstall.test.ts - the systemd installer against a fixture home with
+// stubbed systemctl and curl (no real unit is touched, I4): the generated
+// kawai.service runs ~/.kawai/app/bin/kawai with Restart=always, a missing
+// install downloads kawai-<platform>.tar.gz, an existing one is reused, and
+// systemctl is driven through daemon-reload → enable → start. Table U rows
+// U10 and U12 (rename-agentboard-to-kawai Decision 6): a legacy
+// agentboard.service is stopped, disabled, and removed with its drop-in
+// directory before kawai.service starts, and no data entry is copied or
+// deleted.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -19,7 +23,7 @@ let curlCalls: string[] = []
 let fixtureTarball = ''
 
 beforeEach(async () => {
-  workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agentboard-systemd-install-'))
+  workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-systemd-install-'))
   home = path.join(workRoot, 'home')
   shimDir = path.join(workRoot, 'shims')
   fs.mkdirSync(home, { recursive: true })
@@ -31,7 +35,7 @@ beforeEach(async () => {
   const fixtureRoot = path.join(workRoot, 'fixture')
   fs.mkdirSync(path.join(fixtureRoot, 'bin'), { recursive: true })
   fs.mkdirSync(path.join(fixtureRoot, 'dist', 'client'), { recursive: true })
-  fs.writeFileSync(path.join(fixtureRoot, 'bin', 'agentboard'), '#!/bin/sh\necho release\n', { mode: 0o755 })
+  fs.writeFileSync(path.join(fixtureRoot, 'bin', 'kawai'), '#!/bin/sh\necho release\n', { mode: 0o755 })
   fs.writeFileSync(path.join(fixtureRoot, 'dist', 'client', 'index.html'), '<html>release</html>')
   fixtureTarball = path.join(workRoot, 'fixture.tar.gz')
   const tar = Bun.spawn(['tar', '-czf', fixtureTarball, '-C', fixtureRoot, 'bin', 'dist'], { stdout: 'ignore', stderr: 'ignore' })
@@ -50,14 +54,19 @@ afterEach(() => {
   fs.rmSync(workRoot, { recursive: true, force: true })
 })
 
-async function runInstaller(): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+async function runInstaller(extraEnv: Record<string, string> = {}): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
   const callsLog = path.join(workRoot, 'systemctl-calls.log')
   const curlLog = path.join(workRoot, 'curl-calls.log')
   fs.writeFileSync(callsLog, '')
   fs.writeFileSync(curlLog, '')
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && key !== 'KAWAI_DIR' && key !== 'AGENTBOARD_DIR') env[key] = value
+  }
   const proc = Bun.spawn(['bash', INSTALL_SH], {
     env: {
-      ...process.env,
+      ...env,
+      ...extraEnv,
       HOME: home,
       PATH: `${shimDir}:${process.env.PATH ?? ''}`,
       SYSTEMD_CALLS_LOG: callsLog,
@@ -78,47 +87,112 @@ async function runInstaller(): Promise<{ exitCode: number | null; stdout: string
   return { exitCode, stdout, stderr }
 }
 
-const unitPath = () => path.join(home, '.config', 'systemd', 'user', 'agentboard.service')
+const unitDir = () => path.join(home, '.config', 'systemd', 'user')
+const unitPath = () => path.join(unitDir(), 'kawai.service')
+
+/** Every file under the fixture home except the unit tree, the install root, and download temp files. */
+function dataEntries(): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const entry of fs.readdirSync(home, { recursive: true })) {
+    const relative = String(entry)
+    const full = path.join(home, relative)
+    if ([path.join(home, '.config'), path.join(home, '.kawai', 'app')].some((skip) => full.startsWith(skip))) continue
+    if (fs.statSync(full).isFile()) out[relative] = fs.readFileSync(full, 'utf8')
+  }
+  return out
+}
+
+/** A host that ran the legacy installer: its unit, an updater drop-in, its install root, and its data. */
+function seedLegacyHost(): void {
+  fs.mkdirSync(path.join(unitDir(), 'agentboard.service.d'), { recursive: true })
+  fs.writeFileSync(path.join(unitDir(), 'agentboard.service'), '[Service]\nExecStart=/old\n')
+  fs.writeFileSync(path.join(unitDir(), 'agentboard.service.d', '50-agentboard-update.conf'), '[Service]\n')
+  fs.mkdirSync(path.join(home, '.agentboard', 'app', 'bin'), { recursive: true })
+  fs.writeFileSync(path.join(home, '.agentboard', 'app', 'bin', 'agentboard'), 'legacy binary', { mode: 0o755 })
+  fs.writeFileSync(path.join(home, '.agentboard', 'agentboard.db'), 'legacy database')
+  fs.writeFileSync(path.join(home, '.agentboard', 'agentboard.log'), 'legacy log')
+}
 
 describe('systemd/install.sh', () => {
-  test('downloads the release and generates a unit running the binary with Restart=always', async () => {
+  test('U10 absent: downloads the release and installs only kawai.service running the binary with Restart=always', async () => {
     const result = await runInstaller()
     expect(result.stderr).toBe('')
     expect(result.exitCode).toBe(0)
 
     // The release tarball was fetched for this host platform and extracted.
-    expect(curlCalls.join('\n')).toContain('agentboard-linux-x64.tar.gz')
-    expect(fs.readFileSync(path.join(home, '.agentboard', 'app', 'bin', 'agentboard'), 'utf8')).toContain('release')
-    expect(fs.readFileSync(path.join(home, '.agentboard', 'app', 'dist', 'client', 'index.html'), 'utf8')).toContain('release')
+    expect(curlCalls).toHaveLength(1)
+    expect(curlCalls[0]).toContain('/releases/latest/download/kawai-')
+    expect(fs.readFileSync(path.join(home, '.kawai', 'app', 'bin', 'kawai'), 'utf8')).toContain('release')
+    expect(fs.readFileSync(path.join(home, '.kawai', 'app', 'dist', 'client', 'index.html'), 'utf8')).toContain('release')
 
     const unit = fs.readFileSync(unitPath(), 'utf8')
-    expect(unit).toContain(`ExecStart=${home}/.agentboard/app/bin/agentboard`)
-    expect(unit).toContain(`WorkingDirectory=${home}/.agentboard/app`)
+    expect(unit).toContain(`ExecStart=${home}/.kawai/app/bin/kawai`)
+    expect(unit).toContain(`WorkingDirectory=${home}/.kawai/app`)
     // The policy that lets a clean exit (and a completed self-update
     // restart) bring the service back.
     expect(unit).toContain('Restart=always')
-    expect(unit).toContain('Environment=AGENTBOARD_SYSTEMD_UNIT=agentboard.service')
+    expect(unit).toContain('Environment=KAWAI_SYSTEMD_UNIT=kawai.service')
+    expect(fs.readdirSync(unitDir())).toEqual(['kawai.service'])
 
     // The unit is written into the user directory, not the checkout.
-    expect(fs.existsSync(path.join(REPO_ROOT, 'systemd', 'agentboard.service'))).toBe(false)
+    expect(fs.existsSync(path.join(REPO_ROOT, 'systemd', 'kawai.service'))).toBe(false)
 
-    // systemctl drove the full sequence.
-    const verbs = systemctlCalls.map((args) => args.join(' '))
-    expect(verbs).toContain('--user daemon-reload')
-    expect(verbs).toContain('--user enable agentboard.service')
-    expect(verbs).toContain('--user start agentboard.service')
+    // systemctl drove the full sequence, and nothing legacy.
+    expect(systemctlCalls.map((args) => args.join(' '))).toEqual([
+      '--user daemon-reload',
+      '--user enable kawai.service',
+      '--user start kawai.service',
+    ])
+    expect(result.stdout).not.toContain('rm -rf')
+    expect(fs.existsSync(path.join(home, '.agentboard'))).toBe(false)
+  })
+
+  // @covers: runtime-naming › Service installers use Kawai service names › Re-running the installer on a legacy host
+  // @covers: runtime-naming › Service installers use Kawai service names › Data is not duplicated by the installer
+  test('U10 present and U12: a legacy unit is retired before kawai.service starts, and no data moves', async () => {
+    seedLegacyHost()
+    const dataBefore = dataEntries()
+    const result = await runInstaller()
+    expect(result.exitCode).toBe(0)
+
+    expect(systemctlCalls.map((args) => args.join(' '))).toEqual([
+      '--user disable --now agentboard.service',
+      '--user daemon-reload',
+      '--user daemon-reload',
+      '--user enable kawai.service',
+      '--user start kawai.service',
+    ])
+    expect(fs.readdirSync(unitDir())).toEqual(['kawai.service'])
+    expect(fs.readFileSync(unitPath(), 'utf8')).toContain(`ExecStart=${home}/.kawai/app/bin/kawai`)
+    // U12: the database and every other data entry stay where they were,
+    // byte for byte, and nothing appears under ~/.kawai but the install root.
+    expect(dataEntries()).toEqual(dataBefore)
+    expect(fs.readdirSync(path.join(home, '.kawai'))).toEqual(['app'])
+    // The old install root is kept, with its removal printed, not run.
+    expect(fs.existsSync(path.join(home, '.agentboard', 'app', 'bin', 'agentboard'))).toBe(true)
+    expect(result.stdout).toContain(`rm -rf "${home}/.agentboard/app" "${home}/.agentboard/bin"`)
   })
 
   test('reuses an existing install instead of downloading again', async () => {
-    const appBin = path.join(home, '.agentboard', 'app', 'bin')
+    const appBin = path.join(home, '.kawai', 'app', 'bin')
     fs.mkdirSync(appBin, { recursive: true })
-    fs.writeFileSync(path.join(appBin, 'agentboard'), '#!/bin/sh\necho already here\n', { mode: 0o755 })
+    fs.writeFileSync(path.join(appBin, 'kawai'), '#!/bin/sh\necho already here\n', { mode: 0o755 })
 
     const result = await runInstaller()
     expect(result.exitCode).toBe(0)
     expect(curlCalls).toEqual([])
-    expect(fs.readFileSync(path.join(appBin, 'agentboard'), 'utf8')).toContain('already here')
-    const unit = fs.readFileSync(unitPath(), 'utf8')
-    expect(unit).toContain(`ExecStart=${home}/.agentboard/app/bin/agentboard`)
+    expect(fs.readFileSync(path.join(appBin, 'kawai'), 'utf8')).toContain('already here')
+    expect(fs.readFileSync(unitPath(), 'utf8')).toContain(`ExecStart=${home}/.kawai/app/bin/kawai`)
+  })
+
+  test('KAWAI_DIR picks the install home, and the legacy AGENTBOARD_DIR is still read', async () => {
+    for (const [name, dir] of [['KAWAI_DIR', 'custom-kawai'], ['AGENTBOARD_DIR', 'custom-legacy']] as const) {
+      const target = path.join(home, dir)
+      fs.mkdirSync(target, { recursive: true })
+      const result = await runInstaller({ [name]: target })
+      expect(result.exitCode).toBe(0)
+      expect(fs.existsSync(path.join(target, 'app', 'bin', 'kawai'))).toBe(true)
+      expect(fs.readFileSync(unitPath(), 'utf8')).toContain(`ExecStart=${target}/app/bin/kawai`)
+    }
   })
 })

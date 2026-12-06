@@ -1,20 +1,19 @@
 // updateSwap.ts - extract the verified tarball into staging and swap the
-// live install all-or-restore. The two live paths (`bin/agentboard`,
-// `dist/client`) cannot be replaced in one atomic operation: `dist/client`
+// live install all-or-restore. The live paths (`bin/kawai`, `dist/client`,
+// and any binary alias the install root names; see installRoot) cannot be
+// replaced in one atomic operation: `dist/client`
 // is a directory and POSIX rename refuses to replace a non-empty directory
 // (ENOTEMPTY). Correctness comes from ordering instead — each live path is
 // moved aside before its replacement is moved in, and any failure restores
 // every already-swapped path from its aside copy, leaving the install exactly
-// as it was. Fresh installs (source runs) have no live paths to move aside;
-// their placements are recorded too and restored by removal, so a failed
-// fresh install leaves no partial binary behind.
+// as it was. A live path that does not exist yet (a fresh source install, or
+// the first `bin/kawai` beside a legacy binary) has nothing to move aside;
+// its placement is recorded too and restored by removal, so a failed update
+// leaves no new path behind.
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { UpdateError } from './updateErrors'
-
-/** Live paths (relative to the install root) an update replaces. */
-export const LIVE_PATHS = ['bin/agentboard', 'dist/client'] as const
 
 export type TarRunner = (args: string[]) => Promise<{ exitCode: number | null; stderr: string }>
 
@@ -52,19 +51,21 @@ export async function extractTarball(options: ExtractTarballOptions): Promise<vo
 }
 
 export interface SwapInstallPathsOptions {
-  /** Install root holding `bin/agentboard` + `dist/client` (see installRoot). */
+  /** Install root holding the binary and `dist/client` (see installRoot). */
   root: string
   /** Extracted release tree with the same layout, outside the live root. */
   stagedRoot: string
+  /** Paths relative to both roots, in swap order (`InstallRoot.livePaths`). */
+  livePaths: readonly string[]
 }
 
 /**
- * Replace both live paths from the staged release. Every live path is moved
+ * Replace every live path from the staged release. Every live path is moved
  * aside first; if placing any path fails, all completed placements are
  * restored so the install is unchanged. Throws UpdateError on failure.
  */
 export function swapInstallPaths(options: SwapInstallPathsOptions): void {
-  const { root, stagedRoot } = options
+  const { root, stagedRoot, livePaths } = options
   // `aside` is null for a fresh placement (nothing was moved aside): its
   // rollback is removal, restoring "no install" rather than an old file.
   const swapped: Array<{ live: string; aside: string | null }> = []
@@ -88,7 +89,7 @@ export function swapInstallPaths(options: SwapInstallPathsOptions): void {
   }
 
   try {
-    for (const relative of LIVE_PATHS) {
+    for (const relative of livePaths) {
       const staged = path.join(stagedRoot, relative)
       const live = path.join(root, relative)
       const aside = `${live}.update-aside`
