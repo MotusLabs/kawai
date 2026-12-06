@@ -687,7 +687,11 @@ test('a fresh database opened by this build has the same shape plus each migrati
   // verification D4), appended after the baseline columns.
   const results = expected.tables.team_task_results!
   // Migration 28's: the result's author profile (starter-team-setup D5), after the coverage map.
-  const withCoverage = { ...results, columns: [...results.columns, optional('coverage'), optional('submitted_by_profile')] }
+  // Migration 34's: the superseding-result index (task-lookup-indexes); indexes read sorted by name.
+  const withCoverage = {
+    columns: [...results.columns, optional('coverage'), optional('submitted_by_profile')],
+    indexes: [{ name: 'team_task_results_supersedes', unique: 0, columns: ['supersedes_result_id', 'created_at'] }, ...results.indexes],
+  }
   const messages = expected.tables.team_messages!
   // Migration 18's: the sender's worker choice (dispatch-worker-choice D1);
   // migration 27's: the affinity task (group-mail-task-affinity D1).
@@ -736,7 +740,11 @@ test('a fresh database opened by this build has the same shape plus each migrati
   // Migration 24's: structured findings' columns and the rounds' regate_of.
   const findings = expected.tables.team_task_findings!
   const flag = (name: string) => ({ name, type: 'INTEGER', notnull: 1, dflt_value: '0', pk: 0 })
-  const withLedger = { ...findings, columns: [...findings.columns, flag('structured'), flag('counted'), optional('contract_identity'), optionalInteger('ledger_seq'), optional('replaced_by')] }
+  // Migration 34's: the counted-findings index by task and ledger order (task-lookup-indexes).
+  const withLedger = {
+    columns: [...findings.columns, flag('structured'), flag('counted'), optional('contract_identity'), optionalInteger('ledger_seq'), optional('replaced_by')],
+    indexes: [...findings.indexes, { name: 'team_task_findings_task', unique: 0, columns: ['task_id', 'ledger_seq'] }],
+  }
   const rounds = migration8.plan_execution_rounds!
   const withRegate = { columns: [...rounds.columns, optional('regate_of'), optional('blocking_ids')], indexes: [...rounds.indexes, { name: 'plan_execution_rounds_regate', unique: 1, columns: ['regate_of'] }] }
   // Migration 25's: the backstop at Start, a Reassign's group, a card's kind.
