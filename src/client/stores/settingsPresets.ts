@@ -60,7 +60,7 @@ export function resolveDefaultPresetId(
 }
 
 // Empty means "not set" — fall back to the server's default directory
-// (AGENTBOARD_PROJECT_DIR, else its working directory; both exposed via
+// (KAWAI_PROJECT_DIR, else its working directory; both exposed via
 // /api/server-info) when pre-filling new sessions. Lives here so the
 // migration below can read them without importing the store.
 export const DEFAULT_PROJECT_DIR = ''

@@ -741,24 +741,24 @@ describe('db', () => {
 })
 
 describe('resolveDataDir', () => {
-  const original = process.env.AGENTBOARD_DB_PATH
+  const original = process.env.KAWAI_DB_PATH
   afterEach(() => {
-    if (original === undefined) delete process.env.AGENTBOARD_DB_PATH
-    else process.env.AGENTBOARD_DB_PATH = original
+    if (original === undefined) delete process.env.KAWAI_DB_PATH
+    else process.env.KAWAI_DB_PATH = original
   })
   const defaultDir = path.join(process.env.HOME || process.env.USERPROFILE || '', '.agentboard')
 
-  test('is the directory of AGENTBOARD_DB_PATH', () => {
-    process.env.AGENTBOARD_DB_PATH = '/srv/agentboard/data/board.db'
+  test('is the directory of KAWAI_DB_PATH', () => {
+    process.env.KAWAI_DB_PATH = '/srv/agentboard/data/board.db'
     expect(resolveDataDir()).toBe('/srv/agentboard/data')
   })
 
   test('falls back to the default data dir when unset, empty, or in-memory', () => {
-    delete process.env.AGENTBOARD_DB_PATH
+    delete process.env.KAWAI_DB_PATH
     expect(resolveDataDir()).toBe(defaultDir)
-    process.env.AGENTBOARD_DB_PATH = ' '
+    process.env.KAWAI_DB_PATH = ' '
     expect(resolveDataDir()).toBe(defaultDir)
-    process.env.AGENTBOARD_DB_PATH = ':memory:'
+    process.env.KAWAI_DB_PATH = ':memory:'
     expect(resolveDataDir()).toBe(defaultDir)
   })
 })

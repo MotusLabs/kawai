@@ -507,8 +507,8 @@ describe('sessionRefreshWorker', () => {
 
   test('status skips grace-period working on first observation', async () => {
     const originalNow = Date.now
-    const originalGraceEnv = process.env.AGENTBOARD_WORKING_GRACE_MS
-    process.env.AGENTBOARD_WORKING_GRACE_MS = '4000'
+    const originalGraceEnv = process.env.KAWAI_WORKING_GRACE_MS
+    process.env.KAWAI_WORKING_GRACE_MS = '4000'
     let now = 1_700_000_000_000
     Date.now = () => now
 
@@ -572,9 +572,9 @@ describe('sessionRefreshWorker', () => {
     } finally {
       Date.now = originalNow
       if (originalGraceEnv === undefined) {
-        delete process.env.AGENTBOARD_WORKING_GRACE_MS
+        delete process.env.KAWAI_WORKING_GRACE_MS
       } else {
-        process.env.AGENTBOARD_WORKING_GRACE_MS = originalGraceEnv
+        process.env.KAWAI_WORKING_GRACE_MS = originalGraceEnv
       }
     }
   })

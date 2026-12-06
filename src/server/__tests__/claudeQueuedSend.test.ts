@@ -396,8 +396,8 @@ describe('the manager over the development fixture (R10)', () => {
   let manager: ChatSessionManager | null = null
   let priorHold: string | undefined
   beforeEach(() => {
-    priorHold = process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-    process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = '0'
+    priorHold = process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+    process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = '0'
     tempDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-queued-send-')))
     fs.mkdirSync(path.join(tempDir, 'project'))
     db = initDatabase({ path: path.join(tempDir, 'test.db') })
@@ -411,8 +411,8 @@ describe('the manager over the development fixture (R10)', () => {
     }
     db.close()
     fs.rmSync(tempDir, { recursive: true, force: true })
-    if (priorHold === undefined) delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-    else process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = priorHold
+    if (priorHold === undefined) delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+    else process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = priorHold
   })
 
   test('a send while an approval holds the turn shows at once under it, then runs as its own resumed turn with one row', async () => {

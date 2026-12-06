@@ -22,7 +22,7 @@ import { SessionRegistry } from '../SessionRegistry'
 // @covers: team-process-metrics › Tool metrics › Status change reaches open views without a refresh
 test('F1: production bootstrap pushes a status-only commit to both warm team subscriptions without refresh', async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tool-bootstrap-status-')))
-  const originalDbPath = process.env.AGENTBOARD_DB_PATH
+  const originalDbPath = process.env.KAWAI_DB_PATH
   const originalFetch = globalThis.fetch
   const originalSetInterval = globalThis.setInterval
   const originalClearInterval = globalThis.clearInterval
@@ -54,7 +54,7 @@ test('F1: production bootstrap pushes a status-only commit to both warm team sub
     stop() { stopped++ }
   }
   try {
-    process.env.AGENTBOARD_DB_PATH = path.join(root, 'agentboard.db')
+    process.env.KAWAI_DB_PATH = path.join(root, 'agentboard.db')
     spyOn(globalThis, 'fetch').mockImplementation(Object.assign((): Promise<Response> => {
       networkCalls++
       return Promise.reject(new Error('No external requests in bootstrap composition test'))
@@ -250,8 +250,8 @@ test('F1: production bootstrap pushes a status-only commit to both warm team sub
       database?.close()
       mock.restore()
       for (const { name, original } of modules.reverse()) mock.module(name, () => original)
-      if (originalDbPath === undefined) delete process.env.AGENTBOARD_DB_PATH
-      else process.env.AGENTBOARD_DB_PATH = originalDbPath
+      if (originalDbPath === undefined) delete process.env.KAWAI_DB_PATH
+      else process.env.KAWAI_DB_PATH = originalDbPath
       fs.rmSync(root, { recursive: true, force: true })
     }
   }

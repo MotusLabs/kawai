@@ -48,7 +48,7 @@ describe('parseChatProviderEnv', () => {
     expect(Object.getOwnPropertyDescriptor(env, 'prototype')?.value).toBe('zq-proto-name')
     expect(env.Mixed_Legacy_Name).toBe('zq-mixed')
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0]).toEqual(['[agentboard] Ignoring malformed AGENTBOARD_CHAT_ENV entry "__proto__": it is not a valid environment variable name.'])
+    expect(warn.mock.calls[0]).toEqual(['[kawai] Ignoring malformed KAWAI_CHAT_ENV entry "__proto__": it is not a valid environment variable name.'])
   })
 })
 
@@ -104,7 +104,7 @@ describe('buildChatOptionsEnv', () => {
   })
 
   test('effectiveChatEnv does not mutate process.env', () => {
-    effectiveChatEnv({ AGENTBOARD_TEST_ONLY_VAR: '1' })
-    expect(process.env.AGENTBOARD_TEST_ONLY_VAR).toBeUndefined()
+    effectiveChatEnv({ KAWAI_TEST_ONLY_VAR: '1' })
+    expect(process.env.KAWAI_TEST_ONLY_VAR).toBeUndefined()
   })
 })

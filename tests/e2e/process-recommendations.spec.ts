@@ -7,7 +7,7 @@
 // its detail shows the alternatives with freshness, the exclusion, the
 // provisional flag and the unknowns — read from the snapshot, with no
 // Prometheus configured.
-// Local execution requires the fixture webServer (AGENTBOARD_CHAT_FIXTURE=1);
+// Local execution requires the fixture webServer (KAWAI_CHAT_FIXTURE=1);
 // CI runs it — never run test:e2e against a live kawai server.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -15,10 +15,10 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 function isolatedDb(): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse touching a non-isolated database')
   return dbPath
 }

@@ -575,9 +575,9 @@ describe('SshTerminalProxy sync terminal feature', () => {
     expect(attachCmd).not.toContain('-T sync')
   })
 
-  test('AGENTBOARD_TMUX_SYNC=0 disables the sync feature', async () => {
-    const saved = process.env.AGENTBOARD_TMUX_SYNC
-    process.env.AGENTBOARD_TMUX_SYNC = '0'
+  test('KAWAI_TMUX_SYNC=0 disables the sync feature', async () => {
+    const saved = process.env.KAWAI_TMUX_SYNC
+    process.env.KAWAI_TMUX_SYNC = '0'
     try {
       const harness = createSshHarness({
         spawnPipeOverride: versionAnswers({ createVersion: '3.4' }),
@@ -587,9 +587,9 @@ describe('SshTerminalProxy sync terminal feature', () => {
       expect(attachCmd).not.toContain('-T sync')
     } finally {
       if (saved === undefined) {
-        delete process.env.AGENTBOARD_TMUX_SYNC
+        delete process.env.KAWAI_TMUX_SYNC
       } else {
-        process.env.AGENTBOARD_TMUX_SYNC = saved
+        process.env.KAWAI_TMUX_SYNC = saved
       }
     }
   })

@@ -1,7 +1,7 @@
 // Provider environment for chat sessions: KEY=VALUE overrides (base URL,
 // model names, gateway token) applied only to the Claude Agent SDK processes
 // spawned for chat — never to tmux terminal sessions. Seeded from
-// AGENTBOARD_CHAT_ENV; the credential store's entries compose over the seed
+// KAWAI_CHAT_ENV (read through env.ts); the credential store's entries compose over the seed
 // per variable (credentialComposition.ts owns resolution and delivery; the
 // helpers here delegate to it). The SDK's `env` option REPLACES the
 // subprocess environment rather than merging it, so the merge with
@@ -65,7 +65,7 @@ export function validateChatProviderEnv(
 }
 
 /**
- * Parse AGENTBOARD_CHAT_ENV ("KEY=VALUE;KEY=VALUE"). Values may contain "="
+ * Parse KAWAI_CHAT_ENV ("KEY=VALUE;KEY=VALUE"). Values may contain "="
  * (only the first splits). Malformed pairs are skipped with a warning: a typo
  * in a service file must not stop the server from starting. A __proto__ pair
  * is one of them, logged by name only — never with its value.
@@ -78,8 +78,8 @@ export function parseChatProviderEnv(raw: string | undefined): ChatProviderEnv {
     const eq = trimmed.indexOf('=')
     const name = eq === -1 ? trimmed : trimmed.slice(0, eq).trim()
     if (eq === -1 || !ENV_NAME.test(name)) {
-      if (name === '__proto__') console.warn(`[agentboard] Ignoring malformed AGENTBOARD_CHAT_ENV entry "${name}": it is not a valid environment variable name.`)
-      else console.warn(`[agentboard] Ignoring malformed AGENTBOARD_CHAT_ENV entry: "${trimmed}"`)
+      if (name === '__proto__') console.warn(`[kawai] Ignoring malformed KAWAI_CHAT_ENV entry "${name}": it is not a valid environment variable name.`)
+      else console.warn(`[kawai] Ignoring malformed KAWAI_CHAT_ENV entry: "${trimmed}"`)
       continue
     }
     setEnvEntry(env, name, trimmed.slice(eq + 1).trim())

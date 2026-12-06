@@ -16,6 +16,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { UpdateError } from './updateErrors'
+import { readEnv } from '../env'
 
 export type RestartMode = 'systemd' | 'launchd' | 'bare'
 
@@ -31,14 +32,14 @@ export interface RestartContext {
  * Which supervisor launched this process. systemd sets `$INVOCATION_ID` for
  * every unit invocation; launchd provides the agent label as
  * `$XPC_SERVICE_NAME`. Installers may pin the exact unit/label through the
- * AGENTBOARD_* overrides when a deployment renames them.
+ * KAWAI_* overrides (legacy AGENTBOARD_* still read) when a deployment renames them.
  */
 export function detectRestartContext(env: NodeJS.ProcessEnv = process.env): RestartContext {
   if (env.INVOCATION_ID !== undefined && env.INVOCATION_ID !== '') {
-    return { mode: 'systemd', systemdUnit: env.AGENTBOARD_SYSTEMD_UNIT || 'agentboard.service' }
+    return { mode: 'systemd', systemdUnit: readEnv('SYSTEMD_UNIT', env) || 'agentboard.service' }
   }
   if (typeof env.XPC_SERVICE_NAME === 'string' && env.XPC_SERVICE_NAME !== '') {
-    return { mode: 'launchd', launchdLabel: env.AGENTBOARD_LAUNCHD_LABEL || env.XPC_SERVICE_NAME }
+    return { mode: 'launchd', launchdLabel: readEnv('LAUNCHD_LABEL', env) || env.XPC_SERVICE_NAME }
   }
   return { mode: 'bare' }
 }

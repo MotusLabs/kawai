@@ -29,7 +29,7 @@ import { openSession, openToday } from './support/teamAreas'
 import type { AttentionItem } from '../../src/shared/teamWorkspace'
 import { expectFocusRing, go, recordSent, seedDecision, seedTask, tabTo } from './support/teamMode'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 test.describe.configure({ mode: 'serial' })
 
 test('Checkpoint 1: the Team entry opens Today with no navigator; a legacy link replaces; Sessions, Back, and Back to Team', async ({ page }) => {

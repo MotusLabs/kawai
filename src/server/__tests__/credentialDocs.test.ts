@@ -41,7 +41,7 @@ describe('credential store documentation', () => {
       '`__proto__` is not a variable name',
       'Settings answers with its invalid-name error',
       'a store file that holds it is malformed (repair it by hand)',
-      '`AGENTBOARD_CHAT_ENV` skips the pair and logs its name',
+      '`KAWAI_CHAT_ENV` skips the pair and logs its name',
       'the startup migration skips it and Settings lists the skip by name',
       'a Claude or Codex launch leaves out an inherited `__proto__` variable and logs its name',
       'A log line carries the name only, never a value',
@@ -55,7 +55,7 @@ describe('credential store documentation', () => {
     const doc = section('Credential store')
     for (const phrase of [
       '`~/.kawai/credentials.json`', '(`launch-env`)', '(`secret-source`)',
-      'the server process environment, `AGENTBOARD_CHAT_ENV`, then the store',
+      'the server process environment, `KAWAI_CHAT_ENV`, then the store',
       'The map itself is never a source',
       'never a value, a prefix, or a length', 'The retired `/api/settings/chat-provider-env` answers 404.',
     ]) expect(doc).toContain(phrase)

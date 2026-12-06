@@ -20,7 +20,7 @@ const ENDPOINT = '/api/settings/credentials'
 
 const SOURCE_LABEL: Record<CredentialListingRow['source'], string> = {
   store: 'Saved here',
-  seed: 'AGENTBOARD_CHAT_ENV',
+  seed: 'KAWAI_CHAT_ENV',
 }
 
 const KIND_LABEL: Record<CredentialKind, string> = {

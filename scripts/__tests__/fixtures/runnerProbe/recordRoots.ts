@@ -12,7 +12,7 @@ export function recordRoots(name: string): void {
   const snapshot = {
     name,
     pid: process.pid,
-    db: process.env.AGENTBOARD_DB_PATH,
+    db: process.env.KAWAI_DB_PATH,
     log: process.env.LOG_FILE,
     claude: process.env.CLAUDE_CONFIG_DIR,
     codex: process.env.CODEX_HOME,

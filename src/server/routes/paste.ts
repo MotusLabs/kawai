@@ -21,7 +21,7 @@ const macPasteboardSwiftScript = `
 import AppKit
 import Foundation
 
-let maxBytes = Int(ProcessInfo.processInfo.environment["AGENTBOARD_PASTE_IMAGE_MAX_BYTES"] ?? "") ?? 0
+let maxBytes = Int(ProcessInfo.processInfo.environment["KAWAI_PASTE_IMAGE_MAX_BYTES"] ?? "") ?? 0
 let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff"]
 
 func emit(path: String?, isImage: Bool) {
@@ -136,7 +136,7 @@ export function createPasteRoutes() {
           timeout: MAC_PASTEBOARD_TIMEOUT_MS,
           env: {
             ...process.env,
-            AGENTBOARD_PASTE_IMAGE_MAX_BYTES: String(config.pasteImageMaxBytes),
+            KAWAI_PASTE_IMAGE_MAX_BYTES: String(config.pasteImageMaxBytes),
           },
         }
       )

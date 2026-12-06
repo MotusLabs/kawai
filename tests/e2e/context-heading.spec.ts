@@ -53,12 +53,12 @@ function useIsolatedServer(state: string) {
       env: {
         ...process.env,
         PORT: port, HOSTNAME: '127.0.0.1',
-        AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'),
-        AGENTBOARD_DB_PATH: join(state, 'agentboard.db'), LOG_FILE: join(state, 'agentboard.log'),
+        KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'),
+        KAWAI_DB_PATH: join(state, 'kawai.db'), LOG_FILE: join(state, 'kawai.log'),
         TMUX_TMPDIR: state, TMUX: '', TMUX_SESSION: 'kawai-context-heading',
-        AGENTBOARD_TMUX_PID_FILE: join(state, 'tmux.pid'),
+        KAWAI_TMUX_PID_FILE: join(state, 'tmux.pid'),
         CLAUDE_CONFIG_DIR: join(state, 'claude'), CODEX_HOME: join(state, 'codex'), PI_HOME: join(state, 'pi'),
-        AGENTBOARD_REMOTE_HOSTS: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '',
+        KAWAI_REMOTE_HOSTS: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '',
       },
     })
     await expect.poll(async () => {

@@ -16,7 +16,7 @@ import { killChat } from './support/chatHeader'
 import { createChat as createResultsChat, createTask, openTeamView, openTasks, openTaskId, reopenTask, resultsTeam, say, seedCheckedResult, seedResult, spawnedSession } from './support/taskResults'
 import { clickTeamTab, ensureSessions, openSession } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 async function createChat(page: Page, root: string, name: string, group: string, observeAtSelection?: () => Promise<void>) {
   await ensureSessions(page)
@@ -108,7 +108,7 @@ test('group picker, badge, peer replay and mailbox controls', async ({ page }, i
     await expect(page.locator(`[data-session-id="${dev}"]`).getByTitle(root, { exact: true })).toHaveCount(1)
     await expect(page.locator(`[data-session-id="${dev}"]`).getByTestId('session-group-badge')).toHaveText('Developers')
     await page.screenshot({ path: info.outputPath('team-groups.png') })
-    const dbPath = process.env.AGENTBOARD_DB_PATH!
+    const dbPath = process.env.KAWAI_DB_PATH!
     if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
     const seeded = JSON.parse(execFileSync('bun', ['-e', `
       import { Database } from 'bun:sqlite';
@@ -194,7 +194,7 @@ test('waiting reasons: starting agent, expandable blockers, dead-letter labels, 
     await page.goto('/')
     const lead = await createChat(page, root, 'Waiting lead', 'leads')
     await createChat(page, root, 'Waiting developer', 'devs')
-    const dbPath = process.env.AGENTBOARD_DB_PATH!
+    const dbPath = process.env.KAWAI_DB_PATH!
     if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
     const seeded = JSON.parse(execFileSync('bun', ['-e', `
       import { Database } from 'bun:sqlite';

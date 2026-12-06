@@ -11,7 +11,7 @@ import { ensureSessions } from './support/teamAreas'
 // session-created), so parallel creations would yank each other's view.
 test.describe.configure({ mode: 'serial' })
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 async function createChat(page: Page, name: string) {
   await page.goto('/')

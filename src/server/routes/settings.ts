@@ -77,7 +77,7 @@ export function loadStoredSettings(db: SessionDatabase): StoredSettings {
     questionAutoAnswerMinutes = QUESTION_AUTO_ANSWER_DEFAULT_MINUTES
   }
 
-  // Prefer window name: AGENTBOARD_PREFER_WINDOW_NAME (already folded into
+  // Prefer window name: KAWAI_PREFER_WINDOW_NAME (already folded into
   // config) is only the initial default.
   const preferWindowName = readStoredBoolean(db, PREFER_WINDOW_NAME_KEY)
   if (preferWindowName !== null) {

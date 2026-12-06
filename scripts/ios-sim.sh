@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Drive agentboard in the iOS Simulator for touch/selection QA.
+# Drive Kawai in the iOS Simulator for touch/selection QA.
 #
-# Runs an agentboard instance isolated from the live one (its own tmux server,
+# Runs a Kawai instance isolated from the live one (its own tmux server,
 # port, DB and log) and drives real touch gestures through idb. Use it to test
 # iOS-only behaviour that headless browsers cannot reproduce: native long-press
 # text selection, the selection callout, and the on-screen keyboard.
@@ -34,11 +34,11 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 export PATH="$HOME/.local/bin:$PATH"
 
-# The live agentboard exports AGENTBOARD_STATIC_DIR pointing at the *published*
-# npm bundle. Every shell spawned inside an agentboard tmux inherits it, which
+# The live server exports KAWAI_STATIC_DIR (an older install, AGENTBOARD_STATIC_DIR)
+# pointing at the *published* bundle. Every shell spawned inside its tmux inherits it, which
 # makes a locally started server silently serve stale client code. Always pin it.
 run_isolated() {
-  env -u TMUX -u AGENTBOARD_STATIC_DIR \
+  env -u TMUX -u KAWAI_STATIC_DIR -u AGENTBOARD_STATIC_DIR \
     TMUX_TMPDIR="$TMPDIR_TMUX" \
     "$@"
 }
@@ -62,7 +62,7 @@ cmd_up() {
   mkdir -p "$TMPDIR_TMUX"
 
   echo "==> building client"
-  (cd "$REPO" && env -u AGENTBOARD_STATIC_DIR bun run build >/dev/null)
+  (cd "$REPO" && env -u KAWAI_STATIC_DIR -u AGENTBOARD_STATIC_DIR bun run build >/dev/null)
 
   if ! run_isolated tmux has-session -t "$SESSION" 2>/dev/null; then
     echo "==> creating isolated tmux session '$SESSION'"
@@ -79,14 +79,14 @@ cmd_up() {
   fi
 
   if ! curl -sf -o /dev/null "http://localhost:$PORT/"; then
-    echo "==> starting agentboard on :$PORT"
+    echo "==> starting kawai on :$PORT"
     run_isolated \
       PORT="$PORT" \
       TMUX_SESSION="$SESSION" \
       DISCOVER_PREFIXES="$SESSION" \
-      AGENTBOARD_DB_PATH="$TMPDIR_TMUX/ab.db" \
+      KAWAI_DB_PATH="$TMPDIR_TMUX/ab.db" \
       LOG_FILE="$TMPDIR_TMUX/ab.log" \
-      AGENTBOARD_STATIC_DIR="$REPO/dist/client" \
+      KAWAI_STATIC_DIR="$REPO/dist/client" \
       bun "$REPO/src/server/index.ts" >"$TMPDIR_TMUX/server.out" 2>&1 &
     # Remembered for `down`: env assignments are not in the process's argv,
     # so a pkill -f pattern on them never matches.

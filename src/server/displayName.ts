@@ -5,7 +5,7 @@
  * because window names often auto-rename to the running process (e.g. `node`,
  * `zsh`) under tmux `automatic-rename on`, which is rarely meaningful.
  *
- * When `preferWindowName` is enabled (via `AGENTBOARD_PREFER_WINDOW_NAME=true`)
+ * When `preferWindowName` is enabled (via `KAWAI_PREFER_WINDOW_NAME=true`)
  * and the window name is non-empty and distinct from the session name, the
  * window name is used instead. This is useful for users who explicitly name
  * each window after the project they are working on (so all windows in a

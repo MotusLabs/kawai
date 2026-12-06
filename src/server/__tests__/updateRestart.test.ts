@@ -29,7 +29,7 @@ describe('detectRestartContext', () => {
 
   test('systemd honors a pinned unit name', () => {
     expect(
-      detectRestartContext({ INVOCATION_ID: 'abc', AGENTBOARD_SYSTEMD_UNIT: 'kawai.service' } as NodeJS.ProcessEnv),
+      detectRestartContext({ INVOCATION_ID: 'abc', KAWAI_SYSTEMD_UNIT: 'kawai.service' } as NodeJS.ProcessEnv),
     ).toEqual({ mode: 'systemd', systemdUnit: 'kawai.service' })
   })
 
@@ -39,7 +39,7 @@ describe('detectRestartContext', () => {
       launchdLabel: 'com.agentboard',
     })
     expect(
-      detectRestartContext({ XPC_SERVICE_NAME: 'whatever', AGENTBOARD_LAUNCHD_LABEL: 'com.kawai' } as NodeJS.ProcessEnv),
+      detectRestartContext({ XPC_SERVICE_NAME: 'whatever', KAWAI_LAUNCHD_LABEL: 'com.kawai' } as NodeJS.ProcessEnv),
     ).toEqual({ mode: 'launchd', launchdLabel: 'com.kawai' })
   })
 
@@ -101,7 +101,7 @@ describe('planRestartAfterInstall', () => {
     // it when this process exits (and Restart=always revives the source
     // build). The unit must be re-exec'd onto the installed binary itself.
     const plan = planRestartAfterInstall(
-      detectRestartContext({ INVOCATION_ID: 'abc123', AGENTBOARD_SYSTEMD_UNIT: 'kawai.service' } as NodeJS.ProcessEnv),
+      detectRestartContext({ INVOCATION_ID: 'abc123', KAWAI_SYSTEMD_UNIT: 'kawai.service' } as NodeJS.ProcessEnv),
       { root: '/home/dev/.agentboard/app', compiled: false },
     )
     expect(plan.mode).toBe('systemd')
@@ -181,7 +181,7 @@ describe('systemd source adoption', () => {
   test('normalizes a suffix-less pinned unit and honors the pin', () => {
     const pinned = detectRestartContext({
       INVOCATION_ID: 'abc',
-      AGENTBOARD_SYSTEMD_UNIT: 'kawai',
+      KAWAI_SYSTEMD_UNIT: 'kawai',
     } as NodeJS.ProcessEnv)
     const adoption = planSystemdSourceAdoption(pinned, install, { homeDir: '/home/dev' })
     expect(adoption.unitFile).toBe('kawai.service')

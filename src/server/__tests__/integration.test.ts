@@ -50,9 +50,9 @@ if (!tmuxAvailable || !localhostBindable) {
           PORT: String(port),
           TMUX_SESSION: sessionName,
           DISCOVER_PREFIXES: '',
-          AGENTBOARD_LOG_POLL_MS: '0',
-          AGENTBOARD_DB_PATH: dbPath,
-          AGENTBOARD_PASTE_IMAGE_MAX_BYTES: '1024',
+          KAWAI_LOG_POLL_MS: '0',
+          KAWAI_DB_PATH: dbPath,
+          KAWAI_PASTE_IMAGE_MAX_BYTES: '1024',
           TMUX_TMPDIR: tmuxTmpDir,
         },
         stdout: 'pipe',
@@ -184,7 +184,7 @@ if (!tmuxAvailable || !localhostBindable) {
     })
 
     test('paste-image endpoint rejects oversized uploads', async () => {
-      // Server is started with AGENTBOARD_PASTE_IMAGE_MAX_BYTES=1024
+      // Server is started with KAWAI_PASTE_IMAGE_MAX_BYTES=1024
       const formData = new FormData()
       const blob = new Blob([new Uint8Array(2048)], { type: 'image/png' })
       formData.append('image', blob, 'paste.png')

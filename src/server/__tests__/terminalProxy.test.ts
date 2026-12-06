@@ -342,9 +342,9 @@ describe('TerminalProxy', () => {
     expect(proxy.isReady()).toBe(true)
   })
 
-  test('AGENTBOARD_TMUX_SYNC=0 disables the sync feature', async () => {
-    const saved = process.env.AGENTBOARD_TMUX_SYNC
-    process.env.AGENTBOARD_TMUX_SYNC = '0'
+  test('KAWAI_TMUX_SYNC=0 disables the sync feature', async () => {
+    const saved = process.env.KAWAI_TMUX_SYNC
+    process.env.KAWAI_TMUX_SYNC = '0'
     try {
       const harness = createSpawnHarness()
       const proxy = new TerminalProxy({
@@ -368,9 +368,9 @@ describe('TerminalProxy', () => {
       ])
     } finally {
       if (saved === undefined) {
-        delete process.env.AGENTBOARD_TMUX_SYNC
+        delete process.env.KAWAI_TMUX_SYNC
       } else {
-        process.env.AGENTBOARD_TMUX_SYNC = saved
+        process.env.KAWAI_TMUX_SYNC = saved
       }
     }
   })

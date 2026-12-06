@@ -10,7 +10,7 @@ import { generateSessionName } from './nameGenerator'
 import { logger } from './logger'
 import { resolveProjectPath } from './paths'
 import { TmuxTimeoutError } from './tmuxTimeout'
-import { isLeakedLaunchEnvVar, sanitizedTmuxEnv } from './tmuxEnv'
+import { STATIC_DIR_NAMES, isLeakedLaunchEnvVar, sanitizedTmuxEnv } from './tmuxEnv'
 import {
   BOOTSTRAP_WINDOW_COMMAND,
   BOOTSTRAP_WINDOW_NAME,
@@ -248,10 +248,10 @@ export class SessionManager {
     }
   }
 
-  // One-time repair for a tmux server daemon that an older agentboard booted
+  // One-time repair for a tmux server daemon that an older build booted
   // with its launch environment (see tmuxEnv.ts): unset the leaked vars from
   // the daemon's global environment so future panes are clean. Guarded on the
-  // AGENTBOARD_STATIC_DIR fingerprint — the daemon may be the user's own
+  // KAWAI_STATIC_DIR / AGENTBOARD_STATIC_DIR fingerprint (either name, E10) — the daemon may be the user's own
   // shared server, and a NODE_ENV they set deliberately must survive; only a
   // daemon whose global env carries our launcher's fingerprint gets scrubbed.
   // Call once at startup, not per refresh tick (each unset is a synchronous
@@ -272,7 +272,7 @@ export class SessionManager {
       const eq = line.indexOf('=')
       if (eq <= 0) continue
       const name = line.slice(0, eq)
-      if (name === 'AGENTBOARD_STATIC_DIR') fingerprint = true
+      if (STATIC_DIR_NAMES.includes(name)) fingerprint = true
       if (isLeakedLaunchEnvVar(name)) leaked.push(name)
     }
     if (!fingerprint) return []
@@ -747,7 +747,7 @@ export class SessionManager {
           this.now
         )
         // For external sessions, use session name as display name (more meaningful than window name).
-        // With AGENTBOARD_PREFER_WINDOW_NAME=true, use window name when distinct from session name.
+        // With KAWAI_PREFER_WINDOW_NAME=true, use window name when distinct from session name.
         const displayName = source === 'external'
           ? resolveExternalDisplayName(sessionName, window.name, config.preferWindowName)
           : window.name

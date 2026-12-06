@@ -74,13 +74,13 @@ export function fixtureManager(root: string, events: Map<string, ChatEvent[]>) {
 
 /** Point CLAUDE_CONFIG_DIR at the root and shorten fixture holds; returns the restore. */
 export function fixtureEnv(root: string, holdMs = '600') {
-  const prior = { config: process.env.CLAUDE_CONFIG_DIR, hold: process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS }
+  const prior = { config: process.env.CLAUDE_CONFIG_DIR, hold: process.env.KAWAI_CHAT_FIXTURE_HOLD_MS }
   process.env.CLAUDE_CONFIG_DIR = path.join(root, 'claude')
-  process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = holdMs
+  process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = holdMs
   return () => {
     if (prior.config === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = prior.config
-    if (prior.hold === undefined) delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-    else process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = prior.hold
+    if (prior.hold === undefined) delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+    else process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = prior.hold
   }
 }

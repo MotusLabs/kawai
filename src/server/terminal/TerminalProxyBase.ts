@@ -11,18 +11,19 @@ import type {
   WaitFn,
 } from './types'
 import { TerminalState } from './types'
+import { readEnv } from '../env'
 
-// Advertise DEC 2026 synchronized-update support for agentboard's own tmux
+// Advertise DEC 2026 synchronized-update support for Kawai's own tmux
 // client via `tmux -T sync`. tmux then wraps redraws in \x1b[?2026h/l frame
 // markers instead of stripping the ones fullscreen apps (Claude Code
 // no-flicker) emit; without them, multi-read repaints reach xterm.js as
 // unmarked fragments and tear mid-frame (issue #158). xterm.js >= 6 holds
-// rendering between the markers. AGENTBOARD_TMUX_SYNC=0 to disable.
+// rendering between the markers. KAWAI_TMUX_SYNC=0 to disable.
 // Read per call (not a module constant) so tests can exercise the opt-out.
 export function syncFeatureEnabled(): boolean {
   return (
-    process.env.AGENTBOARD_TMUX_SYNC !== '0' &&
-    process.env.AGENTBOARD_TMUX_SYNC !== 'false'
+    readEnv('TMUX_SYNC') !== '0' &&
+    readEnv('TMUX_SYNC') !== 'false'
   )
 }
 

@@ -85,7 +85,7 @@ export default function App() {
   // Audio priming and the server information fetch (useAppEnvironment.ts).
   const serverInfo = useAppEnvironment(connectionEpoch)
   // Empty defaultProjectDir means "not set" — fall back to the server's
-  // AGENTBOARD_PROJECT_DIR, then its working directory, when pre-filling the
+  // KAWAI_PROJECT_DIR, then its working directory, when pre-filling the
   // New Session dialog.
   const serverDefaultProjectDir = serverInfo?.defaultProjectDir || serverInfo?.cwd || ''
   const effectiveDefaultProjectDir = defaultProjectDir || serverDefaultProjectDir

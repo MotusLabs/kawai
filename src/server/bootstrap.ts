@@ -64,6 +64,7 @@ import type { TerminalAttachContext } from './ws/terminalAttach'
 import { clearAttachDedup } from './ws/terminalProxy'
 import { handleMessage, type MessageRouterContext } from './ws/messageRouter'
 import { createServerFetch, createWebSocketHandlers } from './ws/socketHandlers'
+import { readEnv } from './env'
 
 export function startServer(): void {
   // 1. Preflight: port free, tmux present, terminal mode resolved.
@@ -486,7 +487,7 @@ export function startServer(): void {
 
   app.route('/api', createPasteRoutes())
 
-  const staticDir = process.env.AGENTBOARD_STATIC_DIR || './dist/client'
+  const staticDir = readEnv('STATIC_DIR') || './dist/client'
   app.use('/*', staticAssetsMiddleware(staticDir))
 
   // 8. WebSocket routing and Bun.serve; Bun.serve opens only after every

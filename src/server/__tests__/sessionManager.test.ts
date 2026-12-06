@@ -1599,7 +1599,7 @@ describe('SessionManager', () => {
       now: () => 1700000000000,
     })
 
-    // Default config (no AGENTBOARD_CLAUDE_NO_FLICKER override) -> injection on.
+    // Default config (no KAWAI_CLAUDE_NO_FLICKER override) -> injection on.
     const created = manager.createWindow(tempDir, 'fs-window', 'claude')
 
     const newSessionCall = runner.calls.find(

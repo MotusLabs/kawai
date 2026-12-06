@@ -10,7 +10,7 @@ import { archiveChat, killChat, toggleDebug } from './support/chatHeader'
 
 test.describe.configure({ mode: 'serial' })
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 const LONG_NAME = 'Transcript layout walkthrough with a deliberately long chat name that has to wrap'
 

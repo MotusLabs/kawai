@@ -4,7 +4,7 @@
 // development chat fixture's isolated data (V5): the ordinary pass skips it.
 import { expect, test } from '@playwright/test'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 const endpoint = '/api/settings/credentials'
 const NAME = 'PCS_E2E_MODEL'

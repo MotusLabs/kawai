@@ -12,6 +12,7 @@ import { resolveProjectPath } from './paths'
 import { DatabaseBackups } from './dbSafety/backups'
 import { migrateSchema, type Migration } from './dbSafety/migrations'
 import { compactDatabase, startIncremental } from './dbSafety/compaction'
+import { readEnv } from './env'
 
 export interface AgentSessionRecord {
   id: number
@@ -179,11 +180,9 @@ const DEFAULT_DATA_DIR = path.join(
   '.agentboard'
 )
 const DEFAULT_DB_PATH = path.join(DEFAULT_DATA_DIR, 'agentboard.db')
-const DB_PATH_ENV = 'AGENTBOARD_DB_PATH'
-
-/** The database path from AGENTBOARD_DB_PATH, or the default data dir. */
+/** The database path from KAWAI_DB_PATH (read through env.ts), or the default data dir. */
 function resolveDbPath(): string {
-  const envPath = process.env[DB_PATH_ENV]?.trim()
+  const envPath = readEnv('DB_PATH')?.trim()
   const resolvedEnvPath =
     envPath && envPath !== ':memory:' ? resolveProjectPath(envPath) : envPath
   return resolvedEnvPath ?? DEFAULT_DB_PATH

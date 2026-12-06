@@ -11,8 +11,8 @@ const bunAny = Bun as typeof Bun & {
 const originalServe = bunAny.serve
 const originalSpawnSync = bunAny.spawnSync
 const originalSetInterval = globalThis.setInterval
-const originalMatchWorker = process.env.AGENTBOARD_LOG_MATCH_WORKER
-const originalDbPath = process.env.AGENTBOARD_DB_PATH
+const originalMatchWorker = process.env.KAWAI_LOG_MATCH_WORKER
+const originalDbPath = process.env.KAWAI_DB_PATH
 let tempDbPath: string | null = null
 
 const serveCalls: Array<{ port: number }> = []
@@ -25,12 +25,12 @@ describe('server entrypoint', () => {
       .toString(36)
       .slice(2, 8)}`
     tempDbPath = path.join(os.tmpdir(), `agentboard-${suffix}.db`)
-    process.env.AGENTBOARD_DB_PATH = tempDbPath
+    process.env.KAWAI_DB_PATH = tempDbPath
   })
 
   beforeEach(() => {
     serveCalls.length = 0
-    process.env.AGENTBOARD_LOG_MATCH_WORKER = 'false'
+    process.env.KAWAI_LOG_MATCH_WORKER = 'false'
     
     // Default mock: port not in use
     spawnSyncImpl = () =>
@@ -92,16 +92,16 @@ afterAll(() => {
   bunAny.spawnSync = originalSpawnSync
   globalThis.setInterval = originalSetInterval
   if (originalDbPath === undefined) {
-    delete process.env.AGENTBOARD_DB_PATH
+    delete process.env.KAWAI_DB_PATH
   } else {
-    process.env.AGENTBOARD_DB_PATH = originalDbPath
+    process.env.KAWAI_DB_PATH = originalDbPath
   }
   if (tempDbPath) {
     fs.rm(tempDbPath, { force: true }).catch(() => {})
   }
   if (originalMatchWorker === undefined) {
-    delete process.env.AGENTBOARD_LOG_MATCH_WORKER
+    delete process.env.KAWAI_LOG_MATCH_WORKER
   } else {
-    process.env.AGENTBOARD_LOG_MATCH_WORKER = originalMatchWorker
+    process.env.KAWAI_LOG_MATCH_WORKER = originalMatchWorker
   }
 })
