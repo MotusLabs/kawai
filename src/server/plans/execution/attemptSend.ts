@@ -134,7 +134,7 @@ export function commitAttemptInsert(deps: { executions: ExecutionStore; plans: P
     const execution = deps.executions.execution(input.executionId)
     const change = deps.executions.change(input.executionId, input.change)
     if (execution === null || change === null || change.state === 'cancelled' || change.state === 'landed') return null
-    if ((deps.executions.attemptSummary(input.executionId, input.change).newest?.id ?? null) !== read.newestId) return null
+    if ((deps.executions.latestAttemptFacts(input.executionId, input.change)?.id ?? null) !== read.newestId) return null
     if ((deps.executions.rounds(input.executionId, input.change).at(-1)?.id ?? null) !== read.roundId) return null
     if (deps.taskRevisionOf(facts.taskId) !== read.taskRevision) return null
     const content = deps.plans.revision(execution.planId, execution.revision)?.content

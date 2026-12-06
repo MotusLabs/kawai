@@ -107,6 +107,10 @@ function tapped<T>(body: (executions: ExecutionStore, statements: string[]) => T
 }
 const loadsPayload = (sql: string): boolean => /^\s*(?:select|with)\b/i.test(sql) && /\bplan_execution_attempts\b/i.test(sql)
   && (/manifest_json/i.test(sql) || sql.replace(/count\s*\(\s*\*\s*\)/gi, '').includes('*'))
+/** A statement that returns rows of the attempts table. */
+const attemptRead = (sql: string): boolean => /^\s*(?:select|with)\b/i.test(sql) && /\bplan_execution_attempts\b/i.test(sql)
+/** The store's newest-facts statement: the newest row's six leading columns, no count and no manifest (task a8a333dc, review F1). */
+const NEWEST_FACTS = 'SELECT id, execution_id, change, number, kind, assignment_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1'
 
 async function supervise(planId: string, change: string) {
   return readPlanSupervision(reads(), teamId(), planId, NOW).find(entry => entry.change === change)!
@@ -322,6 +326,26 @@ describe('the agent-held stage (O3′)', () => {
     expect(poisoned.value.attempt).toEqual({ kind: 'fix', status: 'owed' })
     expect(poisoned.value.statements.filter(loadsPayload)).toEqual([])
     expect(poisoned.value.statements.some(sql => /\bplan_execution_attempts\b/i.test(sql))).toBe(true)
+  })
+
+  test('the supervision read counts no attempt: its query is the newest row\'s facts alone, one statement for each change of the execution and the same in a second read', async () => {
+    const { planId, executionId } = await started()
+    const { taskId } = await implementing(executionId, planId)
+    // Many attempts on the change: the reader's work must not grow with them.
+    for (let number = 0; number < 12; number += 1) {
+      executions.insertAttempt({ executionId, change: 'api', kind: number === 11 ? 'fix' : 'implement', assignmentId: null, manifest: manifest(executionId, taskId), manifestHash: 'mh' })
+    }
+    const before = await supervise(planId, 'api')
+    const tappedAgain = tapped((executions, statements) => ({
+      read: readPlanSupervision({ ...reads(), executions }, teamId(), planId, NOW).find(entry => entry.change === 'api')!,
+      attempt: readSupervisionInputs({ ...reads(), executions }, teamId(), planId)!.inputs.find(entry => entry.change === 'api')!.attempt,
+      statements,
+    }))
+    expect(tappedAgain.value.read).toEqual(before)
+    expect(tappedAgain.value.attempt).toEqual({ kind: 'fix', status: 'owed' })
+    // The execution has two changes; each read sends one statement a change: the newest facts, with no COUNT and no manifest.
+    expect(tappedAgain.value.statements.filter(attemptRead)).toEqual([NEWEST_FACTS, NEWEST_FACTS, NEWEST_FACTS, NEWEST_FACTS])
+    expect(tappedAgain.value.statements.some(sql => /count\s*\(/i.test(sql) && /\bplan_execution_attempts\b/i.test(sql))).toBe(false)
   })
 
   test('a gating change whose update attempt went out is agent-held at the attempt', async () => {

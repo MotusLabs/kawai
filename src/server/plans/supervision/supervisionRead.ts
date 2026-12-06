@@ -173,7 +173,7 @@ function readInputs(reads: SupervisionReads, teamId: string, planId: string): Pl
       // O3′ (revision-control PR E): the one agent-held predicate. An owed
       // newest attempt names no holder — the outstanding assignment would be
       // the previous stage's, so the instruction reads null instead.
-      const newest = reads.executions.attemptSummary(execution.id, entry.change).newest
+      const newest = reads.executions.latestAttemptFacts(execution.id, entry.change)
       const attempt = newest === null ? null : {
         kind: newest.kind,
         status: attemptStatus(newest, taskAssignments, reads.executions.rounds(execution.id, entry.change)),

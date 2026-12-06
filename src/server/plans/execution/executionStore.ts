@@ -18,7 +18,7 @@ import { logger } from '../../logger'
 import type { AttemptKind, AttemptManifest, CiCheck, ExecutionOutcome } from '../../../shared/planExecution'
 import {
   attemptFacts, attemptMetadataOf, changeHolderId, mapAttempt, mapAttemptFacts, mapAttemptMetadata, mapChange, mapExecution, mapLanding, mapRound, mapSlot,
-  type AttemptMetadata, type AttemptRow, type AttemptSummary, type ChangeRow, type ExecutionRow, type LandingRow, type RoundRow, type SlotRow,
+  type AttemptFacts, type AttemptMetadata, type AttemptRow, type AttemptSummary, type ChangeRow, type ExecutionRow, type LandingRow, type RoundRow, type SlotRow,
 } from './executionRows'
 import { ExecutionConflict, mapConstraint, patchAssignments, type ChangeGuard, type ChangePatch, type NewExecution } from './executionPatch'
 import { ExecutionEffectStore } from './executionEffectStore'
@@ -304,6 +304,13 @@ export class ExecutionStore extends ExecutionEffectStore {
   attemptCount(executionId: string, change: string): number {
     const current = this.fallbackRows(executionId, change)
     return current === null ? this.one(row => Number(row.total), 'SELECT COUNT(*) AS total FROM plan_execution_attempts WHERE execution_id = ? AND change = ?', executionId, change) ?? 0 : current.length
+  }
+
+  /** The change's newest current attempt's facts alone — no count and no manifest (a reader that uses the newest row only). */
+  latestAttemptFacts(executionId: string, change: string): AttemptFacts | null {
+    const current = this.fallbackRows(executionId, change)
+    return current === null ? this.one(mapAttemptFacts, 'SELECT id, execution_id, change, number, kind, assignment_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1', executionId, change)
+      : current.map(attemptFacts).at(-1) ?? null
   }
 
   /** The current attempt `attemptId`'s metadata — its row without the manifest — or null when the change has no such current attempt (the view's visible round, executionView.ts). */

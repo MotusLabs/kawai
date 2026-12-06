@@ -83,6 +83,7 @@ const loadsPayload = (statement: string): boolean => {
 // projections and the full reader's one statement.
 const GATE = "SELECT task_id FROM plan_execution_publication_changes WHERE execution_id = ? AND change = ? AND class = 'removed' AND task_id IS NOT NULL"
 const SUMMARY = 'SELECT (SELECT COUNT(*) FROM plan_execution_attempts WHERE execution_id = ? AND change = ?) AS total, id, execution_id, change, number, kind, assignment_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1'
+const FACTS = 'SELECT id, execution_id, change, number, kind, assignment_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1'
 const COUNT = 'SELECT COUNT(*) AS total FROM plan_execution_attempts WHERE execution_id = ? AND change = ?'
 const METADATA = 'SELECT id, execution_id, change, number, kind, assignment_id, manifest_hash, created_at FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND id = ?'
 const NEWEST = 'SELECT id, execution_id, change, number, kind, assignment_id, manifest_json, manifest_hash, created_at FROM plan_execution_attempts WHERE execution_id = ? AND change = ? ORDER BY number DESC LIMIT 1'
@@ -264,6 +265,7 @@ describe('the snapshot and the view read attempts without their manifests (A1, I
       ['prepare: INSERT INTO plan_execution_attempts (id) VALUES (?) RETURNING *', true],
       [`prepare: ${COUNT}`, false],
       [`prepare: ${SUMMARY}`, false],
+      [`prepare: ${FACTS}`, false],
       [`prepare: ${METADATA}`, false],
       ['prepare: INSERT INTO plan_execution_attempts (id, manifest_json) VALUES (?, ?)', false],
       ['prepare: UPDATE plan_execution_attempts SET assignment_id = ? WHERE id = ?', false],
@@ -296,6 +298,20 @@ describe('the snapshot and the view read attempts without their manifests (A1, I
     expect(tap.read(store => [store.attemptCount(world.executionId, 'api'), store.latestAttemptForChange(world.executionId, 'api')])).toEqual({
       value: [0, null], statements: sent(GATE, COUNT, GATE, NEWEST),
     })
+  })
+
+  test('the newest row\'s facts are read alone, with no count: with every stored payload undecodable they equal the full reader\'s last row\'s, and the statement counts no attempt and selects no manifest', async () => {
+    const world = await owedFixWorld()
+    const before = wired.executions.attempts(world.executionId, 'ui')
+    const newest = before.at(-1)
+    poison(world.executionId, false)
+    const tap = new TappedStore(wired.bench.db.db)
+    const facts = tap.read(store => store.latestAttemptFacts(world.executionId, 'ui'))
+    expect(facts.value).toEqual(newest ? factsOf(newest) : null)
+    expect(facts.statements.filter(attemptRead)).toEqual(sent(FACTS))
+    expect(facts.statements.some(statement => /count\s*\(/i.test(sqlOf(statement)))).toBe(false)
+    // A change with no attempt: no newest row, and still nothing counted or selected.
+    expect(tap.read(store => store.latestAttemptFacts(world.executionId, 'api'))).toEqual({ value: null, statements: sent(GATE, FACTS) })
   })
 
   // @covers: plan-revision-apply › Each choice publishes or dispatches as recorded › A removed change is cancelled
@@ -350,26 +366,27 @@ describe('the snapshot and the view read attempts without their manifests (A1, I
     const tap = new TappedStore(wired.bench.db.db)
     const ids = () => (wired.bench.db.db.prepare("SELECT id FROM plan_execution_attempts WHERE execution_id = ? AND change = 'ui' ORDER BY number").all(executionId) as Array<{ id: string }>).map(row => row.id)
     /**
-     * Every narrowed read beside `attempts()`: the same count, newest facts, newest row and per-id rows.
+     * Every narrowed read beside `attempts()`: the same count, newest facts — counted and alone — newest row and per-id rows.
      * On the common path the newest row's manifest is the one payload selected; off it each narrowed read is the full reader's own statement.
      */
     const expectNarrowed = (common: boolean) => {
       const all = ids()
       const read = tap.read(store => ({
-        summary: store.attemptSummary(executionId, 'ui'), count: store.attemptCount(executionId, 'ui'), newestRow: store.latestAttemptForChange(executionId, 'ui'),
+        summary: store.attemptSummary(executionId, 'ui'), count: store.attemptCount(executionId, 'ui'), facts: store.latestAttemptFacts(executionId, 'ui'), newestRow: store.latestAttemptForChange(executionId, 'ui'),
         metadata: all.map(id => store.attemptMetadata(executionId, 'ui', id)),
       }))
       const current = wired.executions.attempts(executionId, 'ui')
       const newest = current.at(-1)
       expect(read.value.summary).toEqual({ count: current.length, newest: newest ? factsOf(newest) : null })
       expect(read.value.count).toBe(current.length)
+      expect(read.value.facts).toEqual(newest ? factsOf(newest) : null)
       expect(read.value.newestRow).toEqual(newest ?? null)
       expect(read.value.metadata).toEqual(all.map(id => {
         const row = current.find(entry => entry.id === id)
         return row ? withoutManifest(row) : null
       }))
-      // Off the common path each of the four reads, and every per-id metadata read, is the full reader's own statement.
-      expect(read.statements.filter(loadsPayload)).toEqual(common ? sent(NEWEST) : sent(...Array.from({ length: 3 + all.length }, () => FULL)))
+      // Off the common path each of the five reads, and every per-id metadata read, is the full reader's own statement.
+      expect(read.statements.filter(loadsPayload)).toEqual(common ? sent(NEWEST) : sent(...Array.from({ length: 4 + all.length }, () => FULL)))
       return { count: current.length, numbers: current.map(row => row.number) }
     }
     expect(expectNarrowed(true)).toEqual({ count: 2, numbers: [1, 2] })

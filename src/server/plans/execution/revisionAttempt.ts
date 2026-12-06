@@ -63,7 +63,7 @@ export async function dispatchRevisionAttempt(deps: RoundDeps, changeRow: { exec
   if (!revisionPending(deps, changeRow.taskId, round)) return false
   const before = store.change(changeRow.executionId, changeRow.change)
   if (before === null || store.execution(changeRow.executionId) === null) return false
-  const newestId = store.attemptSummary(changeRow.executionId, changeRow.change).newest?.id ?? null
+  const newestId = store.latestAttemptFacts(changeRow.executionId, changeRow.change)?.id ?? null
   const mintable = before.worktree !== null && before.baselineCommit !== null && before.taskId !== null
   const facts = mintable ? await gatherStartFacts(before.worktree!, before.baselineCommit!) : null
   const dispatch: DispatchDeps = { team: deps.team, executions: store, plans: deps.plans, tasks: deps.tasks, assignments: deps.assignments, results: deps.results }
@@ -77,7 +77,7 @@ export async function dispatchRevisionAttempt(deps: RoundDeps, changeRow: { exec
     if (current === null || current === undefined || change === null) return null
     if (current.outcome === 'superseded' || store.rounds(changeRow.executionId, changeRow.change).at(-1)?.id !== round.id) return null
     if (!revisionPending(deps, changeRow.taskId, current)) return null
-    if ((store.attemptSummary(changeRow.executionId, changeRow.change).newest?.id ?? null) !== newestId) return null
+    if ((store.latestAttemptFacts(changeRow.executionId, changeRow.change)?.id ?? null) !== newestId) return null
     // From a settled branch update (review F9): the change still settling
     // that update at the generation the follow-on read, its effect done, and
     // the execution running and owning it — else nothing is written, and the

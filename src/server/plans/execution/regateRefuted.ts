@@ -81,7 +81,7 @@ export function regateFacts(deps: Pick<RegateDeps, 'executions' | 'tasks'>, chan
   if (!task) return null
   const rounds = deps.executions.rounds(change.executionId, change.change)
   const newest = rounds.at(-1) ?? null
-  const attempt = deps.executions.attemptSummary(change.executionId, change.change).newest
+  const attempt = deps.executions.latestAttemptFacts(change.executionId, change.change)
   const result = newest ? deps.tasks.results.get(newest.resultId) : null
   return {
     newest,
@@ -101,7 +101,7 @@ export function regateRefuted(deps: RegateDeps, change: ChangeRow): boolean {
   const facts = regateFacts(deps, change)
   if (facts === null || regateRefusal(facts) !== null) return false
   const failed = facts.newest as RoundRow
-  const attempt = deps.executions.attemptSummary(change.executionId, change.change).newest!
+  const attempt = deps.executions.latestAttemptFacts(change.executionId, change.change)!
   const taskId = change.taskId!
   return deps.tasks.atomically(() => {
     const current = deps.executions.change(change.executionId, change.change)

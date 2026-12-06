@@ -115,7 +115,7 @@ export async function applyRoundStage(deps: RoundDeps, changeRow: { executionId:
   const entry = revision?.content.changes.find(candidate => candidate.change === changeRow.change) ?? null
 
   if (stage.kind === 'result' && stage.resultId !== null) {
-    const attempt = store.attemptSummary(changeRow.executionId, changeRow.change).newest
+    const attempt = store.latestAttemptFacts(changeRow.executionId, changeRow.change)
     if (attempt === null) return
     const commit = deps.tasks.store.results.get(stage.resultId)?.commit
     if (commit === null || commit === undefined) return
