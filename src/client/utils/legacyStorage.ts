@@ -4,13 +4,16 @@
 // wrappers: `safeStorage.setItem` swallows a failed write into a per-tab
 // memory copy that does not survive a reload, while `removeItem` would still
 // delete the persistent legacy key. A legacy key is removed only after
-// `localStorage.getItem(next)` reads back the bytes this call wrote (or a
-// value already stored under the new key, K3). A failed or unconfirmed write
-// never removes either key (`retained`): a read-back that differs cannot prove
-// the new key's bytes are this call's (another tab may have written them), so
-// they stay too. For the rest of that load the stores' persist storage reads
-// the legacy bytes first (`withLegacyFallback`), so the settings stay in
-// effect, and the next load tries again.
+// `localStorage.getItem(next)` reads back the bytes this call wrote, or when
+// the new key already holds a usable persist value (K3). A failed or
+// unconfirmed write never removes either key (`retained`): a read-back that
+// differs cannot prove the new key's bytes are this call's (another tab may
+// have written them), so they stay too. A new key that is not a usable persist
+// value (an altered write, for example) never displaces the legacy one either
+// (K3a): both stay, on this load and every later one until the new key holds
+// a usable value. For the rest of a load with a `retained` key the stores'
+// persist storage reads the legacy bytes first (`withLegacyFallback`), so the
+// settings stay in effect, and the next load tries again.
 import type { StateStorage } from 'zustand/middleware'
 import { safeStorage } from './storage'
 
@@ -19,11 +22,11 @@ export type StorageKeyOutcome =
   | 'unavailable'
   /** No legacy key (K1, K4). */
   | 'none'
-  /** The new key already existed; the legacy key was removed (K3). */
+  /** The new key already held a usable persist value; the legacy key was removed (K3). */
   | 'kept-new'
   /** Copied, read back equal, legacy removed (K2, K6). */
   | 'migrated'
-  /** The write threw or the read-back was absent or differed; no key removed (K8, K9). */
+  /** The write threw, the read-back was absent or differed, or the existing new key is unusable; no key removed (K3a, K8, K9). */
   | 'retained'
 
 /** New keys whose copy was `retained` in this page load; their stores hydrate the legacy bytes. */
@@ -63,6 +66,21 @@ export function migrateStorageKey(
   return outcome
 }
 
+/**
+ * Whether `bytes` is a value a persist store can hydrate from: JSON whose
+ * `state` is an object, the envelope zustand's `persist` writes (K3, K3a).
+ */
+export function isUsablePersistValue(bytes: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(bytes)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false
+    const state = (parsed as { state?: unknown }).state
+    return typeof state === 'object' && state !== null && !Array.isArray(state)
+  } catch {
+    return false
+  }
+}
+
 function copyStorageKey(legacy: string, next: string, storage: PersistentStorage | null): StorageKeyOutcome {
   if (!storage) return 'unavailable'
   let legacyValue: string | null
@@ -74,6 +92,8 @@ function copyStorageKey(legacy: string, next: string, storage: PersistentStorage
   } catch {
     return 'unavailable'
   }
+  // An unusable new value keeps both keys, so the readable legacy bytes stay in effect (K3a).
+  if (nextValue !== null && !isUsablePersistValue(nextValue)) return 'retained'
   if (nextValue === null) {
     try {
       storage.setItem(next, legacyValue)
@@ -103,7 +123,7 @@ export function migrateLegacyStorageKeys(
 /**
  * Persist storage for a renamed key: reads `next`, falling back to the legacy
  * key's bytes while `next` is absent; when this load's copy was `retained`
- * (K8, K9) it reads the legacy bytes first, whatever `next` holds. Writes and
+ * (K3a, K8, K9) it reads the legacy bytes first, whatever `next` holds. Writes and
  * removals go to `next` only, so the legacy key stays until a later load
  * confirms the copy.
  */

@@ -1,4 +1,4 @@
-// legacyStorage.test.ts - Table K (K1–K6, K8, K9) verbatim for the browser
+// legacyStorage.test.ts - Table K (K1–K6, K3a, K8, K9) verbatim for the browser
 // storage key rename (rename-agentboard-to-kawai Decision 7), over a fake
 // persistent `localStorage` whose `setItem` can throw `QuotaExceededError`,
 // silently drop or alter the write, or race another tab's write, while
@@ -73,6 +73,9 @@ const TABLE_K: Row[] = [
   { id: 'K1', next: NEW_BYTES, legacy: null, outcome: 'none', hydrates: NEW_BYTES, after: { next: NEW_BYTES, legacy: null } },
   { id: 'K2', next: null, legacy: LEGACY_BYTES, outcome: 'migrated', hydrates: LEGACY_BYTES, after: { next: LEGACY_BYTES, legacy: null } },
   { id: 'K3', next: NEW_BYTES, legacy: LEGACY_BYTES, outcome: 'kept-new', hydrates: NEW_BYTES, after: { next: NEW_BYTES, legacy: null } },
+  { id: 'K3a (altered new value)', next: `${LEGACY_BYTES}#`, legacy: LEGACY_BYTES, outcome: 'retained', hydrates: LEGACY_BYTES, after: { next: `${LEGACY_BYTES}#`, legacy: LEGACY_BYTES } },
+  { id: 'K3a (malformed new value)', next: MALFORMED, legacy: LEGACY_BYTES, outcome: 'retained', hydrates: LEGACY_BYTES, after: { next: MALFORMED, legacy: LEGACY_BYTES } },
+  { id: 'K3a (no state object)', next: '{"version":7}', legacy: LEGACY_BYTES, outcome: 'retained', hydrates: LEGACY_BYTES, after: { next: '{"version":7}', legacy: LEGACY_BYTES } },
   { id: 'K4', next: null, legacy: null, outcome: 'none', hydrates: null, after: { next: null, legacy: null } },
   { id: 'K5 (getItem throws)', next: NEW_BYTES, legacy: LEGACY_BYTES, unavailable: 'throws', outcome: 'unavailable', hydrates: null, after: { next: NEW_BYTES, legacy: LEGACY_BYTES } },
   { id: 'K5 (no localStorage)', next: null, legacy: null, unavailable: 'missing', outcome: 'unavailable', hydrates: null, after: { next: null, legacy: null } },
@@ -93,7 +96,7 @@ function seed(row: Row): FakeStorage {
 describe('migrateStorageKey — table K', () => {
   // @covers: runtime-naming › Browser settings carry over to the Kawai storage keys › Settings survive the upgrade
   // @covers: runtime-naming › Browser settings carry over to the Kawai storage keys › New key is never overwritten
-  test('table K rows K1-K6, K8, K9 hold verbatim', () => {
+  test('table K rows K1-K6, K3a, K8, K9 hold verbatim', () => {
     for (const row of TABLE_K) {
       const fake = seed(row)
       if (row.unavailable === 'missing') delete globalAny.localStorage
@@ -114,6 +117,8 @@ describe('migrateStorageKey — table K', () => {
         expect({ row: row.id, writes: fake.writes, removals: fake.removals }).toEqual({ row: row.id, writes: [], removals: [] })
       }
       if (row.outcome === 'kept-new') expect({ row: row.id, writes: fake.writes }).toEqual({ row: row.id, writes: [] })
+      // K3a: an existing new value is never written over and nothing is removed.
+      if (row.id.startsWith('K3a')) expect({ row: row.id, writes: fake.writes, removals: fake.removals }).toEqual({ row: row.id, writes: [], removals: [] })
     }
   })
 
@@ -144,7 +149,7 @@ describe('migrateStorageKey — table K', () => {
     expect({ next: fake.map.get(NEXT), legacy: fake.map.get(LEGACY) }).toEqual({ next: OTHER_TAB_BYTES, legacy: LEGACY_BYTES })
     expect(fake.removals).toEqual([])
     expect(withLegacyFallback(safeStorage, LEGACY).getItem(NEXT)).toBe(LEGACY_BYTES)
-    // The next load finds the new key present (K3): it keeps it and drops the legacy key.
+    // The valid-new control: the next load finds a usable new value (K3), keeps it, and drops the legacy key.
     resetRetainedKeys()
     fake.setMode = 'ok'
     expect(migrateStorageKey(LEGACY, NEXT)).toBe('kept-new')
@@ -155,8 +160,8 @@ describe('migrateStorageKey — table K', () => {
   test('the four keys migrate independently', () => {
     const fake = new FakeStorage()
     fake.map.set('agentboard-theme', '{"state":{"theme":"light"},"version":0}')
-    fake.map.set('kawai-workspace', 'new-ws')
-    fake.map.set('agentboard-workspace', 'old-ws')
+    fake.map.set('kawai-workspace', '{"state":{"leftPaneFraction":0.4},"version":0}')
+    fake.map.set('agentboard-workspace', '{"state":{"leftPaneFraction":0.3},"version":0}')
     globalAny.localStorage = fake
     expect(migrateLegacyStorageKeys()).toEqual({
       'kawai-settings': 'none',
@@ -168,7 +173,7 @@ describe('migrateStorageKey — table K', () => {
       'agentboard-settings', 'agentboard-theme', 'agentboard-workspace', 'agentboard-session',
     ])
     expect(fake.map.get('kawai-theme')).toBe('{"state":{"theme":"light"},"version":0}')
-    expect(fake.map.get('kawai-workspace')).toBe('new-ws')
+    expect(fake.map.get('kawai-workspace')).toBe('{"state":{"leftPaneFraction":0.4},"version":0}')
     expect(fake.map.has('agentboard-workspace')).toBe(false)
   })
 

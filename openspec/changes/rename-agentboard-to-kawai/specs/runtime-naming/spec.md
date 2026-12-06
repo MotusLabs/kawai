@@ -170,15 +170,19 @@ When it discovers sessions on remote hosts, the server SHALL treat a remote sess
 - **THEN** its windows are listed as managed remote sessions, and the `agentboard-ws-*` sessions there are not listed
 
 ### Requirement: Browser settings carry over to the Kawai storage keys
-The client SHALL persist its settings, theme, workspace, and session selection under `kawai-settings`, `kawai-theme`, `kawai-workspace`, and `kawai-session`. Before reading a store, if the new key is missing and the legacy `agentboard-*` key exists, the client SHALL copy the value to the new key and remove the legacy key only after the copy reads back from persistent storage. If the copy cannot be confirmed, the client SHALL keep the legacy key and use its value.
+The client SHALL persist its settings, theme, workspace, and session selection under `kawai-settings`, `kawai-theme`, `kawai-workspace`, and `kawai-session`. Before reading a store, if the new key is missing and the legacy `agentboard-*` key exists, the client SHALL copy the value to the new key and remove the legacy key only after the copy reads back from persistent storage. If the copy is unconfirmed or the new value is unusable, the client SHALL keep both keys and use the legacy value.
 
 #### Scenario: Settings survive the upgrade
 - **WHEN** a browser with saved settings under `agentboard-settings` loads the renamed client
 - **THEN** the same settings are in effect, stored under `kawai-settings`, and `agentboard-settings` is gone
 
 #### Scenario: New key is never overwritten
-- **WHEN** both `kawai-theme` and `agentboard-theme` exist
+- **WHEN** both `kawai-theme` and `agentboard-theme` exist and `kawai-theme` holds a usable stored value
 - **THEN** `kawai-theme` is used unchanged
+
+#### Scenario: An unusable new value keeps the legacy settings
+- **WHEN** `agentboard-settings` holds readable settings and `kawai-settings` holds a value the store cannot use
+- **THEN** on every load both keys stay in persistent storage and the legacy settings are in effect
 
 #### Scenario: A failed copy keeps the legacy settings
 - **WHEN** `agentboard-settings` exists, `kawai-settings` does not, and writing to browser storage fails while reading and removing still work
