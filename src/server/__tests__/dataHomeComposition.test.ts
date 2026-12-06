@@ -22,7 +22,8 @@ afterEach(() => {
 
 /** The probe's environment: the disposable HOME and only the variables a row names. */
 function probeEnv(home: string, extra: Record<string, string> = {}): Record<string, string> {
-  return { HOME: home, PATH: process.env.PATH ?? '', TMPDIR: process.env.TMPDIR ?? '/tmp', ...extra }
+  // No transpiler cache: Bun would write it under the disposable HOME.
+  return { HOME: home, PATH: process.env.PATH ?? '', TMPDIR: process.env.TMPDIR ?? '/tmp', BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0', ...extra }
 }
 
 function runProbe(mode: 'open' | 'start', home: string, extra: Record<string, string> = {}): { exit: number; json: Record<string, unknown> | null; stderr: string } {
