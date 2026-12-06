@@ -2,13 +2,17 @@
 // the parent/subtask forest with search that keeps ancestors, marked matches,
 // and one row per task showing its status and — from the workspace read model
 // when it has arrived — its workflow stage beside it, the accountable party,
-// worktree, current waiting reason, and next action.
+// worktree, current waiting reason, and next action. The search also finds
+// a task by its id (team-task-id-search D2/D4): rows show the short id with
+// the matched prefix marked, and a task listed only because its id matched
+// says the filters would hide it.
 import type { Session } from '@shared/types'
 import type { TeamTaskSummary } from '@shared/teamTasks'
 import type { TeamTaskRow } from '@shared/teamWorkspace'
 import { constraintLabel } from '../../utils/waitingLabels'
 import { assignmentLabel } from './assignmentLabel'
 import { stageLabel } from './taskStageLabels'
+import { markedIdLength, parseTaskIdQuery, shortTaskId, taskIdMatches } from './taskIdQuery'
 import { actorLabel, sessionLabel } from './teamTaskLabels'
 
 /** One tree node: a task with the children whose parentId names it. */
@@ -38,21 +42,34 @@ export function buildTaskTree(tasks: TeamTaskSummary[]): TaskNode[] {
   return roots.map(nodeOf)
 }
 
-/** Whether a task's title or current direction contains the needle (D6). */
-function taskMatches(task: TeamTaskSummary, needle: string): boolean {
+/**
+ * Whether a task's title or current direction contains the needle (D6), or
+ * — added, never instead — the needle is an id query its id begins with.
+ */
+function taskMatches(task: TeamTaskSummary, needle: string, idQuery: string | null): boolean {
   if (!needle) return true
   const hay = `${task.title}\n${task.direction}`.toLowerCase()
-  return hay.includes(needle.toLowerCase())
+  return hay.includes(needle.toLowerCase()) || (idQuery !== null && taskIdMatches(task.id, idQuery))
 }
 
 /** The search keeps a matching task's ancestors, so the tree stays connected. */
 export function filterTree(nodes: TaskNode[], needle: string): TaskNode[] {
   if (!needle) return nodes
+  const idQuery = parseTaskIdQuery(needle)
   const keep = (node: TaskNode): TaskNode | null => {
     const children = node.children.map(child => keep(child)).filter((child): child is TaskNode => child !== null)
-    return children.length > 0 || taskMatches(node.task, needle) ? { task: node.task, children } : null
+    return children.length > 0 || taskMatches(node.task, needle, idQuery) ? { task: node.task, children } : null
   }
   return nodes.map(keep).filter((node): node is TaskNode => node !== null)
+}
+
+/** The short id, its matched prefix marked under an id search (D4). */
+export function TaskIdLabel({ id, needle }: { id: string; needle: string }) {
+  const label = shortTaskId(id)
+  const marked = needle ? markedIdLength(id, needle) : 0
+  return <span className="font-mono" data-testid="task-id" title={id}>
+    {marked > 0 ? <><mark data-testid="task-id-match">{label.slice(0, marked)}</mark>{label.slice(marked)}</> : label}
+  </span>
 }
 
 /** Text with the needle's first occurrence marked (5.5). */
@@ -115,7 +132,7 @@ function WorkflowLines({ row, sessions }: { row: TeamTaskRow; sessions: Session[
 }
 
 /** One tree row with its nested subtasks; a collapsed parent hides them and states their count. */
-export function TaskRow({ node, needle, depth, sessions, rows, collapsedParents, searching, onToggleParent, onSelect }: {
+export function TaskRow({ node, needle, depth, sessions, rows, collapsedParents, searching, outsideFilters, onToggleParent, onSelect }: {
   node: TaskNode
   needle: string
   depth: number
@@ -124,6 +141,8 @@ export function TaskRow({ node, needle, depth, sessions, rows, collapsedParents,
   rows: ReadonlyMap<string, TeamTaskRow>
   collapsedParents: Set<string>
   searching: boolean
+  /** Tasks listed only because the search names their id; the filters would hide them (D2). */
+  outsideFilters: ReadonlySet<string>
   onToggleParent: (taskId: string) => void
   onSelect: (taskId: string) => void
 }) {
@@ -142,9 +161,12 @@ export function TaskRow({ node, needle, depth, sessions, rows, collapsedParents,
         </button>}
       </div>
       <p className="text-sm text-secondary">
-        <span data-testid="task-status">{task.status}</span> · created by {actorLabel(task.creator, sessions)}
+        <TaskIdLabel id={task.id} needle={needle} /> · <span data-testid="task-status">{task.status}</span> · created by {actorLabel(task.creator, sessions)}
         {task.parentId ? ' · subtask' : ''}
       </p>
+      {outsideFilters.has(task.id) && <p className="text-sm text-secondary" data-testid="task-outside-filters">
+        Hidden by the current filters — shown because the search names its id
+      </p>}
       <p className="text-sm text-secondary" data-testid="task-direction-line">
         <MarkedText {...directionLine(task.direction, needle)} />
       </p>
@@ -159,6 +181,6 @@ export function TaskRow({ node, needle, depth, sessions, rows, collapsedParents,
       </p>}
     </article>
     {!collapsed && children.map(child => <TaskRow key={child.task.id} node={child} needle={needle} depth={depth + 1}
-      sessions={sessions} rows={rows} collapsedParents={collapsedParents} searching={searching} onToggleParent={onToggleParent} onSelect={onSelect} />)}
+      sessions={sessions} rows={rows} collapsedParents={collapsedParents} searching={searching} outsideFilters={outsideFilters} onToggleParent={onToggleParent} onSelect={onSelect} />)}
   </>
 }
