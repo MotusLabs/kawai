@@ -3,6 +3,8 @@ import path from 'node:path'
 import { resolveProjectPath } from './paths'
 import { parseChatProviderEnv } from './chat/chatProviderEnv'
 import { isEnvSet, readEnv } from './env'
+import { homeFileNames } from './dataHome'
+import { servedHome } from './dbSafety/dataHomeResolve'
 
 const terminalModeRaw = process.env.TERMINAL_MODE
 const terminalMode =
@@ -85,8 +87,11 @@ const logLevelRaw = process.env.LOG_LEVEL?.toLowerCase()
 const logLevel = ['debug', 'info', 'warn', 'error'].includes(logLevelRaw || '')
   ? (logLevelRaw as 'debug' | 'info' | 'warn' | 'error')
   : 'info'
-const defaultDataDir = path.join(homeDir, '.agentboard')
-const defaultLogFile = path.join(defaultDataDir, 'agentboard.log')
+// The settled data home (bootstrap resolves it before this module loads), else
+// the passive home P; the legacy home keeps its legacy log name.
+const dataHome = servedHome()
+const defaultDataDir = dataHome.dir
+const defaultLogFile = path.join(defaultDataDir, homeFileNames(dataHome.legacy).log)
 const logFile = process.env.LOG_FILE ?? defaultLogFile
 const tmuxServerPidFile =
   readEnv('TMUX_PID_FILE') ||

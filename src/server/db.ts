@@ -9,10 +9,11 @@ import type { AgentType, ChatNameSource, SessionStatus } from '../shared/types'
 import type { ChatRuntime } from './chat/provider/driver'
 import { parseApprovalPolicy } from './chat/approvalPolicy'
 import { resolveProjectPath } from './paths'
+import { selectDataHomeMode } from './dataHome'
+import { defaultDatabasePath, servedHome } from './dbSafety/dataHomeResolve'
 import { DatabaseBackups } from './dbSafety/backups'
 import { migrateSchema, type Migration } from './dbSafety/migrations'
 import { compactDatabase, startIncremental } from './dbSafety/compaction'
-import { readEnv } from './env'
 
 export interface AgentSessionRecord {
   id: number
@@ -184,26 +185,24 @@ export interface SessionDatabase {
   backups: DatabaseBackups | null
 }
 
-const DEFAULT_DATA_DIR = path.join(
-  process.env.HOME || process.env.USERPROFILE || '',
-  '.agentboard'
-)
-const DEFAULT_DB_PATH = path.join(DEFAULT_DATA_DIR, 'agentboard.db')
-/** The database path from KAWAI_DB_PATH (read through env.ts), or the default data dir. */
+/**
+ * The database path: a non-blank KAWAI_DB_PATH (read through env.ts) as
+ * given, else the default-mode database of the settled data home
+ * (rename-agentboard-to-kawai Decision 2; a blank value is default mode, W10).
+ */
 function resolveDbPath(): string {
-  const envPath = readEnv('DB_PATH')?.trim()
-  const resolvedEnvPath =
-    envPath && envPath !== ':memory:' ? resolveProjectPath(envPath) : envPath
-  return resolvedEnvPath ?? DEFAULT_DB_PATH
+  const mode = selectDataHomeMode()
+  if (mode.kind === 'explicit') return mode.value === ':memory:' ? ':memory:' : resolveProjectPath(mode.value)
+  return defaultDatabasePath()
 }
 
 /**
- * Directory beside agentboard.db for sibling data (chat wire logs). An
- * in-memory database falls back to the default data directory.
+ * Directory beside the database for sibling data (chat wire logs). An
+ * in-memory database falls back to the served data home.
  */
 export function resolveDataDir(): string {
   const dbPath = resolveDbPath()
-  return !dbPath || dbPath === ':memory:' ? DEFAULT_DATA_DIR : path.dirname(dbPath)
+  return dbPath === ':memory:' ? servedHome().dir : path.dirname(dbPath)
 }
 
 /**

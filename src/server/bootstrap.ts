@@ -6,6 +6,8 @@
 // the shutdown list run on SIGINT/SIGTERM. Nothing here lives at module
 // scope: each call boots a fresh graph (the isolated index harness re-imports
 // the entry per section and relies on that).
+// Settles the data home (migration or reconciliation) before config.ts loads.
+import './dbSafety/dataHomeStartup'
 import { registerMetricsRoute } from './metrics/export/route'
 import fsSync from 'node:fs'
 import os from 'node:os'
@@ -19,6 +21,7 @@ import { logger, logLevel } from './logger'
 import { ensureTmux } from './prerequisites'
 import { checkPortAvailable, pruneOrphanedWsSessions } from './startupPreflight'
 import { initDatabase, resolveDataDir } from './db'
+import { currentDataHome, type DataHome } from './dbSafety/dataHomeResolve'
 import { DatabaseStartupError } from './dbSafety/migrations'
 import { SessionManager } from './SessionManager'
 import { SessionRegistry } from './SessionRegistry'
@@ -68,6 +71,9 @@ import { createServerFetch, createWebSocketHandlers } from './ws/socketHandlers'
 import { readEnv } from './env'
 
 export function startServer(): void {
+  // 0. The data home: a refused one stops before any effect (H11–H15).
+  const dataHome = exitOnRefusedDataHome()
+
   // 1. Preflight: port free, tmux present, terminal mode resolved.
   checkPortAvailable(config.port)
   ensureTmux()
@@ -76,6 +82,8 @@ export function startServer(): void {
     configured: config.terminalMode,
     resolved: resolvedTerminalMode,
   })
+
+  for (const note of dataHome?.notes ?? []) logger.info('data_home', { row: dataHome!.row, note })
 
   // 2. Storage, persisted settings, and the tmux session manager.
   const app = new Hono()
@@ -614,6 +622,16 @@ export function startServer(): void {
   process.on('SIGTERM', () => {
     void cleanupAllTerminals().finally(() => process.exit(0))
   })
+}
+
+/** The settled data home; a refusal goes to stderr and exits non-zero before `initDatabase`. */
+function exitOnRefusedDataHome(): DataHome | null {
+  const home = currentDataHome()
+  if (home?.refusal) {
+    console.error(home.refusal.message)
+    process.exit(1)
+  }
+  return home
 }
 
 /**

@@ -11,7 +11,7 @@ import path from 'node:path'
 import type { Database } from 'bun:sqlite'
 import { resolveProjectPath } from '../paths'
 import {
-  defaultHomeDir, homeDirs, KAWAI_STEM, LEGACY_STEM, passiveHome, planDataHomeMigration, RECORD_NAME,
+  defaultHomeDir, homeDirs, homeFileNames, KAWAI_STEM, LEGACY_STEM, passiveHome, planDataHomeMigration, RECORD_NAME,
   selectDataHomeMode, type PassiveHome,
 } from '../dataHome'
 import { backupFileName, formatStamp, parseBackupFile } from './backupFiles'
@@ -120,6 +120,29 @@ export function currentDataHome(): DataHome | null {
 /** Forget the memo (tests only). */
 export function resetDataHomeForTests(): void {
   memo = null
+}
+
+/**
+ * The home for the log, the pid file, and the sibling stores: the resolved
+ * one, else the passive `P` (tests and tools that never run the resolver).
+ */
+export function servedHome(env: Record<string, string | undefined> = process.env): { dir: string; legacy: boolean } {
+  if (memo) return { dir: memo.dir, legacy: memo.legacy }
+  const passive = passiveHome(defaultHomeDir(env))
+  return { dir: passive.dir, legacy: passive.legacy }
+}
+
+/**
+ * The default-mode database: the resolved one, else `P`'s. A refused start
+ * has none and throws; `startServer` exits on the refusal before asking.
+ */
+export function defaultDatabasePath(env: Record<string, string | undefined> = process.env): string {
+  if (memo?.mode === 'default') {
+    if (memo.dbPath === null) throw new Error(memo.refusal?.message ?? 'the data home was refused')
+    return memo.dbPath
+  }
+  const home = servedHome(env)
+  return path.join(home.dir, homeFileNames(home.legacy).db)
 }
 
 /** Resolve once per process: the first call decides, later calls return it. */
@@ -288,4 +311,3 @@ function reconcile(record: DataHomeRecord, paths: Paths, options: ResolveOptions
     releaseExclusiveLock(guard.db)
   }
 }
-
