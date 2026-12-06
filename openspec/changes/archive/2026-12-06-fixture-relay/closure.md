@@ -39,11 +39,12 @@ from the evidenced checklist ticks in `tasks.md`.
   head, the single extra path `src/server/chat/developmentFixture.ts`,
   and the peer's blocked state (merge-tree against origin/master 9cd68c07
   and 302414c1).
-- V3 CI placement: the fixture step and the main e2e step are separate
-  CI jobs. `new-session-defaults.spec.ts` has no fixture gate and runs in
-  the main step; `chat-profiles.spec.ts`,
-  `settings-provider.spec.ts`, and this change's `relay-setup.spec.ts`
-  run in the fixture step.
+- V3 CI placement: the main e2e run and the chat fixture e2e run are
+  separate steps of the same `e2e` job (`.github/workflows/ci.yml` at
+  the base: "Run e2e tests", then "Run chat fixture e2e tests").
+  `new-session-defaults.spec.ts` has no fixture gate and runs in the
+  main e2e step; `chat-profiles.spec.ts`, `settings-provider.spec.ts`,
+  and this change's `relay-setup.spec.ts` run in the chat fixture step.
 
 ## Runtime attribution (F6 correction; FR-D1)
 
