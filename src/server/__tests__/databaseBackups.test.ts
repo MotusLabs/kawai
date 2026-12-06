@@ -310,6 +310,22 @@ describe('rotation', () => {
     expect(fs.existsSync((premigration as { path: string }).path)).toBe(true)
   })
 
+  test('rotation never deletes a good pre-rename backup, however many other backups exist', () => {
+    const files = [
+      ...Array.from({ length: 12 }, (_, i) => file(i, 'pre-rename')),
+      ...Array.from({ length: 30 }, (_, i) => file(100 + i, 'interval')),
+      ...Array.from({ length: 10 }, (_, i) => file(200 + i, 'startup')),
+      ...[2, 3, 4, 5].map(n => file(300 + n, `pre-migration-${n}`)),
+    ]
+    const victims = new Set(rotationVictims(files))
+    expect(files.filter(entry => entry.reason === 'pre-rename' && victims.has(entry.name))).toEqual([])
+    // The other reasons still rotate as before: pre-rename counts toward none of their limits.
+    expect(files.filter(entry => entry.reason === 'interval' && !victims.has(entry.name))).toHaveLength(RETENTION.interval)
+    expect(files.filter(entry => entry.reason === 'startup' && !victims.has(entry.name))).toHaveLength(RETENTION.startup)
+    expect(parseBackupFile('agentboard', 'agentboard-20260101T000000000Z-pre-rename.db'))
+      .toEqual({ name: 'agentboard-20260101T000000000Z-pre-rename.db', stamp: '20260101T000000000Z', reason: 'pre-rename', kind: 'good' })
+  })
+
   test('names this module did not write are never parsed', () => {
     expect(parseBackupFile('agentboard', 'agentboard.db')).toBeNull()
     expect(parseBackupFile('agentboard', 'agentboard-20260101T000000000Z-manual.db')).toBeNull()

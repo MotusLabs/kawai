@@ -6,9 +6,11 @@
 // sorts chronologically, so every "newest" below is a name comparison.
 // Retention is per reason: 24 `interval`, 7 `startup`, and every
 // `pre-migration-<n>` of the newest 3 migrations; leftovers keep their own
-// newest 3 `.partial` (never the one being written) and 3 `.corrupt`.
+// newest 3 `.partial` (never the one being written) and 3 `.corrupt`. A good
+// `pre-rename` backup (the data-home migration's safety copy,
+// rename-agentboard-to-kawai Decision 2 step 2) is never rotated.
 
-export type BackupReason = 'startup' | 'interval' | `pre-migration-${number}`
+export type BackupReason = 'startup' | 'interval' | 'pre-rename' | `pre-migration-${number}`
 export type BackupFileKind = 'good' | 'partial' | 'corrupt'
 
 export interface BackupFile {
@@ -39,7 +41,7 @@ export function backupFileName(stem: string, stamp: string, reason: BackupReason
 }
 
 export function isBackupReason(value: string): value is BackupReason {
-  return value === 'startup' || value === 'interval' || /^pre-migration-[1-9]\d*$/.test(value)
+  return value === 'startup' || value === 'interval' || value === 'pre-rename' || /^pre-migration-[1-9]\d*$/.test(value)
 }
 
 /** Parse a name this module wrote for `stem`; anything else (the owner's own files) is null and never touched. */
