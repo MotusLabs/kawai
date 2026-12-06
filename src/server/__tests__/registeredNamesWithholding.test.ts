@@ -240,7 +240,6 @@ describe('registered secret names stay withheld (provider-credentials delta scen
     expect(codex.UNRELATED_VAR).toBe('kept-value')
   })
 
-  // @covers: provider-credentials › Registered secret names stay withheld › A disabled entry's variables stay withheld
   // @covers: provider-credentials › Registered secret names stay withheld › A dropped entry's variables stay withheld
   test('an entry outside the resolved catalog in any state keeps its names withheld', () => {
     // Pre-§3 form: the "dropped" provider parses (its names register) but the
