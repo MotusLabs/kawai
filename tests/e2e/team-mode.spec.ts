@@ -37,8 +37,15 @@ test('Checkpoint 1: the Team entry opens Today with no navigator; a legacy link 
   try {
     await page.goto('/')
     const lead = await createChat(page, team.root, 'TM shell lead', 'leads')
+    const modeSwitchLeft = () => page.getByTestId('mode-switch').evaluate(element => {
+      const header = element.closest('header')!
+      return element.getBoundingClientRect().left - header.getBoundingClientRect().left
+    })
+    const sessionsSwitchLeft = await modeSwitchLeft()
+    expect(sessionsSwitchLeft).toBeLessThan(16)
     await page.locator(`[data-testid="team-entry"][data-team-key="${team.root}"]`).click()
     await expect(page.getByTestId('team-shell')).toBeVisible()
+    expect(await modeSwitchLeft()).toBe(sessionsSwitchLeft)
     await expect(page.getByTestId('team-area-body-today')).toBeVisible()
     await expect(page.getByTestId('team-area-today')).toHaveAttribute('aria-current', 'page')
     // Team mode mounts no session navigator.
