@@ -1,4 +1,5 @@
-// One task in full (team-tasks 7.2, task-assignment 5.4): current direction
+// One task in full (team-tasks 7.2, task-assignment 5.4): its full id with
+// Copy (team-task-id-search D4), current direction
 // and acceptance, the current implementation contract (TaskContractView),
 // and the revision history behind it with each revision's contract, the append-only
 // journal, subtasks, and the task's messages, plus the human's controls —
@@ -34,6 +35,7 @@ import TaskResultsSection from './TaskResultsSection'
 import TaskFindingsSection from './TaskFindingsSection'
 import TaskReleaseDialog from './TaskReleaseDialog'
 import { TaskWorkerPicker } from './TaskWorkerPicker'
+import { copyTextExact } from '../../utils/copyText'
 
 interface DetailAssignForm {
   kind: AssignTargetKind
@@ -155,6 +157,7 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
   return <div data-testid="task-detail" data-task-id={task.id}>
     <button className="btn mb-3" onClick={back}>All tasks</button>
     <h4 className="font-medium">{task.title}</h4>
+    <TaskIdLine key={task.id} id={task.id} />
     <p className="text-chat-meta text-secondary"><span data-testid="task-detail-status">{task.status}</span> · revision {task.revision} · created by <span data-testid="task-creator">{actorLabel(task.creator, sessions)}</span>
       {/* The owner holds the agent rights once ownership moved (group-mail-task-affinity D7). */}
       {task.ownerSession && task.ownerSession !== task.creator.sessionId
@@ -299,4 +302,16 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
 
     <p className="mt-3 text-chat-meta text-secondary">Participants: {task.participants.length > 0 ? task.participants.map(id => sessionLabel(id, sessions)).join(', ') : 'none yet'}</p>
   </div>
+}
+
+/** The full task id with Copy (team-task-id-search D4); a failed copy says so, and the id stays selectable. */
+function TaskIdLine({ id }: { id: string }) {
+  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
+  return <p className="flex flex-wrap items-center gap-2 text-chat-meta text-secondary">
+    <code className="select-all break-all" data-testid="task-detail-id">{id}</code>
+    <button type="button" className="btn" data-testid="task-detail-id-copy" aria-label="Copy task id"
+      onClick={() => { void copyTextExact(id).then(ok => setCopy(ok ? 'copied' : 'failed')) }}>Copy</button>
+    {copy === 'copied' && <span role="status">Copied</span>}
+    {copy === 'failed' && <span role="status" data-testid="task-detail-id-copy-failed">Copy failed — select the id to copy it</span>}
+  </p>
 }
