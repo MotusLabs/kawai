@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: Tasks search finds a task by its id
-The Tasks search SHALL also match task ids, trimmed and case-insensitive. Text is an id query when it is `task-` followed by hex digits and dashes, or 8 or more of them bare; it matches every task whose id begins with it, the `task-` prefix optional. Id matching SHALL add to the title and direction match, never replace it. A task found by its id SHALL be listed even when closed or outside the active filters, and its row SHALL say the filters would hide it.
+The Tasks search SHALL also match task ids, trimmed and case-insensitive. An id query is `task-` then hex digits and dashes with at least one hex digit, or bare hex digits and dashes with at least 8 hex digits; dashes never count. It matches every task whose id begins with it, `task-` optional. Id matching SHALL add to the title and direction match, never replace it. A task found by its id SHALL be listed past the active filters, and its row SHALL say so only when those filters would exclude it.
 
 #### Scenario: A short id finds its task
 - **WHEN** the human searches `task-b557e64f` and the team has task `task-b557e64f-1c2d-4e5f-8a9b-0c1d2e3f4a5b`
-- **THEN** that task is listed with the id match marked, and no task whose id does not begin with `task-b557e64f` is listed unless its title or direction contains the text
+- **THEN** that task is listed with the id match marked, and every other listed task either has an id beginning with `task-b557e64f`, contains the text in its title or direction, or is an ancestor kept so a matching subtask stays under its parent
 
 #### Scenario: Full id, bare UUID, and case
 - **WHEN** the human searches ` B557E64F-1C2D-4E5F-8A9B-0C1D2E3F4A5B ` (spaces included)
@@ -13,11 +13,11 @@ The Tasks search SHALL also match task ids, trimmed and case-insensitive. Text i
 
 #### Scenario: A short hex word stays a text search
 - **WHEN** the human searches `cafe` and some task's id begins with `task-cafe`
-- **THEN** only tasks whose title or direction contains `cafe` are listed
+- **THEN** every listed task either contains `cafe` in its title or direction or is an ancestor kept so a matching subtask stays under its parent, and no id match is marked
 
 #### Scenario: A closed task is found by its id
-- **WHEN** the human searches the id of a done task
-- **THEN** that task is listed
+- **WHEN** the human searches the id of a done task and no filter is active
+- **THEN** that task is listed with no filter notice
 
 #### Scenario: An id match passes the filters
 - **WHEN** the awaiting-human filter is active and the human searches the id of a task that does not await the human
