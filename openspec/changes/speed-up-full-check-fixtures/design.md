@@ -77,6 +77,8 @@ The patch touches only `src/server/__tests__/landingResultIdentityProperties.tes
 
 A guard test pins the lean tree and the distinct identities. On a fresh bench a lane's start commit carries its own batch and the live foreign lane's proposal only, with no worktree link and nothing from an earlier batch; a batch shares one base commit and one execution, while each lane keeps its own change, task and second commit. The guard spells no path of the repository: the repo-wide `@reads` guard reads a literal that begins with `openspec/changes/` as a read of the repository's own proposals, and it failed the first cold check of a draft that built the world's proposal paths that way. The guard takes each change's name from the files a start commit lists instead.
 
+Each foreign round reference asserts the identity of the lane it names. The landing effect refuses a round of another change with the same `round-mismatch` as a round of another execution, so an outcome alone cannot tell which lane a case named. Where a case picks its round reference, it asserts on the lane object it receives, under its own label: for another execution, the foreign witness differs from the case's lane in execution and in change; for another change, the sibling shares the case's execution and has a distinct change. That adds one assertion to each such reference, 66 in the reduced profile and 87 in the full profile, and changes nothing else.
+
 | Same probes, base and candidate | Base | Candidate |
 | --- | --- | --- |
 | Wall | 273.4 s (load 1.9 → 3.9) | 50.7 s (load 4.7 → 7.0, at most 8.7) |
@@ -115,9 +117,28 @@ The guard fails when any of its protections is removed, and on the base tree:
 
 O1: with `afterLanded` in `src/server/plans/execution/executionLanding.ts` changed in a disposable copy of each tree to accept a later same-commit round's result in place of the authorizing one, the same three tests fail on both trees in both profiles, each at its acceptance assertion: O7, P1 and P3. The production source was restored after every run.
 
+### Review correction: the foreign lane's identity
+
+The formal review of `000a2fce` found that the fixture could route every foreign-execution case to a lane of the case's own execution without a failure: in a disposable copy `overLanes` still provisioned the foreign witness but handed the sibling to both slots, and the file passed. The correction, `357a1239`, is the assertion of D2. Its controls ran in a disposable clone, at the candidate `3514e91a` and at `357a1239`, in the reduced profile with two workers.
+
+| Disposable copy | Result |
+| --- | --- |
+| `3514e91a`, the foreign witness aliased to the sibling | passes: 19 tests, 2,218 assertions, 47.49 s |
+| `357a1239`, the same alias | fails: 3 of 19 tests, 23.25 s. The row O10 of another execution, the 144-input matrix and P2 each stop at their first foreign-execution case, which names the case's own execution where the assertion requires another |
+| `357a1239`, the mirror: the sibling slot naming the foreign witness | fails: 4 of 19 tests, 22.68 s. The row O10 of another change, the 144-input matrix and P2 each stop at their first foreign-change case, which names another execution where the assertion requires the case's own; the guard fails as well |
+
+The fix commit keeps the candidate's cases, inputs and workload. Each profile's two runs followed each other under load 2.8 to 5.0.
+
+| Profile, two workers | Candidate `3514e91a` | Fix `357a1239` | Asserted cases |
+| --- | --- | --- | --- |
+| Reduced | 19 pass, 2,218 assertions, 47.45 s | 19 pass, 2,284 assertions, 47.69 s | 254, same labels in the same order |
+| Full | 19 pass, 3,591 assertions, 81.30 s | 19 pass, 3,678 assertions, 80.63 s | 398, same labels in the same order |
+
+The base's labels are the same as the fix commit's too, and the seeded-prefix rule holds for it. With the probes of the D2 table, one worker, the candidate, the fix and the candidate again took 50.0 s, 47.7 s and 48.7 s under load 5.0 to 5.6, with the same 80 workload counters: 13,125 git spawns, 300,081 SQLite calls, 41 provisioning ticks, 299 lanes, and 6 to 31 files in a lane's start commit. No title, row, seed or coverage annotation changed. The correction adds assertions only, so the cold pairs keep `3514e91a` as their candidate: `357a1239` differs from it by five lines of the fixture.
+
 ### Cold pairs (D3, O4)
 
-Each sample is one forced cold reduced-profile check of a fresh snapshot with its own check records: `bun run check --force --no-retry` outside CI mode, with the default four workers, through the shared suite-run broker alone on three CPU tokens. The base is `e2593486`, the fixture patch's parent; the candidate is `3514e91a`. Both snapshots carry `origin/master` at `9cd68c07`, so test selection, the Bun pin and dependencies are the same. Wall time is the check's own: the 4 settled samples waited 120 s after the broker's grant before their check began, and neither that interval nor a queue wait is part of their wall time. Load is the one-minute load average while the check runs.
+Each sample is one forced cold reduced-profile check of a fresh snapshot with its own check records: `bun run check --force --no-retry` outside CI mode, with the default four workers, through the shared suite-run broker alone on three CPU tokens. The base is `e2593486`, the fixture patch's parent; the candidate is `3514e91a`. The review correction `357a1239` adds assertions only and changes no provisioning, case or workload (see Parity and controls), so these pairs stand for the submitted head as well. Both snapshots carry `origin/master` at `9cd68c07`, so test selection, the Bun pin and dependencies are the same. Wall time is the check's own: the 4 settled samples waited 120 s after the broker's grant before their check began, and neither that interval nor a queue wait is part of their wall time. Load is the one-minute load average while the check runs.
 
 Validity was fixed in the task journal once two base runs were in and before any candidate sample existed, because the base varies by more than the saving looked for when other worktrees share the machine: those two base runs differ by 136 s. A pair counts when both of its runs pass and neither is contended, and two minutes or more of test activity outside the broker inside a run makes it contended. The load clause was first any one-minute load above 10 while the check runs. That flagged comparable runs for one sample of a few load-seconds, so the Lead revised it during the first settled repeat and before either settled repeat had ended: a run is contended when it carries more than 60 excess load-seconds above 10, each sample's excess over the line times the ten seconds it stands for. The table shows both dispositions, strict and revised. The pairs measured before the revision stay supplemental, and so does a later pair the screen flagged; a pair whose run failed is incomplete. D3 asks for a repeat of either.
 
