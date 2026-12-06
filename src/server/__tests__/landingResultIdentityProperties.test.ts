@@ -482,14 +482,15 @@ describe('seeded properties', () => {
 })
 
 describe('the seam fixture', () => {
+  const proposalOf = (file: string) => /^openspec\/changes\/([^/]+)\/proposal\.md$/.exec(file)?.[1] // the change a listed proposal file names
   test('a lane\'s start commit carries its own batch and the live foreign lane only, with no worktree link and nothing from an earlier batch, on a fresh bench; a batch shares one base and execution while each lane keeps its own change, task and second commit', async () => {
     expect(h.tasks.store.list(matrix.world.team.teamId)).toHaveLength(0)
     const seen: Lane[] = []
     await overLanes(4, async (lane, _k, others) => {
       const files = git(['ls-tree', '-r', '--name-only', lane.commits[0]], matrix.origin).split('\n').filter(file => /^(openspec|\.worktrees)\//.test(file))
       expect(files, lane.change).toHaveLength(4)
-      expect(files, lane.change).toContain(`openspec/changes/${others.foreign.lane.change}/proposal.md`)
-      expect(files.filter(file => seen.some(prior => prior.commits[0] !== lane.commits[0] && file === `openspec/changes/${prior.change}/proposal.md`)), lane.change).toEqual([])
+      expect(files.map(proposalOf), lane.change).toContain(others.foreign.lane.change)
+      expect(files.map(proposalOf).filter(change => seen.some(prior => prior.commits[0] !== lane.commits[0] && change === prior.change)), lane.change).toEqual([])
       seen.push(lane, others.sibling.lane)
     }, 2)
     expect(new Set(seen.flatMap(lane => [lane.change, lane.taskId, lane.commits[0], lane.commits[1]])).size).toBe(20)
