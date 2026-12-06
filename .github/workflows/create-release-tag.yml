@@ -1,8 +1,13 @@
 name: Create Release Tag
 
+# Runs on every push to master, which is how a merged pull request lands.
+# It used to run on `pull_request_target: closed`. Since 2026-12-03 GitHub
+# refuses to start that event on public repositories unless an Actions policy
+# allows it, so every run ended in startup_failure and no release was cut.
+# The job needs nothing from the pull request itself, only the commit that
+# landed. When one push lands several commits, only its head is tagged.
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches:
       - master
 
@@ -11,18 +16,17 @@ permissions:
 
 jobs:
   create-tag:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
-      # The merge commit this PR produced on master, not master's current head:
-      # the build number below is the commit count of exactly this merge, and
-      # counting a later merge's head would inflate it.
-      - name: Checkout merge commit
+      # The commit this push landed on master, not whatever master points at
+      # when the job starts: the build number below is the commit count of
+      # exactly this commit, and counting a later push's head would inflate it.
+      - name: Checkout pushed commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           token: ${{ secrets.RELEASE_PAT }}
 
@@ -43,7 +47,7 @@ jobs:
       - name: Resolve version and tag
         id: check_version
         env:
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          MERGE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
