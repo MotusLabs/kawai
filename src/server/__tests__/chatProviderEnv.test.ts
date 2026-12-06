@@ -4,6 +4,7 @@ import {
   CHAT_PROVIDER_ENV_MAX_ENTRIES,
   CHAT_PROVIDER_ENV_MAX_VALUE_LENGTH,
   effectiveChatEnv,
+  malformedEntryWarning,
   parseChatProviderEnv,
   validateChatProviderEnv,
 } from '../chat/chatProviderEnv'
@@ -38,6 +39,21 @@ describe('parseChatProviderEnv', () => {
   test('malformed pairs are skipped with a warning, the rest survive', () => {
     expect(parseChatProviderEnv('NOEQUALS;1BAD=x;has-dash=y;GOOD=1')).toEqual({ GOOD: '1' })
     expect(warn).toHaveBeenCalledTimes(3)
+  })
+
+  // @covers: runtime-naming › Legacy environment names log a deprecation warning › Secrets are not logged
+  test('a malformed pair is reported by position and defect, with no fragment of its text', () => {
+    const raw = 'zq-bare-secret-7c1;1zq-badname-4e2=zq-badvalue-9a0; ;GOOD=zq-valid-3b8'
+    expect(parseChatProviderEnv(raw)).toEqual({ GOOD: 'zq-valid-3b8' })
+    expect(warn.mock.calls).toEqual([
+      [malformedEntryWarning(1, 'no-delimiter')],
+      [malformedEntryWarning(2, 'invalid-name')],
+    ])
+    expect(warn.mock.calls[0]).toEqual(['[kawai] Ignoring malformed KAWAI_CHAT_ENV entry 1: it has no "=" between a name and a value.'])
+    const logged = JSON.stringify(warn.mock.calls)
+    for (const fragment of ['zq-bare', 'secret-7c1', 'zq-badname', '4e2', 'zq-badvalue', '9a0', 'zq-valid', '3b8']) {
+      expect({ fragment, logged: logged.includes(fragment) }).toEqual({ fragment, logged: false })
+    }
   })
 
   // @covers: provider-credentials › `__proto__` is not a credential or launch-env name › Environment sources leave `__proto__` out

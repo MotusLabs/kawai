@@ -5,11 +5,14 @@
 // `AGENTBOARD_REMOTE_HOSTS` reaches the remote poller (E2), `KAWAI_WS_DEFLATE`
 // beats `AGENTBOARD_WS_DEFLATE` at the WebSocket handlers (E4), and a
 // secret-shaped legacy `AGENTBOARD_CHAT_ENV` configures chat while no byte of
-// its value reaches stderr, stdout, or any file under the child's HOME (PE).
+// its value reaches stderr, stdout, or any file under the child's HOME (PE),
+// even when some of its entries are malformed: those are reported by position
+// and defect only, while the valid entries still reach config (invariant I1).
 import { afterEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { malformedEntryWarning } from '../chat/chatProviderEnv'
 import { legacyEnvWarning } from '../env'
 
 const PROBE = path.join(import.meta.dir, 'fixtures', 'legacyEnvCompositionProbe.ts')
@@ -91,6 +94,21 @@ describe('checkpoint 1.7: legacy names through the real config and its consumers
     for (const text of [run.stderr, run.stdout, ...filesUnder(run.home)]) {
       expect(text.includes(secret)).toBe(false)
       expect(text.includes(model)).toBe(false)
+    }
+  })
+
+  // @covers: runtime-naming › Legacy environment names log a deprecation warning › Secrets are not logged
+  test('malformed AGENTBOARD_CHAT_ENV entries are reported value-free and the valid entries still reach config', () => {
+    const canaries = ['zq-bare-canary-61f', '1zq-badname-canary-0d4', 'zq-badvalue-canary-b77', 'zq-valid-canary-e95', 'zq-model-canary-2ac']
+    const [bare, badName, badValue, valid, model] = canaries
+    const run = runProbe({ AGENTBOARD_CHAT_ENV: `${bare};ANTHROPIC_API_KEY=${valid};${badName}=${badValue};ANTHROPIC_MODEL=${model}` })
+    expect(run.result.chatEnvKeys).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL'])
+    // The names-only deprecation, once; the two skipped entries by position and defect.
+    expect(run.stderr.split('\n').filter((line) => line.includes('AGENTBOARD_CHAT_ENV'))).toEqual([legacyEnvWarning('CHAT_ENV')])
+    expect(run.stderr).toContain(malformedEntryWarning(1, 'no-delimiter'))
+    expect(run.stderr).toContain(malformedEntryWarning(3, 'invalid-name'))
+    for (const text of [run.stderr, run.stdout, ...filesUnder(run.home)]) {
+      for (const canary of canaries) expect({ canary, present: text.includes(canary) }).toEqual({ canary, present: false })
     }
   })
 })
