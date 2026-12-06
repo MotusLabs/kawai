@@ -47,6 +47,112 @@ For the end-to-end comparison use two paired cold reduced-profile checks, in bas
 
 The parity check uses the existing generators and recorded seeds. Any focused tests added for a new waiter use fixed event orderings and a controlled clock or an explicit deadline signal. They cover completion, timeout, and cleanup at the actual waiter used by the property.
 
+## Measurements
+
+Unless a run says otherwise, every timing below is the selected file alone in a disposable clone, at the base `9cd68c07912d38bd657ded67092cf9353e31c28a` or at the candidate, under Bun 1.4.5. The phase timings use one worker, the reduced profile and the same temporary probes on both trees: wall time, git spawns and SQLite calls per fixture phase. Load is the one-minute load average. Logs, case inventories and check records stay outside the repository.
+
+### D1: the costs
+
+| Candidate | Wall | Where the time goes |
+| --- | --- | --- |
+| `landingResultIdentityProperties.test.ts` | 273.4 s (load 1.9 → 3.9) | Git 163.1 s (59.7%); SQLite 100.9 s (36.9%) |
+| `codexCapacityLimits.property.test.ts` | 77.8 s (load 3.9) | 56.8 s inside 1,590 waits, of which 8.4 s is polling delay |
+
+The landing fixture is selected, for two costs that grow with its shared world:
+
+- **The manifest digest.** The world's master keeps every lane's proposal, and `commitAll` stages each live lane's worktree under the main checkout as a gitlink, so a lane's start commit lists 5 to 435 files (mean 250). The production digest (`artifactsAt` in `src/server/plans/execution/executionDispatch.ts`) spawns one `git show` per file: 73,308 spawns and 110.1 s, 40% of the run. The main checkout's `git add -A` grows with the same tree (331 spawns, 10.9 s).
+- **The bench's file-backed SQLite database.** 297,505 calls in 100.9 s, with 4,535 transactions at 11.6 ms each.
+
+The Codex fixture is not selected. D2's wait can remove only the 8.4 s polling delay, 10.8% of its run, and its larger cost, the file-backed database, is outside D2's Codex text: an in-memory what-if of the same file took 19.2 s. No waiter was written, so O2, O3a and O3b do not apply.
+
+What-if runs on the base tree, 18 of 18 tests passing in each: the template database alone 173.0 s; the lean tree alone 226.1 s under load 5 to 6; both 48.1 s.
+
+### D2: the change as landed
+
+The patch touches only `src/server/__tests__/landingResultIdentityProperties.test.ts`. The shared harness and the production code are unchanged.
+
+- **A fresh database per test.** `createMatrixBench(matrix, { database: 'template' })` gives each test its own in-memory database, deserialized from the migrated schema template, as `executionDiagnosisHarness.ts`, `executionConflictMatrixHarness.ts` and `executionConflictStageBoundaries.integration.test.ts` already do. Nothing is shared between tests, so mutable case state stays independent.
+- **A lean start tree.** Before every `lanes()` batch, `leanWorld` fast-forwards the world's main checkout, removes every proposal but the test's foreign lane's from `openspec/`, then commits and pushes. It is forward-only: no branch, worktree or pinned commit of an existing lane changes. The main checkout ignores `.worktrees/`, so its commits carry no link for a lane worktree. A lane's start commit then lists the seed, its own batch and the foreign lane's proposal: 6 to 31 files (mean 23).
+- **What stays.** Each lane keeps two distinct commits and its own change, task, branch and worktree. The sibling and the foreign lane stay distinct, and the foreign lane's proposal stays on master. Proposals go through the real submission service, provisioning through the production tick, and follow-ons through the real direct and integration paths.
+
+A guard test pins the lean tree and the distinct identities. On a fresh bench a lane's start commit carries its own batch and the live foreign lane's proposal only, with no worktree link and nothing from an earlier batch; a batch shares one base commit and one execution, while each lane keeps its own change, task and second commit. The guard spells no path of the repository: the repo-wide `@reads` guard reads a literal that begins with `openspec/changes/` as a read of the repository's own proposals, and it failed the first cold check of a draft that built the world's proposal paths that way. The guard takes each change's name from the files a start commit lists instead.
+
+| Same probes, base and candidate | Base | Candidate |
+| --- | --- | --- |
+| Wall | 273.4 s (load 1.9 → 3.9) | 50.7 s (load 4.7 → 7.0, at most 8.7) |
+| Git spawns | 78,967 in 163.1 s | 13,125 in 43.4 s |
+| `git show` of the manifest digest | 73,308 in 110.1 s | 7,205 in 10.4 s |
+| `git add -A` of the main checkout | 331 in 10.9 s | 341 in 0.8 s |
+| SQLite calls | 297,505 in 100.9 s | 300,081 in 3.6 s |
+| Provisioning tick | 187.6 s | 33.8 s |
+| Start of an execution | 13.2 s | 2.2 s |
+| Case bodies | 56.2 s | 9.8 s |
+| Files in a lane's start commit | 5 to 435 (mean 250) | 6 to 31 (mean 23) |
+
+`leanWorld` costs 1.7 s over its 41 calls. The candidate ran under more load than the base: a second run of the base under load 4.6 to 6.3 took 316.1 s, with 142.2 s in SQLite, so the file-backed database is also the load-sensitive part. A run of the candidate at load 2.3 to 3.0, on the commit before the guard's last change and with the same fixture code, took 48.2 s.
+
+### Parity and controls (V1, O1)
+
+Both trees ran the file in both case profiles with two workers, with the asserted case labels recorded by a temporary probe that is not part of the patch.
+
+| Profile | Base | Candidate | Asserted cases |
+| --- | --- | --- | --- |
+| Reduced | 18 pass, 2,203 assertions, 300.7 s | 19 pass, 2,218 assertions, 47.7 s | 254, same labels in the same order |
+| Full | 18 pass, 3,576 assertions, 571.5 s | 19 pass, 3,591 assertions, 81.3 s | 398, same labels in the same order |
+
+The 18 original tests assert the same on both trees; the nineteenth is the guard, with 15 assertions. The 254 reduced cases are the 144 matrix combinations, the named rows and the first seeded cases of each property (P1 18, P2 16, P3 16). The 398 full cases differ only in the seeded properties (P1 66, P2 64, P3 64), so the reduced labels are the first full labels of each property and the seeded-prefix rule holds. No title, row, seed, assertion or coverage annotation changed.
+
+The guard fails when any of its protections is removed, and on the base tree:
+
+| Tree | Guard |
+| --- | --- |
+| Candidate | passes |
+| Without the trim | fails at the second batch: 4 files expected, 7 listed |
+| Without keeping the foreign lane's proposal | fails at the first batch: 4 expected, 3 listed |
+| Without the `.worktrees/` ignore | fails at the first lane: 4 expected, 5 listed |
+| One file-backed bench for the whole file | fails at its first assertion: 0 tasks expected, 292 present |
+| Base tree with the guard appended | fails at its first lane: 4 expected, 453 listed |
+
+O1: with `afterLanded` in `src/server/plans/execution/executionLanding.ts` changed in a disposable copy of each tree to accept a later same-commit round's result in place of the authorizing one, the same three tests fail on both trees in both profiles, each at its acceptance assertion: O7, P1 and P3. The production source was restored after every run.
+
+### Cold pairs (D3, O4)
+
+Each sample is one forced cold reduced-profile check of a fresh snapshot with its own check records: `bun run check --force --no-retry` outside CI mode, with the default four workers, through the shared suite-run broker alone on three CPU tokens. The base is `e2593486`, the fixture patch's parent; the candidate is `3514e91a`. Both snapshots carry `origin/master` at `9cd68c07`, so test selection, the Bun pin and dependencies are the same. Wall time is the check's own: the 4 settled samples waited 120 s after the broker's grant before their check began, and neither that interval nor a queue wait is part of their wall time. Load is the one-minute load average while the check runs.
+
+Validity was fixed in the task journal once two base runs were in and before any candidate sample existed, because the base varies by more than the saving looked for when other worktrees share the machine: those two base runs differ by 136 s. A pair counts when both of its runs pass and neither is contended, and two minutes or more of test activity outside the broker inside a run makes it contended. The load clause was first any one-minute load above 10 while the check runs. That flagged comparable runs for one sample of a few load-seconds, so the Lead revised it during the first settled repeat and before either settled repeat had ended: a run is contended when it carries more than 60 excess load-seconds above 10, each sample's excess over the line times the ten seconds it stands for. The table shows both dispositions, strict and revised. The pairs measured before the revision stay supplemental, and so does a later pair the screen flagged; a pair whose run failed is incomplete. D3 asks for a repeat of either.
+
+| Sample | Wall | Test step | Tests | Load while checking | Interference | Strict | Revised | Landing file | Standing |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| base-1 | 1854.0 s | 1829.7 s | 13,440 passed | 4.0 → 7.2, mean 7.7, max 13.4 | 106.9 load-seconds over 10 in 15 samples | flagged | contended | 456.0 s | discarded |
+| cand-1 | 1607.0 s | 1580.7 s | 1 failed, 13,440 passed | — | none | — | — | — | invalid: a draft commit failed the repo-wide `@reads` guard |
+| base-1b | 1718.0 s | 1686.2 s | 13,440 passed | 6.6 → 6.4, mean 7.2, max 8.6 | 112 s of foreign test activity, 2.2 process-minutes | clean | clean | 429.0 s | supplemental, pair 1 |
+| cand-1b | 1639.0 s | 1613.2 s | 13,441 passed | 6.2 → 5.8, mean 6.9, max 11.8 | 47.4 load-seconds over 10 in 5 samples, 660 s of foreign test activity, 11.0 process-minutes | flagged | contended | 50.1 s | supplemental, pair 1 |
+| cand-2 | 1576.0 s | 1552.1 s | 13,441 passed | 9.2 → 6.9, mean 7.0, max 11.3 | 25.0 load-seconds over 10 in 3 samples, 22 s of foreign test activity, 1.8 process-minutes | flagged | clean | 48.6 s | supplemental, pair 2 |
+| base-2 | 1674.0 s | 1647.9 s | 13,440 passed | 4.3 → 7.9, mean 6.7, max 10.4 | 4.1 load-seconds over 10 in 1 sample | flagged | clean | 416.0 s | supplemental, pair 2 |
+| base-1c | 1835.0 s, 120 s after the grant | 1808.7 s | 13,440 passed | 2.3 → 6.7, mean 8.1, max 12.1 | 81.7 load-seconds over 10 in 8 samples, 90 s of foreign test activity, 3.5 process-minutes | flagged | contended | 450.4 s | supplemental, pair 1 |
+| cand-2b | 1581.0 s, 120 s after the grant | 1554.4 s | 1 failed, 13,440 passed | — | 36.1 load-seconds over 10 in 5 samples | — | — | — | invalid: one test of another file failed |
+| cand-2c | 1621.0 s, 120 s after the grant | 1594.2 s | 13,441 passed | 1.8 → 6.3, mean 6.6, max 10.8 | 9.7 load-seconds over 10 in 2 samples | flagged | clean | 49.1 s | valid, pair 2 |
+| base-2b | 1722.0 s, 120 s after the grant | 1694.8 s | 13,440 passed | 2.1 → 6.6, mean 6.4, max 7.6 | none | clean | clean | 419.1 s | valid, pair 2 |
+| base-1d | 1701.0 s, 120 s after the grant | 1675.2 s | 13,440 passed | 2.2 → 6.3, mean 6.8, max 8.8 | none | clean | clean | 398.0 s | valid, pair 1 |
+| cand-1d | 1604.0 s, 120 s after the grant | 1579.4 s | 13,441 passed | 2.0 → 6.9, mean 6.5, max 7.7 | none | clean | clean | 48.6 s | valid, pair 1 |
+
+The valid pairs carry A3. Pair 1 ran base-1d first and then cand-1d: the base took 1701.0 s and the candidate 1604.0 s of wall time, a reduction of 97.0 s, with test steps of 1675.2 s and 1579.4 s. Pair 2 ran cand-2c first and then base-2b: the base took 1722.0 s and the candidate 1621.0 s of wall time, a reduction of 101.0 s, with test steps of 1694.8 s and 1594.2 s. The median wall-time reduction is 99.0 s, above the 30 s floor, and both candidate runs are faster. The first clause would have flagged cand-2c, for 9.7 load-seconds.
+
+The valid pairs let the previous job's load settle. Each of their runs waited 120 s after the broker's grant before the timed check began, the same interval for base and candidate, holding the tokens meanwhile. The Lead asked for that after cand-2's first samples over 10 followed its token grant, and before any settled repeat ran. The one-minute load average follows the machine with a time constant of 60 s, so the load at the grant decays to about 14% of itself. The one-minute load at the grant and at the timed start was 6.19 and 2.25 (base-1d), 4.81 and 1.98 (cand-1d), 6.40 and 2.07 (base-2b), 3.79 and 1.76 (cand-2c).
+
+A cold check is a whole check: the landing file takes 398.0 s on the base and 48.6 s on the candidate inside it, one of 1,271 files at four workers, so the wall time falls by less than the file's own saving (A1).
+
+O4: in every valid pair the two records compare equal. The same 13,440 original rows carry the same outcomes, the profile is reduced on both, and the real-tmux selection is the same, eight files skipped as unaffected against the same merge-base. The guard is the only new test on the candidate, named in the comparison, and no run retried a file. Dropping the O7 row from a disposable copy of either inventory makes the comparison fail: from the candidate's copy the row is missing from the candidate, and from the base's copy the candidate's O7 row reads as a new row that is not the expected guard. Each copy also disagrees with its record's test count.
+
+The samples that do not count, with both dispositions:
+
+- **base-1** is discarded: 106.9 load-seconds over 10 in 15 samples, contended under both.
+- **cand-1** is invalid: it ran a draft commit, `c99c2a55`, whose new guard failed the repo-wide `@reads` guard. The check exited 1 and recorded no pass. `3514e91a` is the candidate of every later sample.
+- **cand-2b** is invalid: 13,440 of its 13,441 tests passed and one failed, `packages/agent-runtime/__tests__/zombieFixture.test.ts` › `unknown-helper cleanup cancels the PID reader and proves death through inherited stdout`: the fixture's identity reader threw `invalid stat for owned pid` for the test's helper process. The change does not touch that package, the test passed in every other cold check on both trees, and on the same snapshot the file passes alone (13 tests in 10.1 s). The pair was measured again.
+- **base-1b and cand-1b** (pair 1, second attempt): base-1b 1718.0 s, clean under both (112 s of foreign test activity, 2.2 process-minutes); cand-1b 1639.0 s, contended under both (47.4 load-seconds over 10 in 5 samples, 660 s of foreign test activity, 11.0 process-minutes). Both passed with equal inventories, a reduction of 79.0 s: the reduction is, if anything, an understatement, since the candidate carried the interference.
+- **cand-2 and base-2** (pair 2, first attempt): cand-2 1576.0 s, flagged by the first clause, clean under the revised one (25.0 load-seconds over 10 in 3 samples, 22 s of foreign test activity, 1.8 process-minutes); base-2 1674.0 s, flagged by the first clause, clean under the revised one (4.1 load-seconds over 10 in 1 sample, with no foreign test process inside it). Both passed with equal inventories, a reduction of 98.0 s: the reduction is, if anything, an understatement, since the candidate ran beside more interference.
+- **base-1c** (pair 1's settled repeat) passed but is contended under the revised screen: 81.7 load-seconds over 10, 1 sample 2 minutes in, 3.8 load-seconds, peak 10.38, beside a commit hook of another worktree that ran outside the broker for half a minute, then 7 samples from 21 to 22 minutes in, 77.9 load-seconds, peak 12.11, with no test process outside the broker seen. 90 s of foreign test activity in all, 3.5 process-minutes. Three niced scripts of another session also ran outside the broker in the first minutes of the timed window, as the Lead disclosed from that session's report; the timing does not attribute the first sample to either activity. Its candidate sample cand-1c was withdrawn before it started, since the pair could no longer count, and the pair was measured again.
+
 ## Risks / Trade-offs
 
 - A faster fixture could accidentally collapse two identities or bypass the production behavior. Compare case inputs and the applicable oracle under mutation.
