@@ -1,6 +1,6 @@
 # PWA Installation
 
-Agentboard can be installed as a Progressive Web App (PWA) for a full-screen, app-like experience with no browser chrome — ideal for a tmux controller on mobile devices.
+Kawai can be installed as a Progressive Web App (PWA) for a full-screen, app-like experience with no browser chrome — ideal for a tmux controller on mobile devices.
 
 ## Requirements
 
@@ -12,7 +12,7 @@ PWA installation requires the page to be served over **HTTPS** (or `localhost` /
 
 ## Option A: Tailscale HTTPS (Recommended)
 
-If you access Agentboard over Tailscale, you can use Tailscale's built-in HTTPS certificates.
+If you access Kawai over Tailscale, you can use Tailscale's built-in HTTPS certificates.
 
 ### 1. Enable cert generation (one-time)
 
@@ -25,20 +25,20 @@ sudo tailscale set --operator=$USER
 ```bash
 HOSTNAME=$(tailscale status --self --json | grep -o '"DNSName":"[^"]*"' | cut -d'"' -f4 | sed 's/\.$//')
 tailscale cert \
-  --cert-file ~/.agentboard/tls-cert.pem \
-  --key-file ~/.agentboard/tls-key.pem \
+  --cert-file ~/.kawai/tls-cert.pem \
+  --key-file ~/.kawai/tls-key.pem \
   "$HOSTNAME"
 ```
 
-### 3. Restart Agentboard
+### 3. Restart Kawai
 
-The dev server automatically detects certs in `~/.agentboard/` and enables HTTPS. Just restart:
+The dev server automatically detects certs in `~/.kawai/` and enables HTTPS. Just restart:
 
 ```bash
 bun run dev
 ```
 
-You'll see `https://` URLs in the output. Access Agentboard at:
+You'll see `https://` URLs in the output. Access Kawai at:
 
 ```
 https://<your-machine>.tail<xxxxx>.ts.net:5173
@@ -58,9 +58,9 @@ If you don't have HTTPS, you can tell Chrome to treat your HTTP origin as secure
 
 1. Open `chrome://flags` in Chrome
 2. Search for `unsafely-treat-insecure-origin-as-secure`
-3. Add your Agentboard URL, e.g. `http://192.168.1.100:5173`
+3. Add your Kawai URL, e.g. `http://192.168.1.100:5173`
 4. Set to **Enabled** and tap **Relaunch**
-5. Navigate to your Agentboard URL
+5. Navigate to your Kawai URL
 6. Three-dot menu → "Install app" or "Add to Home Screen"
 
 > **iOS Safari** does not support Chrome flags. For iOS without Tailscale, you'll need HTTPS via a reverse proxy (nginx/caddy) with a self-signed or Let's Encrypt cert.
@@ -75,7 +75,7 @@ If you don't have HTTPS, you can tell Chrome to treat your HTTP origin as secure
 
 ## What the PWA Does NOT Do
 
-- **No offline mode:** Agentboard requires a live tmux/WebSocket connection. The service worker only caches static assets, not API responses.
+- **No offline mode:** Kawai requires a live tmux/WebSocket connection. The service worker only caches static assets, not API responses.
 - **No push notifications**
 - **No app store packaging**
 
@@ -83,7 +83,7 @@ If you don't have HTTPS, you can tell Chrome to treat your HTTP origin as secure
 
 **"Install" option doesn't appear:**
 - Verify the page is served over HTTPS (or the Chrome flag is set, or using localhost)
-- Check DevTools → Application → Manifest — it should show the Agentboard manifest
+- Check DevTools → Application → Manifest — it should show the Kawai manifest
 - Check DevTools → Application → Service Workers — should be registered
 
 **iOS doesn't show full-screen:**

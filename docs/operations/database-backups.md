@@ -2,23 +2,23 @@
 
 Kawai keeps everything it owns (chat sessions, team mail, tasks, plans, product strategy, settings) in one SQLite file. This page covers how that file is versioned and backed up, and how to restore a backup.
 
-The examples assume the default data directory, `~/.agentboard/`. With `AGENTBOARD_DB_PATH` set, read every path below relative to that file's directory instead.
+The examples assume the default data directory, `~/.kawai/`. With `KAWAI_DB_PATH` set, read every path below relative to that file's directory instead. An install that still runs from `~/.agentboard/` (the move was skipped or refused) uses the same layout there, with `agentboard` in place of `kawai` in every file name.
 
 ## Layout
 
 ```
-~/.agentboard/
-  agentboard.db                  the live database
-  agentboard.db-journal          present only while a write is in progress, or after a crash
+~/.kawai/
+  kawai.db                  the live database
+  kawai.db-journal          present only while a write is in progress, or after a crash
   backups/
-    agentboard-20261015T090000000Z-startup.db
-    agentboard-20261015T100000000Z-interval.db
-    agentboard-20261016T080000000Z-pre-migration-2.db
-    agentboard-20261015T110000000Z-interval.db.corrupt
-    agentboard-20261015T120000000Z-interval.db.partial
+    kawai-20261015T090000000Z-startup.db
+    kawai-20261015T100000000Z-interval.db
+    kawai-20261016T080000000Z-pre-migration-2.db
+    kawai-20261015T110000000Z-interval.db.corrupt
+    kawai-20261015T120000000Z-interval.db.partial
 ```
 
-Each backup is named `agentboard-<UTC time>-<reason>.db`. The time is the moment of the snapshot, to the millisecond. The reasons are:
+Each backup is named `kawai-<UTC time>-<reason>.db`. The time is the moment of the snapshot, to the millisecond. The reasons are:
 
 - `startup`: taken at every server start, after the version check and before any schema step.
 - `interval`: taken hourly, but only when the database changed since the last snapshot this server process took.
@@ -64,25 +64,25 @@ Version 1, `baseline`, is the schema as it stood before versions existed. It is 
 ## Restoring a backup
 
 1. **Stop the server.** No Kawai process may have the database open.
-2. **Move the database and any journal aside together.** Move `agentboard.db` and, if it exists, `agentboard.db-journal` into another directory as a pair. A leftover journal belongs to its database: keeping it beside a restored file would corrupt it.
+2. **Move the database and any journal aside together.** Move `kawai.db` and, if it exists, `kawai.db-journal` into another directory as a pair. A leftover journal belongs to its database: keeping it beside a restored file would corrupt it.
 
    ```sh
-   mkdir -p ~/agentboard-aside
-   mv ~/.agentboard/agentboard.db ~/agentboard-aside/
-   if [ -e ~/.agentboard/agentboard.db-journal ]; then mv ~/.agentboard/agentboard.db-journal ~/agentboard-aside/; fi
+   mkdir -p ~/kawai-aside
+   mv ~/.kawai/kawai.db ~/kawai-aside/
+   if [ -e ~/.kawai/kawai.db-journal ]; then mv ~/.kawai/kawai.db-journal ~/kawai-aside/; fi
    ```
 
-3. **Copy the chosen backup in** as `agentboard.db`. Copy it rather than moving it, so the backup itself stays in rotation.
+3. **Copy the chosen backup in** as `kawai.db`. Copy it rather than moving it, so the backup itself stays in rotation.
 
    ```sh
-   cp ~/.agentboard/backups/agentboard-20261016T080000000Z-pre-migration-2.db ~/.agentboard/agentboard.db
+   cp ~/.kawai/backups/kawai-20261016T080000000Z-pre-migration-2.db ~/.kawai/kawai.db
    ```
 
 4. **Check its integrity.** Either command must report `ok` and nothing else:
 
    ```sh
-   sqlite3 ~/.agentboard/agentboard.db 'PRAGMA integrity_check'
-   bun -e "const { Database } = require('bun:sqlite'); for (const row of new Database(process.argv[1], { readonly: true }).query('PRAGMA integrity_check').all()) console.log(row.integrity_check)" ~/.agentboard/agentboard.db
+   sqlite3 ~/.kawai/kawai.db 'PRAGMA integrity_check'
+   bun -e "const { Database } = require('bun:sqlite'); for (const row of new Database(process.argv[1], { readonly: true }).query('PRAGMA integrity_check').all()) console.log(row.integrity_check)" ~/.kawai/kawai.db
    ```
 
 5. **Start the server.** It opens at the backup's schema version, takes a `startup` backup, and applies any migrations the build knows beyond that version, each after its own backup.
@@ -99,7 +99,7 @@ Mail that the restored snapshot holds as claimed or pushed is not re-sent blindl
 
 ## The rename to Kawai
 
-With default paths, the first start of the renamed build moves this directory to `~/.kawai/`. The steps, the repair of a refused start, and the rollback are in the README's [Upgrading from agentboard](../../README.md#upgrading-from-agentboard). For backups it means:
+With default paths, the first start of the renamed build moves `~/.agentboard/` to `~/.kawai/`. The steps, the repair of a refused start, and the rollback are in the README's [Upgrading from agentboard](../../README.md#upgrading-from-agentboard). For backups it means:
 
 - **A `pre-rename` backup comes first.** Under an exclusive lock on the old database, the server writes `backups/agentboard-<UTC time>-pre-rename.db` the same way as every backup (`.partial`, flush, rename, integrity check). Nothing moves unless it passes. Rotation never removes a `pre-rename` backup.
 - **Backups keep their series.** `backups/` moves to `~/.kawai/backups/`, and each `agentboard-*` backup in it is renamed `kawai-*`, so rotation counts old and new snapshots together. Files you put there keep their names.
@@ -109,4 +109,4 @@ With default paths, the first start of the renamed build moves this directory to
 
 ## Backups stay on the host
 
-Backups are written to the same disk as the database. If you lose that disk, you lose both. Copying `~/.agentboard/backups/` elsewhere, such as to another disk or another machine, is up to you. Kawai never sends a backup anywhere.
+Backups are written to the same disk as the database. If you lose that disk, you lose both. Copying `~/.kawai/backups/` elsewhere, such as to another disk or another machine, is up to you. Kawai never sends a backup anywhere.

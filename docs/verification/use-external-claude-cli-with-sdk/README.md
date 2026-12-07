@@ -1,5 +1,9 @@
 # External Claude Code executable verification
 
+> Recorded before Kawai was renamed from agentboard: the `AGENTBOARD_*` variables below are now
+> `KAWAI_*` (the old names still work, with a deprecation warning), the default data home is
+> `~/.kawai/`, and the default tmux session is `kawai`. The commands and results are kept as run.
+
 ## 2.3 — Backend startup and terminal sessions without Claude Code
 
 Verified 2026-10-06 on linux-x64, Bun 1.4.2, commit after `feat: gate chat
