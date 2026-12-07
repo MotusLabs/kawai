@@ -175,4 +175,3 @@ describe('E10: both static-dir names', () => {
     expect(calls.filter((args) => args[0] === 'set-environment')).toHaveLength(2)
   })
 })
-

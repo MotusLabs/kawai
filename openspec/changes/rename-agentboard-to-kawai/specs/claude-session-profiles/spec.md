@@ -65,4 +65,3 @@ Each named profile SHALL apply its predefined environment configuration to its a
 #### Scenario: Global provider settings coexist with profiles
 - **WHEN** global provider settings contain a gateway token, a base URL, and model overrides, and Default and GLM sessions start
 - **THEN** Default uses the global configuration, GLM uses its catalog routing and controlled model configuration, and both retain the global token without exposing it to clients
-
