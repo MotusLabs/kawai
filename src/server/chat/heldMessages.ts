@@ -6,8 +6,16 @@
 // `holdsInput` is the single derivation of "this session holds human input".
 // The hold decision (D1), the release gate (D3), the mail recipient view and
 // member release (D5) all read it; none keeps its own copy.
+//
+// `HeldRelease` is the release gate and loop (D3). Order rule: urgent direct
+// mail goes before any entry not yet handed to the driver; held entries go
+// before normal and group mail. The gate check and `beginRelease` are one
+// synchronous step, and the loop shifts then sends over the live list, so an
+// entry is either still listed (Stop returns it) or already handed over,
+// never both (I1, I2).
 import { randomUUID } from 'node:crypto'
 import type { ChatHeldMessage } from '../../shared/chat'
+import type { SessionStatus } from '../../shared/types'
 import { publicChatImage, type TrustedChatImage } from './images/ChatImageStore'
 
 /** One held message with its trusted (server-side) image descriptors. */
@@ -43,6 +51,7 @@ export function publicHeld(entry: HeldEntry): ChatHeldMessage {
 
 export class HeldMessages {
   private readonly sessions = new Map<string, SessionHeld>()
+  private readonly tails = new Map<string, Promise<void>>()
 
   constructor(private readonly options: HeldMessagesOptions) {}
 
@@ -60,6 +69,25 @@ export class HeldMessages {
   /** The current list, in order (the public wire form). */
   list(sessionId: string): ChatHeldMessage[] {
     return (this.sessions.get(sessionId)?.entries ?? []).map(publicHeld)
+  }
+
+  /** How many entries the session holds now. */
+  count(sessionId: string): number {
+    return this.sessions.get(sessionId)?.entries.length ?? 0
+  }
+
+  /**
+   * Run `task` after every earlier task of this session settled, so
+   * `when-idle` sends decide in frame-arrival order (A11) whatever their own
+   * awaits cost. A failed task never blocks the next one.
+   */
+  inOrder<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.tails.get(sessionId) ?? Promise.resolve()
+    const run = previous.then(task)
+    const tail = run.then(() => undefined, () => undefined)
+    this.tails.set(sessionId, tail)
+    void tail.then(() => { if (this.tails.get(sessionId) === tail) this.tails.delete(sessionId) })
+    return run
   }
 
   /** Sessions with a non-empty list (the release sweep on mail changes). */
@@ -93,9 +121,22 @@ export class HeldMessages {
     return taken
   }
 
-  /** Drop every entry without returning it (archive, kill). */
+  /** Drop every entry without returning it (archive). */
   discard(sessionId: string): void {
     this.takeAll(sessionId)
+  }
+
+  /**
+   * Forget the session entirely (kill, A5): its entries and its release
+   * flag, so `holdsInput` reads false at once. A release loop still awaiting
+   * a send finds nothing more to shift.
+   */
+  drop(sessionId: string): void {
+    const held = this.sessions.get(sessionId)
+    if (!held) return
+    this.sessions.delete(sessionId)
+    if (held.entries.length > 0) this.options.publish(sessionId, [])
+    this.options.onHoldsInputChange?.(sessionId)
   }
 
   /**
@@ -154,5 +195,74 @@ export class HeldMessages {
   private forgetIfEmpty(sessionId: string): void {
     const held = this.sessions.get(sessionId)
     if (held && held.entries.length === 0 && !held.releasing) this.sessions.delete(sessionId)
+  }
+}
+
+/** What the release gate and loop read and do, supplied by the manager. */
+export interface HeldReleaseDeps {
+  /** The session's status, or undefined once it is gone. */
+  status: (sessionId: string) => SessionStatus | undefined
+  pendingRequest: (sessionId: string) => boolean
+  /** Any mail in the `claimed` state for the session (R7). */
+  claimed: (sessionId: string) => boolean
+  /** Urgent direct mail due and deliverable now, or claimed (R9, the loop's stop). */
+  urgentAhead: (sessionId: string) => boolean
+  /** Hand one entry to the agent; a refusal resolves `ok: false`. */
+  send: (sessionId: string, entry: HeldEntry) => Promise<{ ok: true } | { ok: false; error: string }>
+  /** Show a refused or thrown send with the entry's full text (D3). */
+  refused: (sessionId: string, entry: HeldEntry, error: string) => void
+  onError?: (error: unknown) => void
+}
+
+/** The release gate (table R) and the live-list release loop (D3). */
+export class HeldRelease {
+  constructor(private readonly held: HeldMessages, private readonly deps: HeldReleaseDeps) {}
+
+  /**
+   * Start a release when table R says so; true when one started. The gate
+   * and `beginRelease` run without an await between them, so a second
+   * trigger sees `releasing` and defers (R6).
+   */
+  maybeRelease(sessionId: string): boolean {
+    if (!this.gateOpen(sessionId)) return false
+    if (!this.held.beginRelease(sessionId)) return false
+    void this.run(sessionId)
+    return true
+  }
+
+  private gateOpen(sessionId: string): boolean {
+    const status = this.deps.status(sessionId)
+    if (status !== 'waiting' && status !== 'unknown') return false
+    if (this.held.count(sessionId) === 0 || this.held.releasing(sessionId)) return false
+    // A failed mail read fails closed: the release waits for the next trigger.
+    return this.read(() => !this.deps.pendingRequest(sessionId) && !this.deps.claimed(sessionId) && !this.deps.urgentAhead(sessionId))
+  }
+
+  private async run(sessionId: string): Promise<void> {
+    try {
+      // The live list is re-read after every await: entries held meanwhile
+      // join this loop, and entries Stop or cancel removed are never sent.
+      while (!this.read(() => this.deps.urgentAhead(sessionId), true)) {
+        const entry = this.held.shift(sessionId)
+        if (!entry) break
+        try {
+          const outcome = await this.deps.send(sessionId, entry)
+          if (!outcome.ok) this.deps.refused(sessionId, entry, outcome.error)
+        } catch (error) {
+          this.deps.refused(sessionId, entry, error instanceof Error ? error.message : String(error))
+        }
+      }
+    } finally {
+      this.held.endRelease(sessionId)
+    }
+  }
+
+  private read(check: () => boolean, onError = false): boolean {
+    try {
+      return check()
+    } catch (error) {
+      this.deps.onError?.(error)
+      return onError
+    }
   }
 }

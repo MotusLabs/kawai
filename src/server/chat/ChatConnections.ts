@@ -26,6 +26,7 @@
 import type {
   ChatActivity,
   ChatBackgroundTask,
+  ChatHeldMessage,
   ChatCommandState,
   ChatContextUsage,
   ChatEvent,
@@ -137,6 +138,17 @@ export class ChatConnections {
     this.promotionConnections = new PromotionConnections(manager)
     this.outboundConnections = new OutboundConnections(manager)
     this.metricsConnections = new MetricsConnections(manager)
+  }
+
+  /**
+   * A session's held list changed (chat-held-messages D6): the full list, a
+   * level signal sent at once to every connection subscribed to the session,
+   * so it reaches clients before the send's own acceptance answer.
+   */
+  publishHeld(sessionId: string, held: ChatHeldMessage[]): void {
+    for (const [connection, sessions] of this.subscriptions) {
+      if (sessions.has(sessionId)) connection.send({ type: 'chat-held-messages', sessionId, held })
+    }
   }
 
   /**
@@ -741,7 +753,7 @@ export class ChatConnections {
         // post-acceptance one — rethrown so the router's fire-and-forget
         // still logs it; a send without a readable id keeps today's
         // frame-less behavior.
-        let accepted: { type: 'chat-send-result'; sessionId: string; requestId: string; accepted: true } | null = null
+        let accepted: { type: 'chat-send-result'; sessionId: string; requestId: string; accepted: true; held?: true } | null = null
         try {
           const inputError = chatImageSendError(message.text, message.images, message.requestId)
           if (inputError) {
@@ -756,9 +768,14 @@ export class ChatConnections {
               return
             }
           }
-          const result = message.images !== undefined
-            ? await this.manager.send(sessionId, message.text, envelope ?? undefined, message.images)
-            : await this.manager.send(sessionId, message.text, envelope ?? undefined)
+          // `delivery` (chat-held-messages D1) is passed only when present,
+          // so a delivery-less send takes exactly today's path (I4).
+          const delivery = message.delivery === 'when-idle' || message.delivery === 'now' ? message.delivery : undefined
+          const result = delivery !== undefined
+            ? await this.manager.send(sessionId, message.text, envelope ?? undefined, message.images, delivery)
+            : message.images !== undefined
+              ? await this.manager.send(sessionId, message.text, envelope ?? undefined, message.images)
+              : await this.manager.send(sessionId, message.text, envelope ?? undefined)
           if (!result.ok) {
             connection.send({ type: 'error', message: result.error, ...sendCorrelation })
             return
@@ -770,7 +787,7 @@ export class ChatConnections {
           // failure delivering it can never read as a refusal of a send the
           // manager accepted — no blind post-acceptance error.
           if (sendCorrelation.requestId !== undefined) {
-            accepted = { type: 'chat-send-result', sessionId, requestId: sendCorrelation.requestId, accepted: true }
+            accepted = { type: 'chat-send-result', sessionId, requestId: sendCorrelation.requestId, accepted: true, ...(result.held ? { held: true as const } : {}) }
           }
         } catch (cause) {
           if (sendCorrelation.requestId !== undefined) {
@@ -788,8 +805,23 @@ export class ChatConnections {
         return
       }
       case 'chat-interrupt': {
-        const result = this.manager.interrupt(sessionId)
+        // Stop returns the held entries to this connection only (D4); the
+        // emptied list reaches every attached client through the broadcast.
+        const result = this.manager.interrupt(sessionId, { returnHeld: true })
         if (!result.ok) connection.send({ type: 'error', message: result.error })
+        else if (result.returned?.length) connection.send({ type: 'chat-held-returned', sessionId, entries: result.returned })
+        return
+      }
+      case 'chat-held-cancel': {
+        const result = this.manager.cancelHeld(sessionId, message.heldId)
+        if (!result.ok) connection.send({ type: 'error', message: result.error, sessionId })
+        return
+      }
+      case 'chat-held-take': {
+        // Edit (D6): the entry goes back to the requesting connection only.
+        const result = this.manager.takeHeld(sessionId, message.heldId)
+        if (!result.ok) connection.send({ type: 'error', message: result.error, sessionId })
+        else connection.send({ type: 'chat-held-returned', sessionId, entries: [result.entry] })
         return
       }
       case 'chat-archive': {

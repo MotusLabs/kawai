@@ -124,6 +124,12 @@ export class SessionMailbox {
     receiptFor?: (id: string, messageId: string) => Receipt
     homeDir?: string
     onChange?: (team: string, message?: TeamMessage) => void
+    /**
+     * A mailbox row changed (chat-held-messages D3): called on a microtask,
+     * so only after the write has committed and never inside a store
+     * transaction (I6). The held-message release gate re-reads claims here.
+     */
+    onMailWrite?: () => void
     /** A team's waiting reasons structurally changed: re-publish its snapshot (D3). */
     onReasonsChange?: (team: string) => void
     /** Routing rules finished loading (start or reload). */
@@ -563,6 +569,8 @@ export class SessionMailbox {
     this.tasks.handoffs.reconcile()
     this.releaseSubscription = store.subscribe((team, message) => {
       this.options.onChange?.(team, message)
+      const onMailWrite = this.options.onMailWrite
+      if (onMailWrite) queueMicrotask(() => { try { onMailWrite() } catch (error) { this.options.onError(error) } })
       this.dispatcher.notify()
     })
     this.releaseLimitSubscription = this.limits.subscribe(() => this.dispatcher.notify())
@@ -594,6 +602,28 @@ export class SessionMailbox {
       if (mail.pushedAt) this.settle(mail)
       else this.mailbox.store.requeue(mail.id)
     }
+  }
+
+  /** Whether any mail is claimed by the session now (held release gate, R7). */
+  hasClaims(id: string): boolean {
+    return this.mailbox.store.claimsFor(id).length > 0
+  }
+
+  /**
+   * Urgent direct mail goes before held entries (chat-held-messages D3, R9):
+   * true while urgent direct mail for the session is claimed, or queued, due
+   * and deliverable to it now. Mail the session cannot take now (unavailable,
+   * flagged, cooling, another team) never holds a release back.
+   */
+  urgentAhead(id: string): boolean {
+    const store = this.mailbox.store
+    if (store.claimsFor(id).some(mail => mail.toKind === 'session' && mail.priority === 'urgent')) return true
+    const due = store.urgentDirectFor(id)
+    if (due.length === 0) return false
+    const recipient = this.recipient(id)
+    if (!recipient || !recipient.available || recipient.contextExhausted) return false
+    if (Date.parse(recipient.cooldownUntil ?? '') > (this.options.now?.() ?? Date.now())) return false
+    return due.some(mail => mail.teamId === recipient.teamId)
   }
 
   /** The session's current claims, as identities a later settle can re-check. */

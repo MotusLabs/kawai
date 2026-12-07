@@ -197,6 +197,7 @@ export function startServer(): void {
     onUsage: (providerId, report) => chatConnections.publishUsage(providerId, report),
     onWorkers: (sessionId, workers) => chatConnections.publishWorkers(sessionId, workers),
     onBackgroundTasks: (sessionId, tasks) => chatConnections.publishBackgroundTasks(sessionId, tasks),
+    onHeldMessages: (sessionId, held) => chatConnections.publishHeld(sessionId, held),
     onNotifications: (sessionId, notifications) =>
       chatConnections.publishNotifications(sessionId, notifications),
     ...credentialManagerOptions(credentials.composition),

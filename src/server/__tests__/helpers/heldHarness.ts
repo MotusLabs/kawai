@@ -1,0 +1,162 @@
+// Held-message harness (chat-held-messages): the production composition —
+// ChatConnections over the real ChatSessionManager, the Claude runtime
+// adapter and the agent-runtime package — over a scripted CLI that records
+// every prompt it reads. "Admitted" texts are those prompts, in order: what
+// the agent was actually handed.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { ChatEvent, ChatHeldMessage } from '../../../shared/chat'
+import type { ClientMessage, ServerMessage } from '../../../shared/types'
+import { ChatConnections } from '../../chat/ChatConnections'
+import { ChatSessionManager } from '../../chat/ChatSessionManager'
+import type { ChatQueryFactory } from '../../chat/provider/claudeDriverTypes'
+import type { SessionDatabase } from '../../db'
+import { SessionRegistry } from '../../SessionRegistry'
+import { freshTestDatabase } from './testDatabase'
+
+export interface ScriptedCli {
+  prompts: SDKUserMessage[]
+  options: Options
+  closed: boolean
+  interrupts: number
+  push(message: Record<string, unknown>): void
+}
+
+/** A CLI double: reads every prompt the package writes; yields what the test pushes. */
+export function scriptedCli(clis: ScriptedCli[]): ChatQueryFactory {
+  return ({ prompt, options }) => {
+    const queue: SDKMessage[] = []
+    let wake: (() => void) | null = null
+    const cli: ScriptedCli = {
+      prompts: [], options: options as Options, closed: false, interrupts: 0,
+      push: message => {
+        queue.push({ uuid: crypto.randomUUID(), session_id: 'sdk-held', ...message } as unknown as SDKMessage)
+        wake?.()
+      },
+    }
+    clis.push(cli)
+    void (async () => { for await (const message of prompt) cli.prompts.push(message) })()
+    const stream = (async function* () {
+      while (!cli.closed) {
+        if (queue.length === 0) await new Promise<void>(resolve => (wake = resolve))
+        while (queue.length > 0) yield queue.shift()!
+      }
+    })()
+    return Object.assign(stream, {
+      interrupt: () => { cli.interrupts += 1; return Promise.resolve() },
+      close: () => { cli.closed = true; wake?.() },
+    }) as unknown as Query
+  }
+}
+
+export async function until(probe: () => boolean, ms = 5_000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!probe()) {
+    if (Date.now() > deadline) throw new Error('timed out')
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+export const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms))
+
+export const INIT = { type: 'system', subtype: 'init', model: 'claude-test', tools: [], slash_commands: [] }
+export const resultFor = (uuids: string[]) => ({
+  type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 1, total_cost_usd: 0, duration_ms: 1,
+  duration_api_ms: 1, usage: { input_tokens: 1, output_tokens: 1 }, user_message_uuid: uuids[0], user_message_uuids: uuids,
+})
+
+/** The text of one prompt the CLI read. */
+export function promptText(message: SDKUserMessage): string {
+  const content = message.message.content
+  if (typeof content === 'string') return content
+  return content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('')
+}
+
+/** One test connection: every frame the server sent it. */
+export interface Peer { sent: ServerMessage[]; send(message: ServerMessage): void }
+export const peer = (): Peer => {
+  const sent: ServerMessage[] = []
+  return { sent, send: message => { sent.push(message) } }
+}
+
+export interface HeldHarness {
+  dir: string
+  db: SessionDatabase
+  manager: ChatSessionManager
+  connections: ChatConnections
+  clis: ScriptedCli[]
+  events: ChatEvent[]
+  sessionId: string
+  /** Every text the agent was handed, in order. */
+  admitted(): string[]
+  handle(from: Peer, message: ClientMessage): Promise<void>
+  attach(from: Peer): Promise<void>
+  /** A human send through the connection (no delivery: today's path). */
+  send(from: Peer, text: string, extra?: Partial<Extract<ClientMessage, { type: 'chat-send' }>>): Promise<void>
+  /** Open a turn with `text` and wait until the session is working. */
+  openTurn(from: Peer, text: string): Promise<void>
+  /** End the CLI's current turn, naming every prompt read so far and not yet finished. */
+  endTurn(): Promise<void>
+  status(): string | undefined
+  heldOf(from: Peer): ChatHeldMessage[][]
+  close(): Promise<void>
+}
+
+export async function heldHarness(options: { db?: SessionDatabase; dir?: string } = {}): Promise<HeldHarness> {
+  const dir = options.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-held-'))
+  const db = options.db ?? freshTestDatabase(path.join(dir, 'db.sqlite'))
+  const clis: ScriptedCli[] = []
+  const events: ChatEvent[] = []
+  let connections: ChatConnections | undefined
+  const manager = new ChatSessionManager({
+    db, registry: new SessionRegistry(), authCheck: () => true, isDirectory: () => true, profileCatalogHome: dir,
+    onEvent: (_id, event) => { events.push(event); connections?.publish(_id, event) },
+    // The bootstrap wiring of the held-list broadcast (D6).
+    onHeldMessages: (sessionId, held) => connections?.publishHeld(sessionId, held),
+    queryFactory: scriptedCli(clis),
+    providerUsageFetch: (async () => { throw Error('No network in tests') }) as unknown as typeof fetch,
+  })
+  await manager.whenRestored()
+  connections = new ChatConnections(manager)
+  const created = manager.createSession({ projectPath: dir })
+  if (!created.ok) throw Error(created.error)
+  const sessionId = created.session.id
+  let finished = 0
+  const conns = connections
+  const h: HeldHarness = {
+    dir, db, manager, connections: conns, clis, events, sessionId,
+    admitted: () => clis.flatMap(cli => cli.prompts.map(promptText)),
+    handle: (from, message) => conns.handle(from, message),
+    attach: async from => { await conns.handle(from, { type: 'chat-attach', sessionId }); await until(() => clis.length > 0) },
+    send: (from, text, extra = {}) => conns.handle(from, { type: 'chat-send', sessionId, text, ...extra }),
+    openTurn: async (from, text) => {
+      const before = h.admitted().length
+      await h.send(from, text)
+      await until(() => h.admitted().length === before + 1)
+      clis.at(-1)!.push(INIT)
+      await until(() => h.status() === 'working' && events.some(event => event.type === 'turn_started'))
+      await settle()
+    },
+    endTurn: async () => {
+      const cli = clis.at(-1)!
+      const uuids = cli.prompts.slice(finished).map(prompt => String(prompt.uuid))
+      finished = cli.prompts.length
+      const completed = events.filter(event => event.type === 'turn_completed').length
+      cli.push(resultFor(uuids))
+      await until(() => events.filter(event => event.type === 'turn_completed').length > completed)
+      await settle()
+    },
+    status: () => manager.getSnapshot(sessionId)?.status,
+    heldOf: from => from.sent.flatMap(message => (message.type === 'chat-held-messages' ? [message.held] : [])),
+    close: async () => {
+      manager.shutdown()
+      await manager.retiredSettled()
+      manager.dispatcher.close()
+      manager.observations.stop()
+      if (!options.db) db.close()
+      if (!options.dir) fs.rmSync(dir, { recursive: true, force: true })
+    },
+  }
+  return h
+}

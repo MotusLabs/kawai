@@ -41,10 +41,13 @@ import type {
   ChatUsageReport,
   ChatWorker,
   ChatBackgroundTask,
+  ChatHeldMessage,
 } from '../../shared/chat'
 import { EXHAUSTING_REASONS, turnSucceeded } from '../../shared/chat'
+import { HeldMessages, HeldRelease, publicHeld, type HeldEntry, type HeldResult } from './heldMessages'
 import type {
   ChatNameSource,
+  ChatSendDelivery,
   ServerMessage,
   Session,
   SessionParkedState,
@@ -270,6 +273,8 @@ export interface ChatSessionManagerOptions {
    * sidecar (design D6).
    */
   onBackgroundTasks?: (sessionId: string, tasks: ChatBackgroundTask[]) => void
+  /** Every held-list change, the full list (chat-held-messages D6); the connections broadcast it. */
+  onHeldMessages?: (sessionId: string, held: ChatHeldMessage[]) => void
   /**
    * Notification sink (notification strip design D5): the session's full
    * merged list (account notice first, then agent notices, sorted by
@@ -384,6 +389,9 @@ export type ChatCreateResult =
 export type ChatActionResult =
   | { ok: true }
   | { ok: false; error: string }
+
+/** A send's outcome; `held` when the server held it until the turn ends (chat-held-messages D1). */
+export type ChatSendResult = { ok: true; held?: true } | { ok: false; error: string }
 
 /** Send-time refusal for archived sessions; restoring clears it (design D2). */
 const ARCHIVED_SESSION_ERROR =
@@ -732,6 +740,8 @@ export class ChatSessionManager {
       // The notification strip's merged list (design D5): account notice
       // first, then agent notices, sorted by priority and newest.
       notifications: this.notificationsOf(sessionId),
+      // Held messages (chat-held-messages D6): additive, outside the window.
+      heldMessages: this.held.list(sessionId),
     }
   }
 
@@ -1283,6 +1293,8 @@ export class ChatSessionManager {
           : transcriptReceipt(this.receiptTranscript(id), messageId)
       },
       onChange: options.onMailboxChange,
+      // Post-commit (I6): a settled claim may open a held release (D3).
+      onMailWrite: () => { for (const id of this.held.sessionsWithEntries()) this.heldRelease.maybeRelease(id) },
       onReasonsChange: options.onWaitingReasonsChange,
       // The router reads the profile's provider plan report (D14: a profile
       // state's usage is its provider's), and the provider view reads its
@@ -1874,6 +1886,26 @@ export class ChatSessionManager {
   private readonly teamMail: SessionMailbox
 
   /**
+   * Messages the human sent while a turn ran (chat-held-messages D2): memory
+   * only, so a restart loses them (D4). Every change publishes the full list
+   * and re-runs mail dispatch, whose eligibility reads `holdsInput` (D5).
+   */
+  readonly held = new HeldMessages({
+    publish: (sessionId, list) => this.options.onHeldMessages?.(sessionId, list),
+    onHoldsInputChange: () => this.dispatcher?.notify(),
+  })
+  /** The release gate and loop (chat-held-messages D3). */
+  private readonly heldRelease = new HeldRelease(this.held, {
+    status: sessionId => this.records.get(sessionId)?.status,
+    pendingRequest: sessionId => this.getPendingRequests(sessionId).length > 0,
+    claimed: sessionId => this.teamMail.hasClaims(sessionId),
+    urgentAhead: sessionId => this.teamMail.urgentAhead(sessionId),
+    send: (sessionId, entry) => this.releaseHeld(sessionId, entry),
+    refused: (sessionId, entry, error) => this.heldRefused(sessionId, entry, error),
+    onError: error => logger.warn('chat_held_release_read_failed', { error: error instanceof Error ? error.message : String(error) }),
+  })
+
+  /**
    * Worktree staffing's programmatic create (team-tasks D4): a group member
    * in the task's worktree with the group's profile and approval policy,
    * associated with the task and marked spawned. Resolves once the member's
@@ -2076,7 +2108,23 @@ export class ChatSessionManager {
    * refuses the turn rather than silently starting a fresh conversation
    * (design D5): the id is kept so a restored transcript can still resume.
    */
-  async send(sessionId: string, text: string, workspaceContext?: WorkspaceMessageEnvelope, images?: ChatImageReference[]): Promise<ChatActionResult> {
+  async send(
+    sessionId: string, text: string, workspaceContext?: WorkspaceMessageEnvelope, images?: ChatImageReference[],
+    delivery?: ChatSendDelivery
+  ): Promise<ChatSendResult> {
+    // A `when-idle` send may be held (chat-held-messages D1): its decision
+    // waits for the session's earlier `when-idle` sends, so holds keep the
+    // order the frames arrived in (A11). Plan-context sends are never held.
+    if (delivery === 'when-idle' && workspaceContext === undefined) {
+      return this.held.inOrder(sessionId, () => this.sendNow(sessionId, text, undefined, images, true))
+    }
+    return this.sendNow(sessionId, text, workspaceContext, images, false)
+  }
+
+  private async sendNow(
+    sessionId: string, text: string, workspaceContext: WorkspaceMessageEnvelope | undefined, images: ChatImageReference[] | undefined,
+    mayHold: boolean
+  ): Promise<ChatSendResult> {
     // Recovery can replace the record's path: finish it before checking the
     // directory or resolving the launch configuration. Awaited, never the
     // synchronous capture: a large history must not block the server
@@ -2099,6 +2147,12 @@ export class ChatSessionManager {
         trustedImages = await Promise.all(parsed.map(image => this.options.imageStore!.read(sessionId, image.id)))
       } catch { return { ok: false, error: 'An attached image is unavailable in this chat. Paste it again.' } }
       if (!text.trim() && !trustedImages.length) return { ok: false, error: 'Write a message or paste an image.' }
+    }
+    // The hold decision (table H), after every refusal step above (H10): the
+    // server's own status and held list decide, never the client's copy.
+    if (mayHold && this.holdsNext(sessionId)) {
+      this.held.hold(sessionId, text, trustedImages ?? [])
+      return { ok: true, held: true }
     }
     // A contextual send validates whole before the driver mints anything
     // (plan-workspace §4 S1): a refusal stores no row, opens no turn, and
@@ -2136,6 +2190,66 @@ export class ChatSessionManager {
     }
     this.touch(sessionId)
     return { ok: true }
+  }
+
+  /** Table H: a `when-idle` send is held while a turn runs or entries are held. */
+  private holdsNext(sessionId: string): boolean {
+    const status = this.records.get(sessionId)?.status
+    return status === 'working' || status === 'permission' || this.held.holdsInput(sessionId)
+  }
+
+  /**
+   * Hand one released entry to the agent (D3): the same start guard and
+   * driver path a send takes, with the images stored when it was held.
+   */
+  private async releaseHeld(sessionId: string, entry: HeldEntry): Promise<ChatActionResult> {
+    const record = this.records.get(sessionId)
+    if (!record) return { ok: false, error: 'This chat was killed; nothing was sent.' }
+    const blocked = this.startBlocker(record)
+    if (blocked) return { ok: false, error: blocked }
+    let driver: ChatAgentDriver | null
+    try {
+      driver = await this.ensureDriver(sessionId)
+    } catch (error) {
+      return { ok: false, error: sdkLoadError(error) }
+    }
+    if (!driver) return { ok: false, error: 'This chat was killed; nothing was sent.' }
+    const sent = await this.sendDriverText(driver, entry.text, undefined, entry.images.length ? entry.images : undefined)
+    if (!sent.ok) return { ok: false, error: sent.error }
+    this.touch(sessionId)
+    return { ok: true }
+  }
+
+  /** A released entry the agent did not take: the refusal and its full text stay visible (D3). */
+  private heldRefused(sessionId: string, entry: HeldEntry, error: string): void {
+    const images = entry.images.length ? ` (with ${entry.images.length} image${entry.images.length === 1 ? '' : 's'})` : ''
+    this.handleDriverEvent(sessionId, {
+      type: 'error',
+      message: `A queued message was not sent${images}: ${error}\n\n${entry.text}`,
+      id: `evt-${crypto.randomUUID()}`,
+      sequence: 0,
+      at: new Date().toISOString(),
+    } as ChatEvent)
+  }
+
+  /** The session's held list (snapshot, D6). */
+  heldMessagesOf(sessionId: string): ChatHeldMessage[] {
+    return this.held.list(sessionId)
+  }
+
+  /** Cancel one held entry (D6). */
+  cancelHeld(sessionId: string, heldId: string): HeldResult {
+    const result = this.held.cancel(sessionId, heldId)
+    if (result.ok) this.heldRelease.maybeRelease(sessionId)
+    return result
+  }
+
+  /** Take one held entry back to the requester's composer (Edit, D6). */
+  takeHeld(sessionId: string, heldId: string): { ok: true; entry: ChatHeldMessage } | { ok: false; error: string } {
+    const result = this.held.take(sessionId, heldId)
+    if (!result.ok) return result
+    this.heldRelease.maybeRelease(sessionId)
+    return { ok: true, entry: publicHeld(result.entry) }
   }
 
   /**
@@ -2232,14 +2346,20 @@ export class ChatSessionManager {
     return { ok: true }
   }
 
-  /** Stop button: abort the in-flight turn without removing the session. */
-  interrupt(sessionId: string): ChatActionResult {
+  /**
+   * Stop button: abort the in-flight turn without removing the session.
+   * With `returnHeld` (the human's Stop, chat-held-messages D4) the held
+   * entries are taken first, so the interrupt's `waiting` patch finds
+   * nothing to release, and returned to the caller in order.
+   */
+  interrupt(sessionId: string, options: { returnHeld?: boolean } = {}): ChatActionResult & { returned?: ChatHeldMessage[] } {
     if (!this.records.has(sessionId)) {
       return { ok: false, error: `Unknown chat session ${sessionId}` }
     }
+    const returned = options.returnHeld ? this.held.takeAll(sessionId).map(publicHeld) : []
     // An idle session (no driver yet) has nothing to interrupt.
     this.drivers.get(sessionId)?.interrupt()
-    return { ok: true }
+    return returned.length ? { ok: true, returned } : { ok: true }
   }
 
   /**
@@ -2254,6 +2374,10 @@ export class ChatSessionManager {
     if (!record) {
       return { ok: false, error: `Unknown chat session ${sessionId}` }
     }
+    // Held messages go first (chat-held-messages D4, A5): before the
+    // interrupt, the claim settle and the waiting patch below, none of which
+    // may release them.
+    this.held.discard(sessionId)
     const driver = this.drivers.get(sessionId)
     if (driver) {
       // Interrupt first so subscribers see request_resolved(cancelled) and
@@ -2438,6 +2562,8 @@ export class ChatSessionManager {
   kill(sessionId: string): boolean {
     const record = this.records.get(sessionId)
     if (!record) return false
+    // Held messages go first and the session's held state with them (A5).
+    this.held.drop(sessionId)
     const driver = this.drivers.get(sessionId)
     if (driver) {
       driver.kill()
@@ -3904,7 +4030,11 @@ export class ChatSessionManager {
     this.liveEvents.set(sessionId, events)
     this.options.onEvent(sessionId, event)
     this.observations.chat.event(sessionId, event)
-    if (event.type === 'request_resolved') this.dispatcher.notify()
+    if (event.type === 'request_resolved') {
+      this.dispatcher.notify()
+      // An answered card may leave the session idle with held entries (D3).
+      this.heldRelease.maybeRelease(sessionId)
+    }
     // Per-turn usage (team-process-metrics D1): pinned at turn start, written
     // at completion. Never worth a turn: a failure is logged and the
     // settlement and bookkeeping below still run.
@@ -4248,6 +4378,12 @@ export class ChatSessionManager {
       patch.contextExhausted !== undefined ||
       (patch.sdkSessionId !== undefined && patch.sdkSessionId !== record.sdkSessionId)
     ) this.dispatcher?.notify()
+    // A turn end may release held messages (chat-held-messages D3): the gate
+    // and its beginRelease run now, before the pass notify scheduled reads
+    // the recipient view.
+    if (patch.status !== undefined && patch.status !== record.status && (patch.status === 'waiting' || patch.status === 'unknown')) {
+      this.heldRelease?.maybeRelease(sessionId)
+    }
     // Fields a team view shows (team-workspace: live membership); other
     // patches (usage, activity stamps) stay silent.
     if (
