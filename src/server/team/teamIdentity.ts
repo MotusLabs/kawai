@@ -6,11 +6,12 @@
 // is a team of its own, keyed by its realpath. Repository answers are cached
 // per directory; a non-repository answer is not, since `git init` may follow.
 // A session whose directory is gone recovers a recorded repository team only
-// through `recoverRepositoryTeam`, which asks git, never a path's spelling.
+// through `recoverRepositoryTeam`, which asks git afresh, never a path's
+// spelling or this cache.
 import fs from 'node:fs'
 import path from 'node:path'
 import { runGitAsync } from '../git/gitCommand'
-import { canonicalizePath, resolveGitDirs } from '../git/repositoryResolution'
+import { canonicalizePath, resolveGitDirs, type ResolvedGitDirs } from '../git/repositoryResolution'
 
 export interface TeamIdentity {
   /** Stable team key: canonical common git dir, or the plain directory. */
@@ -27,61 +28,79 @@ export async function resolveTeam(projectPath: string): Promise<TeamIdentity> {
   if (cached) return cached
   const dirs = await resolveGitDirs(directory)
   if (!dirs) return { teamId: directory, groupsRoot: directory }
-  // A non-bare repository keeps its common dir at `<main tree>/.git`; a bare
-  // one has no main tree, so the worktree itself carries the group files.
-  const groupsRoot = path.basename(dirs.commonDir) === '.git'
-    ? path.dirname(dirs.commonDir)
-    : dirs.toplevel
-  const identity = { teamId: dirs.commonDir, groupsRoot }
+  const identity = identityOf(dirs)
   cache.set(directory, identity)
   return identity
 }
 
 /**
- * A validated repository: `teamId` is a common git dir git itself confirms;
- * `sharedRoot` is the main working tree every checkout of it reads groups
- * from, or null when its checkouts read their own (a separate git dir, a bare
- * repository) or the main tree is gone.
+ * The team git's answer for a checkout names. A non-bare repository keeps
+ * its common dir at `<main tree>/.git`; a bare one or a separate git dir has
+ * no main tree there, so the checkout itself carries the group files.
  */
-interface RecoveredRepository { teamId: string; sharedRoot: string | null }
+function identityOf(dirs: ResolvedGitDirs): TeamIdentity {
+  const groupsRoot = path.basename(dirs.commonDir) === '.git'
+    ? path.dirname(dirs.commonDir)
+    : dirs.toplevel
+  return { teamId: dirs.commonDir, groupsRoot }
+}
 
-const recovered = new Map<string, Promise<RecoveredRepository | null>>()
+/**
+ * Answers shared by recoveries that overlap — a restore tracks its sessions
+ * back to back — and dropped when the last of them settles, so a later,
+ * independent recovery asks git again: a repository moved or deleted since
+ * can no longer lend its team or its roles. Never `resolveTeam`'s cache.
+ */
+const cohort = { open: 0, memo: new Map<string, Promise<unknown>>() }
+
+function shared<T>(key: string, work: () => Promise<T>): Promise<T> {
+  let pending = cohort.memo.get(key) as Promise<T> | undefined
+  if (!pending) {
+    pending = work()
+    cohort.memo.set(key, pending)
+  }
+  return pending
+}
 
 /**
  * The team of a session whose project directory no longer exists, from a team
- * id recorded for it while it existed. The id counts only if git confirms it
- * is a repository's common dir — a plain directory named `.git`, a path team,
- * or a vanished directory is not. Groups come from the repository's main
- * working tree only when git lists one and the normal resolver gives that
- * checkout this team and that root; otherwise the session reads them from its
- * own (missing) directory, as the resolver gives each checkout of a separate
- * git dir or bare repository, so a missing checkout gains no roles. Answers
- * are kept per recorded id for the process, so a restore of many sessions
- * spawns git once per repository; a rejection is not kept.
+ * id recorded for it while it existed, on fresh git evidence only:
+ * - the nearest surviving ancestor of the directory, if git says it belongs to
+ *   the recorded repository, gives the team and groups root exactly as the
+ *   resolver derives them there (a deleted child of a live checkout keeps
+ *   that checkout's roles);
+ * - else the id must be a common dir git confirms (`git --git-dir <id>
+ *   rev-parse --git-common-dir`), so a plain directory named `.git`, a path
+ *   team, or a vanished or moved repository never counts. Groups then come
+ *   from the main working tree git lists, if git there derives this team with
+ *   that tree as the root; otherwise from the session's own missing
+ *   directory, as for each checkout of a separate git dir or bare repository,
+ *   so a missing checkout gains no roles.
+ * Null when neither holds.
  */
 export async function recoverRepositoryTeam(recordedTeamId: string, projectPath: string): Promise<TeamIdentity | null> {
-  let pending = recovered.get(recordedTeamId)
-  if (!pending) {
-    pending = validateRepository(recordedTeamId)
-    recovered.set(recordedTeamId, pending)
+  cohort.open++
+  try {
+    const teamId = canonicalizePath(recordedTeamId)
+    const missing = canonicalizePath(projectPath)
+    const ancestor = nearestExisting(missing)
+    const around = ancestor === null ? null : await shared(`dirs:${ancestor}`, () => resolveGitDirs(ancestor))
+    if (around?.commonDir === teamId) return identityOf(around)
+    if (!await shared(`common:${teamId}`, () => isCommonDir(teamId))) return null
+    const root = await shared(`root:${teamId}`, () => sharedRootOf(teamId))
+    return { teamId, groupsRoot: root ?? missing }
+  } finally {
+    if (--cohort.open === 0) cohort.memo.clear()
   }
-  const repository = await pending
-  if (!repository) {
-    if (recovered.get(recordedTeamId) === pending) recovered.delete(recordedTeamId)
-    return null
-  }
-  return { teamId: repository.teamId, groupsRoot: repository.sharedRoot ?? canonicalizePath(projectPath) }
 }
 
-async function validateRepository(candidate: string): Promise<RecoveredRepository | null> {
-  if (!isDirectory(candidate)) return null
-  const teamId = canonicalizePath(candidate)
+async function isCommonDir(teamId: string): Promise<boolean> {
+  if (!isDirectory(teamId)) return false
   const common = await runGitAsync(['--git-dir', teamId, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: teamId })
-  if (!common.ok || canonicalizePath(common.stdout.trim()) !== teamId) return null
-  return { teamId, sharedRoot: await sharedRootOf(teamId) }
+  return common.ok && canonicalizePath(common.stdout.trim()) === teamId
 }
 
-/** The main working tree, when git lists one that resolves to this team with itself as the groups root. */
+/** The main working tree, when git lists one and git there derives this team with that tree as the groups root. */
 async function sharedRootOf(teamId: string): Promise<string | null> {
   const listed = await runGitAsync(['--git-dir', teamId, 'worktree', 'list', '--porcelain'], { cwd: teamId })
   if (!listed.ok) return null
@@ -90,8 +109,21 @@ async function sharedRootOf(teamId: string): Promise<string | null> {
   if (!worktree || main.includes('bare') || !isDirectory(worktree)) return null
   const root = canonicalizePath(worktree)
   if (root === teamId) return null
-  const identity = await resolveTeam(root)
+  const dirs = await resolveGitDirs(root)
+  if (!dirs) return null
+  const identity = identityOf(dirs)
   return identity.teamId === teamId && identity.groupsRoot === root ? root : null
+}
+
+/** The deepest existing directory on the path's way to the root, or null. */
+function nearestExisting(target: string): string | null {
+  let current = target
+  for (;;) {
+    if (isDirectory(current)) return current
+    const parent = path.dirname(current)
+    if (parent === current) return null
+    current = parent
+  }
 }
 
 function isDirectory(target: string): boolean {
@@ -105,5 +137,4 @@ function isDirectory(target: string): boolean {
 /** Forget cached answers (tests; a repository moved on disk). */
 export function clearTeamCache(): void {
   cache.clear()
-  recovered.clear()
 }

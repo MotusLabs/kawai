@@ -144,6 +144,20 @@ describe('SessionTeams', () => {
       expect(asked).toEqual(['s1'])
     })
 
+    test('a later session recovering the same team after its metadata moved away gets no team and no roles from the old tree', async () => {
+      const teams = new SessionTeams({ homeDir: home, recordedTeams: () => [gitDir] })
+      await teams.track('s1', path.join(root, 'removed-1'))
+      expect(teams.groupInfo('s1', 'devs')).toEqual({ label: 'Repo devs', missing: false })
+      // The common dir moves away; the old tree stays, now an ordinary directory with an ordinary .git and a role.
+      fs.renameSync(gitDir, path.join(root, 'moved-metadata.git'))
+      fs.mkdirSync(gitDir)
+      fs.writeFileSync(path.join(repo, '.kawai', 'groups', 'devs.md'), '---\nlabel: Plain directory\n---\nBuild.')
+      const gone = path.join(root, 'removed-2')
+      await teams.track('s2', gone)
+      expect(teams.teamOf('s2')).toEqual({ teamId: gone, groupsRoot: gone })
+      expect(teams.groupInfo('s2', 'devs')).toEqual({ label: 'devs', missing: true })
+    })
+
     test('with no recorded team git confirms, the path resolves as before', async () => {
       const gone = path.join(root, 'removed-worktree')
       const plainGit = path.join(root, 'plain-parent', '.git')

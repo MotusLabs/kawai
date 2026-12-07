@@ -245,6 +245,12 @@ describe('async chat restore and history', () => {
     const plainGit = path.join(plainParent, '.git')
     fs.mkdirSync(plainGit, { recursive: true }); role(plainParent, 'Plain parent devs')
     const neverRecorded = path.join(tempDir, 'never-recorded')
+    // A second checkout with a separate git dir that survives; only a child folder the session worked in is deleted.
+    const keptObjects = path.join(tempDir, 'metadata', 'kept.git')
+    const kept = path.join(tempDir, 'kept')
+    git(['init', '-q', `--separate-git-dir=${keptObjects}`, kept]); commit(kept); role(kept, 'Kept devs')
+    const keptChild = path.join(kept, 'child-project')
+    fs.mkdirSync(keptChild)
 
     // The teams the normal resolver recorded while each directory existed.
     const directory = new SessionDirectory(db.db)
@@ -262,22 +268,26 @@ describe('async chat restore and history', () => {
     const fromSeparate = seedArchived(separate, [objects])
     const fromPlainGit = seedArchived(plainGit, [plainGit])
     const unrecorded = seedArchived(neverRecorded, [])
+    const fromKeptChild = seedArchived(keptChild, [keptObjects])
 
     fs.rmSync(linked, { recursive: true, force: true })
     fs.renameSync(separate, path.join(tempDir, 'separate-moved'))
     fs.rmSync(plainGit, { recursive: true, force: true })
+    fs.rmSync(keptChild, { recursive: true, force: true })
     clearTeamCache()
 
     const rowsBefore = db.db.prepare('SELECT team_id, session_id FROM team_session_directory ORDER BY team_id, session_id').all()
     const manager = createManager()
     await manager.whenRestored()
-    const sessions = [fromWorktree, fromSeparate, fromPlainGit, unrecorded]
+    const sessions = [fromWorktree, fromSeparate, fromPlainGit, unrecorded, fromKeptChild]
     const teamIdOf = (id: string) => (manager as unknown as { teams: { resolvedTeamOf(id: string): Promise<{ teamId: string } | undefined> } }).teams.resolvedTeamOf(id)
     await Promise.all(sessions.map(teamIdOf))
 
     // Team records: the repository teams git confirms, each with its own sessions.
     expect(manager.teamRecords(path.join(repo, '.git')).map(record => record.sessionId)).toEqual([fromWorktree])
     expect(manager.teamRecords(objects).map(record => record.sessionId)).toEqual([fromSeparate])
+    expect(manager.teamRecords(keptObjects).map(record => record.sessionId)).toEqual([fromKeptChild])
+    expect(manager.teamRecords(keptChild)).toEqual([])
     expect(manager.teamRecords(linked)).toEqual([])
     expect(manager.teamRecords(separate)).toEqual([])
     // The plain .git directory is no repository: its session falls back to the path, as does the unrecorded one.
@@ -289,6 +299,8 @@ describe('async chat restore and history', () => {
     expect(registry.get(fromWorktree)).toMatchObject({ groupLabel: 'Repo devs', groupMissing: false })
     expect(registry.get(fromSeparate)).toMatchObject({ groupLabel: 'devs', groupMissing: true })
     expect(registry.get(fromPlainGit)).toMatchObject({ groupLabel: 'devs', groupMissing: true })
+    // A deleted child of a surviving separate-git-dir checkout keeps that checkout's role.
+    expect(registry.get(fromKeptChild)).toMatchObject({ groupLabel: 'Kept devs', groupMissing: false })
 
     // No new rows keyed by a vanished path for the recovered sessions; only the unrecorded
     // session's fallback records its path, as before.

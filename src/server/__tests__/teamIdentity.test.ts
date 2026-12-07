@@ -131,19 +131,43 @@ describe('recoverRepositoryTeam', () => {
     expect(await recoverRepositoryTeam(path.join(repo, '.git', 'worktrees', 'repo-linked'), gone)).toBeNull()
   })
 
-  test('a repository is validated once however many sessions recover it; a vanished id spawns no git', async () => {
+  test('a deleted child of a live separate-git-dir checkout keeps that checkout\'s groups, on git\'s answer in the checkout', async () => {
+    const child = path.join(separate, 'child-project')
+    fs.mkdirSync(child)
+    expect(await resolveTeam(child)).toEqual({ teamId: objects, groupsRoot: separate })
+    fs.rmSync(child, { recursive: true })
+    clearTeamCache()
+    expect(await recoverRepositoryTeam(objects, child)).toEqual({ teamId: objects, groupsRoot: separate })
+    // A surviving ancestor in another repository lends nothing: the recorded team is checked on its own.
+    expect(await recoverRepositoryTeam(objects, path.join(repo, 'gone-child'))).toEqual({ teamId: objects, groupsRoot: path.join(repo, 'gone-child') })
+  })
+
+  test('overlapping recoveries share git\'s answers; a later recovery asks git again', async () => {
     const spawns = spyOn(gitCommand, 'runGitAsync')
     try {
       const recoveries = await Promise.all(Array.from({ length: 50 }, (_, index) =>
         recoverRepositoryTeam(path.join(repo, '.git'), path.join(root, `removed-${index}`))))
-      expect(new Set(recoveries.map(identity => identity?.teamId))).toEqual(new Set([path.join(repo, '.git')]))
-      // rev-parse and worktree list once, plus the resolver's one rev-parse of the main tree.
-      expect(spawns).toHaveBeenCalledTimes(3)
+      expect(new Set(recoveries.map(identity => JSON.stringify(identity)))).toEqual(new Set([JSON.stringify({ teamId: path.join(repo, '.git'), groupsRoot: repo })]))
+      // The surviving ancestor's rev-parse, the common-dir check, the worktree list, and the main tree's rev-parse: once each.
+      expect(spawns).toHaveBeenCalledTimes(4)
       spawns.mockClear()
-      expect(await recoverRepositoryTeam(path.join(root, 'vanished', '.git'), path.join(root, 'x'))).toBeNull()
-      expect(spawns).not.toHaveBeenCalled()
+      await recoverRepositoryTeam(path.join(repo, '.git'), path.join(root, 'removed-later'))
+      expect(spawns).toHaveBeenCalledTimes(4)
     } finally {
       spawns.mockRestore()
     }
   })
+
+  test('after a warm recovery, moving the repository\'s metadata away leaves its old tree no team and no roles', async () => {
+    const moving = path.join(root, 'moving')
+    git(['init', '-q', moving])
+    commit(moving)
+    const movingGit = path.join(moving, '.git')
+    expect(await recoverRepositoryTeam(movingGit, path.join(root, 'moving-wt'))).toEqual({ teamId: movingGit, groupsRoot: moving })
+    // The common dir moves away; an ordinary directory takes its place under the same tree.
+    fs.renameSync(movingGit, path.join(root, 'moved-metadata.git'))
+    fs.mkdirSync(movingGit)
+    expect(await recoverRepositoryTeam(movingGit, path.join(root, 'moving-wt-2'))).toBeNull()
+  })
+
 })
