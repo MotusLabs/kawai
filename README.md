@@ -203,6 +203,103 @@ bun run start
 
 For persistent deployment, see [systemd/README.md](systemd/README.md) (Linux) or [launchd/README.md](launchd/README.md) (macOS).
 
+## Upgrading from agentboard
+
+Kawai was called agentboard. Installed builds update themselves, and the first
+start of the renamed build moves the data. What changed:
+
+| What | Before | Now |
+|---|---|---|
+| Data home | `~/.agentboard/` | `~/.kawai/` (moved on first start after a `pre-rename` backup) |
+| Database and log | `agentboard.db`, `agentboard.log` | `kawai.db`, `kawai.log` |
+| systemd unit | `agentboard.service` | `kawai.service` (re-run `systemd/install.sh` to switch) |
+| launchd agents | `com.agentboard`, `com.agentboard.logrotate` | `com.kawai`, `com.kawai.logrotate` (re-run `launchd/install.sh`) |
+| tmux session | `agentboard` | `kawai` (renamed on first start unless `TMUX_SESSION` is set) |
+| Release tarballs | `agentboard-<platform>.tar.gz` | `kawai-<platform>.tar.gz` (the old name is still published for now) |
+| Environment variables | `AGENTBOARD_*` | `KAWAI_*` (the old names still work and log a deprecation warning, without the value) |
+| Browser settings | `agentboard-*` storage keys | `kawai-*` keys (copied on first load) |
+
+A service installed before the rename keeps running through its old unit or
+agent until you re-run the installer; see the systemd and launchd READMEs.
+
+### What the first start does
+
+With no `KAWAI_DB_PATH` set, the server settles its data home before anything
+else starts:
+
+1. It skips the move, serves `~/.agentboard/`, and tries again at the next
+   start when another process has `~/.agentboard/agentboard.db` open (an old
+   instance still running) or it cannot tell, when the backup fails, or when
+   a destination under `~/.kawai/` already exists. The log says which.
+2. Otherwise it takes an exclusive lock on the database and writes an
+   integrity-checked backup, `backups/agentboard-<UTC stamp>-pre-rename.db`.
+   Backup rotation never removes it.
+3. It records the planned moves in `~/.kawai/.data-home-migration.json` and
+   renames into `~/.kawai/`: `agentboard.log*` (as `kawai.log*`),
+   `chat-wire/`, `chat-workers/`, `chat-tasks/`, `chat-images/`,
+   `tmux-server.pid`, `tls-cert.pem`, `tls-key.pem`, `backups/` (its
+   `agentboard-*` backups renamed `kawai-*`), and last the database (as
+   `kawai.db`, with its journal). `app/`, `bin/`, the launchd capture logs, and
+   any file it does not know stay in `~/.agentboard/`. Nothing is deleted; the
+   files already in `~/.kawai/` (groups, teams, profiles, credentials) are
+   kept.
+4. It removes the record and starts on `~/.kawai/`. If a rename fails, it puts
+   every moved entry back and runs on `~/.agentboard/`. If putting an entry
+   back fails too, the log names both of its paths; the server keeps running
+   on `~/.agentboard/` only when the database is back there, and otherwise
+   exits naming the `pre-rename` backup, keeping every entry where it is.
+
+A start that dies part way is settled at the next start: it completes the move
+when the database already reached `~/.kawai/kawai.db`, or puts the entries back
+and migrates again.
+
+With `KAWAI_DB_PATH` set, the server opens that path as given and moves
+nothing. The log and the tmux PID file stay in whichever home holds a
+database (`~/.kawai/` when neither does).
+
+### If the server refuses to start
+
+The server exits before opening any database when the migration record cannot
+be read, when it exists but neither database does, when `~/.kawai/kawai.db`
+exists but the record does not show the move finished, or when entries already
+moved must go back while another process holds the old database (stop that
+process and start again). Its error names the
+record, both database paths and whether each exists, and the `pre-rename`
+backup. To repair:
+
+1. Stop the service.
+2. Inspect `~/.kawai/` and `~/.agentboard/`, and keep the side that holds the
+   database. When neither does, copy the named `pre-rename` backup to
+   `~/.agentboard/agentboard.db`.
+3. Move any stray entries to that side with that side's names.
+4. Remove `~/.kawai/.data-home-migration.json` and start again.
+
+### Rollback
+
+Before the renamed build first starts, nothing has changed. After it, the
+pre-rename build looks for `~/.agentboard/agentboard.db`:
+
+1. Stop the service.
+2. Move `~/.kawai/kawai.db` (and `kawai.db-journal` if present) to
+   `~/.agentboard/agentboard.db`, `kawai.log*` to `agentboard.log*`, and
+   `chat-wire/`, `chat-workers/`, `chat-tasks/`, `chat-images/`, `backups/`,
+   and `tmux-server.pid` back under `~/.agentboard/`. Rename the `kawai-*`
+   files in `backups/` back to `agentboard-*`.
+3. Rename the tmux session: `tmux rename-session -t kawai agentboard`.
+4. Point the stored windows back at it:
+
+   ```bash
+   sqlite3 ~/.agentboard/agentboard.db \
+     "UPDATE agent_sessions SET current_window = 'agentboard:' || substr(current_window, 7) WHERE substr(current_window, 1, 6) = 'kawai:';"
+   ```
+
+5. Start the pre-rename binary (for an installer-managed host, reinstall the
+   old unit or agents as the systemd and launchd READMEs describe).
+
+Browser settings start from their defaults on the pre-rename client. If any
+step goes wrong, the `pre-rename` backup holds the database as it was before
+the move.
+
 ## Dependency Risk Scanner
 
 Use the built-in scanner to report security and maintenance risk for direct dependencies:
