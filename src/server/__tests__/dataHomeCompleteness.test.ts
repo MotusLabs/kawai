@@ -129,7 +129,7 @@ describe('completeness over the axes of tables X and H', () => {
         expect({ label, file, hash: after[file] }).toEqual({ label, file, hash: before[file] })
       }
     }
-  })
+  }, 120_000) // the full 120 tuples take about 15 s alone and exceeded 20 s under a loaded 4-worker check
 
   test('default mode × the 12 default-home states: each state gives its H row', () => {
     for (const state of STATES) {
