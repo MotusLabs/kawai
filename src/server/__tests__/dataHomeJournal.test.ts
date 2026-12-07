@@ -156,6 +156,23 @@ describe('rule J: the recorded journal decides legacy service and a new backup',
     }
   })
 
+  // Review F1: the refusal comes before the real lock would open SQLite, replay the legacy hot journal, and delete it on close.
+  // @covers: runtime-naming › A data migration that cannot complete leaves the legacy data usable › A crash mid-migration recovers at the next start
+  test('a hot journal at both its legacy path and its destination refuses early under the real lock: no connection opens, the database, both journals, and the record keep their bytes', () => {
+    const home = tempHome(homes)
+    const cut = hotJournalCut(home)
+    fs.copyFileSync(cut.kawaiJournal, cut.legacyJournal)
+    expect(recordedJournalPlace(cut.moves, cut.legacyDb)).toBe('both')
+    const before = tree(home)
+    const resolved = resolveDataHomeUncached({ env: {}, homeDir: home, ...free })
+    expect([resolved.row, resolved.dbPath, resolved.refusal?.when]).toEqual(['H13', null, 'early'])
+    expect(resolved.refusal!.message).toContain(`its recorded journal ${cut.legacyJournal} is at both its legacy path and its destination (${cut.kawaiJournal})`)
+    expect(resolved.refusal!.message).toContain(`the record's pre-rename backup ${cut.backup}`)
+    // The whole tree, the legacy database and its hot journal included, is byte for byte as it was.
+    expect(tree(home)).toEqual(before)
+    expect(preRenameCount(home)).toBe(1)
+  })
+
   test('legacyDatabaseInPlace: the legacy database counts as in place only with its recorded journal at the legacy path alone', () => {
     const home = tempHome(homes)
     const dir = path.join(home, 'h')

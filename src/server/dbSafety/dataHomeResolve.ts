@@ -199,15 +199,27 @@ type Refuse = (row: DataHomeRow, when: 'early' | 'late', message: string) => Dat
 
 type Guard = { ok: true; db: Database; note: string | null } | { ok: false; state: 'held' | 'unavailable'; why: string }
 
-/** Step 1: the in-use probe, then the exclusive lock; `note` counts the processes the probe could not inspect. */
-function guardAndLock(paths: Paths, options: ResolveOptions): Guard {
+type Probed = { ok: true; note: string | null } | { ok: false; state: 'held' | 'unavailable'; why: string }
+
+/** Step 1's in-use probe, which opens no SQLite connection; `note` counts the processes it could not inspect. */
+function probeLegacy(paths: Paths, options: ResolveOptions): Probed {
   const probe = (options.probe ?? ((file) => probeDatabaseInUse(file)))(paths.legacyDb)
   if (probe.state === 'held') return { ok: false, state: 'held', why: `held by pid ${probe.pids.join(', ')}` }
   if (probe.state === 'unavailable') return { ok: false, state: 'unavailable', why: probe.why }
+  return { ok: true, note: probe.skipped > 0 ? `in-use check skipped ${probe.skipped} process(es) whose open files it cannot read (decision-35670881)` : null }
+}
+
+/** Step 1's exclusive lock after a free probe. */
+function lockLegacy(paths: Paths, options: ResolveOptions, note: string | null): Guard {
   const lock = (options.lock ?? takeExclusiveLock)(paths.legacyDb)
   if (!lock.ok) return { ok: false, state: lock.state, why: lock.why }
-  const note = probe.skipped > 0 ? `in-use check skipped ${probe.skipped} process(es) whose open files it cannot read (decision-35670881)` : null
   return { ok: true, db: lock.db, note }
+}
+
+/** Step 1: the in-use probe, then the exclusive lock. */
+function guardAndLock(paths: Paths, options: ResolveOptions): Guard {
+  const probed = probeLegacy(paths, options)
+  return probed.ok ? lockLegacy(paths, options, probed.note) : probed
 }
 
 const withNote = (resolved: DataHome, note: string | null): DataHome => (note === null ? resolved : { ...resolved, notes: [note, ...resolved.notes] })
@@ -289,7 +301,19 @@ function reconcile(record: DataHomeRecord, paths: Paths, options: ResolveOptions
   }
   if (!legacyPresent) return refuse('H15', 'early', refusalMessage(paths, 'a data-home migration record exists but neither database does', record.backup))
 
-  const guard = guardAndLock(paths, options)
+  const probed = probeLegacy(paths, options)
+  // Rule J before the lock (review F1): opening SQLite on the legacy database
+  // replays a hot journal at its legacy path and closing deletes it, so a
+  // journal no rollback can settle (at both paths, or at neither) is refused
+  // before any connection opens. A journal still at its destination alone is
+  // left to the rollback below, which puts it back before a fresh lock.
+  const unsettled = recordedJournalPlace(record.moves, paths.legacyDb)
+  if (probed.ok && (unsettled === 'both' || unsettled === 'missing')) {
+    return withNote(refuse('H13', 'early', refusalMessage(paths,
+      `an interrupted data-home migration cannot be rolled back without the journal the legacy database needs: ${journalProblem(record, paths)}; nothing was moved and no database was opened`,
+      record.backup)), probed.note)
+  }
+  const guard = probed.ok ? lockLegacy(paths, options, probed.note) : probed
   if (!guard.ok) {
     const moved = movedEntries(record)
     const journal = journalProblem(record, paths)
