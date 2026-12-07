@@ -65,7 +65,10 @@ A held send runs every refusal step of `send` first: `loadHistory`,
 answered with the correlated `error` (draft kept). On success the answer is
 `chat-send-result` with `accepted: true, held: true` (an additive field;
 older clients ignore it). A `when-idle` send carrying `workspaceContext` is
-never held: it takes today's path whatever the status.
+never held: it takes today's path whatever the status. The `when-idle` sends
+of one session decide one at a time, in the order their frames arrived, so a
+slow history load or image read never lets a later message overtake an
+earlier one in the list.
 
 Alternative: a client-side queue. Rejected because the dispatcher, which
 runs in-process at the moment the session goes idle, would claim mail
@@ -89,39 +92,57 @@ Ids are server-minted UUIDs. `cancel`/`take` of an id that is not listed
 (already released, already taken) refuses with "That message was already
 sent or removed." and changes nothing.
 
-### D3. Release is gated on idle, no card, and no claimed mail
+### D3. Release is gated on idle, no card, no claimed mail, and no due urgent mail
+
+Order rule: urgent direct mail always goes before any held entry not yet
+handed to the driver; held entries go before normal and group mail.
 
 `maybeRelease(sessionId)` releases when all of these hold:
 
-- status is `waiting`;
+- status is `waiting` or `unknown` (R8);
 - no pending request;
 - the list is not empty;
 - no release is running;
-- the session has no mail in the `claimed` state (`claimsFor(id)` empty).
+- the session has no mail in the `claimed` state (`claimsFor(id)` empty);
+- no urgent direct mail for the session is due and deliverable now: queued,
+  due, and the session could take it this moment (available, not cooling,
+  not context-exhausted). Urgent mail that cannot reach the session now
+  never defers a release.
 
-The manager calls it on every status patch to `waiting`, on every mail
-settle for the session (the mailbox's settle and markDelivered paths call a
-new `onClaimsSettled(sessionId)` hook), on `request_resolved`, and after
-`cancel`/`take`.
+The gate check and `beginRelease()` are one synchronous step (no await
+between), so a second trigger sees `releasing` (R6).
 
-The claimed-mail condition is what puts urgent direct mail first: urgent
-mail claims before it interrupts, so the interrupt's `waiting` patch finds
-a claim and defers the release. The urgent turn runs, its claim settles,
-and the release runs when the session is next idle. Normal mail cannot be
-claimed while `holdsInput` is true (D5), so it never wins the race at turn
-end. A normal claim made before the user's message was held (the session
-was idle) also defers the release; that mail had already been taken, so
-running it first is correct.
+The manager calls it on every status patch to `waiting` or `unknown`, on
+`request_resolved`, after `cancel`/`take`, and after every mailbox write
+for a session that holds entries: the mailbox's change subscription
+schedules the call on a microtask, so it runs only after the write has
+committed and never inside a store transaction (I6).
 
-Release: `beginRelease()`, then, in order, for each entry still listed:
-`shift()` it and send it through `sendDriverText` with its stored images.
-The first opens the next turn, and later ones take today's path because
-the driver is now active. Sends are awaited one at a time, so admission
-order equals list order. A refused send emits a chat `error` event naming
-the refusal, with the entry's text in full, and the loop continues.
-`endRelease()` runs in a `finally`. Entries held while a release runs are
-appended to the list and sent by the same loop (the spec's "joins the
-list" scenario).
+The claimed-mail and due-urgent conditions put urgent direct mail first.
+Urgent mail to a working session claims before it interrupts, so the
+interrupt's `waiting` patch finds a claim and defers the release. If the
+turn ends while the interrupt is awaited, the turn-end settle requeues the
+unpushed claim, and the due-urgent condition still defers the release; the
+next dispatch pass delivers the urgent message to the idle session (D5).
+The urgent turn runs, its claim settles, and the release runs when the
+session is next idle. Normal mail cannot be claimed while `holdsInput` is
+true (D5), so it never wins the race at turn end. A normal claim made
+before the user's message was held (the session was idle) also defers the
+release; that mail had already been taken, so running it first is correct.
+
+Release: `beginRelease()`, then a loop over the live list. Before each
+entry the loop stops if urgent direct mail for the session is due and
+deliverable or claimed; otherwise it `shift()`s the first entry and sends
+it through `sendDriverText` with its stored images. The first opens the
+next turn, and later ones take today's path because the driver is now
+active. Sends are awaited one at a time, so admission order equals list
+order, and the list is re-read after each await. A refused send, or a
+driver throw, emits a chat `error` event naming the refusal with the
+entry's text in full, and the loop continues. `endRelease()` runs in a
+`finally`, with no await between the loop's last empty check and it.
+Entries held while a release runs are appended to the list and sent by
+the same loop (the spec's "joins the list" scenario). Entries left by a
+stop for urgent mail stay held and release after the urgent turn ends.
 
 Alternative: release only the first entry and hold the rest for later
 turns. Rejected by the owner (list option 1, later entries follow through
@@ -136,14 +157,16 @@ today's path).
   to the stopping connection only, as `chat-held-returned`.
 - **Urgent mail** interrupts through `sessionMailbox`'s `interrupt` option,
   which calls the driver directly and never touches the list.
-- **Archive and kill** call `discard()` before `driver.interrupt()`.
-  Nothing is returned or sent.
+- **Archive and kill** call `discard()` first, before the interrupt, the
+  claim settle and the status patch. Nothing is returned or sent. Kill also
+  drops the session's held state, so `holdsInput` reads false.
 - **A server restart** loses the list (memory only). There is no
   reconciliation and no recovery-matrix row, because nothing recovers.
 
 During a running release, Stop takes the entries not yet shifted. Entries
 already handed to the driver follow today's Stop rule ("queued unsent
-messages are discarded").
+messages are discarded"); a send the interrupt withdraws shows the chat
+`error` event with its text, so the text is not lost.
 
 ### D5. Mail eligibility and member release read holdsInput
 
@@ -154,10 +177,13 @@ So normal direct and group delivery, the group router's eligibility, and
 the waiting reasons all treat the session as busy without a new cause
 kind. `idleRecipients` and the `idleSince` order exclude `heldInput` rows.
 
-The urgent path is unchanged. It already accepts `busy` when
-interrupting, and its post-interrupt re-check reads `current.idle`
-(status only), which stays status-only. Member release readiness reports
-"it is busy" when `heldInput` is true.
+Urgent direct mail is the exception. The idle urgent direct pass treats a
+recipient whose only busy cause is `heldInput` (status idle, no card) as
+idle: it claims the urgent message and delivers it as the next turn, and
+the held entries stay held (M8). The interrupt path is unchanged: it
+already accepts `busy` when interrupting, and its post-interrupt re-check
+reads `current.idle` (status only), which stays status-only (M6, I5).
+Member release readiness reports "it is busy" when `heldInput` is true.
 
 ### D6. New messages are additive
 
@@ -242,8 +268,9 @@ D7).
 
 ### Table R: the release gate (D3)
 
-Inputs: status, pending request, list, releasing, claimed mail. Output:
-`release` or `defer`.
+Inputs: status, pending request, list, releasing, claimed or due urgent
+mail. Output: `release` or `defer`. Urgent direct mail the session cannot
+take now (cooling, unavailable) does not defer: that row reads as R1.
 
 | id | status | pending request | list | releasing | claimed mail | result |
 |---|---|---|---|---|---|---|
@@ -255,6 +282,7 @@ Inputs: status, pending request, list, releasing, claimed mail. Output:
 | R6 | waiting | no | non-empty | yes | * | defer |
 | R7 | waiting | no | non-empty | no | some | defer |
 | R8 | unknown | no | non-empty | no | none | release |
+| R9 | waiting | no | non-empty | no | none, but urgent direct mail due and deliverable | defer |
 
 Unreachable: status `waiting` with a pending request is reachable only
 transiently (R4 covers it); `permission` with no pending request is
@@ -275,14 +303,15 @@ next).
 | M5 | group (normal or urgent) | no | false | claim (routing as today) |
 | M6 | urgent direct | yes | * | interrupt |
 | M7 | urgent direct | no | false | claim |
-| M8 | urgent direct | no | true | wait until the release has handed every entry over; once the released turn runs, as M6 |
+| M8 | urgent direct | no | true | claim (delivered first; the held entries stay held and release after its turn ends) |
 | M9 | member release request | no | true | refused, "it is busy" |
 
-M8 follows from the unchanged urgent path: an urgent message to a session
-that is not running a turn takes the idle direct pass, which rejects
-`heldInput` (busy), and once the released message's turn runs the urgent
-interrupt path applies as in M6. The urgent message is never lost and never
-delivered before the held messages were handed to the agent.
+M8 follows from the order rule (D3) and the idle urgent pass (D5): the
+idle direct pass for urgent mail treats `heldInput`-only busy as idle, and
+the release gate defers while that mail is due. If a release is already
+running, it stops before its next entry once the mail is due or claimed;
+entries already handed to the driver are not recalled. The held messages
+are never lost and release after the urgent message's turn ends.
 
 ### Properties
 
@@ -295,7 +324,9 @@ delivered before the held messages were handed to the agent.
   admits contain each held text at most once. Held texts appear in hold
   order, minus cancelled, taken, stopped and discarded ones. No held text
   is admitted after the stop, take, cancel or archive that removed it. A
-  held text is admitted before any normal mail claimed after it was held.
+  held text is admitted before any normal mail claimed after it was held,
+  and after any urgent direct mail that was due and deliverable before the
+  held text was handed over (the order rule, D3).
   Seed 0x48454C44, 200 cases through `propertyCases`.
 - **P2 (single derivation).** Generator: the same sequences. Property:
   after every command, the recipient view's `heldInput`, member release
@@ -320,10 +351,11 @@ has no recovery (memory only, D4).
 - [`bounded-chat-snapshot` also edits `chat-snapshot`] → `heldMessages` is
   a small additive field outside the history window. Whichever change
   lands second rebases on a one-field conflict.
-- [M8: urgent direct mail to a session that is idle while a release runs
-  waits briefly behind the release, then interrupts the released turn] →
-  The wait lasts only as long as handing the entries to the driver; the
-  interrupt is the owner's rule that urgent mail cuts in.
+- [Urgent direct mail arriving during a release interrupts the entry
+  already handed to the driver] → The release stops before its next entry,
+  so only entries already handed over are affected; they follow today's
+  interrupt rule, and a withdrawn send shows its text in an error row. The
+  remaining entries stay held and release after the urgent turn.
 
 ## Migration Plan
 
@@ -337,18 +369,22 @@ is unaffected.
 - A1: Table H rows H1-H10 hold through `ChatConnections` driving the real
   `ChatSessionManager` with the harness fake driver; each row's result is
   read from the driver's admitted texts and the `chat-held-messages` push.
-- A2: Table R rows R1-R8 hold through the manager: each row is set up, a
+- A2: Table R rows R1-R9 hold through the manager: each row is set up, a
   status patch to its status is applied, and release or defer is read from
   the driver's admitted texts.
 - A3: Table M rows M1-M9 hold through the real dispatcher and
   `sessionMailbox` over a fresh test database. M6 also checks that the
-  held entry is admitted after the urgent message's turn ends.
+  held entry is admitted after the urgent message's turn ends, including
+  when the fake driver ends the turn while the urgent interrupt is still
+  awaited.
 - A4: Stop with held entries answers `chat-held-returned` with every entry
   in order to the stopping connection only, sends nothing, and broadcasts
   an empty list. A Stop with no held entries sends no
   `chat-held-returned`.
-- A5: Archive and kill discard held entries without sending them; a fresh
-  manager built over the same database (restart) has no held entries.
+- A5: Archive and kill discard held entries before any interrupt, claim
+  settle or status patch, and send none of them; kill also drops the
+  session's held state, so `holdsInput` reads false; a fresh manager built
+  over the same database (restart) has no held entries.
 - A6: `chat-held-cancel` and `chat-held-take` remove exactly the named
   entry; take answers `chat-held-returned` with it to the requester; an
   unknown id is refused with "That message was already sent or removed."
@@ -364,6 +400,14 @@ is unaffected.
   the turn ends; a second spec presses Stop and finds the held text in the
   composer.
 - A10: Properties P1 and P2 pass at their declared seeds and case counts.
+- A11: Two `when-idle` sends for one session are held in the order their
+  frames arrived, even when the first one's history load or image read
+  finishes after the second's.
+- A12: Urgent direct mail that is due and deliverable to the session
+  defers the release, and a running release stops before its next entry
+  once such mail is due or claimed; the remaining entries stay held and
+  release after the urgent message's turn ends. A release never waits on
+  mail that cannot be delivered to the session now.
 
 ### Invariants
 - I1: A held message is handed to the agent at most once.
@@ -374,6 +418,8 @@ is unaffected.
 - I4: A `delivery`-less `chat-send` behaves exactly as before this change.
 - I5: The urgent direct interrupt path claims, interrupts and delivers as
   before this change, whatever the held list holds.
+- I6: A release never starts inside a mailbox store write; the settle hook
+  runs only after the write has committed.
 
 ### Scope
 - `src/server/chat/heldMessages.ts`
@@ -404,18 +450,23 @@ is unaffected.
 
 ### Verification
 - V1: `src/server/__tests__/heldMessages.oracles.test.ts` runs tables H and
-  R verbatim as table-driven tests (A1, A2, I4).
+  R verbatim as table-driven tests, including R9 (A1, A2, I4).
 - V2: `src/server/__tests__/heldMessagesMail.test.ts` runs table M verbatim
-  through the real dispatcher (A3, I3, I5).
+  through the real dispatcher, including M8 and the row where the fake
+  driver ends the turn while the urgent interrupt is awaited (A3, A12, I3,
+  I5).
 - V3: `src/server/__tests__/heldMessages.property.test.ts` runs P1 and P2
   (A10, I1, I2).
-- V4: `src/server/__tests__/chatConnections.held.test.ts` covers A4, A5 and
-  A6.
+- V4: `src/server/__tests__/chatConnections.held.test.ts` covers A4, A5, A6
+  and A11.
 - V5: `src/client/__tests__/chatComposerHeld.test.tsx` covers A7 and A8.
 - V6: `tests/e2e/chat-held-messages.spec.ts` covers A9 after `bun run
   build`.
-- V7: `bun run check` passes on the clean committed tree, and every new
-  spec scenario has an `@covers` annotation.
+- V7: `bun run check --full-properties` passes under the `.bun-version` Bun
+  on the clean committed tree, and every new spec scenario has an `@covers`
+  annotation.
+- V8: A test shows the release starts only after the settling mailbox write
+  has committed (I6).
 
 ### Excluded
 - X1: Persisting held messages across a server restart.

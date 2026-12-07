@@ -17,6 +17,10 @@ A chat session that holds human messages SHALL NOT receive normal or urgent grou
 - **WHEN** a session is working, holds "one", and an urgent direct message for it arrives with no pending request
 - **THEN** the turn is interrupted, the urgent message is delivered as the next turn, "one" stays held, and "one" opens the turn after the urgent message's turn ends
 
+#### Scenario: Urgent direct mail reaches an idle session that holds messages
+- **WHEN** a session is idle, holds "one" not yet handed to the agent, and an urgent direct message for it is due
+- **THEN** the urgent message is delivered as the next turn, "one" stays held, and "one" opens the turn after the urgent message's turn ends
+
 #### Scenario: The waiting row names the recipient busy
 - **WHEN** a normal direct message waits because its recipient holds human messages
 - **THEN** the mailbox shows the message waiting with the reason that the recipient is busy
