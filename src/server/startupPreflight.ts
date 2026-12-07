@@ -107,22 +107,17 @@ export function ensureManagedSessionAtStartup(
   }
 }
 
-export function pruneOrphanedWsSessions(): void {
-  if (!config.pruneWsSessions) {
-    return
-  }
+type ListedSession = { id: string; name: string; attached: number; group: string | null }
 
-  // Both the managed and the legacy `agentboard-ws-` prefixes (T7). A base
-  // session never carries a `-ws-` suffix, so none is ever matched (T8).
-  const prefixes = wsSessionPrefixes(config.tmuxSession)
-
+/** One `list-sessions` snapshot with stable session ids; null when tmux fails or times out. */
+function listSessionsForPrune(): ListedSession[] | null {
   let result: ReturnType<typeof Bun.spawnSync>
   try {
     result = Bun.spawnSync(
       ['tmux', ...withTmuxUtf8Flag([
         'list-sessions',
         '-F',
-        buildTmuxFormat(['#{session_name}', '#{session_attached}', '#{session_grouped}', '#{session_group}']),
+        buildTmuxFormat(['#{session_id}', '#{session_name}', '#{session_attached}', '#{session_grouped}', '#{session_group}']),
       ])],
       {
         stdout: 'pipe',
@@ -135,44 +130,64 @@ export function pruneOrphanedWsSessions(): void {
         reason: 'tmux_timeout',
         timeoutMs: config.tmuxTimeoutMs,
       })
-      return
+      return null
     }
   } catch {
-    return
+    return null
   }
-
   if (result.exitCode !== 0) {
-    return
+    return null
   }
-
-  const output = result.stdout?.toString() ?? ''
-  if (!output) {
-    return
-  }
-  const listed: Array<{ name: string; attached: number; group: string | null }> = []
-  for (const line of splitTmuxLines(output)) {
-    const parts = splitTmuxFields(line, 4)
+  const listed: ListedSession[] = []
+  for (const line of splitTmuxLines(result.stdout?.toString() ?? '')) {
+    const parts = splitTmuxFields(line, 5)
     if (!parts) continue
-    const [name, attachedRaw, groupedRaw, groupRaw] = parts
-    if (!name) continue
+    const [id, name, attachedRaw, groupedRaw, groupRaw] = parts
+    if (!id || !name) continue
     listed.push({
+      id,
       name,
       attached: Number.parseInt(attachedRaw ?? '', 10),
       group: groupedRaw === '1' && groupRaw ? groupRaw : null,
     })
   }
-  // Candidates: unattached sessions under a ws prefix that belong to a group.
-  const candidates = listed.filter(({ name, attached, group }) =>
-    prefixes.some((prefix) => name.startsWith(prefix)) && !Number.isNaN(attached) && attached === 0 && group !== null)
-  const candidateNames = new Set(candidates.map(({ name }) => name))
+  return listed
+}
+
+export function pruneOrphanedWsSessions(): void {
+  if (!config.pruneWsSessions) {
+    return
+  }
+
+  // Both the managed and the legacy `agentboard-ws-` prefixes (T7). The
+  // configured base is never a candidate, even when its name carries a ws
+  // prefix (T8).
+  const prefixes = wsSessionPrefixes(config.tmuxSession)
+  const isCandidate = ({ name, attached, group }: ListedSession) =>
+    name !== config.tmuxSession && prefixes.some((prefix) => name.startsWith(prefix)) &&
+    !Number.isNaN(attached) && attached === 0 && group !== null
   // A group's windows survive the prune only through a member that is not a candidate.
-  const keptGroups = new Set(listed.filter(({ name, group }) => group !== null && !candidateNames.has(name)).map(({ group }) => group))
+  const hasSurvivor = (listed: ListedSession[], session: ListedSession) =>
+    listed.some((other) => other.id !== session.id && other.group === session.group && !isCandidate(other))
+
+  const initial = listSessionsForPrune()
+  if (!initial) {
+    return
+  }
   let pruned = 0
 
-  for (const { name, group } of candidates) {
-    if (!keptGroups.has(group)) continue
+  for (const candidate of initial.filter(isCandidate)) {
+    // Decide each kill on a fresh snapshot (a base may have gone since the
+    // first listing, I3) and kill by the stable session id, so a session
+    // recreated under the same name is never the target.
+    const current = listSessionsForPrune()
+    if (!current) {
+      break
+    }
+    const session = current.find(({ id }) => id === candidate.id)
+    if (!session || !isCandidate(session) || !hasSurvivor(current, session)) continue
     try {
-      const killResult = Bun.spawnSync(['tmux', 'kill-session', '-t', name], {
+      const killResult = Bun.spawnSync(['tmux', 'kill-session', '-t', session.id], {
         stdout: 'pipe',
         stderr: 'pipe',
         timeout: config.tmuxTimeoutMs,

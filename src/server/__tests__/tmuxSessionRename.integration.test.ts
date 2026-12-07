@@ -8,7 +8,8 @@
 // `agentboard` untouched and rewrites nothing. The production prune, run in a
 // child launched on the same private socket, kills a grouped viewer whose
 // base keeps its windows and never an independent or orphaned windowed
-// session under a ws prefix (T7, T8, I3).
+// session under a ws prefix, a configured base under a ws prefix, or the last
+// holder of a group whose base goes away after the first listing (T7, T8, I3).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -162,6 +163,41 @@ if (!tmuxAvailable) {
       expect(tmux('list-windows', '-t', '=agentboard-ws-independent', '-F', '#{window_name}')).toBe('owned-window')
       expect(tmux('list-windows', '-t', '=kawai-ws-orphan-a', '-F', '#{window_name}')).toBe('orphan-window')
       expect(child.stdout.toString() + child.stderr.toString()).toContain('ws_sessions_pruned')
+    })
+
+    function runProbe(tmuxSession: string, ...args: string[]) {
+      const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: tmuxTmpDir, TMUX_TMPDIR: tmuxTmpDir, TMUX_SESSION: tmuxSession }
+      const child = Bun.spawnSync([process.execPath, path.join(import.meta.dir, 'fixtures', 'pruneWsSessionsProbe.ts'), ...args], { env, stdout: 'pipe', stderr: 'pipe' })
+      expect({ exit: child.exitCode, stderr: child.stderr.toString() }).toEqual({ exit: 0, stderr: expect.any(String) })
+      return child.stdout.toString() + child.stderr.toString()
+    }
+
+    // Review F3 round 2: the configured base is never pruned, even under the legacy ws prefix.
+    test('T8: a configured base named agentboard-ws-work keeps its windows while its unattached grouped peer exists', () => {
+      for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
+      tmux('new-session', '-d', '-s', 'agentboard-ws-work', '-n', 'owned-window', 'sleep 600')
+      tmux('new-session', '-d', '-s', 'peer', '-t', '=agentboard-ws-work')
+      expect(tmux('display-message', '-p', '-t', '=peer', '#{socket_path}').startsWith(tmuxTmpDir)).toBe(true)
+
+      const output = runProbe('agentboard-ws-work')
+
+      expect(sessions()).toEqual(['agentboard-ws-work', 'peer'])
+      expect(tmux('list-windows', '-t', '=agentboard-ws-work', '-F', '#{window_name}')).toBe('owned-window')
+      expect(output).not.toContain('ws_sessions_pruned')
+    })
+
+    // Review F3 round 2: a base gone after the first listing leaves its viewer as the last holder.
+    test('I3: a viewer whose base disappears after the first listing keeps the windows', () => {
+      for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
+      tmux('new-session', '-d', '-s', 'kawai', '-n', 'owned-window', 'sleep 600')
+      tmux('new-session', '-d', '-s', 'agentboard-ws-viewer', '-t', '=kawai')
+      expect(tmux('display-message', '-p', '-t', '=kawai', '#{socket_path}').startsWith(tmuxTmpDir)).toBe(true)
+
+      const output = runProbe('kawai', '--kill-after-first-list', 'kawai')
+
+      expect(sessions()).toEqual(['agentboard-ws-viewer'])
+      expect(tmux('list-windows', '-t', '=agentboard-ws-viewer', '-F', '#{window_name}')).toBe('owned-window')
+      expect(output).not.toContain('ws_sessions_pruned')
     })
   })
 }
