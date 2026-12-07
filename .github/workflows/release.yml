@@ -144,24 +144,28 @@ jobs:
         with:
           name: kawai-darwin-arm64
           path: package/kawai-darwin-arm64/
+          retention-days: 1
 
       - name: Upload kawai-darwin-x64
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: kawai-darwin-x64
           path: package/kawai-darwin-x64/
+          retention-days: 1
 
       - name: Upload kawai-linux-x64
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: kawai-linux-x64
           path: package/kawai-linux-x64/
+          retention-days: 1
 
       - name: Upload kawai-linux-arm64
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: kawai-linux-arm64
           path: package/kawai-linux-arm64/
+          retention-days: 1
 
   release:
     needs: build

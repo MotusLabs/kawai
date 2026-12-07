@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Release binaries cross-compile from a single Linux job
-The release build job SHALL produce all four platform binaries (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`) by cross-compiling on one Linux runner, and each artifact SHALL contain the platform binary plus the frontend bundle, packaged exactly as the current matrix packages them.
+The release build job SHALL produce all four platform binaries (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`) by cross-compiling on one Linux runner, and each artifact SHALL contain the platform binary plus the frontend bundle, packaged exactly as the current matrix packages them. Each platform artifact SHALL expire one day after upload, since the publish job of the same run is its only reader.
 
 #### Scenario: All four platforms build on one runner
 - **WHEN** the release build job runs
@@ -10,6 +10,10 @@ The release build job SHALL produce all four platform binaries (`darwin-arm64`, 
 #### Scenario: Frontend is built once
 - **WHEN** the release build job runs
 - **THEN** the frontend bundle is built a single time and reused across all four platform artifacts
+
+#### Scenario: Platform artifacts expire after a day
+- **WHEN** the release build job uploads a platform artifact
+- **THEN** the upload sets a retention of one day
 
 ### Requirement: Release artifacts publish SHA256 checksums
 The release publish job SHALL upload a SHA256 checksum file on the GitHub Release covering every platform tarball it publishes. The publish job MUST fail rather than create a release whose checksum file is missing or does not list every tarball.
