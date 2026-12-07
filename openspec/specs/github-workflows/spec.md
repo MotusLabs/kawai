@@ -5,11 +5,11 @@ Define the observable behavior of agentboard's GitHub Actions workflows: every j
 ## Requirements
 
 ### Requirement: All jobs run on GitHub-hosted runners
-Every job in `ci.yml`, `create-release-tag.yml`, `release.yml`, and `local-runner-test.yml` SHALL run on GitHub-hosted `ubuntu-latest` runners and MUST NOT select a self-hosted pool label — the local Kubernetes pools are reserved for the organization's private repositories.
+Every job in `ci.yml`, `create-release-tag.yml`, and `release.yml` SHALL run on GitHub-hosted `ubuntu-latest` runners and MUST NOT select a self-hosted pool label. The one exception is the manually dispatched `local-runner-test.yml` probe, which SHALL select `local-k8s` to report what that pool can run.
 
 #### Scenario: CI runs on hosted runners
 - **WHEN** a push or pull request triggers `ci.yml`
-- **THEN** both the quality-gates job and the e2e job run on `ubuntu-latest`
+- **THEN** every job it runs runs on a GitHub-hosted runner
 
 #### Scenario: Release runs on hosted runners
 - **WHEN** a `v*` tag triggers `release.yml`
@@ -19,8 +19,12 @@ Every job in `ci.yml`, `create-release-tag.yml`, `release.yml`, and `local-runne
 - **WHEN** a PR merged into master triggers `create-release-tag.yml`
 - **THEN** the tag job runs on `ubuntu-latest`
 
+#### Scenario: Runner probe targets the local pool
+- **WHEN** someone dispatches `local-runner-test.yml`
+- **THEN** its job requests the `local-k8s` runner label
+
 ### Requirement: Release binaries cross-compile from a single Linux job
-The release build job SHALL produce all four platform binaries (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`) by cross-compiling on one Linux runner, and each artifact SHALL contain the platform binary plus the frontend bundle, packaged exactly as the current matrix packages them.
+The release build job SHALL produce all four platform binaries (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`) by cross-compiling on one Linux runner, and each artifact SHALL contain the platform binary plus the frontend bundle, packaged exactly as the current matrix packages them. Each platform artifact SHALL expire one day after upload, since the publish job of the same run is its only reader.
 
 #### Scenario: All four platforms build on one runner
 - **WHEN** the release build job runs
@@ -29,6 +33,10 @@ The release build job SHALL produce all four platform binaries (`darwin-arm64`, 
 #### Scenario: Frontend is built once
 - **WHEN** the release build job runs
 - **THEN** the frontend bundle is built a single time and reused across all four platform artifacts
+
+#### Scenario: Platform artifacts expire after a day
+- **WHEN** the release build job uploads a platform artifact
+- **THEN** the upload sets a retention of one day
 
 ### Requirement: Every job is time-bounded
 Each job in every workflow SHALL declare a `timeout-minutes` value so a hung job cannot occupy a local runner indefinitely.
@@ -145,7 +153,7 @@ Every workflow SHALL install the Bun version named in the repository's single ve
 - **THEN** CI, the release build, and the self-test workflow all install the new version, with no other workflow edit
 
 ### Requirement: Pull-request CI runs the unit suite once
-On pull requests the quality-gates job SHALL run the unit suite exactly once, without the coverage pass. On pushes to master it SHALL also run the coverage pass and upload the coverage artifact. Coverage MUST NOT gate either run.
+On pull requests the quality-gates job SHALL run the unit suite exactly once, without the coverage pass, and the e2e job SHALL run unless the change is documentation only. On pushes to master CI SHALL run only the coverage pass and upload the coverage artifact with a seven-day retention; it MUST NOT run the quality-gates or e2e job. Coverage MUST NOT gate either run.
 
 #### Scenario: Pull request
 - **WHEN** CI runs for a pull request
@@ -153,7 +161,11 @@ On pull requests the quality-gates job SHALL run the unit suite exactly once, wi
 
 #### Scenario: Push to master
 - **WHEN** CI runs for a push to master
-- **THEN** the quality-gates job runs the unit suite and the coverage pass, and uploads the coverage artifact
+- **THEN** only the coverage job runs: it runs the coverage pass and uploads the coverage artifact, and neither the quality-gates job nor the e2e job runs
+
+#### Scenario: Coverage upload on a failed pass
+- **WHEN** the coverage pass fails on a push to master
+- **THEN** the coverage job still uploads the coverage artifact, with a seven-day retention
 
 ### Requirement: CI runs every fixture-gated e2e spec
 The CI fixture e2e step SHALL run every spec file that has a test Playwright runs only with the development chat fixture on. A script SHALL find these files from Playwright's own listing of the suite, taken with the fixture off and on. When a listing fails, or no file is found, the script SHALL exit non-zero and fail the step.

@@ -7,4 +7,4 @@
 
 ## 2. Follow-up for the owner
 
-- [ ] 2.1 Delete the release binary artifacts already stored (about 71 GB on 2026-12-07); they expire on their own within 90 days otherwise.
+- [x] 2.1 Delete the release binary artifacts already stored: 1,856 artifacts (69.5 GB) older than a day deleted on 2026-12-07, none failed.
