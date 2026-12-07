@@ -11,9 +11,11 @@ import type { ChatEvent, ChatHeldMessage } from '../../../shared/chat'
 import type { ClientMessage, ServerMessage } from '../../../shared/types'
 import { ChatConnections } from '../../chat/ChatConnections'
 import { ChatSessionManager } from '../../chat/ChatSessionManager'
+import type { ChatImageStore } from '../../chat/images/ChatImageStore'
 import type { ChatQueryFactory } from '../../chat/provider/claudeDriverTypes'
 import type { SessionDatabase } from '../../db'
 import { SessionRegistry } from '../../SessionRegistry'
+import type { SessionMailbox } from '../../team/sessionMailbox'
 import { freshTestDatabase } from './testDatabase'
 
 export interface ScriptedCli {
@@ -21,6 +23,8 @@ export interface ScriptedCli {
   options: Options
   closed: boolean
   interrupts: number
+  /** Called on every interrupt, before it resolves (ordering probes). */
+  onInterrupt?: () => void
   push(message: Record<string, unknown>): void
 }
 
@@ -45,7 +49,7 @@ export function scriptedCli(clis: ScriptedCli[]): ChatQueryFactory {
       }
     })()
     return Object.assign(stream, {
-      interrupt: () => { cli.interrupts += 1; return Promise.resolve() },
+      interrupt: () => { cli.interrupts += 1; cli.onInterrupt?.(); return Promise.resolve() },
       close: () => { cli.closed = true; wake?.() },
     }) as unknown as Query
   }
@@ -99,11 +103,17 @@ export interface HeldHarness {
   /** End the CLI's current turn, naming every prompt read so far and not yet finished. */
   endTurn(): Promise<void>
   status(): string | undefined
+  /** Apply a status patch through the manager's own patch path (table R's input). */
+  patchStatus(status: 'working' | 'waiting' | 'permission' | 'unknown'): void
+  /** Open a real permission card on the running turn; resolves once the status reads permission. */
+  requestPermission(): Promise<void>
+  /** The session's mailbox, for table R's claimed and urgent-mail inputs. */
+  teamMail(): SessionMailbox
   heldOf(from: Peer): ChatHeldMessage[][]
   close(): Promise<void>
 }
 
-export async function heldHarness(options: { db?: SessionDatabase; dir?: string } = {}): Promise<HeldHarness> {
+export async function heldHarness(options: { db?: SessionDatabase; dir?: string; imageStore?: ChatImageStore } = {}): Promise<HeldHarness> {
   const dir = options.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-held-'))
   const db = options.db ?? freshTestDatabase(path.join(dir, 'db.sqlite'))
   const clis: ScriptedCli[] = []
@@ -115,6 +125,7 @@ export async function heldHarness(options: { db?: SessionDatabase; dir?: string 
     // The bootstrap wiring of the held-list broadcast (D6).
     onHeldMessages: (sessionId, held) => connections?.publishHeld(sessionId, held),
     queryFactory: scriptedCli(clis),
+    ...(options.imageStore ? { imageStore: options.imageStore } : {}),
     providerUsageFetch: (async () => { throw Error('No network in tests') }) as unknown as typeof fetch,
   })
   await manager.whenRestored()
@@ -148,6 +159,14 @@ export async function heldHarness(options: { db?: SessionDatabase; dir?: string 
       await settle()
     },
     status: () => manager.getSnapshot(sessionId)?.status,
+    patchStatus: status => (manager as unknown as { applyPatch(id: string, patch: { status: string }): void }).applyPatch(sessionId, { status }),
+    requestPermission: async () => {
+      void clis.at(-1)!.options.canUseTool!('Bash', { command: 'ls' }, {
+        signal: new AbortController().signal, toolUseID: `toolu_${crypto.randomUUID()}`, requestId: `sdk-req-${crypto.randomUUID()}`,
+      } as Parameters<NonNullable<Options['canUseTool']>>[2])
+      await until(() => h.status() === 'permission')
+    },
+    teamMail: () => (manager as unknown as { teamMail: SessionMailbox }).teamMail,
     heldOf: from => from.sent.flatMap(message => (message.type === 'chat-held-messages' ? [message.held] : [])),
     close: async () => {
       manager.shutdown()
