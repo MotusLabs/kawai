@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { crashAfter, readRows, seedLegacyHome, tempHome, tree, kawaiRel } from './helpers/dataHomeFixture'
+import { crashAfter, readRows, seedLegacyHome, tempHome, tree } from './helpers/dataHomeFixture'
 
 const PROBE = path.join(import.meta.dir, 'fixtures', 'dataHomeProbe.ts')
 const homes: string[] = []
@@ -39,6 +39,23 @@ function runProbe(mode: 'open' | 'start', home: string, extra: Record<string, st
     json = null
   }
   return { exit: run.exitCode, json, stderr: run.stderr.toString() }
+}
+
+/** Any SQLite open of an unreadable database surfaces as one of these. */
+const SQLITE_OPEN_ERROR = /SQLITE_|unable to open|database is locked|not a database/i
+
+/**
+ * `startServer` with the given databases unreadable for the run: any open of
+ * one would fail with an SQLite error instead of the refusal. Modes are put
+ * back before the caller reads the tree.
+ */
+function startWithDatabasesUnreadable(home: string, databases: string[]): ReturnType<typeof runProbe> {
+  for (const file of databases) fs.chmodSync(file, 0o000)
+  try {
+    return runProbe('start', home)
+  } finally {
+    for (const file of databases) fs.chmodSync(file, 0o600)
+  }
 }
 
 describe('default-mode rows through startup, config.ts, and initDatabase', () => {
@@ -110,16 +127,41 @@ describe('default-mode rows through startup, config.ts, and initDatabase', () =>
     fs.mkdirSync(kawai, { recursive: true })
     fs.writeFileSync(path.join(kawai, 'kawai.db'), 'kawai bytes, never opened')
     fs.writeFileSync(path.join(kawai, '.data-home-migration.json'), '{"version":1,')
+    fs.mkdirSync(path.join(kawai, 'backups'), { recursive: true })
+    const preRename = path.join(kawai, 'backups', 'kawai-20261201T000000000Z-pre-rename.db')
+    fs.writeFileSync(preRename, 'backup bytes')
     const before = tree(home)
-    const { exit, json, stderr } = runProbe('start', home)
+    const { exit, json, stderr } = startWithDatabasesUnreadable(home, [path.join(kawai, 'kawai.db')])
     expect([exit, json]).toEqual([1, null])
+    expect(stderr).toContain(`the newest pre-rename backup ${preRename}`)
+    expect(stderr).not.toMatch(SQLITE_OPEN_ERROR)
     expect(stderr).toContain(path.join(kawai, '.data-home-migration.json'))
     expect(stderr).toContain(`${path.join(kawai, 'kawai.db')} (present)`)
     expect(stderr).toContain(`${path.join(home, '.agentboard', 'agentboard.db')} (absent)`)
     expect(fs.existsSync(path.join(home, '.agentboard'))).toBe(false)
-    // Every earlier file is unchanged, kawai.db's bytes included (it was never opened), and no database appeared.
-    const after = tree(home)
-    for (const file of Object.keys(before)) expect({ file, hash: after[file] }).toEqual({ file, hash: before[file] })
-    expect(Object.keys(after).filter((file) => /\.db(-journal)?$/.test(file))).toEqual([kawaiRel('kawai.db')])
+    // The whole tree is as it was: kawai.db's bytes (it was never opened), the record, the backup, and no new file.
+    expect(tree(home)).toEqual(before)
+  })
+
+  // @covers: runtime-naming › A damaged migration record stops startup › Readable record with both databases present
+  test('H12a through startServer: a valid record with both databases exits non-zero before either is opened, naming the record, both databases with presence, and the backups', () => {
+    const home = tempHome(homes)
+    seedLegacyHome(home)
+    const crashed = crashAfter(home, Number.MAX_SAFE_INTEGER)
+    const kawaiDb = path.join(home, '.kawai', 'kawai.db')
+    const legacyDb = path.join(home, '.agentboard', 'agentboard.db')
+    fs.copyFileSync(kawaiDb, legacyDb)
+    const movedBackup = path.join(home, '.kawai', 'backups', path.basename(crashed.backup).replace(/^agentboard-/, 'kawai-'))
+    expect(fs.existsSync(movedBackup)).toBe(true)
+    const before = tree(home)
+    const { exit, json, stderr } = startWithDatabasesUnreadable(home, [kawaiDb, legacyDb])
+    expect([exit, json]).toEqual([1, null])
+    for (const needle of [`Migration record: ${crashed.record}`, `${kawaiDb} (present)`, `${legacyDb} (present)`,
+      `the record's pre-rename backup ${crashed.backup}`, `the newest pre-rename backup ${movedBackup}`]) {
+      expect({ needle, found: stderr.includes(needle) }).toEqual({ needle, found: true })
+    }
+    expect(stderr).not.toMatch(SQLITE_OPEN_ERROR)
+    // Nothing moved, opened, or created: both databases, the record, and every other entry are as they were.
+    expect(tree(home)).toEqual(before)
   })
 })

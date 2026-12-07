@@ -51,6 +51,34 @@ function expectUnchangedOutside(home: string, before: Record<string, string>, fo
   }
 }
 
+/** Every path the run added, changed, or removed under the home, as `added <path>` etc., sorted. */
+function changedPaths(before: Record<string, string>, after: Record<string, string>): string[] {
+  const out: string[] = []
+  for (const file of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (!(file in before)) out.push(`added ${file}`)
+    else if (!(file in after)) out.push(`removed ${file}`)
+    else if (before[file] !== after[file]) out.push(`changed ${file}`)
+  }
+  return out.sort()
+}
+
+/**
+ * The changes an explicit open of `~/.kawai/kawai.db` may make, and no other:
+ * the target itself and the backups `initDatabase` writes beside it (its
+ * ordinary startup and pre-migration snapshots). Nothing is changed or removed.
+ */
+function expectOnlyTargetFootprint(changes: string[]): void {
+  const backups = `${kawaiRel('backups')}/`
+  const ordinary = /^kawai-\d{8}T\d{9}Z-(startup|pre-migration-\d+)\.db$/
+  const outside = changes.filter((change) => {
+    if (!change.startsWith('added ')) return true
+    const file = change.slice('added '.length)
+    return file !== kawaiRel('kawai.db') && !(file.startsWith(backups) && ordinary.test(file.slice(backups.length)))
+  })
+  expect(outside).toEqual([])
+  expect(changes).toContain(`added ${kawaiRel('kawai.db')}`)
+}
+
 describe('explicit mode: witnesses W1–W13 through startup, config.ts, and initDatabase', () => {
   // @covers: runtime-naming › An explicit database path is used as given › An explicit path inside the Kawai home is honored
   test('W1: an alias of ~/.kawai/kawai.db beside a damaged record and the legacy home is created and served, the record untouched; later default starts refuse at H14, then serve H2', () => {
@@ -65,8 +93,8 @@ describe('explicit mode: witnesses W1–W13 through startup, config.ts, and init
     expect(notes).toContain('is unparseable')
     expect(notes).toContain(`the explicit database path ${target} is the Kawai default database's path`)
     expect(fs.existsSync(target)).toBe(true)
-    // The target's footprint (kawai.db and its backups) is the only change: record bytes and the legacy home are as they were.
-    expectUnchangedOutside(home, before, [kawaiRel('kawai.db'), kawaiRel('backups')])
+    // The target's footprint (kawai.db and its ordinary backups) is the whole changed-path set: record bytes and the legacy home are as they were.
+    expectOnlyTargetFootprint(changedPaths(before, tree(home)))
     expect(open(home).json).toMatchObject({ row: 'H14', refusal: { when: 'early' } })
     fs.rmSync(at(home, ...RECORD))
     const legacyBefore = tree(at(home, '.agentboard'))
@@ -81,7 +109,9 @@ describe('explicit mode: witnesses W1–W13 through startup, config.ts, and init
     crashAfter(home, 0)
     const recordBytes = fs.readFileSync(at(home, ...RECORD))
     const target = at(home, '.kawai', 'kawai.db')
+    const seeded = tree(home)
     expect(open(home, { KAWAI_DB_PATH: target }).json).toMatchObject({ row: 'X', dbPath: target, opened: { ok: true } })
+    expectOnlyTargetFootprint(changedPaths(seeded, tree(home)))
     const before = tree(home)
     const later = open(home)
     expect(later.json).toMatchObject({ row: 'H12a', dbPath: null, refusal: { when: 'early' } })
