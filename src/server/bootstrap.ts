@@ -17,7 +17,7 @@ import { Hono } from 'hono'
 import { staticAssetsMiddleware } from './staticAssets'
 import { config } from './config'
 import { LEGACY_TMUX_SESSION } from './tmuxFormat'
-import { logger, logLevel } from './logger'
+import { logger, logLevel, openLogFile } from './logger'
 import { ensureTmux } from './prerequisites'
 import { checkPortAvailable, pruneOrphanedWsSessions } from './startupPreflight'
 import { initDatabase, resolveDataDir } from './db'
@@ -71,8 +71,10 @@ import { createServerFetch, createWebSocketHandlers } from './ws/socketHandlers'
 import { readEnv } from './env'
 
 export function startServer(): void {
-  // 0. The data home: a refused one stops before any effect (H11–H15).
+  // 0. The data home: a refused one stops before any effect (H11–H15); only then does the log file open.
   const dataHome = exitOnRefusedDataHome()
+  openLogFile()
+  for (const note of dataHome?.notes ?? []) logger.info('data_home', { row: dataHome!.row, note })
 
   // 1. Preflight: port free, tmux present, terminal mode resolved.
   checkPortAvailable(config.port)
@@ -82,8 +84,6 @@ export function startServer(): void {
     configured: config.terminalMode,
     resolved: resolvedTerminalMode,
   })
-
-  for (const note of dataHome?.notes ?? []) logger.info('data_home', { row: dataHome!.row, note })
 
   // 2. Storage, persisted settings, and the tmux session manager.
   const app = new Hono()

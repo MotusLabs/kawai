@@ -14,6 +14,7 @@ mock.module('../logger', () => ({
   },
   flushLogger: () => {},
   closeLogger: () => {},
+  openLogFile: () => {},
 }))
 
 const bunAny = Bun as typeof Bun & {

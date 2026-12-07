@@ -2,6 +2,15 @@
 // Configure via env vars:
 //   LOG_LEVEL: debug | info | warn | error (default: info)
 //   LOG_FILE: path to log file (optional, enables file logging)
+//
+// Deferred file sink (rename-agentboard-to-kawai Decision 2, "Deferred log
+// sink", task 3.7): the logger writes to the console from load, and its file
+// opens only when `openLogFile()` is called, which `startServer` does once
+// the data home has resolved and was not refused. Lines logged earlier wait
+// in a bounded buffer and are written first when the file opens; overflow is
+// counted and reported in the file. A refused start never opens the file, so
+// it creates no log at a recorded move's source (H12a, H13a, H14, H15) and
+// its message goes to stderr alone.
 
 import path from 'node:path'
 import pino from 'pino'
@@ -31,8 +40,51 @@ function getLogFile(): string {
   return logFile
 }
 
-// Track file destination for cleanup
-let fileDestination: pino.DestinationStream | null = null
+/** Lines kept before the file opens; later ones are counted and dropped. */
+export const MAX_BUFFERED_LINES = 1000
+
+type FileDestination = pino.DestinationStream & { flushSync?: () => void; end?: () => void }
+
+/**
+ * The file half of the logger: buffers until `open`, then writes through.
+ * `target` is the file the configuration named (empty when none), fixed at load.
+ */
+function deferredFile(target: string) {
+  let destination: FileDestination | null = null
+  let buffered: string[] = []
+  let dropped = 0
+  return {
+    path: target,
+    stream: {
+      write(line: string): void {
+        if (destination) destination.write(line)
+        else if (buffered.length < MAX_BUFFERED_LINES) buffered.push(line)
+        else dropped += 1
+      },
+      flushSync(): void {
+        destination?.flushSync?.()
+      },
+    },
+    isOpen: () => destination !== null,
+    /** Open the file once, write the buffered lines in order, and return how many were dropped. */
+    open(): number {
+      if (destination || !target) return 0
+      destination = pino.destination({ dest: target, sync: true, mkdir: true }) as FileDestination
+      for (const line of buffered) destination.write(line)
+      buffered = []
+      const lost = dropped
+      dropped = 0
+      return lost
+    },
+    close(): void {
+      destination?.flushSync?.()
+      destination?.end?.()
+      destination = null
+      buffered = []
+      dropped = 0
+    },
+  }
+}
 
 const PRETTY_OPTIONS = {
   colorize: true,
@@ -49,96 +101,70 @@ function hasPinoPretty(): boolean {
   }
 }
 
-function createLogger(): pino.Logger {
-  const logLevel = getLogLevel()
-  const logFile = getLogFile()
-  const isDev = process.env.NODE_ENV !== 'production'
-  const canPretty = hasPinoPretty()
-
-  // Dev mode: use pino-pretty for console, optionally also log to file
-  // Requires pino transports (worker_threads) — unavailable in compiled Bun binaries
-  if (isDev && canPretty) {
-    try {
-      const targets: pino.TransportTargetOptions[] = [
-        { target: 'pino-pretty', options: PRETTY_OPTIONS, level: logLevel },
-      ]
-
-      // Also log to file in dev if LOG_FILE is explicitly set via env var
-      // (don't use config default in dev to avoid noisy file logging)
-      if (process.env.LOG_FILE) {
-        targets.push({
-          target: 'pino/file',
-          options: { destination: logFile, mkdir: true },
-          level: logLevel,
-        })
-      }
-
-      return pino({ level: logLevel, transport: { targets } })
-    } catch {
-      // Fall through to production logger (compiled binary or missing pino-pretty)
-    }
-  }
-
-  // Production (or dev fallback): human-readable stdout, structured JSON file
-  // Uses pino-pretty for stdout when available (npx installs), otherwise raw JSON
-  // with ISO timestamps as fallback (compiled binaries)
-  const baseOptions: pino.LoggerOptions = {
-    level: logLevel,
-    base: {},                              // strip pid, hostname
-    timestamp: pino.stdTimeFunctions.isoTime, // ISO 8601 instead of epoch ms
-  }
-
-  if (logFile) {
-    fileDestination = pino.destination({ dest: logFile, sync: true, mkdir: true })
-
-    if (canPretty) {
-      try {
-        const prettyStdout = pino.transport({ target: 'pino-pretty', options: PRETTY_OPTIONS })
-        const streams: pino.StreamEntry[] = [
-          { level: logLevel, stream: prettyStdout },
-          { level: logLevel, stream: fileDestination },
-        ]
-        return pino(baseOptions, pino.multistream(streams))
-      } catch { /* fall through */ }
-    }
-
-    const streams: pino.StreamEntry[] = [
-      { level: logLevel, stream: pino.destination({ dest: 1, sync: true }) },
-      { level: logLevel, stream: fileDestination },
-    ]
-    return pino(baseOptions, pino.multistream(streams))
-  }
-
-  // Without log file: pretty stdout or plain JSON
+/** The console stream: pino-pretty where it loads, else JSON on stdout. */
+function consoleStream(canPretty: boolean): pino.DestinationStream {
   if (canPretty) {
     try {
-      return pino(baseOptions, pino.transport({ target: 'pino-pretty', options: PRETTY_OPTIONS }))
-    } catch { /* fall through */ }
+      return pino.transport({ target: 'pino-pretty', options: PRETTY_OPTIONS })
+    } catch { /* compiled binary: no worker transports */ }
   }
-  return pino(baseOptions)
+  return pino.destination({ dest: 1, sync: true })
 }
 
-const pinoLogger: pino.Logger = createLogger()
+const BASE_OPTIONS = {
+  base: {},                              // strip pid, hostname
+  timestamp: pino.stdTimeFunctions.isoTime, // ISO 8601 instead of epoch ms
+}
+
+function createLogger(file: ReturnType<typeof deferredFile>): pino.Logger {
+  const logLevel = getLogLevel()
+  const streams: pino.StreamEntry[] = [{ level: logLevel, stream: consoleStream(hasPinoPretty()) }]
+  if (file.path) streams.push({ level: logLevel, stream: file.stream })
+  return pino({ ...BASE_OPTIONS, level: logLevel }, pino.multistream(streams))
+}
+
+// Dev mode (NODE_ENV not production, pino-pretty present) writes a file only
+// when LOG_FILE is set explicitly, to avoid noisy file logging; otherwise the
+// configured file (LOG_FILE, else the data home's log) is used.
+function fileTarget(): string {
+  const isDev = process.env.NODE_ENV !== 'production'
+  if (isDev && hasPinoPretty() && !process.env.LOG_FILE) return ''
+  return getLogFile()
+}
+
+const file = deferredFile(fileTarget())
+const pinoLogger: pino.Logger = createLogger(file)
 
 /** Resolved log level — exposed so server-config can send it to the client. */
 export const logLevel: LogLevel = getLogLevel()
+
+/**
+ * Open the file sink once the data home is settled (`startServer` after the
+ * refusal check). Buffered lines go first; a count of dropped ones follows.
+ * A no-op when no file is configured or it is already open.
+ */
+export function openLogFile(): void {
+  if (file.isOpen()) return
+  const dropped = file.open()
+  if (dropped > 0) pinoLogger.warn({ event: 'log_buffer_overflow', dropped, kept: MAX_BUFFERED_LINES })
+}
+
+/** Whether the file sink is open (tests and diagnostics). */
+export function logFileOpen(): boolean {
+  return file.isOpen()
+}
 
 // Flush pending logs
 // Call before process.exit() to ensure logs are written
 export function flushLogger(): void {
   pinoLogger.flush()
-  if (fileDestination && 'flushSync' in fileDestination) {
-    ;(fileDestination as pino.DestinationStream & { flushSync: () => void }).flushSync()
-  }
+  file.stream.flushSync()
 }
 
 // Close logger and release resources (for tests)
 export function closeLogger(): void {
   flushLogger()
-  if (fileDestination && 'end' in fileDestination) {
-    ;(fileDestination as pino.DestinationStream & { end: () => void }).end()
-  }
-  fileDestination = null
+  file.close()
 }
 
 // Wrapper to maintain existing API: logger.info('event_name', { data })

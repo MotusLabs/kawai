@@ -6,6 +6,10 @@
 // imports first, then the real `config.ts` and `db.ts`, opens the database
 // with `initDatabase` as `startServer` does, and prints one JSON line of what
 // each chose. `PROBE_FAIL_MIGRATION=1` swaps in a migration that throws (W12).
+// `PROBE_FAULTS` (a `faultyOps` JSON) resolves the home with failing moves
+// first, as the startup module would (H10). `PROBE_LOG=1` then opens the real
+// logger's file as `startServer` does after its refusal check, logs
+// `probe_logged`, and reports whether the file opened (task 3.7).
 import type { Migration } from '../../dbSafety/migrations'
 
 const mode = process.argv[2] as 'open' | 'start'
@@ -17,6 +21,11 @@ if (mode === 'start') {
   process.exit(0)
 }
 
+if (process.env.PROBE_FAULTS) {
+  const { resolveDataHome } = await import('../../dbSafety/dataHomeResolve')
+  const { faultyOps } = await import('../helpers/dataHomeFixture')
+  resolveDataHome({ ops: faultyOps(JSON.parse(process.env.PROBE_FAULTS)) })
+}
 await import('../../dbSafety/dataHomeStartup')
 const { currentDataHome } = await import('../../dbSafety/dataHomeResolve')
 const home = currentDataHome()!
@@ -37,6 +46,13 @@ if (home.refusal === null) {
     db.close()
   } catch (error) {
     out.opened = { ok: false, kind: (error as Error).constructor.name, message: (error as Error).message }
+  }
+  if (process.env.PROBE_LOG === '1') {
+    const { logger, openLogFile, flushLogger, logFileOpen } = await import('../../logger')
+    openLogFile()
+    logger.info('probe_logged')
+    flushLogger()
+    out.logOpen = logFileOpen()
   }
 }
 // Marked: the logger shares stdout.

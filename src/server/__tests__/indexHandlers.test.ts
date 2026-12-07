@@ -415,6 +415,7 @@ mock.module('../logger', () => ({
     warn: (event: string, data?: Record<string, unknown>) => pushLogEntry('warn', event, data),
     error: (event: string, data?: Record<string, unknown>) => pushLogEntry('error', event, data),
   },
+  openLogFile: () => {},
 }))
 mock.module('../db', () => ({
   resolveDataDir: () => path.join(os.tmpdir(), `agentboard-index-handlers-${process.pid}`),
