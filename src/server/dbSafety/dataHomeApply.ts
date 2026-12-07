@@ -145,10 +145,35 @@ export function undoMoves(done: readonly PlannedMove[], ops: MoveOps = realMoveO
 
 const exists = (file: string): boolean => fs.existsSync(file)
 
+/**
+ * Where the journal a plan moves with the database sits: `none-recorded`
+ * when the plan moves none, else at its legacy path only (`legacy`), at its
+ * destination only, at both, or at neither (`missing`).
+ */
+export type JournalPlace = 'none-recorded' | 'legacy' | 'destination' | 'both' | 'missing'
+
+export function recordedJournalPlace(moves: readonly PlannedMove[], legacyDb: string): JournalPlace {
+  const journal = moves.find((move) => move.from === `${legacyDb}-journal`)
+  if (journal === undefined) return 'none-recorded'
+  const atLegacy = exists(journal.from)
+  const atDestination = exists(journal.to)
+  if (atLegacy) return atDestination ? 'both' : 'legacy'
+  return atDestination ? 'destination' : 'missing'
+}
+
+/**
+ * Rule J (the 3.1 binding, note-ea8e2e6c): the legacy database may be served,
+ * or backed up again, only with the journal the plan moves with it back at
+ * its legacy path alone. A journal elsewhere, at both paths, or at neither
+ * cannot be shown complete, and the caller refuses instead.
+ */
+export function journalAllowsLegacy(place: JournalPlace): boolean {
+  return place === 'none-recorded' || place === 'legacy'
+}
+
 /** Whether the legacy database, and the journal the plan moved with it, are back in place (H10 vs H11). */
 export function legacyDatabaseInPlace(moves: readonly PlannedMove[], legacyDb: string): boolean {
-  const journal = moves.find((move) => move.from === `${legacyDb}-journal`)
-  return exists(legacyDb) && (journal === undefined || exists(journal.from) || !exists(journal.to))
+  return exists(legacyDb) && journalAllowsLegacy(recordedJournalPlace(moves, legacyDb))
 }
 
 /** H12's proof that the interrupted run finished: identity, legacy gone, every move at its destination. */

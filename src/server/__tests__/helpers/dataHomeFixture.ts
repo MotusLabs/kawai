@@ -147,15 +147,18 @@ export interface Crashed {
 /**
  * Leave `home` as a process killed after `k` planned renames leaves it: the
  * verified pre-rename backup, the intent record, and the first `k` moves
- * taken (the database, planned last, moves only when `k` covers every move).
+ * taken (the database, planned last, moves only when `k` covers every move;
+ * a negative `k` stops that many moves short of the end, as `slice` does).
+ * `beforePlan` runs after the backup and before the plan lists the home.
  */
-export function crashAfter(home: string, k: number): Crashed {
+export function crashAfter(home: string, k: number, beforePlan?: () => void): Crashed {
   const legacyDir = path.join(home, '.agentboard')
   const kawaiDir = path.join(home, '.kawai')
   const legacyDb = path.join(legacyDir, 'agentboard.db')
   const db = new Database(legacyDb)
   const backup = writePreRenameBackup(db, legacyDir)
   db.close(true)
+  beforePlan?.()
   const plan = planDataHomeMigration({
     legacyDir, kawaiDir, legacyEntries: fs.readdirSync(legacyDir),
     legacyBackups: fs.readdirSync(path.join(legacyDir, 'backups')), kawaiEntries: fs.readdirSync(kawaiDir),

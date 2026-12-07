@@ -18,8 +18,8 @@ import { backupFileName, formatStamp, parseBackupFile } from './backupFiles'
 import { integrityCheck, writeSnapshotFileSync } from './snapshotWrite'
 import { probeDatabaseInUse, releaseExclusiveLock, takeExclusiveLock, type LockResult, type ProbeResult } from './dataHomeGuard'
 import {
-  applyMoves, legacyDatabaseInPlace, movedEntries, placementComplete, readRecord, realMoveOps, removeRecord, rollBackRecorded,
-  writeRecord, type DataHomeRecord, type MoveOps,
+  applyMoves, journalAllowsLegacy, legacyDatabaseInPlace, movedEntries, placementComplete, readRecord, realMoveOps,
+  recordedJournalPlace, removeRecord, rollBackRecorded, writeRecord, type DataHomeRecord, type JournalPlace, type MoveOps,
 } from './dataHomeApply'
 
 export type DataHomeRow =
@@ -287,27 +287,67 @@ function reconcile(record: DataHomeRecord, paths: Paths, options: ResolveOptions
   const guard = guardAndLock(paths, options)
   if (!guard.ok) {
     const moved = movedEntries(record)
-    if (moved.length === 0) {
+    const journal = journalProblem(record, paths)
+    if (moved.length === 0 && journal === null) {
       removeRecord(paths.record, ops)
       return serve('H13a', true, [`data-home migration skipped: the legacy database is ${guard.state} (${guard.why}); retried next start`])
     }
+    const why = [moved.length > 0 ? `moved entries: ${moved.map((move) => move.to).join(', ')}` : null, journal].filter(Boolean).join('; ')
     return refuse('H13a', 'early', refusalMessage(paths,
-      `an interrupted data-home migration cannot be rolled back while the legacy database is ${guard.state} (${guard.why}); moved entries: ${moved.map((move) => move.to).join(', ')}`,
+      `an interrupted data-home migration cannot be rolled back while the legacy database is ${guard.state} (${guard.why}); ${why}`,
       record.backup))
   }
+  // The lock connection opened while a recorded journal may have been away;
+  // locking_mode EXCLUSIVE never looks for a hot journal again, so after
+  // putting one back the lock is taken afresh, and that first lock replays it
+  // before the re-run's backup reads the database.
+  const journalWasAway = recordedJournalPlace(record.moves, paths.legacyDb) === 'destination'
+  let lock: Database | null = guard.db
+  let note = guard.note
   try {
     const { strays, bothPaths } = rollBackRecorded(record, ops)
     const notes = ['rolled back interrupted data-home migration']
     if (bothPaths.length > 0) notes.push(`left at both paths: ${bothPaths.map((move) => `${move.from} and ${move.to}`).join('; ')}`)
     if (strays.length > 0) notes.push(`not put back: ${strays.map((stray) => `${stray.to} (belongs at ${stray.from}: ${stray.error})`).join('; ')}`)
+    const journal = journalProblem(record, paths)
+    if (journal !== null) {
+      return withNote(refuse('H13', 'early', refusalMessage(paths,
+        `rolling back an interrupted data-home migration left the legacy database without the journal it needs: ${journal}${notes.length > 1 ? ` (${notes.slice(1).join('; ')})` : ''}`,
+        record.backup)), note)
+    }
     if (movedEntries(record).length > 0) {
       // Something still sits at a destination: keep the record and serve the legacy home.
-      return withNote(serve('H13', true, notes), guard.note)
+      return withNote(serve('H13', true, notes), note)
     }
     removeRecord(paths.record, ops)
-    const rerun = migrateLocked(paths, options, serve, refuse, guard.db)
-    return withNote({ ...rerun, row: rerun.refusal ? rerun.row : 'H13', notes: [...notes, `re-run: ${rerun.row}`, ...rerun.notes] }, guard.note)
+    if (journalWasAway) {
+      releaseExclusiveLock(lock)
+      lock = null
+      const again = guardAndLock(paths, options)
+      if (!again.ok) {
+        const skipped = serve(again.state === 'held' ? 'H4' : 'H5', true, [`data-home migration skipped: the legacy database is ${again.state} (${again.why}); retried next start`])
+        return withNote({ ...skipped, row: 'H13', notes: [...notes, `re-run: ${skipped.row}`, ...skipped.notes] }, note)
+      }
+      lock = again.db
+      note = note ?? again.note
+    }
+    const rerun = migrateLocked(paths, options, serve, refuse, lock)
+    return withNote({ ...rerun, row: rerun.refusal ? rerun.row : 'H13', notes: [...notes, `re-run: ${rerun.row}`, ...rerun.notes] }, note)
   } finally {
-    releaseExclusiveLock(guard.db)
+    if (lock !== null) releaseExclusiveLock(lock)
   }
+}
+
+const JOURNAL_PLACES: Record<Exclude<JournalPlace, 'none-recorded' | 'legacy'>, string> = {
+  destination: 'still at its destination',
+  both: 'at both its legacy path and its destination',
+  missing: 'at neither its legacy path nor its destination',
+}
+
+/** Rule J's refusal reason, or null when the recorded journal (if any) is back at its legacy path alone. */
+function journalProblem(record: DataHomeRecord, paths: Paths): string | null {
+  const place = recordedJournalPlace(record.moves, paths.legacyDb)
+  if (journalAllowsLegacy(place)) return null
+  const journal = record.moves.find((move) => move.from === `${paths.legacyDb}-journal`)!
+  return `its recorded journal ${journal.from} is ${JOURNAL_PLACES[place as keyof typeof JOURNAL_PLACES]} (${journal.to})`
 }
