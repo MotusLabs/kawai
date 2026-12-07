@@ -95,18 +95,30 @@ function probeProc(dbPath: string, procRoot: string, selfPid: number, readdir: (
       }
       return { state: 'unavailable', why: `${fdDir}: ${errorText(error)}` }
     }
+    let unseen = false
     for (const fd of fds) {
       let linked: fs.Stats
       try {
         linked = stat(path.join(fdDir, fd))
-      } catch {
-        continue
+      } catch (error) {
+        // The same policy as the fd directory: a descriptor closed meanwhile is
+        // gone, a permission refusal leaves this process unseen and counted,
+        // and any other error means the check cannot tell (H5).
+        const code = (error as NodeJS.ErrnoException).code ?? ''
+        if (code === 'ENOENT') continue
+        if (SKIPPED_CODES.has(code)) {
+          unseen = true
+          continue
+        }
+        return { state: 'unavailable', why: `${path.join(fdDir, fd)}: ${errorText(error)}` }
       }
       if (linked.dev === target.dev && linked.ino === target.ino) {
         holders.push(pid)
+        unseen = false
         break
       }
     }
+    if (unseen) skipped += 1
   }
   return holders.length > 0 ? { state: 'held', pids: holders, skipped } : { state: 'free', skipped }
 }

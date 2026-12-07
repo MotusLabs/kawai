@@ -98,6 +98,28 @@ describe('probeDatabaseInUse over /proc (Linux)', () => {
     expect(run(['10'], 'fail')).toEqual({ state: 'unavailable', why: 'EACCES: injected' })
   })
 
+  // Review F2: a listed descriptor whose stat fails follows the fd-directory policy, never "free".
+  test('a listed fd that fails to stat: closed meanwhile is skipped, a permission refusal is counted, any other error is unavailable', () => {
+    const db = legacyDb()
+    const target = fs.statSync(db)
+    const errno = (code: string) => Object.assign(new Error(`${code}: injected`), { code })
+    const run = (fdError: string, holderAfter = false): ReturnType<typeof probeDatabaseInUse> => probeDatabaseInUse(db, {
+      platform: 'linux', procRoot: '/fake-proc', selfPid: 1,
+      readdir: (dir) => (dir === '/fake-proc' ? ['42'] : holderAfter ? ['3', '4'] : ['3']),
+      stat: (file) => {
+        if (file === '/fake-proc/42/fd/3') throw errno(fdError)
+        if (file === '/fake-proc/42/fd/4') return target
+        return fs.statSync(file)
+      },
+    })
+    expect(run('EIO')).toEqual({ state: 'unavailable', why: '/fake-proc/42/fd/3: EIO: injected' })
+    expect(run('ELOOP')).toEqual({ state: 'unavailable', why: '/fake-proc/42/fd/3: ELOOP: injected' })
+    expect(run('ENOENT')).toEqual({ state: 'free', skipped: 0 })
+    expect(run('EACCES')).toEqual({ state: 'free', skipped: 1 })
+    expect(run('EACCES', true)).toEqual({ state: 'held', pids: [42], skipped: 0 })
+    expect(run('EIO', true)).toEqual({ state: 'unavailable', why: '/fake-proc/42/fd/3: EIO: injected' })
+  })
+
   test('the legacy directory must be ours with no group or other bits, else the check is unavailable', () => {
     const db = legacyDb()
     const procRoot = fakeProc({ 100: [db] })
