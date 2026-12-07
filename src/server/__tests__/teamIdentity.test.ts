@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import * as gitCommand from '../git/gitCommand'
 import { cleanGitEnv } from '../git/gitCommand'
-import { clearTeamCache, resolveTeam } from '../team/teamIdentity'
+import { clearTeamCache, recoverRepositoryTeam, resolveTeam } from '../team/teamIdentity'
 
 // cleanGitEnv: under the pre-commit hook git exports GIT_DIR/GIT_INDEX_FILE,
 // and a raw spawn would run these commands against the hook's repository.
@@ -65,5 +66,84 @@ describe('resolveTeam', () => {
     const first = await resolveTeam(repo)
     expect(await resolveTeam(repo)).toBe(first)
     expect(await resolveTeam(plain)).not.toBe(await resolveTeam(plain))
+  })
+})
+
+// A session whose project directory is gone recovers a team recorded for it
+// only when git confirms the recorded id is a repository's common dir; its
+// groups come from a main working tree git lists and the resolver confirms,
+// else from its own missing directory (no roles). Never from a name's suffix.
+describe('recoverRepositoryTeam', () => {
+  let root: string
+  let repo: string
+  let separate: string
+  let objects: string
+  let bare: string
+  let plainParent: string
+  const commit = (dir: string) => git(['-c', 'user.email=t@e', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init'], dir)
+
+  beforeAll(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-recover-')))
+    repo = path.join(root, 'repo')
+    git(['init', '-q', repo])
+    commit(repo)
+    // A separate git dir whose name does not end in /.git, and one that does not exist as a checkout's .git.
+    separate = path.join(root, 'separate')
+    objects = path.join(root, 'metadata', 'objects.git')
+    fs.mkdirSync(path.dirname(objects))
+    git(['init', '-q', `--separate-git-dir=${objects}`, separate])
+    commit(separate)
+    bare = path.join(root, 'bare.git')
+    git(['clone', '-q', '--bare', repo, bare])
+    // An ordinary directory named .git, inside a parent that carries a role.
+    plainParent = path.join(root, 'plain-parent')
+    fs.mkdirSync(path.join(plainParent, '.git'), { recursive: true })
+    fs.mkdirSync(path.join(plainParent, '.kawai', 'groups'), { recursive: true })
+    fs.writeFileSync(path.join(plainParent, '.kawai', 'groups', 'devs.md'), '---\nlabel: Developers\n---\nBuild.')
+  })
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+  beforeEach(() => clearTeamCache())
+
+  test('a conventional repository recovers its team and its main working tree as the groups root', async () => {
+    expect(await recoverRepositoryTeam(path.join(repo, '.git'), path.join(root, 'removed-worktree')))
+      .toEqual({ teamId: path.join(repo, '.git'), groupsRoot: repo })
+  })
+
+  test('a separate git dir keeps its real identity; its checkouts read their own groups, so the missing one reads none', async () => {
+    const gone = path.join(root, 'moved-away')
+    expect(await recoverRepositoryTeam(objects, gone)).toEqual({ teamId: objects, groupsRoot: gone })
+    // The resolver agrees for a live checkout: its own toplevel, not a shared root.
+    expect(await resolveTeam(separate)).toEqual({ teamId: objects, groupsRoot: separate })
+  })
+
+  test('a bare repository keeps its identity and reads groups from the session\'s own directory', async () => {
+    const gone = path.join(root, 'bare-wt-gone')
+    expect(await recoverRepositoryTeam(bare, gone)).toEqual({ teamId: bare, groupsRoot: gone })
+  })
+
+  test('an ordinary directory named .git, a plain path team, a vanished path and a linked worktree\'s own git dir are no repository', async () => {
+    const gone = path.join(root, 'gone')
+    expect(await recoverRepositoryTeam(path.join(plainParent, '.git'), gone)).toBeNull()
+    expect(await recoverRepositoryTeam(plainParent, gone)).toBeNull()
+    expect(await recoverRepositoryTeam(path.join(root, 'vanished', '.git'), gone)).toBeNull()
+    const linked = path.join(root, 'repo-linked')
+    git(['worktree', 'add', '-q', '-b', 'linked', linked], repo)
+    expect(await recoverRepositoryTeam(path.join(repo, '.git', 'worktrees', 'repo-linked'), gone)).toBeNull()
+  })
+
+  test('a repository is validated once however many sessions recover it; a vanished id spawns no git', async () => {
+    const spawns = spyOn(gitCommand, 'runGitAsync')
+    try {
+      const recoveries = await Promise.all(Array.from({ length: 50 }, (_, index) =>
+        recoverRepositoryTeam(path.join(repo, '.git'), path.join(root, `removed-${index}`))))
+      expect(new Set(recoveries.map(identity => identity?.teamId))).toEqual(new Set([path.join(repo, '.git')]))
+      // rev-parse and worktree list once, plus the resolver's one rev-parse of the main tree.
+      expect(spawns).toHaveBeenCalledTimes(3)
+      spawns.mockClear()
+      expect(await recoverRepositoryTeam(path.join(root, 'vanished', '.git'), path.join(root, 'x'))).toBeNull()
+      expect(spawns).not.toHaveBeenCalled()
+    } finally {
+      spawns.mockRestore()
+    }
   })
 })

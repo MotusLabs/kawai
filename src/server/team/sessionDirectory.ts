@@ -1,7 +1,8 @@
 // Last known identity of each team's chat sessions (team-message-threads D3).
 // `chat_sessions` is authoritative while a session lives; this table answers
 // after it is killed, so history can still name the participant. Upserted on
-// create and rename only — kill and archive never write here.
+// create and rename only — kill and archive never write here. `upsert` is the
+// table's only writer, which keeps the per-session index exact.
 import type { Database } from 'bun:sqlite'
 import type { SessionDirectoryEntry } from '../../shared/team'
 
@@ -23,7 +24,13 @@ export function ensureSessionDirectory(db: Database): void {
   db.exec(CREATE_TABLE_SQL)
 }
 
+/** One recorded team of a session, in the order `recordedTeams` reads. */
+interface RecordedTeam { teamId: string; updatedAt: string; rowid: number }
+
 export class SessionDirectory {
+  /** Each session's recorded teams, newest first; built by one scan on first use, then kept by `upsert`. */
+  private bySession: Map<string, RecordedTeam[]> | null = null
+
   constructor(private readonly db: Database) {}
 
   /** Record (or re-record) a session's name and group for its team. */
@@ -39,6 +46,7 @@ export class SessionDirectory {
         $group: entry.group,
         $updatedAt: now,
       })
+    if (this.bySession) this.index(teamId, entry.sessionId, now)
   }
 
   /** One recorded participant of a team, or null. */
@@ -49,12 +57,38 @@ export class SessionDirectory {
     return row ? mapRow(row) : null
   }
 
-  /** The repository team (a common dir `…/.git`) most recently recorded for a session, or undefined. */
-  recordedRepositoryTeam(sessionId: string): string | undefined {
-    const row = this.db.prepare(
-      `SELECT team_id FROM team_session_directory WHERE session_id = ? AND team_id LIKE '%/.git' ORDER BY updated_at DESC, rowid DESC LIMIT 1`
-    ).get(sessionId) as { team_id: string } | null
-    return row?.team_id
+  /**
+   * Every team recorded for a session, newest first (by `updated_at`, then
+   * row order). Path teams are included: which of them is a repository is
+   * git's answer, not a name's (`recoverRepositoryTeam`). A restore asks for
+   * hundreds of sessions and the table has no index on `session_id`, so the
+   * first call reads the table once and later calls are map lookups.
+   */
+  recordedTeams(sessionId: string): string[] {
+    if (!this.bySession) {
+      this.bySession = new Map()
+      const rows = this.db.prepare(
+        'SELECT team_id, session_id, updated_at, rowid AS row FROM team_session_directory ORDER BY updated_at DESC, rowid DESC'
+      ).all() as Array<{ team_id: string; session_id: string; updated_at: string; row: number }>
+      for (const row of rows) {
+        const list = this.bySession.get(row.session_id) ?? []
+        list.push({ teamId: row.team_id, updatedAt: row.updated_at, rowid: row.row })
+        this.bySession.set(row.session_id, list)
+      }
+    }
+    return (this.bySession.get(sessionId) ?? []).map(recorded => recorded.teamId)
+  }
+
+  /** Re-place one upserted row in the index, read back by primary key for its rowid. */
+  private index(teamId: string, sessionId: string, updatedAt: string): void {
+    const row = this.db.prepare('SELECT rowid AS row FROM team_session_directory WHERE team_id = ? AND session_id = ?')
+      .get(teamId, sessionId) as { row: number } | null
+    if (!row || !this.bySession) return
+    const list = (this.bySession.get(sessionId) ?? []).filter(recorded => recorded.teamId !== teamId)
+    const entry = { teamId, updatedAt, rowid: row.row }
+    const at = list.findIndex(recorded => recorded.updatedAt < updatedAt || (recorded.updatedAt === updatedAt && recorded.rowid < entry.rowid))
+    list.splice(at === -1 ? list.length : at, 0, entry)
+    this.bySession.set(sessionId, list)
   }
 
   /** Every recorded participant of a team, oldest first. */
