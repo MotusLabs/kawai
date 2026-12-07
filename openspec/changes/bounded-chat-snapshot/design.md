@@ -120,9 +120,9 @@ without its call or result (cross-turn results are item 5).
 A pure `elideToolOutput(event)` (`src/server/chat/toolOutputElision.ts`)
 measures a `tool_result` output as sent: the UTF-8 length of
 `JSON.stringify(output)`, quotes included. Above
-`TOOL_OUTPUT_MAX_BYTES = 65_536` (inclusive limit) it returns a copy whose
+`TOOL_OUTPUT_MAX_BYTES = 2_048` (inclusive limit) it returns a copy whose
 output is the longest prefix ending on a character boundary whose own
-serialized value is at most 65,536 bytes, plus
+serialized value is at most 2,048 bytes, plus
 `outputElided: { totalBytes }`, where `totalBytes` is the canonical UTF-8
 length (`TextEncoder`) of the whole original output. Any other event, or an
 output within the limit, is returned as the same object; the source is never
@@ -131,9 +131,25 @@ modified. It runs on every delivery route: `getSnapshot` and
 `ChatConnections.publish` before batching, so both send sites (the
 batch-overflow send and `flush`) carry the elided event. The memo,
 `liveEvents`, transcript files, search and the agent are untouched. Nested
-worker transcripts are neither elided nor fetched. 64 KiB keeps a typical
-diff or log whole while capping the 2 MB `task_get` replies at about a
-thirtieth.
+worker transcripts are neither elided nor fetched. 2 KiB shows the head of
+an output, enough to recognise it; users rarely expand tool payloads, and on
+the measured lead chat (7.9 MB attach) `tool_result` outputs were 6.9 MB.
+
+The same module's `elideToolInput(event)` treats a `tool_call`. It measures
+`JSON.stringify(input)` in UTF-8 bytes. Above `TOOL_INPUT_MAX_BYTES = 2_048`
+(inclusive) it returns a copy of the input in which every string value at
+any depth, array items included, whose own serialized value exceeds
+`TOOL_INPUT_STRING_MAX_BYTES = 256` is cut to its longest prefix within 256
+serialized bytes on a character boundary (the cut D2 uses for outputs);
+keys, nesting, numbers, booleans and `null` are kept, and a string input is
+one such value. The copy carries `inputElided: { totalBytes }`, the UTF-8
+length of the original input's `JSON.stringify`. When no value needed a
+cut, the event is returned unchanged with no marker, even above 2,048
+bytes; D1's budget prices what remains. The client's header
+(`toolCallDetail`) reads the same fields from the cut input, since header
+fields such as `command` or `file_path` are short. `approval_request`
+events are never elided: the human approves the whole input. Both
+functions run together on every delivery route above.
 
 ### D3 — The full output comes over HTTP, not the WebSocket
 
@@ -146,11 +162,15 @@ memoized, never moving the chat's working directory or project path, never
 scheduling a workspace refresh, never starting a driver. It does not call
 `loadHistory`, whose Claude replay applies the transcript's last cwd. The
 event id is looked up only in that session's own events: an unknown
-session, unknown id, non-`tool_result` id, a result absent after replay, or
+session, unknown id, an id that is neither a `tool_result` nor a
+`tool_call`, an event absent after replay, or
 an id that belongs to a different session is `404`, never an empty
 success. A hit replies `200`, `text/plain;
 charset=utf-8`, `Cache-Control: no-store`, with the canonical UTF-8 bytes
-and `Content-Length` computed from those same bytes (a leading BOM, multi-
+and `Content-Length` computed from those same bytes; a `tool_call` id
+replies `application/json; charset=utf-8` with the UTF-8 of
+`JSON.stringify(input)`, its length equal to `inputElided.totalBytes` (a
+leading BOM, multi-
 byte and control characters round-trip; a lone surrogate is served as
 U+FFFD and counted so). The route has the same trusted-listener boundary as
 `/ws` and `/api/chat/search` (same listener; README, trusted network); it
@@ -161,7 +181,9 @@ WebSocket message exists; the Debug view's raw frames are a separate,
 unchanged capability.
 
 The tool result view marks an elided output ("Output shortened — N KB
-total"). Expanding starts one request with its own `AbortController`, reads
+total"), and the tool call view an elided input ("Input shortened — N KB
+total"); expanding a call downloads its input the same way, parses the JSON
+and replaces the shown input only under the same adoption rules. Expanding starts one request with its own `AbortController`, reads
 bytes and decodes with `TextDecoder('utf-8', { ignoreBOM: true })`, and
 replaces the preview only when the whole body has arrived, its length equals
 `totalBytes` and the request is still current for that expansion, session
@@ -246,7 +268,7 @@ D1, D2 and D4 are what keep each message small enough to arrive on its own.
   message stream but not the link's bandwidth; a 2 MB output takes about 40 s
   at 50 KB/s, and the preview stays usable meanwhile.
 - **A copied result is the preview until expanded.** Copying an elided
-  result copies the 64 KiB preview plus its marker.
+  result copies the 2 KiB preview plus its marker.
 - **A backpressure close drops in-flight terminal state.** A terminal
   re-attaches through the normal reconnect path; before this it lost
   messages silently.
@@ -285,7 +307,7 @@ cover. `*` means don't-care. Ids match `fast-chat-switching`'s tables.
 | W3 | newest unit alone: 2,700 events with quiet points every 10 events, each part within the byte budget (selection empty) | exactly 500 events of its newest-first quiet parts; starts at a quiet point; `hasOlder` true |
 | W4 | in the oversized-newest-unit part walk, a newer part is already selected and the next older part holds a `tool_call` and its `tool_result` and would overflow | that older part is left to older history whole and the walk stops; the cut never separates the call from its result; both delivered or both absent (the oversized newest part itself is W8's atomic case, never excluded here) |
 | W5 | in the part walk, a newer part is already selected and the next older part is one continuing assistant message that would overflow | that older part is left to older history whole and the walk stops; the cut never falls inside the message |
-| W6 | newest unit alone exceeds the budget; its newest part is a `tool_call` with a 600 KiB `tool_result` | the result delivered elided (D2: its serialized output value at most 65,536 bytes) and priced at that elided, decorated size; the part fits, so the walk continues under both caps and the window stays within 512 KiB |
+| W6 | newest unit alone exceeds the budget; its newest part is a `tool_call` with a 600 KiB `tool_result` | the result delivered elided (D2: its serialized output value at most 2,048 bytes) and priced at that elided, decorated size; the part fits, so the walk continues under both caps and the window stays within 512 KiB |
 | W7 | exactly 500 events, ≤ 512 KiB encoded | all delivered (limit inclusive) |
 | W8 | 501 events in one part, otherwise within bytes | that part whole (oversized single part) |
 | W9 | turn started 25 h before newest, fits budget | whole turn or none (existing rule unchanged) |
@@ -322,27 +344,34 @@ canonical UTF-8 length of the whole original output.
 
 | # | Input | Expected |
 |---|---|---|
-| E1 | `tool_result`, output 65,534 ASCII characters (serialized 65,536) | unchanged, same object, no `outputElided` |
-| E2 | `tool_result`, output 65,535 ASCII characters (serialized 65,537) | output = first 65,534 characters; `outputElided.totalBytes` = 65,535; source object unchanged |
-| E3 | 65,533 × `a` then `€` (3 bytes) and more text | output = the 65,533 `a`s (serialized 65,535); decodes with no U+FFFD |
-| E4 | 65,530 × `a`, an emoji (4 bytes), then `b` | output ends with the emoji, serialized exactly 65,536 |
-| E5 | any non-`tool_result` event with a 2 MB field (`tool_call` input, `assistant_text`) | unchanged, same object |
+| E1 | `tool_result`, output 2,046 ASCII characters (serialized 2,048) | unchanged, same object, no `outputElided` |
+| E2 | `tool_result`, output 2,047 ASCII characters (serialized 2,049) | output = first 2,046 characters; `outputElided.totalBytes` = 2,047; source object unchanged |
+| E3 | 2,045 × `a` then `€` (3 bytes) and more text | output = the 2,045 `a`s (serialized 2,047); decodes with no U+FFFD |
+| E4 | 2,042 × `a`, an emoji (4 bytes), then `b` | output ends with the emoji, serialized exactly 2,048 |
+| E5 | an event other than `tool_result` and `tool_call` with a 2 MB field (`approval_request` input, `assistant_text`) | unchanged, same object |
 | E6 | snapshot, page, and live `chat-events` carrying the same 2 MB result | identical elided event on all three routes |
-| E7 | escape-heavy outputs: 2,000,000 × U+0001; 40,000 × `"`; 40,000 × `\`; 40,000 × newline | U+0001 cut to 10,922 characters (serialized 65,534) with `totalBytes` 2,000,000; each two-byte-escape case cut to 32,767 characters (serialized 65,536); no escape sequence split |
+| E7 | escape-heavy outputs: 2,000,000 × U+0001; 40,000 × `"`; 40,000 × `\`; 40,000 × newline | U+0001 cut to 341 characters (serialized 2,048) with `totalBytes` 2,000,000; each two-byte-escape case cut to 1,023 characters (serialized 2,048); no escape sequence split |
 | E8 | output U+FEFF + 100,000 × `a`; separately, a lone surrogate U+D800 + 70,000 × `a` | `totalBytes` 100,003; `totalBytes` 70,003 (the surrogate counted as U+FFFD, 3 bytes) |
 | E9 | search an active (loaded) chat for text beyond the preview of an elided result | found, with a snippet (search reads stored history, not the projection) |
 | E10 | `GET` the route through the real app and manager for a 2 MB ASCII result, the E8 fixtures, a multi-byte and control-character fixture, and the E7 U+0001 fixture | `200`; `Content-Type: text/plain; charset=utf-8`; `Cache-Control: no-store`; `Content-Length` = body length = `totalBytes`; body byte-identical to the canonical UTF-8 of the stored output |
-| E11 | `GET` for an unknown session, an unknown event id, a non-`tool_result` id, a result absent after replay, and the id of a result that belongs to a different session | `404` in every case; never `200` with an empty body |
+| E11 | `GET` for an unknown session, an unknown event id, an id that is neither `tool_result` nor `tool_call`, an event absent after replay, and the id of a result that belongs to a different session | `404` in every case; never `200` with an empty body |
 | E12 | `GET` for a result of a cold archived chat after a server restart (no memo, no live events) | the transcript replays transiently; `200` with the E10 body; no memo is created and the stored output is untouched (state checks are E19) |
 | E13 | client expansion over a fake `fetch`: a body with a leading U+FEFF; a body one byte short of `totalBytes`; a `404`; a network error | first: full text shown with the U+FEFF kept; second and fourth: preview kept with "Retry"; third: preview kept with "Full output unavailable" |
 | E14 | collapse and re-expand while the first request is pending, and the first then completes; separately, chat switch, detach, and unmount while pending | the first request's signal is aborted and its late body is discarded; only the second request's body is adopted; switch, detach, and unmount abort with no later state update |
 | E15 | the WebSocket closes and reconnects, and a resume verification succeeds, while a download is pending for the same session and event | the same request continues; no second request is made; its body is adopted on completion |
 | E16 | measured envelope fixture, session id of 36 characters (the envelope adds 83 bytes to the `events` array): events whose array is exactly 262,062 bytes, published within one flush tick | the array alone fits 262,144 but the full message `{type, sessionId, events}` is 262,145 bytes, so it must split; every sent message is at most 262,144 bytes; kills "array-only measurement" |
 | E16a | the same fixture with an array of exactly 262,061 bytes | the message is exactly 262,144 bytes and is sent whole (limit inclusive) |
-| E16b | eight `tool_result`s of 2,000,000 × U+0001 in one turn, published (a) within one flush tick and (b) after 125 small events, so the 128-event overflow send also fires | every `chat-events` message as sent (UTF-8 of the whole message JSON) is at most 262,144 bytes; every event is delivered exactly once, in order, across overflow and flush sends; each delivered result equals E7's elided event; the route still serves the full 2,000,000-byte body |
-| E17 | one `tool_call` event whose input is 2 MB, between two small events of the same turn | it is sent alone as a one-event batch; the neighbours are delivered in order before and after it |
+| E16b | two hundred `tool_result`s of 2,000,000 × U+0001 in one turn, published (a) within one flush tick and (b) after 125 small events, so the 128-event overflow send also fires | every `chat-events` message as sent (UTF-8 of the whole message JSON) is at most 262,144 bytes; every event is delivered exactly once, in order, across overflow and flush sends; each delivered result equals E7's elided event; the route still serves the full 2,000,000-byte body |
+| E17 | one `assistant_text` event of 2 MB, between two small events of the same turn | it is sent alone as a one-event batch; the neighbours are delivered in order before and after it |
 | E18 | events of two turns, and 130 small events of one turn, all under the byte cap | batches split at the turn boundary and at 128 events exactly as before D4 |
 | E19 | cold archived Claude chat whose transcript's last working directory differs from the record's project path; `GET` the route twice | both `200` with the E10 body; afterwards the record's project path is unchanged, no workspace refresh is scheduled, no memo is created, no driver exists; assert chat state as well as bytes; kills a route that calls `loadHistory` |
+| E21 | `tool_call`, input `{ "command": <ASCII> }` serializing to exactly 2,048 bytes | unchanged, same object, no `inputElided` |
+| E22 | `tool_call` `{ "command": "ls -la /tmp/x", "content": 10,000 × "a" }` | `command` unchanged; `content` = 254 × `a` (serialized 256); `inputElided.totalBytes` = UTF-8 length of the original `JSON.stringify(input)`; `toolCallDetail` returns the same detail for the cut and the full input; source unchanged |
+| E23 | `tool_call` whose input is `{ "edits": [ 3 × { "old": 1,000 × "é", "new": 1,000 × "€" } ], "n": 7, "flag": true, "x": null }` | every `old` cut to 127 × `é` (serialized 256), every `new` cut to 84 × `€` (serialized 254); `n`, `flag`, `x`, array length and key order unchanged; `inputElided` set |
+| E24 | `tool_call` input of 300 keys each holding a 20-byte string (serialized above 2,048, no value over 256) | unchanged, same object, no `inputElided` |
+| E25 | `approval_request` with a 2 MB input | unchanged, same object, on snapshot, page and live delivery |
+| E26 | `GET` the route through the real app and manager for E22's call | `200`; `Content-Type: application/json; charset=utf-8`; `Cache-Control: no-store`; body byte-identical to the UTF-8 of `JSON.stringify(stored input)`; `Content-Length` = body length = `inputElided.totalBytes` |
+| E27 | client expansion of E22's call over a fake `fetch`: the full body; a body one byte short | first: the full input shown and the header unchanged; second: the cut input kept with "Retry" |
 | E20 | client store and view: a snapshot delivers a result whose call is not loaded; then a `beforeId` page delivers the call | first: one standalone "Tool result" row marked "call not loaded"; after the page: one paired entry (call with its result), no duplicate row, no marker; a result whose call is loaded never carries the marker |
 
 ### B — backpressure (`socketHandlers`, `ConnectionHub`)
@@ -384,7 +413,7 @@ canonical UTF-8 length of the whole original output.
   decoration and D2's elision included, never a raw-only estimate, with
   metadata-bearing cases joining the same 500-case generator — every
   delivered `tool_result` output's serialized string value (quotes
-  included) is at most 65,536 bytes, carrying `outputElided` exactly when
+  included) is at most 2,048 bytes, carrying `outputElided` exactly when
   the delivered output differs from the stored one, with `totalBytes` the
   stored output's canonical UTF-8 length, and every
   delivered `tool_result` whose call is in the same turn has that call in
@@ -443,7 +472,7 @@ canonical UTF-8 length of the whole original output.
 ### Acceptance
 
 - A1: Attaching to a chat whose last 24 hours hold 2,300 events delivers at most 500 events and 512 KiB of serialized events (W2, W3), unless a single oversized newest part stands alone (W8), and offers load-earlier.
-- A2: A `tool_result` whose serialized output exceeds 65,536 UTF-8 bytes reaches the client elided on snapshot, history page and live `chat-events`, with `outputElided.totalBytes` equal to the stored output's UTF-8 length (E1–E8, E6, OW4).
+- A2: A `tool_result` whose serialized output exceeds 2,048 UTF-8 bytes, and a `tool_call` whose serialized input exceeds 2,048 bytes with a string value over 256 bytes, reach the client elided on snapshot, history page and live `chat-events`, with `outputElided.totalBytes` equal to the stored output's UTF-8 length (E1–E8, E6, OW4).
 - A3: `GET /api/chat/sessions/:sessionId/tool-output/:eventId` returns the stored output byte for byte as `text/plain; charset=utf-8` with `no-store` and an exact `Content-Length`, and `404` for an unknown session, an unknown id or a non-`tool_result` id (E10–E12).
 - A4: Expanding an elided result shows the full text only when the whole body has arrived with length `totalBytes`; a stale, collapsed or aborted request is never adopted and a WebSocket reconnect does not restart it (E13–E15). The route changes no chat state and answers `404` for another session's event (E11, E12, E19).
 - A5: No `chat-events` message exceeds 262,144 bytes as sent unless it carries one event that alone is larger, and every event is delivered once, in order (E16–E18).
@@ -480,7 +509,7 @@ canonical UTF-8 length of the whole original output.
 
 ### Verification
 
-- V1: Tables W (W1–W25, with W22b), E (E1–E20, including E16a and E16b), B (B1–B6) and H (H1–H10) are committed verbatim as table-driven tests, with properties P1 and P3 (seed `0x5eed`, 500 and 300 cases), and pass under `bun run test`.
+- V1: Tables W (W1–W25, with W22b), E (E1–E27, including E16a and E16b), B (B1–B6) and H (H1–H10) are committed verbatim as table-driven tests, with properties P1 and P3 (seed `0x5eed`, 500 and 300 cases), and pass under `bun run test`.
 - V2: Production wiring tests OW4 and OW5 pass over the real app and a real Bun server.
 - V3: `bun run check` passes on the clean committed tree.
 - V4: On the affected lead chats (identities held in owner-controlled records), the attach snapshot is at most about 600 KiB and the chat loads on the owner's phone link (task 6.2).

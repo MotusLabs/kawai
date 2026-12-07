@@ -81,7 +81,7 @@ Empty eligible history SHALL yield no events; otherwise at least one part SHALL 
 
 #### Scenario: A large tool result is priced at its elided size
 - **WHEN** the newest unit alone exceeds the budget and its newest part holds a tool call whose tool result output is 600 KiB
-- **THEN** the result is delivered elided so its serialized output is at most 65,536 bytes, the part is priced at that elided size, and the window stays within 512 KiB
+- **THEN** the result is delivered elided so its serialized output is at most 2,048 bytes, the part is priced at that elided size, and the window stays within 512 KiB
 
 #### Scenario: Non-ASCII text crosses the byte budget without crossing the event count
 - **WHEN** the window's events are small CJK text events forming independent quiet parts, each part within the byte budget, whose combined UTF-8 encoded size crosses 512 KiB while their code-unit count stays far below it
@@ -107,19 +107,19 @@ A tool result whose call lies in an earlier turn SHALL be delivered only when th
 - **THEN** the ordinary cut applies and the delivered window is not widened to hold both
 
 ### Requirement: Large tool outputs are elided from delivered events
-Every tool result delivered to a client in a snapshot, a history page, or live chat events whose output, serialized as a JSON string with its quotes, exceeds 65,536 UTF-8 bytes SHALL carry the longest prefix within that size that ends on a character boundary, with `outputElided` giving the full output's UTF-8 size. The client SHALL fetch the full output over HTTP on request, never over the WebSocket. Stored history, search, and the agent SHALL keep the full output.
+Every tool result delivered to a client in a snapshot, a history page, or live chat events whose output, serialized as a JSON string with its quotes, exceeds 2,048 UTF-8 bytes SHALL carry the longest prefix within that size that ends on a character boundary, with `outputElided` giving the full output's UTF-8 size. The client SHALL fetch the full output over HTTP on request, never over the WebSocket. Stored history, search, and the agent SHALL keep the full output.
 
 #### Scenario: A large result opens as a preview
 - **WHEN** a client attaches to a chat whose window holds a tool result with 2 MB of output
-- **THEN** the snapshot carries a preview of that output whose serialized value is at most 65,536 bytes and `outputElided` with its full size, and the result view says the output is shortened
+- **THEN** the snapshot carries a preview of that output whose serialized value is at most 2,048 bytes and `outputElided` with its full size, and the result view says the output is shortened
 
 #### Scenario: An output at the limit is delivered whole
-- **WHEN** a tool result's output serializes to exactly 65,536 bytes, quotes included
+- **WHEN** a tool result's output serializes to exactly 2,048 bytes, quotes included
 - **THEN** it is delivered whole with no `outputElided`
 
 #### Scenario: Escaped characters count as sent
 - **WHEN** a tool result's output is 2,000,000 control characters that JSON writes as six-byte escapes
-- **THEN** the preview is cut so that its serialized value, escapes included, is at most 65,536 bytes, and `outputElided` gives 2,000,000
+- **THEN** the preview is cut so that its serialized value, escapes included, is at most 2,048 bytes, and `outputElided` gives 2,000,000
 
 #### Scenario: Non-ASCII output is cut on a character boundary
 - **WHEN** a tool result's output exceeds the limit and a multi-byte character straddles the limit
@@ -133,8 +133,27 @@ Every tool result delivered to a client in a snapshot, a history page, or live c
 - **WHEN** a user searches a chat for text that appears only beyond the preview of an elided result
 - **THEN** the search finds it, and revealing it shows the elided result
 
+### Requirement: Large tool call inputs are elided from delivered events
+Every tool call delivered in a snapshot, a history page, or live chat events whose input serializes to more than 2,048 UTF-8 bytes SHALL keep its keys, structure, and non-string values, with each string value over 256 serialized bytes cut to its longest prefix within 256 bytes on a character boundary, and SHALL carry `inputElided` with the full input's serialized UTF-8 size. Approval requests SHALL never be elided. Stored history and the agent SHALL keep the full input.
+
+#### Scenario: A large input keeps its header
+- **WHEN** a client attaches to a chat holding a tool call whose input has a 12-byte `command` and a 10,000-character `content`
+- **THEN** the call carries `command` whole, `content` cut to a prefix of at most 256 serialized bytes, and `inputElided` with the full input's size, and the call's header reads the same as for the full input
+
+#### Scenario: An input at the limit is delivered whole
+- **WHEN** a tool call's input serializes to exactly 2,048 bytes
+- **THEN** it is delivered whole with no `inputElided`
+
+#### Scenario: An approval shows its whole input
+- **WHEN** a chat asks for approval of a tool call whose input is 2 MB
+- **THEN** the approval request carries the whole input
+
+#### Scenario: The full input on request
+- **WHEN** the user expands an elided tool call
+- **THEN** the client downloads the full input over HTTP and shows it once the whole body has arrived, never over the WebSocket
+
 ### Requirement: The full tool output is served byte for byte
-The server SHALL serve a tool result's full output at `GET /api/chat/sessions/{sessionId}/tool-output/{eventId}` as `text/plain; charset=utf-8` with `no-store` and its exact UTF-8 length, reading without changing the chat, and 404 when that chat holds no such tool result. The client SHALL keep the preview until the whole body arrives with the expected length, and SHALL discard a response for an expansion that was collapsed, replaced, or left.
+At `GET /api/chat/sessions/{sessionId}/tool-output/{eventId}` the server SHALL serve a tool result's full output as `text/plain; charset=utf-8` and a tool call's full input as JSON, with `no-store` and the exact UTF-8 length, without changing the chat, and 404 when the chat holds no such event. The client SHALL keep the preview until the whole body arrives with the expected length, and SHALL discard a response for an expansion that was collapsed, replaced, or left.
 
 #### Scenario: The full output on request
 - **WHEN** the user expands an elided tool result
@@ -145,7 +164,7 @@ The server SHALL serve a tool result's full output at `GET /api/chat/sessions/{s
 - **THEN** the served body and the shown text keep every one of them, including the leading byte order mark
 
 #### Scenario: The full output is unavailable
-- **WHEN** a client requests the full output for an event id that is not a tool result in the chat's history, after the server has loaded that history
+- **WHEN** a client requests the full output for an event id that is neither a tool result nor a tool call in the chat's history, after the server has loaded that history
 - **THEN** the reply is 404, the view says the output is unavailable, and the preview stays as shown
 
 #### Scenario: Another chat's result is not served
@@ -172,7 +191,7 @@ The server SHALL serve a tool result's full output at `GET /api/chat/sessions/{s
 Each live chat events message SHALL be at most 262,144 UTF-8 bytes as sent, envelope included, except a single event that alone exceeds that size, which SHALL be sent alone. Splitting a batch SHALL deliver every event exactly once and in order, and SHALL keep the existing turn and 128-event boundaries.
 
 #### Scenario: A burst of large results is split
-- **WHEN** eight elided tool results arrive in one turn before a flush
+- **WHEN** two hundred elided tool results arrive in one turn before a flush
 - **THEN** they are sent in messages each at most 262,144 bytes as sent, every event once and in order
 
 #### Scenario: The envelope counts toward the size

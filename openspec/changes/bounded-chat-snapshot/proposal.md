@@ -10,7 +10,12 @@ while a replay of the same day from the rollout file was about 2 MB. The
 client's heartbeat expired after 30 s, it reconnected, the server re-sent
 the same frame, and the loop never ended. The owner now sees the same on a
 phone: a long-running lead chat never loads and Kawai shows a lost
-connection, while small chats open fine. The exact chats and measurements
+connection, while small chats open fine. A profile on 2026-12-08 (mobile
+viewport, 1 s round trip, 250 kB/s) measured one lead chat's attach snapshot
+at 7.9 MB, of which `tool_result` outputs were 6.9 MB and `tool_call` inputs
+631 KB. The phone's own client log shows the loop: the socket opens, the
+heartbeat pong times out about 31 s later, the client reconnects and asks
+for the same snapshot, for ten minutes on end. The exact chats and measurements
 are held in owner-controlled records.
 Three faults combine: one message too large for the link, a heartbeat that
 only the matching `pong` can satisfy, and a server that silently drops
@@ -34,13 +39,17 @@ This change takes the slice that stops the failure and can ship alone.
   never widens the 24-hour or size selection, and a result delivered
   without its call shows as a standalone result marked "call not loaded"
   until loading earlier history brings the call, when the pair folds once.
-- **Large tool outputs are elided on the wire.** Every `tool_result`
-  delivered in a snapshot, a history page or live `chat-events` whose
-  serialized output exceeds 65,536 UTF-8 bytes carries a prefix within that
-  size plus `outputElided` with the full size. Stored history, search and
-  the agent keep the full output. The budget is priced on elided events.
-- **The full output comes over HTTP.** Expanding an elided result downloads
-  it from the new read-only route
+- **Tool payloads are previews on the wire.** Users rarely open tool
+  payloads, so every `tool_result` delivered in a snapshot, a history page
+  or live `chat-events` whose serialized output exceeds 2,048 UTF-8 bytes
+  carries a prefix within that size plus `outputElided` with the full size.
+  Every `tool_call` whose serialized input exceeds 2,048 bytes keeps its
+  keys and short values, with each string value over 256 bytes cut to a
+  prefix, plus `inputElided`; the call's header still reads its fields.
+  Approval requests are never elided. Stored history, search and the agent
+  keep the full payloads. The budget is priced on elided events.
+- **The full payload comes over HTTP.** Expanding an elided result or call
+  downloads it from the new read-only route
   `GET /api/chat/sessions/:sessionId/tool-output/:eventId`, never over the
   ordinary WebSocket delivery. The route changes no chat state, even for a
   cold archived chat, and answers 404 for another session's event. The
@@ -112,9 +121,9 @@ None.
   deadlines; only the matching `pong` samples the round-trip time), the tool
   result view (elided marker, HTTP download on expand, "call not loaded"
   marker on a standalone result).
-- Wire (additive): `tool_result` gains optional `outputElided`
-  (`{ totalBytes }`). An older client shows the preview without the fetch;
-  an older server never elides.
+- Wire (additive): `tool_result` gains optional `outputElided` and
+  `tool_call` optional `inputElided` (both `{ totalBytes }`). An older
+  client shows the preview without the fetch; an older server never elides.
 - Docs: the `AGENTS.md` chat-history bullet, and `docs/recovery-matrix.md`
   rows for the backpressure close and an interrupted download.
 - Out of scope: compression, resume, memo release, tail-reading
