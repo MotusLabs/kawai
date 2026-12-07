@@ -171,6 +171,17 @@ export function journalAllowsLegacy(place: JournalPlace): boolean {
   return place === 'none-recorded' || place === 'legacy'
 }
 
+/**
+ * The record without its journal move, once that journal is back at its
+ * legacy path alone: nothing about it is left to undo, and the next open of
+ * the legacy database replays and may remove it (note-1789ceba). Null when
+ * the record moves no journal or the journal is not settled there.
+ */
+export function withoutSettledJournal(record: DataHomeRecord, legacyDb: string): DataHomeRecord | null {
+  if (recordedJournalPlace(record.moves, legacyDb) !== 'legacy') return null
+  return { ...record, moves: record.moves.filter((move) => move.from !== `${legacyDb}-journal`) }
+}
+
 /** Whether the legacy database, and the journal the plan moved with it, are back in place (H10 vs H11). */
 export function legacyDatabaseInPlace(moves: readonly PlannedMove[], legacyDb: string): boolean {
   return exists(legacyDb) && journalAllowsLegacy(recordedJournalPlace(moves, legacyDb))

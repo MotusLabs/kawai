@@ -5,12 +5,16 @@
 // A real hot journal (a spilled transaction copied mid-flight) cut before the
 // database move goes back and is replayed before the re-run's backup reads;
 // a failed inverse of the journal, or a journal at neither path, refuses
-// early with the record, the backups, and every entry kept.
+// early with the record, the backups, and every entry kept. A journal back
+// in place while the record stays (a stray elsewhere) is dropped from the
+// record before the legacy database is served, so the open that replays and
+// removes it does not make the next start refuse (note-1789ceba).
 import { afterEach, describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import fs from 'node:fs'
 import path from 'node:path'
-import { legacyDatabaseInPlace, recordedJournalPlace } from '../dbSafety/dataHomeApply'
+import { initDatabase } from '../db'
+import { legacyDatabaseInPlace, readRecord, recordedJournalPlace } from '../dbSafety/dataHomeApply'
 import { resolveDataHomeUncached, type ResolveOptions } from '../dbSafety/dataHomeResolve'
 import { crashAfter, faultyOps, seedLegacyHome, tempHome, tree } from './helpers/dataHomeFixture'
 
@@ -49,9 +53,10 @@ function changedRows(file: string): number {
  * A legacy home whose database carries a hot journal: `ROWS` committed rows,
  * then an UPDATE of every row spilled to the file under `cache_size=1`,
  * copied with its journal while the transaction was open. Placed after the
- * pre-rename backup and before the plan, then cut after the journal's move.
+ * pre-rename backup and before the plan, then cut `k` moves as `crashAfter`
+ * takes it: -1 after the journal's move, -2 just before it.
  */
-function hotJournalCut(home: string) {
+function hotJournalCut(home: string, k = -1) {
   seedLegacyHome(home)
   const paths = layout(home)
   const db = new Database(paths.legacyDb)
@@ -60,7 +65,7 @@ function hotJournalCut(home: string) {
   db.transaction(() => { for (let i = 0; i < ROWS; i++) insert.run(`before-${'x'.repeat(200)}`) })()
   insert.finalize()
   db.close(true)
-  const crashed = crashAfter(home, -1, () => {
+  const crashed = crashAfter(home, k, () => {
     const image = `${paths.legacyDb}.image`
     const live = new Database(paths.legacyDb)
     live.exec('PRAGMA cache_size = 1')
@@ -160,5 +165,71 @@ describe('rule J: the recorded journal decides legacy service and a new backup',
       const moves = place === 'none-recorded' ? [] : [journal]
       expect({ place, got: recordedJournalPlace(moves, legacyDb) as string, inPlace: legacyDatabaseInPlace(moves, legacyDb) }).toEqual({ place, got: place, inPlace })
     }
+  })
+})
+
+/** The record's moves, read back from disk. */
+function recordedMoves(file: string): Array<{ from: string; to: string }> {
+  const read = readRecord(file)
+  if (read.kind !== 'valid') throw new Error(`record ${read.kind}`)
+  return read.record.moves
+}
+
+describe('two starts: a settled journal leaves the kept record before the legacy database is served', () => {
+  /** Start 1 with a failed unrelated inverse, the server's open and close, then start 2 with the same record. */
+  function twoStarts(k: number): void {
+    const home = tempHome(homes)
+    const cut = hotJournalCut(home, k)
+    const strayLog = path.join(home, '.agentboard', 'agentboard.log')
+    const first = resolveDataHomeUncached({ env: {}, homeDir: home, ...free, ops: faultyOps({ undoTo: [strayLog] }) })
+    expect([first.row, first.dbPath, first.refusal]).toEqual(['H13', cut.legacyDb, null])
+    expect(recordedMoves(cut.record).some((move) => move.from === cut.legacyJournal)).toBe(false)
+    expect(recordedMoves(cut.record).map((move) => move.from)).toContain(strayLog)
+    // The server opens the served database: SQLite replays the journal and may remove it.
+    initDatabase({ path: cut.legacyDb }).close()
+    expect(changedRows(cut.legacyDb)).toBe(0)
+    const second = resolveDataHomeUncached({ env: {}, homeDir: home, ...free })
+    expect([second.row, second.dbPath, second.refusal]).toEqual(['H13', cut.kawaiDb, null])
+    expect(fs.existsSync(cut.record)).toBe(false)
+    expect(changedRows(cut.kawaiDb)).toBe(0)
+  }
+
+  // @covers: runtime-naming › A data migration that cannot complete leaves the legacy data usable › A crash mid-migration recovers at the next start
+  test('two starts, the journal moved and the database not: a failed unrelated inverse serves legacy with the journal dropped from the record; the open replays it, and the next start rolls back and migrates', () => {
+    twoStarts(-1)
+  })
+
+  // @covers: runtime-naming › A data migration that cannot complete leaves the legacy data usable › A crash mid-migration recovers at the next start
+  test('two starts, the journal not yet moved: the lock replays it, the record drops it before legacy is served, and the next start rolls back and migrates', () => {
+    twoStarts(-2)
+  })
+
+  // @covers: runtime-naming › A data migration that cannot complete leaves the legacy data usable › Cross-device move fails
+  test('H10 two starts: the database move and an unrelated undo fail with the journal back; the record drops it, and the next start rolls back and migrates', () => {
+    const home = tempHome(homes)
+    seedLegacyHome(home)
+    const { legacyDb, legacyJournal, kawaiDb, record } = layout(home)
+    fs.writeFileSync(legacyJournal, '')
+    const strayLog = path.join(home, '.agentboard', 'agentboard.log')
+    const first = resolveDataHomeUncached({ env: {}, homeDir: home, ...free, ops: faultyOps({ renameTo: kawaiDb, undoTo: [strayLog] }) })
+    expect([first.row, first.dbPath, first.refusal]).toEqual(['H10', legacyDb, null])
+    expect(recordedMoves(record).some((move) => move.from === legacyJournal)).toBe(false)
+    initDatabase({ path: legacyDb }).close()
+    fs.rmSync(legacyJournal, { force: true })
+    const second = resolveDataHomeUncached({ env: {}, homeDir: home, ...free })
+    expect([second.row, second.dbPath, second.refusal]).toEqual(['H13', kawaiDb, null])
+    expect(fs.existsSync(record)).toBe(false)
+  })
+
+  test('a failed rewrite of the kept record refuses before the legacy database is opened: the journal stays recorded and in place', () => {
+    const home = tempHome(homes)
+    const cut = hotJournalCut(home)
+    const strayLog = path.join(home, '.agentboard', 'agentboard.log')
+    const resolved = resolveDataHomeUncached({ env: {}, homeDir: home, ...free, ops: faultyOps({ undoTo: [strayLog], renameTo: cut.record }) })
+    expect([resolved.row, resolved.dbPath, resolved.refusal?.when]).toEqual(['H13', null, 'early'])
+    expect(resolved.refusal!.message).toContain('Rewriting the record without the journal that is back in place failed')
+    expect(recordedMoves(cut.record).some((move) => move.from === cut.legacyJournal)).toBe(true)
+    expect(recordedJournalPlace(cut.moves, cut.legacyDb)).toBe('legacy')
+    expect(fs.existsSync(`${cut.record}.tmp`)).toBe(false)
   })
 })

@@ -19,7 +19,8 @@ import { integrityCheck, writeSnapshotFileSync } from './snapshotWrite'
 import { probeDatabaseInUse, releaseExclusiveLock, takeExclusiveLock, type LockResult, type ProbeResult } from './dataHomeGuard'
 import {
   applyMoves, journalAllowsLegacy, legacyDatabaseInPlace, movedEntries, placementComplete, readRecord, realMoveOps,
-  recordedJournalPlace, removeRecord, rollBackRecorded, writeRecord, type DataHomeRecord, type JournalPlace, type MoveOps,
+  recordedJournalPlace, removeRecord, rollBackRecorded, withoutSettledJournal, writeRecord, type DataHomeRecord, type JournalPlace,
+  type MoveOps,
 } from './dataHomeApply'
 
 export type DataHomeRow =
@@ -266,6 +267,10 @@ function migrateLocked(paths: Paths, options: ResolveOptions, serve: Serve, refu
   }
   const strays = applied.strays.map((stray) => `${stray.to} (belongs at ${stray.from}: ${stray.error})`).join('; ')
   if (legacyDatabaseInPlace(plan.moves, paths.legacyDb)) {
+    const settled = settleJournalInRecord(record, paths, ops)
+    if (settled !== null) {
+      return refuse('H10', 'late', `Kawai stops: ${cause}; not put back: ${strays}. ${settled} The pre-rename backup is ${backup}; the record ${paths.record} and every entry are kept as they are`)
+    }
     return serve('H10', true, [`data-home migration partly undone: ${cause}; not put back: ${strays}. The record ${paths.record} stays, so the next start rolls them back`])
   }
   return refuse('H11', 'late', `Kawai stops: ${cause}, and putting entries back failed: ${strays}. The legacy database is not in place. The pre-rename backup is ${backup}; the record ${paths.record} and every entry are kept as they are`)
@@ -317,6 +322,8 @@ function reconcile(record: DataHomeRecord, paths: Paths, options: ResolveOptions
     }
     if (movedEntries(record).length > 0) {
       // Something still sits at a destination: keep the record and serve the legacy home.
+      const settled = settleJournalInRecord(record, paths, ops)
+      if (settled !== null) return withNote(refuse('H13', 'early', refusalMessage(paths, `${notes.slice(1).join('; ')}. ${settled}`, record.backup)), note)
       return withNote(serve('H13', true, notes), note)
     }
     removeRecord(paths.record, ops)
@@ -335,6 +342,25 @@ function reconcile(record: DataHomeRecord, paths: Paths, options: ResolveOptions
     return withNote({ ...rerun, row: rerun.refusal ? rerun.row : 'H13', notes: [...notes, `re-run: ${rerun.row}`, ...rerun.notes] }, note)
   } finally {
     if (lock !== null) releaseExclusiveLock(lock)
+  }
+}
+
+/**
+ * Before serving the legacy home with the record kept (H10, H13): drop the
+ * recorded journal from the record once it is back at its legacy path alone,
+ * since the open that follows may replay and remove it, and a later start
+ * must not read that as a journal that never came back. Null on success (or
+ * nothing to drop); otherwise why the rewrite failed, and the caller refuses.
+ */
+function settleJournalInRecord(record: DataHomeRecord, paths: Paths, ops: MoveOps): string | null {
+  const settled = withoutSettledJournal(record, paths.legacyDb)
+  if (settled === null) return null
+  try {
+    writeRecord(paths.record, settled, ops)
+    return null
+  } catch (error) {
+    fs.rmSync(`${paths.record}.tmp`, { force: true })
+    return `Rewriting the record without the journal that is back in place failed (${error instanceof Error ? error.message : String(error)}), so the legacy database is not opened.`
   }
 }
 
