@@ -29,8 +29,8 @@ interface ProbeRun {
   home: string
 }
 
-/** Runs the probe with every KAWAI_/AGENTBOARD_ name removed, then `vars` set. */
-function runProbe(vars: Record<string, string>): ProbeRun {
+/** Runs `probe` with every KAWAI_/AGENTBOARD_ name removed, then `vars` set. */
+function runProbe(vars: Record<string, string>, probe = PROBE): ProbeRun {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-env-composition-'))
   homes.push(home)
   const env: Record<string, string> = {}
@@ -39,7 +39,7 @@ function runProbe(vars: Record<string, string>): ProbeRun {
     env[key] = value
   }
   Object.assign(env, vars, { HOME: home })
-  const child = Bun.spawnSync([process.execPath, PROBE], { env, stdout: 'pipe', stderr: 'pipe' })
+  const child = Bun.spawnSync([process.execPath, probe], { env, stdout: 'pipe', stderr: 'pipe' })
   const stdout = child.stdout.toString()
   const stderr = child.stderr.toString()
   const line = stdout.split('\n').find((entry) => entry.startsWith('PROBE '))
@@ -82,6 +82,16 @@ describe('checkpoint 1.7: legacy names through the real config and its consumers
     expect(run.result.perMessageDeflate).toBe(true)
     expect(warningLines(run.stderr, 'REMOTE_HOSTS')).toEqual([legacyEnvWarning('REMOTE_HOSTS')])
     expect(warningLines(run.stderr, 'WS_DEFLATE')).toEqual([])
+  })
+
+  // @covers: runtime-naming › Legacy environment names log a deprecation warning › One warning per legacy variable
+  test('a worker thread that loads config.ts again adds no second warning: one per legacy name per process', () => {
+    const probe = path.join(import.meta.dir, 'fixtures', 'legacyEnvWorkerProbe.ts')
+    const run = runProbe({ AGENTBOARD_PROJECT_DIR: '/srv/legacy-project', AGENTBOARD_PREFER_WINDOW_NAME: 'false' }, probe)
+    expect(run.result as unknown).toEqual({ worker: true })
+    for (const name of ['PROJECT_DIR', 'PREFER_WINDOW_NAME']) {
+      expect({ name, lines: warningLines(run.stderr, name) }).toEqual({ name, lines: [legacyEnvWarning(name)] })
+    }
   })
 
   // @covers: runtime-naming › Legacy environment names log a deprecation warning › Secrets are not logged

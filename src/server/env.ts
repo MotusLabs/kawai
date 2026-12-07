@@ -4,8 +4,12 @@
 // when that is non-empty, else undefined. The first legacy read of a name in
 // a process writes one deprecation warning naming both names; the value is
 // never written, printed, or logged (I1). The console is used because the
-// logger is not set up yet when config.ts loads. The follow-up change that
-// drops the legacy names removes the fallback here.
+// logger is not set up yet when config.ts loads. Worker threads load their own
+// copy of this module but share the process: only the main thread warns, and
+// it loads every module a worker reads names in (config.ts, dataHome.ts), so
+// each legacy name warns once per process. The follow-up change that drops the
+// legacy names removes the fallback here.
+import { isMainThread } from 'node:worker_threads'
 
 export const KAWAI_ENV_PREFIX = 'KAWAI_'
 export const LEGACY_ENV_PREFIX = 'AGENTBOARD_'
@@ -30,11 +34,12 @@ export function legacyEnvWarning(name: string): string {
  * see their change.
  */
 export function createEnvReader(
-  options: { env?: () => Env; warn?: (message: string) => void } = {},
+  options: { env?: () => Env; warn?: (message: string) => void; mainThread?: boolean } = {},
 ): EnvReader {
   const warned = new Set<string>()
   const currentEnv = options.env ?? (() => process.env)
-  const warn = options.warn ?? ((message: string) => console.warn(message))
+  const mainThread = options.mainThread ?? isMainThread
+  const warn = options.warn ?? ((message: string) => { if (mainThread) console.warn(message) })
   return {
     read(name, env = currentEnv()) {
       const next = env[`${KAWAI_ENV_PREFIX}${name}`]
