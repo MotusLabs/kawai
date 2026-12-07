@@ -153,47 +153,41 @@ test('a startup whose run of B rolls back the whole batch keeps the downtime rec
   expect(s.notified).toEqual(TEAMS.map(team => ({ team, inTransaction: false, digests: 1 })))
 })
 
-const endFaults: Array<{ name: string; install: string[]; remove: string[] }> = [
-  {
-    name: 'the tick heartbeat write fails',
-    install: [`CREATE TRIGGER fault_beat BEFORE UPDATE ON process_workflow_state
-      WHEN NEW.key = 'heartbeat' BEGIN SELECT RAISE(ABORT, 'heartbeat fault'); END`],
-    remove: ['DROP TRIGGER fault_beat'],
-  },
-  {
-    name: 'COMMIT fails on a deferred foreign key',
-    install: [
-      'PRAGMA foreign_keys = ON',
-      'CREATE TABLE fault_parent (id INTEGER PRIMARY KEY)',
-      'CREATE TABLE fault_child (parent INTEGER REFERENCES fault_parent(id) DEFERRABLE INITIALLY DEFERRED)',
-      `CREATE TRIGGER fault_commit AFTER INSERT ON process_digests WHEN NEW.team_id = 'C'
-        BEGIN INSERT INTO fault_child (parent) VALUES (42); END`,
-    ],
-    remove: ['DROP TRIGGER fault_commit'],
-  },
-]
+/** A tick whose batch fails at its end (`install`): nothing commits and no team is notified; after `remove`, the next tick writes and notifies each once. */
+function failsAtTheEnd(install: string[], remove: string[]) {
+  db = schemaCopy()
+  const read = warnings()
+  const s = started(T0, db)
+  const before = progress(s.scheduler, db)
+  for (const sql of install) db.run(sql)
+  s.tick(NINE)
+  expect(db.inTransaction).toBe(false)
+  expect(s.composed).toEqual(TEAMS)
+  expect(progress(s.scheduler, db)).toEqual(before)
+  expect(s.notified).toEqual([])
+  expect(read().filter(w => w.event === 'process_digest_scheduler_failed').map(w => w.phase)).toEqual(['tick'])
 
-for (const fault of endFaults) {
-  test(`when ${fault.name}, the tick commits nothing and notifies no team; the next tick writes and notifies each once`, () => {
-    db = schemaCopy()
-    const read = warnings()
-    const s = started(T0, db)
-    const before = progress(s.scheduler, db)
-    for (const sql of fault.install) db.run(sql)
-    s.tick(NINE)
-    expect(db.inTransaction).toBe(false)
-    expect(s.composed).toEqual(TEAMS)
-    expect(progress(s.scheduler, db)).toEqual(before)
-    expect(s.notified).toEqual([])
-    expect(read().filter(w => w.event === 'process_digest_scheduler_failed').map(w => w.phase)).toEqual(['tick'])
-
-    for (const sql of fault.remove) db.run(sql)
-    s.tick(NINE + MIN)
-    expect(progress(s.scheduler, db)).toEqual({ heartbeat: String(NINE + MIN), teams: TEAMS.map(team => (
-      { team, digests: 1, misses: 0, cursor: String(NINE + MIN), pending: null })) })
-    expect(s.notified).toEqual(TEAMS.map(team => ({ team, inTransaction: false, digests: 1 })))
-  })
+  for (const sql of remove) db.run(sql)
+  s.tick(NINE + MIN)
+  expect(progress(s.scheduler, db)).toEqual({ heartbeat: String(NINE + MIN), teams: TEAMS.map(team => (
+    { team, digests: 1, misses: 0, cursor: String(NINE + MIN), pending: null })) })
+  expect(s.notified).toEqual(TEAMS.map(team => ({ team, inTransaction: false, digests: 1 })))
 }
+
+test('when the tick heartbeat write fails, the tick commits nothing and notifies no team; the next tick writes and notifies each once', () => {
+  failsAtTheEnd([`CREATE TRIGGER fault_beat BEFORE UPDATE ON process_workflow_state
+    WHEN NEW.key = 'heartbeat' BEGIN SELECT RAISE(ABORT, 'heartbeat fault'); END`], ['DROP TRIGGER fault_beat'])
+})
+
+test('when COMMIT fails on a deferred foreign key, the tick commits nothing and notifies no team; the next tick writes and notifies each once', () => {
+  failsAtTheEnd([
+    'PRAGMA foreign_keys = ON',
+    'CREATE TABLE fault_parent (id INTEGER PRIMARY KEY)',
+    'CREATE TABLE fault_child (parent INTEGER REFERENCES fault_parent(id) DEFERRABLE INITIALLY DEFERRED)',
+    `CREATE TRIGGER fault_commit AFTER INSERT ON process_digests WHEN NEW.team_id = 'C'
+      BEGIN INSERT INTO fault_child (parent) VALUES (42); END`,
+  ], ['DROP TRIGGER fault_commit'])
+})
 
 test('an onDigest that throws for the first team still lets every later team be notified once', () => {
   db = schemaCopy()
