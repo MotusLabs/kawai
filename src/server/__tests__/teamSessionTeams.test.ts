@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import * as gitCommand from '../git/gitCommand'
 import { cleanGitEnv } from '../git/gitCommand'
 import { outboundFile } from '../outbound/destinations'
 import { SessionTeams } from '../team/sessionTeams'
@@ -156,6 +157,43 @@ describe('SessionTeams', () => {
       await teams.track('s2', gone)
       expect(teams.teamOf('s2')).toEqual({ teamId: gone, groupsRoot: gone })
       expect(teams.groupInfo('s2', 'devs')).toEqual({ label: 'devs', missing: true })
+    })
+
+    test('an unrelated recovery still pending never lets a later session reuse a settled check after the metadata moved away', async () => {
+      const other = path.join(root, 'other')
+      git(['init', '-q', other])
+      const elsewhere = path.join(root, 'elsewhere')
+      fs.mkdirSync(elsewhere)
+      // Hold every git call the unrelated recovery makes (it runs in `elsewhere`) until released.
+      const realGit = gitCommand.runGitAsync
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const spawns = spyOn(gitCommand, 'runGitAsync').mockImplementation(async (args, options) => {
+        if (options?.cwd === elsewhere) await held
+        return realGit(args, options)
+      })
+      try {
+        const recorded: Record<string, string[]> = { unrelated: [path.join(other, '.git')], s1: [gitDir], s2: [gitDir] }
+        const teams = new SessionTeams({ homeDir: home, recordedTeams: id => recorded[id] ?? [] })
+        const unrelated = teams.track('unrelated', path.join(elsewhere, 'gone'))
+        await teams.track('s1', path.join(root, 'removed-1'))
+        expect(teams.groupInfo('s1', 'devs')).toEqual({ label: 'Repo devs', missing: false })
+        // The repository's metadata moves away while the unrelated recovery is still pending.
+        fs.renameSync(gitDir, path.join(root, 'moved-metadata.git'))
+        fs.mkdirSync(gitDir)
+        fs.writeFileSync(path.join(repo, '.kawai', 'groups', 'devs.md'), '---\nlabel: Plain directory\n---\nBuild.')
+        const gone = path.join(root, 'removed-2')
+        await teams.track('s2', gone)
+        expect(teams.teamOf('s2')).toEqual({ teamId: gone, groupsRoot: gone })
+        expect(teams.membersOf(gitDir)).toEqual(['s1'])
+        expect(teams.groupInfo('s2', 'devs')).toEqual({ label: 'devs', missing: true })
+        release()
+        await unrelated
+        expect(teams.teamOf('unrelated')).toEqual({ teamId: path.join(other, '.git'), groupsRoot: other })
+      } finally {
+        release()
+        spawns.mockRestore()
+      }
     })
 
     test('with no recorded team git confirms, the path resolves as before', async () => {

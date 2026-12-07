@@ -46,20 +46,25 @@ function identityOf(dirs: ResolvedGitDirs): TeamIdentity {
 }
 
 /**
- * Answers shared by recoveries that overlap — a restore tracks its sessions
- * back to back — and dropped when the last of them settles, so a later,
- * independent recovery asks git again: a repository moved or deleted since
- * can no longer lend its team or its roles. Never `resolveTeam`'s cache.
+ * Git checks still running, by evidence key. A caller joins a check of the
+ * same key only while it runs; its entry is dropped by a handler registered
+ * when it starts, so it settles before any caller resumes, and anyone who
+ * asks afterwards — however much other git work is still pending — gets a
+ * fresh check. No answer outlives its own check, so a repository moved or
+ * deleted since can no longer lend its team or its roles. A restore tracks
+ * its sessions back to back, so they wait on the same checks and share them.
+ * Never `resolveTeam`'s cache.
  */
-const cohort = { open: 0, memo: new Map<string, Promise<unknown>>() }
+const running = new Map<string, Promise<unknown>>()
 
 function shared<T>(key: string, work: () => Promise<T>): Promise<T> {
-  let pending = cohort.memo.get(key) as Promise<T> | undefined
-  if (!pending) {
-    pending = work()
-    cohort.memo.set(key, pending)
-  }
-  return pending
+  const current = running.get(key) as Promise<T> | undefined
+  if (current) return current
+  const check = work()
+  running.set(key, check)
+  const drop = () => { if (running.get(key) === check) running.delete(key) }
+  check.then(drop, drop)
+  return check
 }
 
 /**
@@ -79,19 +84,14 @@ function shared<T>(key: string, work: () => Promise<T>): Promise<T> {
  * Null when neither holds.
  */
 export async function recoverRepositoryTeam(recordedTeamId: string, projectPath: string): Promise<TeamIdentity | null> {
-  cohort.open++
-  try {
-    const teamId = canonicalizePath(recordedTeamId)
-    const missing = canonicalizePath(projectPath)
-    const ancestor = nearestExisting(missing)
-    const around = ancestor === null ? null : await shared(`dirs:${ancestor}`, () => resolveGitDirs(ancestor))
-    if (around?.commonDir === teamId) return identityOf(around)
-    if (!await shared(`common:${teamId}`, () => isCommonDir(teamId))) return null
-    const root = await shared(`root:${teamId}`, () => sharedRootOf(teamId))
-    return { teamId, groupsRoot: root ?? missing }
-  } finally {
-    if (--cohort.open === 0) cohort.memo.clear()
-  }
+  const teamId = canonicalizePath(recordedTeamId)
+  const missing = canonicalizePath(projectPath)
+  const ancestor = nearestExisting(missing)
+  const around = ancestor === null ? null : await shared(`dirs:${ancestor}`, () => resolveGitDirs(ancestor))
+  if (around?.commonDir === teamId) return identityOf(around)
+  if (!await shared(`common:${teamId}`, () => isCommonDir(teamId))) return null
+  const root = await shared(`root:${teamId}`, () => sharedRootOf(teamId))
+  return { teamId, groupsRoot: root ?? missing }
 }
 
 async function isCommonDir(teamId: string): Promise<boolean> {

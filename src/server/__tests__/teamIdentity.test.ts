@@ -158,6 +158,33 @@ describe('recoverRepositoryTeam', () => {
     }
   })
 
+  test('a check that settled is never reused, even while unrelated recoveries are still pending', async () => {
+    const elsewhere = path.join(root, 'elsewhere')
+    fs.mkdirSync(elsewhere, { recursive: true })
+    const realGit = gitCommand.runGitAsync
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const spawns = spyOn(gitCommand, 'runGitAsync').mockImplementation(async (args, options) => {
+      if (options?.cwd === elsewhere) await held
+      return realGit(args, options)
+    })
+    try {
+      const unrelated = recoverRepositoryTeam(objects, path.join(elsewhere, 'gone'))
+      const staying = path.join(root, 'staying')
+      git(['init', '-q', staying])
+      const stayingGit = path.join(staying, '.git')
+      expect(await recoverRepositoryTeam(stayingGit, path.join(root, 'staying-wt'))).toEqual({ teamId: stayingGit, groupsRoot: staying })
+      fs.renameSync(stayingGit, path.join(root, 'staying-moved.git'))
+      fs.mkdirSync(stayingGit)
+      expect(await recoverRepositoryTeam(stayingGit, path.join(root, 'staying-wt-2'))).toBeNull()
+      release()
+      expect(await unrelated).toEqual({ teamId: objects, groupsRoot: path.join(elsewhere, 'gone') })
+    } finally {
+      release()
+      spawns.mockRestore()
+    }
+  })
+
   test('after a warm recovery, moving the repository\'s metadata away leaves its old tree no team and no roles', async () => {
     const moving = path.join(root, 'moving')
     git(['init', '-q', moving])
