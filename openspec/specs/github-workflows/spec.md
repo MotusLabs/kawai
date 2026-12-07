@@ -1,6 +1,6 @@
 ## Purpose
 
-Define the observable behavior of agentboard's GitHub Actions workflows: every job runs on GitHub-hosted runners, is time-bounded, resolves dependencies through a registry setup that probes the cluster npm proxy and falls back to the public registry, and produces the same release artifacts as before.
+Define the observable behavior of Kawai's GitHub Actions workflows: every job runs on GitHub-hosted runners, is time-bounded, resolves dependencies through a registry setup that probes the cluster npm proxy and falls back to the public registry, and produces the same release artifacts as before.
 
 ## Requirements
 

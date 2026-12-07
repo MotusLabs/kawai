@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provide a repository-aware navigator for understanding Git worktrees and branches and for running Agentboard tmux sessions in the intended checkout.
+Provide a repository-aware navigator for understanding Git worktrees and branches and for running Kawai tmux sessions in the intended checkout.
 
 ## Requirements
 
