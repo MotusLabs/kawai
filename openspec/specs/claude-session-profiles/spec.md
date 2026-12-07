@@ -364,11 +364,11 @@ The system SHALL store each chat session's runtime, and for a Codex chat its res
 - **THEN** it runs as a Claude chat
 
 ### Requirement: The New Session dialog names agent sessions independently of runtime
-The New Session dialog SHALL display `AI agent` as the Session kind option for agent-backed chat sessions, for every supported agent runtime. The Terminal option, profile selection, session creation behavior, and entry-point defaults SHALL retain their existing behavior.
+The New Session dialog SHALL display `AI agent` as the Session kind option for agent-backed chat sessions, for every supported agent runtime. The Session kind selector SHALL list `AI agent` first and `Terminal` second. The Terminal option, profile selection, session creation behavior, and entry-point defaults SHALL retain their existing behavior.
 
 #### Scenario: Shared agent session choice
 - **WHEN** a user opens the New Session dialog
-- **THEN** the Session kind selector offers `AI agent` and `Terminal`, and the agent option is not labeled `Claude chat` or `Chat`
+- **THEN** the Session kind selector offers exactly two options, `AI agent` first and `Terminal` second, and the agent option is not labeled `Claude chat` or `Chat`
 
 #### Scenario: Claude and Codex share the label
 - **WHEN** a user selects either a Claude or Codex profile under the agent session kind
@@ -377,6 +377,10 @@ The New Session dialog SHALL display `AI agent` as the Session kind option for a
 #### Scenario: Existing entry-point defaults
 - **WHEN** the dialog opens from a generic entry point or a change-section entry point
 - **THEN** it retains the existing agent or Terminal preselection for that entry point, with the agent option displayed as `AI agent`
+
+#### Scenario: Order is independent of the preselection
+- **WHEN** the dialog opens from a change-section entry point that preselects Terminal
+- **THEN** the Session kind selector still lists `AI agent` first and `Terminal` second
 
 ### Requirement: Catalog entries may name a model family
 A provider, a provider's model, and a `profiles.json` entry SHALL accept a `family`: a lowercase identifier matching `^[a-z0-9][a-z0-9-]*$` naming the model lineage the profile runs, such as `claude`, `gpt`, or `glm`. A model's own `family` SHALL win over its provider's. A profile with no family from either SHALL be its own family, equal to its profile id.
