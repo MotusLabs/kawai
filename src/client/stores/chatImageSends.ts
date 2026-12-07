@@ -1,6 +1,6 @@
 // Image submission uses the same connection-level terminal answer owner as
 // plan-context sends. A disconnected request is unconfirmed, never replayed.
-import type { SendClientMessage, ServerMessage } from '@shared/types'
+import type { ChatSendDelivery, SendClientMessage, ServerMessage } from '@shared/types'
 import { isChatImageId, type ChatImage } from '@shared/chatImages'
 import { useChatStore } from './chatStore'
 import { useChatImageDrafts, type ImageSendAttempt } from './chatImageDrafts'
@@ -9,6 +9,8 @@ import { usePlanWorkspaceScopeStore, type CapturedWorkspaceScope } from './planW
 export async function submitImageDraft(input: {
   sessionId: string; text: string; scope: CapturedWorkspaceScope | null
   send: SendClientMessage; connected: () => boolean; fetch?: typeof fetch
+  /** chat-held-messages D1: absent sends as before (now). */
+  delivery?: ChatSendDelivery
 }): Promise<void> {
   const state = useChatImageDrafts.getState()
   const images = state.drafts[input.sessionId] ?? []
@@ -24,7 +26,10 @@ export async function submitImageDraft(input: {
     const references: ChatImage[] = []
     for (const image of attempt.images) {
       if (!alive()) return
+      // A stored entry (D8) already carries its reference: no upload.
       if (!image.uploaded) {
+        // Only a stored entry lacks a file, and it always carries its reference.
+        if (!image.file) throw Error('Image upload failed.')
         // Bun's multipart parser derives File.type from the part filename.
         // Clipboard filenames can be missing or misleading, so use the
         // already-validated media type rather than the clipboard name.
@@ -44,6 +49,7 @@ export async function submitImageDraft(input: {
     input.send({ type: 'chat-send', sessionId: input.sessionId, text: attempt.text,
       images: references.map(({ id }) => ({ id })), requestId: attempt.requestId,
       ...(attempt.scope ? { workspaceContext: attempt.scope.envelope } : {}),
+      ...(input.delivery ? { delivery: input.delivery } : {}),
     })
   } catch (error) {
     const current = useChatImageDrafts.getState().attempts[attempt.requestId]

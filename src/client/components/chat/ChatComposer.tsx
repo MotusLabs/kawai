@@ -1,20 +1,38 @@
 // Composer state stays below ChatView so editing never renders history.
 // Remounted by session id to reset caret/menu state while stored drafts survive.
+// Key map (chat-held-messages D7): Enter sends `when-idle` (the server holds it
+// while a turn runs), Ctrl/Cmd+Enter sends `now` even with the slash menu
+// open, Shift+Enter is a newline. While the turn runs or messages are held the
+// primary button reads Queue and a Send now button appears; the labels follow
+// the client's status copy, the server still decides (D1).
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ChatCommandState } from '@shared/chat'
-import type { SessionStatus } from '@shared/types'
-import { useChatStore } from '../../stores/chatStore'
+import type { ChatSendDelivery, SessionStatus } from '@shared/types'
+import { EMPTY_HELD, useChatStore } from '../../stores/chatStore'
 import SlashCommandMenu from './SlashCommandMenu'
 import { filterChatCommands, insertCommand, slashTokenAt } from './slashCommandFilter'
 import { EMPTY_DRAFT_IMAGES, pastedImages, useChatImageDrafts } from '../../stores/chatImageDrafts'
 import ChatDraftImages from './ChatDraftImages'
+import ChatHeldMessages from './ChatHeldMessages'
 
-export default function ChatComposer({ sessionId, status, connected, commandState, onSubmit, onInterrupt, attachment }: {
+export default function ChatComposer({ sessionId, status, connected, commandState, onSubmit, onInterrupt, onHeldCancel, onHeldTake, attachment }: {
   sessionId: string; status: SessionStatus; connected: boolean; commandState: ChatCommandState
-  onSubmit: (text: string) => void | boolean; onInterrupt: () => void
+  onSubmit: (text: string, delivery: ChatSendDelivery) => void | boolean; onInterrupt: () => void
+  /** Held-list controls (D9): cancel one entry, or take it back into this draft. */
+  onHeldCancel?: (heldId: string) => void
+  onHeldTake?: (heldId: string) => void
   /** The captured-plan-attachment line (§6.3); absent in ordinary hosts. */
   attachment?: ReactNode
 }) {
+  const held = useChatStore(state => state.held[sessionId] ?? EMPTY_HELD)
+  const queueing = status === 'working' || status === 'permission' || held.length > 0
+  // The delivery of the submit in flight: set by the key or button that
+  // requested it, read and reset by the form's submit handler.
+  const deliveryRef = useRef<ChatSendDelivery>('when-idle')
+  const submitWith = (form: HTMLFormElement | null | undefined, delivery: ChatSendDelivery) => {
+    deliveryRef.current = delivery
+    form?.requestSubmit()
+  }
   const text = useChatStore(state => state.drafts[sessionId] ?? '')
   const images = useChatImageDrafts(state => state.drafts[sessionId] ?? EMPTY_DRAFT_IMAGES)
   const revision = useChatImageDrafts(state => state.revisions[sessionId] ?? 0)
@@ -67,6 +85,12 @@ export default function ChatComposer({ sessionId, status, connected, commandStat
     setCaretRestore({ caret: next.caret })
   }
   const handleComposerKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Send now wins over the slash menu (D7): Ctrl/Cmd+Enter always sends.
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault()
+      submitWith(event.currentTarget.form, 'now')
+      return
+    }
     if (matches.length > 0) {
       if (event.key === 'ArrowDown') {
         event.preventDefault()
@@ -92,7 +116,7 @@ export default function ChatComposer({ sessionId, status, connected, commandStat
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      event.currentTarget.form?.requestSubmit()
+      submitWith(event.currentTarget.form, 'when-idle')
     }
   }
   // The caret drives the slash menu (design D2). A non-collapsed selection has
@@ -121,8 +145,10 @@ export default function ChatComposer({ sessionId, status, connected, commandStat
     : undefined
   return <form className="border-t border-border p-3" onSubmit={event => {
     event.preventDefault()
+    const delivery = deliveryRef.current
+    deliveryRef.current = 'when-idle'
     if (!connected || sending || (!text.trim() && !images.length)) return
-    if (onSubmit(text.trim()) !== false) setText('')
+    if (onSubmit(text.trim(), delivery) !== false) setText('')
   }}>
     <div className="mx-auto max-w-4xl">
       {menuOpen && (
@@ -133,6 +159,7 @@ export default function ChatComposer({ sessionId, status, connected, commandStat
         </div>
       )}
       {attachment}
+      <ChatHeldMessages held={held} onCancel={id => onHeldCancel?.(id)} onTake={id => onHeldTake?.(id)} />
       <ChatDraftImages sessionId={sessionId} />
       <div className="flex items-end gap-2">
         <textarea ref={composerRef} aria-label="Message Claude" className="input chat-composer min-h-20 flex-1 resize-y text-chat-body" value={text}
@@ -145,7 +172,12 @@ export default function ChatComposer({ sessionId, status, connected, commandStat
             if (!pasted.files.length) useChatImageDrafts.getState().error(sessionId, 'The browser did not provide image data. Copy the image itself and try again.')
             else useChatImageDrafts.getState().add(sessionId, pasted.files)
           }} />
-        <button className="btn btn-primary text-chat-meta" disabled={!connected || sending || (!text.trim() && !images.length)}>Send</button>
+        <button className="btn btn-primary text-chat-meta" disabled={!connected || sending || (!text.trim() && !images.length)}>
+          {queueing ? 'Queue' : 'Send'}
+        </button>
+        {queueing && <button type="button" className="btn text-chat-meta"
+          disabled={!connected || sending || (!text.trim() && !images.length)}
+          onClick={event => submitWith(event.currentTarget.form, 'now')}>Send now</button>}
         <button type="button" className="btn text-chat-meta" disabled={!connected || status === 'waiting'}
           onClick={onInterrupt}>Stop</button>
       </div>

@@ -38,6 +38,8 @@ export const CHAT_CONNECTION_TYPES = [
   'chat-detach',
   'chat-send',
   'chat-interrupt',
+  'chat-held-cancel',
+  'chat-held-take',
   'chat-archive',
   'chat-restore',
   'chat-approval',

@@ -46,7 +46,7 @@
 // answering an already-resolved request gets the server's stale error
 // inline — accepted and documented, not disabled.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { SendClientMessage, ServerMessage, Session } from '@shared/types'
+import type { ChatSendDelivery, SendClientMessage, ServerMessage, Session } from '@shared/types'
 import type { SessionDirectoryEntry } from '@shared/team'
 import type { ConnectionStatus } from '../../stores/sessionStore'
 import { emptyTranscript, useChatStore } from '../../stores/chatStore'
@@ -184,12 +184,14 @@ export default function ChatSurface({
       }
     })
   }, [subscribe, sendMessage, session.projectPath, session.id, onResetCreated])
-  const submitText = (trimmed: string) => {
+  // Reset commands keep their client path and never carry a delivery, so the
+  // server's hold decision never sees them (chat-held-messages D7).
+  const submitText = (trimmed: string, delivery: ChatSendDelivery = 'when-idle') => {
     const clear = CLEAR_COMMAND.exec(trimmed)
     if (useChatImageDrafts.getState().drafts[session.id]?.length) {
       if (clear) useChatImageDrafts.getState().error(session.id, 'Remove the attached images before starting a new chat.')
       else void submitImageDraft({ sessionId: session.id, text: trimmed,
-        scope: onSubmitContext?.() ?? null, send: sendMessage, connected: () => connectedRef.current,
+        scope: onSubmitContext?.() ?? null, send: sendMessage, connected: () => connectedRef.current, delivery,
       })
       return false
     }
@@ -237,6 +239,7 @@ export default function ChatSurface({
     sendMessage({
       type: 'chat-send', sessionId: session.id, text: trimmed,
       ...(scope ? { workspaceContext: scope.envelope, requestId } : {}),
+      delivery,
     })
   }
   // A pending search reveal owns the scroll position: stick-to-bottom yields
@@ -344,7 +347,9 @@ export default function ChatSurface({
         <ChatComposer key={session.id} sessionId={session.id} status={session.status}
           connected={connected} commandState={transcript.commands} onSubmit={submitText}
           attachment={composerAttachment}
-          onInterrupt={() => sendMessage({ type: 'chat-interrupt', sessionId: session.id })} />
+          onInterrupt={() => sendMessage({ type: 'chat-interrupt', sessionId: session.id })}
+          onHeldCancel={heldId => sendMessage({ type: 'chat-held-cancel', sessionId: session.id, heldId })}
+          onHeldTake={heldId => sendMessage({ type: 'chat-held-take', sessionId: session.id, heldId })} />
       )}
   </div>
   if (!showStrips) return column

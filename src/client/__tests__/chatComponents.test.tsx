@@ -493,7 +493,7 @@ describe('chat composer drafts', () => {
     const { sent, renderer } = renderComposerView(chatSession)
     expect(composerOf(renderer).props.value).toBe('send me')
     act(() => { renderer.root.findByType('form').props.onSubmit({ preventDefault: () => {} }) })
-    expect(sent).toContainEqual({ type: 'chat-send', sessionId: 'chat-1', text: 'send me' })
+    expect(sent).toContainEqual({ type: 'chat-send', sessionId: 'chat-1', text: 'send me', delivery: 'when-idle' })
     expect(useChatStore.getState().drafts).toEqual({ 'chat-2': 'keep me' })
     renderer.unmount()
   })
@@ -964,7 +964,7 @@ describe('slash-command menu', () => {
     h.type('please run /clear later')
     h.submit()
     expect(h.sent.filter(message => message.type === 'chat-send')).toEqual([
-      { type: 'chat-send', sessionId: 'chat-1', text: 'please run /clear later' },
+      { type: 'chat-send', sessionId: 'chat-1', text: 'please run /clear later', delivery: 'when-idle' },
     ])
     expect(h.sent.filter(message => message.type === 'session-create')).toEqual([])
     h.renderer.unmount()
@@ -1006,7 +1006,7 @@ describe('slash-command menu', () => {
     expect(h.renderer.root.findAllByProps({ 'data-testid': 'slash-command-menu' })).toHaveLength(1)
     h.submit()
     expect(h.sent.filter(message => message.type === 'chat-send')).toEqual([
-      { type: 'chat-send', sessionId: 'chat-1', text: '/zzz' },
+      { type: 'chat-send', sessionId: 'chat-1', text: '/zzz', delivery: 'when-idle' },
     ])
     h.renderer.unmount()
   })

@@ -70,7 +70,7 @@ for (const runtime of ['codex', 'claude'] as const) {
       expect(h.renderer.root.findAllByProps({ role: 'listbox' })).toHaveLength(0)
     }
     h.type('/missing'); h.key('Enter')
-    expect(h.sent.filter(message => message.type === 'chat-send')).toEqual([{ type: 'chat-send', sessionId: h.session.id, text: '/missing' }])
+    expect(h.sent.filter(message => message.type === 'chat-send')).toEqual([{ type: 'chat-send', sessionId: h.session.id, text: '/missing', delivery: 'when-idle' }])
     h.renderer.unmount()
   })
 }

@@ -22,6 +22,11 @@ export function handleChatMessage(message: ChatMessage, _deps: MessageRouterDeps
     case 'chat-usage': chat.setUsage(message.profileId, message.report); return
     case 'chat-workers': chat.setWorkers(message.sessionId, message.workers); return
     case 'chat-background-tasks': chat.setBackgroundTasks(message.sessionId, message.tasks); return
+    // Held messages (chat-held-messages D6): the broadcast list replaces the
+    // session's; a return (Stop, Edit) reaches this connection only and goes
+    // back into its draft.
+    case 'chat-held-messages': chat.setHeld(message.sessionId, message.held); return
+    case 'chat-held-returned': chat.restoreHeld(message.sessionId, message.entries); return
     case 'chat-notifications': chat.setNotifications(message.sessionId, message.notifications); return
     case 'chat-worker-transcript': chat.setWorkerBody(message); return
     case 'chat-task-output': chat.setTaskOutput(message); return
