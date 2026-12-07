@@ -5,13 +5,23 @@
 // with a binary alias (a legacy root's second binary name) gets the staged
 // `bin/kawai` copied to that alias in staging, so one all-or-restore swap
 // covers every live path. The restart verb is injected by the caller.
+//
+// Order (I5, note-ea8e2e6c): discovery checks only the root's provenance;
+// the release is downloaded, verified, and staged outside the root; then a
+// previous run's leftovers in that trusted root are settled
+// (recoverInterruptedSwap), and only then the full live layout is checked
+// before the swap. So an interrupted swap that left the client at its aside
+// is put back by the next update instead of refused as a partial layout,
+// and nothing in the live root changes before verification. Recovery runs
+// only inside this verb, never at startup (decision-8c630b7d).
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { discoverInstallRoot, platformSlug, type DiscoverInstallRootOptions, type InstallRoot } from './installRoot'
+import { assertLiveLayout, discoverInstallRoot, platformSlug, type DiscoverInstallRootOptions, type InstallRoot } from './installRoot'
 import { downloadAndVerify } from './updateDownload'
 import { UpdateError } from './updateErrors'
 import { extractTarball, swapInstallPaths } from './updateSwap'
+import { recoverInterruptedSwap } from './updateSwapRecovery'
 import type { LatestRelease } from './releaseFeed'
 
 export interface InstallUpdateOptions {
@@ -44,7 +54,7 @@ export async function installUpdate(options: InstallUpdateOptions): Promise<Inst
   }
 
   const discover = options.discover ?? discoverInstallRoot
-  const install = discover()
+  const install = discover({ layout: 'provenance' })
 
   // Staging lives beside the install root: outside it (the design forbids
   // writes into the live root before verification) yet on the same
@@ -62,6 +72,8 @@ export async function installUpdate(options: InstallUpdateOptions): Promise<Inst
     })
     await extractTarball({ tarballPath: verified.tarballPath, stagingDir })
     stageBinaryAliases(stagingDir, install.binAliases)
+    recoverInterruptedSwap(install.root, install.livePaths)
+    assertLiveLayout(install)
     swapInstallPaths({ root: install.root, stagedRoot: stagingDir, livePaths: install.livePaths })
     await options.restart?.()
     return { root: install.root, compiled: install.compiled }

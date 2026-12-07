@@ -6,7 +6,8 @@
 // deletes the aside copies, then the record. So at the start of the next run:
 //
 // - `.update-swapped`: the swap completed; leftover asides are stale copies of
-//   the old install and are deleted with the record.
+//   the old install and are deleted with the record. An unreadable record
+//   refuses the run with the asides, live paths, and record kept.
 // - `.update-pending`: the swap was interrupted, or its rollback could not put
 //   every original back. Each kept original returns to its live path and each
 //   fresh placement is removed, so the old install is back before anything
@@ -78,8 +79,9 @@ export function recoverInterruptedSwap(root: string, livePaths: readonly string[
   fs.rmSync(`${pending}.tmp`, { force: true })
 
   if (fs.existsSync(done)) {
-    const recorded = readSwapRecord(done)?.livePaths ?? []
-    for (const relative of new Set([...recorded, ...livePaths])) {
+    const record = readSwapRecord(done)
+    if (record === null) throw refuse(root, `the record ${done} is unreadable`)
+    for (const relative of new Set([...record.livePaths, ...livePaths])) {
       fs.rmSync(asidePath(path.join(root, relative)), { recursive: true, force: true })
     }
     fs.rmSync(done, { force: true })

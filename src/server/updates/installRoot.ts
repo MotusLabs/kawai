@@ -71,6 +71,13 @@ export interface DiscoverInstallRootOptions {
   homeDir?: string
   exists?: (path: string) => boolean
   mkdir?: (path: string) => void
+  /**
+   * `strict` (the default) also checks the live layout; `provenance` checks
+   * only where the root comes from (binary name, `bin` directory), so the
+   * update verb can settle a previous run's leftovers in that trusted root
+   * before `assertLiveLayout` judges it (note-ea8e2e6c).
+   */
+  layout?: 'strict' | 'provenance'
 }
 
 /** See `discoverInstallRoot`; throws UpdateError on a refused layout. */
@@ -81,6 +88,7 @@ export function discoverInstallRoot(options: DiscoverInstallRootOptions = {}): I
     homeDir = process.env.HOME || process.env.USERPROFILE || '',
     exists = (p: string) => fs.existsSync(p),
     mkdir = (p: string) => fs.mkdirSync(p, { recursive: true }),
+    layout = 'strict',
   } = options
 
   if (!isCompiled) {
@@ -102,26 +110,38 @@ export function discoverInstallRoot(options: DiscoverInstallRootOptions = {}): I
   const binDir = path.dirname(execPath)
   const root = path.dirname(binDir)
   const clientDir = path.join(root, 'dist', 'client')
-  const refuse = (why: string): UpdateError =>
-    new UpdateError(
-      'ERR_UPDATE_UNEXPECTED_LAYOUT',
-      `Refusing update: ${why} (execPath ${execPath}, expected <root>/bin/kawai or <root>/bin/agentboard with dist/client beside it)`,
-    )
-
   const binName = path.basename(execPath)
   if (!isInstallBinName(binName)) {
-    throw refuse(`compiled binary is "${binName}", not "kawai" or "agentboard"`)
+    throw layoutRefusal(execPath, `compiled binary is "${binName}", not "kawai" or "agentboard"`)
   }
   if (path.basename(binDir) !== 'bin') {
-    throw refuse(`binary sits in "${path.basename(binDir)}", not a "bin" directory`)
+    throw layoutRefusal(execPath, `binary sits in "${path.basename(binDir)}", not a "bin" directory`)
   }
-  if (!exists(execPath)) {
-    throw refuse('binary path does not exist')
+  const install: InstallRoot = { root, binPath: execPath, binName, ...updatedPaths(binName), clientDir, compiled: true }
+  if (layout === 'strict') assertLiveLayout(install, exists)
+  return install
+}
+
+/**
+ * The live layout a compiled root must show before a swap: the running
+ * binary and the client bundle beside it. A source-run target may not exist
+ * yet and is not checked.
+ */
+export function assertLiveLayout(install: InstallRoot, exists: (path: string) => boolean = (p) => fs.existsSync(p)): void {
+  if (!install.compiled) return
+  if (!exists(install.binPath)) {
+    throw layoutRefusal(install.binPath, 'binary path does not exist')
   }
-  if (!exists(clientDir)) {
-    throw refuse(`client bundle not found at ${clientDir}`)
+  if (!exists(install.clientDir)) {
+    throw layoutRefusal(install.binPath, `client bundle not found at ${install.clientDir}`)
   }
-  return { root, binPath: execPath, binName, ...updatedPaths(binName), clientDir, compiled: true }
+}
+
+function layoutRefusal(execPath: string, why: string): UpdateError {
+  return new UpdateError(
+    'ERR_UPDATE_UNEXPECTED_LAYOUT',
+    `Refusing update: ${why} (execPath ${execPath}, expected <root>/bin/kawai or <root>/bin/agentboard with dist/client beside it)`,
+  )
 }
 
 function updatedPaths(binName: InstallBinName): Pick<InstallRoot, 'livePaths' | 'binAliases'> {

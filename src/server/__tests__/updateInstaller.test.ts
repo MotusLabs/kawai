@@ -4,13 +4,13 @@
 // the new binary under both names (rename-agentboard-to-kawai table U row
 // U2); a checksum refusal leaves the live install and staging parent
 // unchanged.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { installUpdate } from '../updates/updateInstaller'
-import { discoverInstallRoot } from '../updates/installRoot'
+import { discoverInstallRoot, type DiscoverInstallRootOptions } from '../updates/installRoot'
 import type { LatestRelease } from '../updates/releaseFeed'
 
 const TARBALL_NAME = 'kawai-linux-x64.tar.gz'
@@ -50,7 +50,11 @@ function compiledRoot(binName: string) {
   fs.mkdirSync(path.join(root, 'dist', 'client'), { recursive: true })
   fs.writeFileSync(path.join(root, 'bin', binName), 'old', { mode: 0o755 })
   fs.writeFileSync(path.join(root, 'dist', 'client', 'index.html'), 'old')
-  return { root, discover: () => discoverInstallRoot({ execPath: path.join(root, 'bin', binName), isCompiled: true }) }
+  return {
+    root,
+    // The caller's options (the update verb asks for provenance only) reach the real discovery.
+    discover: (options?: DiscoverInstallRootOptions) => discoverInstallRoot({ ...options, execPath: path.join(root, 'bin', binName), isCompiled: true }),
+  }
 }
 
 afterEach(() => {
@@ -196,5 +200,73 @@ describe('installUpdate (compiled run)', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform })
     }
     expect(String((refusal as Error).message)).toContain('ERR_UPDATE_UNSUPPORTED_PLATFORM')
+  })
+})
+
+describe('I5 through installUpdate with real discovery (note-ea8e2e6c)', () => {
+  // @covers: app-updates › Update install places both installed paths › Legacy install root is updated in place
+  test('dual fault: the client placement and its undo fail; the retry settles the trusted root, revalidates the layout, and installs the release', async () => {
+    const { root, discover } = compiledRoot('agentboard')
+    const client = path.join(root, 'dist', 'client')
+    const realRename = fs.renameSync.bind(fs)
+    const faulted: string[] = []
+    const spy = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to) === client) {
+        faulted.push(path.basename(String(from)))
+        throw new Error('injected rename fault into dist/client')
+      }
+      return realRename(from, to)
+    })
+    let first: unknown = null
+    try {
+      await installUpdate({ release, platform: 'linux-x64', discover, fetchImpl: fetchFixture() }).catch((cause) => { first = cause })
+    } finally {
+      spy.mockRestore()
+    }
+    // The staged client's placement failed, then putting the original back did.
+    expect(faulted).toEqual(['client', 'client.update-aside'])
+    expect(String((first as Error).message)).toContain('NOT restored')
+    expect(fs.existsSync(client)).toBe(false)
+    expect(snapshot(path.join(root, 'dist', 'client.update-aside'))).toEqual({ 'index.html': 'old' })
+    expect(fs.existsSync(path.join(root, '.update-pending'))).toBe(true)
+    // Strict discovery alone refuses this root: the retry must settle it first.
+    expect(() => discoverInstallRoot({ execPath: path.join(root, 'bin', 'agentboard'), isCompiled: true })).toThrow('client bundle not found')
+
+    let restarts = 0
+    const result = await installUpdate({ release, platform: 'linux-x64', discover, fetchImpl: fetchFixture(), restart: () => { restarts += 1 } })
+    expect(result).toEqual({ root, compiled: true })
+    expect(restarts).toBe(1)
+    expect(snapshot(root)).toEqual({
+      'bin/agentboard': '#!/bin/sh\necho new\n',
+      'bin/kawai': '#!/bin/sh\necho new\n',
+      'dist/client/index.html': '<html>new</html>',
+    })
+  })
+
+  test('an unreadable completed marker refuses the update with the asides, the live paths, and the marker kept', async () => {
+    const { root, discover } = compiledRoot('kawai')
+    fs.cpSync(path.join(root, 'dist', 'client'), path.join(root, 'dist', 'client.update-aside'), { recursive: true })
+    fs.writeFileSync(path.join(root, '.update-swapped'), '{"livePaths":')
+    const before = snapshot(root)
+    let refusal: unknown = null
+    await installUpdate({ release, platform: 'linux-x64', discover, fetchImpl: fetchFixture() }).catch((cause) => { refusal = cause })
+    expect(String((refusal as Error).message)).toContain('ERR_UPDATE_SWAP_FAILED')
+    expect(String((refusal as Error).message)).toContain(`the record ${path.join(root, '.update-swapped')} is unreadable`)
+    expect(snapshot(root)).toEqual(before)
+  })
+
+  // @covers: app-updates › Update install places both installed paths › Partial layout is refused
+  test('a root whose client is missing with nothing to settle is refused by the layout check after verification, with no live path changed', async () => {
+    const { root, discover } = compiledRoot('kawai')
+    fs.rmSync(path.join(root, 'dist', 'client'), { recursive: true })
+    const before = snapshot(root)
+    let fetched = 0
+    const fetchImpl = (async (input: RequestInfo | URL) => { fetched += 1; return fetchFixture()(input) }) as unknown as typeof fetch
+    let refusal: unknown = null
+    await installUpdate({ release, platform: 'linux-x64', discover, fetchImpl }).catch((cause) => { refusal = cause })
+    expect(String((refusal as Error).message)).toContain('ERR_UPDATE_UNEXPECTED_LAYOUT')
+    expect(String((refusal as Error).message)).toContain('client bundle not found')
+    expect(fetched).toBeGreaterThan(0)
+    expect(snapshot(root)).toEqual(before)
   })
 })
