@@ -61,6 +61,19 @@ export interface RegateDeps {
   afterInsert?: () => void
 }
 
+/**
+ * The newest attempt's standing for table RG: null unless it is a fix. Its
+ * kind comes from the row's facts; the round it answers lives in its
+ * manifest — the one payload the re-gate pass reads, and only for a fix.
+ */
+function fixAttemptOf(deps: Pick<RegateDeps, 'executions' | 'tasks'>, change: ChangeRow, taskId: string, rounds: RoundRow[]): NonNullable<RegateFacts['fixAttempt']> | null {
+  const fix = deps.executions.latestAttemptForChange(change.executionId, change.change)
+  return fix === null || fix.kind !== 'fix' ? null : {
+    status: attemptStatus(fix, deps.tasks.assignmentsOf(taskId), rounds),
+    answersRound: fix.manifest.answers?.roundId ?? null,
+  }
+}
+
 /** The facts of one change, read now. */
 export function regateFacts(deps: Pick<RegateDeps, 'executions' | 'tasks'>, change: ChangeRow): RegateFacts | null {
   if (change.taskId === null) return null
@@ -68,7 +81,7 @@ export function regateFacts(deps: Pick<RegateDeps, 'executions' | 'tasks'>, chan
   if (!task) return null
   const rounds = deps.executions.rounds(change.executionId, change.change)
   const newest = rounds.at(-1) ?? null
-  const attempt = deps.executions.attempts(change.executionId, change.change).at(-1) ?? null
+  const attempt = deps.executions.latestAttemptFacts(change.executionId, change.change)
   const result = newest ? deps.tasks.results.get(newest.resultId) : null
   return {
     newest,
@@ -78,10 +91,7 @@ export function regateFacts(deps: Pick<RegateDeps, 'executions' | 'tasks'>, chan
     resultRevision: result?.taskRevision ?? null,
     taskRevision: task.revision,
     ledger: foldLedger(deps.tasks.findings.countedSubmissions(change.taskId), deps.tasks.findings.events(change.taskId)),
-    fixAttempt: attempt === null || attempt.kind !== 'fix' ? null : {
-      status: attemptStatus(attempt, deps.tasks.assignmentsOf(change.taskId), rounds),
-      answersRound: attempt.manifest.answers?.roundId ?? null,
-    },
+    fixAttempt: attempt === null || attempt.kind !== 'fix' ? null : fixAttemptOf(deps, change, change.taskId, rounds),
   }
 }
 
@@ -91,7 +101,7 @@ export function regateRefuted(deps: RegateDeps, change: ChangeRow): boolean {
   const facts = regateFacts(deps, change)
   if (facts === null || regateRefusal(facts) !== null) return false
   const failed = facts.newest as RoundRow
-  const attempt = deps.executions.attempts(change.executionId, change.change).at(-1)!
+  const attempt = deps.executions.latestAttemptFacts(change.executionId, change.change)!
   const taskId = change.taskId!
   return deps.tasks.atomically(() => {
     const current = deps.executions.change(change.executionId, change.change)

@@ -12,7 +12,7 @@ import { logger } from '../logger'
 import { afterLanded, type LandingDeps } from '../plans/execution/executionLanding'
 import type { ChangeRow, RoundRow } from '../plans/execution/executionRows'
 import { propertyCases } from './helpers/propertyCases'
-import { commitAll, createMatrixBench, createMatrixWorld, removeMatrixWorld, startedExecution, type MatrixBench, type MatrixWorld } from './executionMatrixHarness'
+import { commitAll, createMatrixBench, createMatrixWorld, git, removeMatrixWorld, startedExecution, type MatrixBench, type MatrixWorld } from './executionMatrixHarness'
 import { createIntegrationBench, type IntegrationBench } from './integrationMatrixHarness'
 
 let matrix: MatrixWorld
@@ -22,9 +22,11 @@ let n = 0
 let seq = 0
 let warn: ReturnType<typeof spyOn<typeof logger, 'warn'>>
 
-beforeAll(async () => { matrix = await createMatrixWorld('kawai-identity-props-') })
+// A lean world: a fresh template database per test (a file-backed one paid about 10 ms per write here), and lane
+// worktrees under the main checkout ignored there, so its commits carry no links for them.
+beforeAll(async () => { matrix = await createMatrixWorld('kawai-identity-props-'); fs.appendFileSync(path.join(matrix.world.repo, '.gitignore'), '.worktrees/\n') })
 afterAll(() => removeMatrixWorld(matrix))
-beforeEach(() => { h = createMatrixBench(matrix); i = createIntegrationBench(h); n += 1; warn = spyOn(logger, 'warn') })
+beforeEach(() => { h = createMatrixBench(matrix, { database: 'template' }); i = createIntegrationBench(h); n += 1; warn = spyOn(logger, 'warn') })
 afterEach(() => { warn.mockRestore(); i.executor.close(); h.executor.close(); h.bench.db.close() })
 
 /** mulberry32: a tiny seeded PRNG — the design forbids a new dependency. */
@@ -67,9 +69,10 @@ export function expected(status: Status, ref: Ref, pin: Pin): Expected {
 // ── The seam fixture: lanes of provisioned changes ───────────────────────
 interface Lane { executionId: string; change: string; taskId: string; attemptId: string; commits: [string, string] }
 
-/** `count` provisioned changes of one running execution, each with two commits on its branch. */
-async function lanes(count: number): Promise<Lane[]> {
+/** `count` provisioned changes of one running execution, each with two commits on its branch; `keep` is a lane whose proposal stays on master. */
+async function lanes(count: number, keep?: Lane): Promise<Lane[]> {
   const names = Array.from({ length: count }, () => `p${n}x${seq++}`)
+  leanWorld(keep?.change)
   const executionId = await startedExecution(h, names.map(change => ({ change })), { maxParallel: count })
   await h.tick()
   return names.map(change => {
@@ -78,6 +81,14 @@ async function lanes(count: number): Promise<Lane[]> {
     const next = commitAll(row.worktree!, change)
     return { executionId, change, taskId: row.taskId!, attemptId: h.executions.attempts(executionId, change)[0]!.id, commits: [row.baselineCommit!, next] }
   })
+}
+/** The next start tree without obsolete inputs: a forward-only commit drops every proposal but `keep`'s from master, so a lane's start commit lists the seed and its own batch. */
+function leanWorld(keep?: string): void {
+  const repo = matrix.world.repo
+  git(['pull', '-q', '--ff-only', 'origin', 'master'], repo)
+  git(['rm', '-r', '-q', '--ignore-unmatch', '--', 'openspec', ...(keep ? [`:(exclude)openspec/changes/${keep}`] : [])], repo)
+  git(['-c', 'user.email=t@e', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'lean world'], repo)
+  git(['push', '-q', 'origin', 'master'], repo)
 }
 
 const kawai = (executionId: string) => ({ kind: 'system' as const, team: matrix.world.team, origin: { kind: 'execution' as const, executionId } })
@@ -274,21 +285,22 @@ async function other(lane: Lane): Promise<Other> { return { lane, result: await 
 
 /** Provision `count` lanes in batches (plus one sibling change each) and run `body` on each with its index. */
 async function overLanes(count: number, body: (lane: Lane, k: number, others: Others) => Promise<void>, batch = 16): Promise<void> {
-  const foreign = await other((await lanes(1))[0]!)
+  const witness = (await lanes(1))[0]!
+  const foreign = await other(witness)
   for (let start = 0; start < count; start += batch) {
-    const pool = await lanes(Math.min(batch, count - start) + 1)
+    const pool = await lanes(Math.min(batch, count - start) + 1, witness)
     const others = { foreign, sibling: await other(pool.pop()!) }
     for (const [k, lane] of pool.entries()) await body(lane, start + k, others)
   }
 }
 
-/** The round id the landing effect names for `ref`; every invalid one leaves the same-commit rounds in place. */
-function referenced(lane: Lane, built: Built, head: string, ref: Ref, others: Others): string | null {
+/** The round id the landing effect names for `ref`; every invalid one leaves the same-commit rounds in place. A foreign lane asserts the identity its reference names, with the case label: another change refuses with the same round-mismatch as another execution, so the outcome alone cannot tell the two apart. */
+function referenced(lane: Lane, built: Built, head: string, ref: Ref, others: Others, label: string): string | null {
   if (ref === 'valid') return built.authorizing.id
   if (ref === 'null') return null
   if (ref === 'missing') return `round-missing-${seq++}`
-  if (ref === 'foreign-execution') return round(others.foreign.lane, others.foreign.result, head).id
-  if (ref === 'foreign-change') return round(others.sibling.lane, others.sibling.result, head).id
+  if (ref === 'foreign-execution') { const foreign = others.foreign.lane; expect({ execution: foreign.executionId === lane.executionId, change: foreign.change === lane.change }, label).toEqual({ execution: false, change: false }); return round(foreign, others.foreign.result, head).id }
+  if (ref === 'foreign-change') { const sibling = others.sibling.lane; expect({ execution: sibling.executionId === lane.executionId, change: sibling.change === lane.change }, label).toEqual({ execution: true, change: false }); return round(sibling, others.sibling.result, head).id }
   const off = built.rounds.find(entry => entry.commitSha !== head)
   return off?.id ?? round(lane, built.authorizing.resultId, lane.commits[head === lane.commits[0] ? 1 : 0]).id
 }
@@ -297,7 +309,7 @@ function referenced(lane: Lane, built: Built, head: string, ref: Ref, others: Ot
 async function seamCase(lane: Lane, others: Others, hist: History, ref: Ref, label: string): Promise<{ built: Built; humanPick: string }> {
   const built = await build(lane, hist)
   const head = lane.commits[hist.head]
-  const roundId = referenced(lane, built, head, ref, others)
+  const roundId = referenced(lane, built, head, ref, others, label)
   const humanPick = built.results[hist.humanPick % built.results.length]!
   await prepare(lane, hist.status, hist.pin, built.authorizing.resultId, humanPick)
   const before = snapshot(lane)
@@ -466,5 +478,22 @@ describe('seeded properties', () => {
       if (prior === 'human-accept') expect(final.map(entry => entry.by), label).toEqual(['human'])
       if (prior === 'human-cancel') expect(final, label).toEqual([])
     })
+  }, 600_000)
+})
+
+describe('the seam fixture', () => {
+  const proposalOf = (file: string) => /^openspec\/changes\/([^/]+)\/proposal\.md$/.exec(file)?.[1] // the change a listed proposal file names
+  test('a lane\'s start commit carries its own batch and the live foreign lane only, with no worktree link and nothing from an earlier batch, on a fresh bench; a batch shares one base and execution while each lane keeps its own change, task and second commit', async () => {
+    expect(h.tasks.store.list(matrix.world.team.teamId)).toHaveLength(0)
+    const seen: Lane[] = []
+    await overLanes(4, async (lane, _k, others) => {
+      const files = git(['ls-tree', '-r', '--name-only', lane.commits[0]], matrix.origin).split('\n').filter(file => /^(openspec|\.worktrees)\//.test(file))
+      expect(files, lane.change).toHaveLength(4)
+      expect(files.map(proposalOf), lane.change).toContain(others.foreign.lane.change)
+      expect(files.map(proposalOf).filter(change => seen.some(prior => prior.commits[0] !== lane.commits[0] && change === prior.change)), lane.change).toEqual([])
+      seen.push(lane, others.sibling.lane)
+    }, 2)
+    expect(new Set(seen.flatMap(lane => [lane.change, lane.taskId, lane.commits[0], lane.commits[1]])).size).toBe(20)
+    expect(new Set(seen.map(lane => `${lane.executionId} ${lane.commits[0]}`)).size).toBe(2)
   }, 600_000)
 })

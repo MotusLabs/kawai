@@ -238,11 +238,12 @@ describe('NewSessionModal agent label (new-session-ai-agent-label)', () => {
   // @covers: claude-session-profiles › The New Session dialog names agent sessions independently of runtime › Shared agent session choice
   test('UI1: agent option has provider-neutral text and preserves its value', async () => {
     const dialog = await mountDialog()
-    // Exactly two options, exact labels, exact values: kills the old `Chat`,
-    // the older `Claude chat`, a renamed value, and any extra option.
+    // Exactly two options, exact labels, exact values, agent first (K1): kills
+    // the old `Chat`, the older `Claude chat`, a renamed value, any extra
+    // option, and the old Terminal-first order.
     expect(dialog.agentOptions()).toEqual([
-      { value: 'terminal', label: 'Terminal' },
       { value: 'chat', label: 'AI agent' },
+      { value: 'terminal', label: 'Terminal' },
     ])
     expect(dialog.counts().profile).toBe(1)
     // The double asserted every request's path; both catalogs answered for
@@ -266,14 +267,25 @@ describe('NewSessionModal agent label (new-session-ai-agent-label)', () => {
     expect(dialog.counts()).toEqual({ profile: 0, firstPrompt: 1 })
     // The selector still offers the same pair on a Terminal open.
     expect(dialog.agentOptions()).toEqual([
-      { value: 'terminal', label: 'Terminal' },
       { value: 'chat', label: 'AI agent' },
+      { value: 'terminal', label: 'Terminal' },
     ])
 
     await dialog.reopen()
     expect(dialog.kind()).toBe('chat')
     expect(dialog.counts()).toEqual({ profile: 1, firstPrompt: 0 })
     expect(agentOptionLabel(dialog)).toBe('AI agent')
+    dialog.unmount()
+  })
+
+  // @covers: claude-session-profiles › The New Session dialog names agent sessions independently of runtime › Order is independent of the preselection
+  test('K2: a Terminal-preselecting open keeps AI agent first', async () => {
+    const dialog = await mountDialog({ initialAutoStartChange: 'add-auth' })
+    expect(dialog.kind()).toBe('terminal')
+    expect(dialog.agentOptions()).toEqual([
+      { value: 'chat', label: 'AI agent' },
+      { value: 'terminal', label: 'Terminal' },
+    ])
     dialog.unmount()
   })
 
@@ -321,8 +333,8 @@ describe('NewSessionModal agent label (new-session-ai-agent-label)', () => {
         await dialog.reopen(planned.changeSection ? { initialAutoStartChange: 'add-auth' } : {})
         expect(dialog.kind()).toBe(planned.changeSection ? 'terminal' : 'chat')
         expect(dialog.agentOptions()).toEqual([
-          { value: 'terminal', label: 'Terminal' },
           { value: 'chat', label: 'AI agent' },
+          { value: 'terminal', label: 'Terminal' },
         ])
         if (planned.selectedProfileId !== undefined) {
           dialog.selectProfile(planned.selectedProfileId)

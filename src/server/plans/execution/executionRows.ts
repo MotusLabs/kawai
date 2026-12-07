@@ -89,6 +89,18 @@ export interface AttemptRow {
   createdAt: string
 }
 
+/** An attempt's facts: the columns stored before its manifest — all that `attemptStatus` and the count, lineage and dispatch reads need. */
+export type AttemptFacts = Pick<AttemptRow, 'id' | 'executionId' | 'change' | 'number' | 'kind' | 'assignmentId'>
+
+/** An attempt row without its manifest payload: its facts and the two columns stored after the payload. */
+export type AttemptMetadata = Omit<AttemptRow, 'manifest'>
+
+/** The change's current attempts as its routine reads see them: how many, and the newest's facts. */
+export interface AttemptSummary {
+  count: number
+  newest: AttemptFacts | null
+}
+
 export interface LandingRow {
   planId: string
   change: string
@@ -211,7 +223,7 @@ export function mapSlot(row: Row): SlotRow {
   return { teamId: String(row.team_id), holderKind: String(row.holder_kind), holderId: String(row.holder_id), since: String(row.since) }
 }
 
-export function mapAttempt(row: Row): AttemptRow {
+export function mapAttemptFacts(row: Row): AttemptFacts {
   return {
     id: String(row.id),
     executionId: String(row.execution_id),
@@ -219,6 +231,26 @@ export function mapAttempt(row: Row): AttemptRow {
     number: Number(row.number),
     kind: String(row.kind) as AttemptKind,
     assignmentId: text(row.assignment_id),
+  }
+}
+
+/** The metadata of a row that selects every column but the manifest. */
+export function mapAttemptMetadata(row: Row): AttemptMetadata {
+  return { ...mapAttemptFacts(row), manifestHash: String(row.manifest_hash), createdAt: String(row.created_at) }
+}
+
+/** A full row's facts and metadata: the retired-incarnation fallback of the store's narrowed reads. */
+export function attemptFacts({ id, executionId, change, number, kind, assignmentId }: AttemptRow): AttemptFacts {
+  return { id, executionId, change, number, kind, assignmentId }
+}
+
+export function attemptMetadataOf(attempt: AttemptRow): AttemptMetadata {
+  return { ...attemptFacts(attempt), manifestHash: attempt.manifestHash, createdAt: attempt.createdAt }
+}
+
+export function mapAttempt(row: Row): AttemptRow {
+  return {
+    ...mapAttemptFacts(row),
     manifest: json<AttemptManifest>(row.manifest_json)!,
     manifestHash: String(row.manifest_hash),
     createdAt: String(row.created_at),

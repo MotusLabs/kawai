@@ -109,7 +109,7 @@ export async function dispatchImplementAttempt(deps: DispatchDeps, input: { exec
   // it writes and sends nothing — an undispatched row belongs to the owed
   // step, and a human Retry re-sends through redispatchStage under :retry:,
   // never a second implement dispatch beside the rows.
-  if (deps.executions.attempts(input.executionId, input.change).length > 0) return
+  if (deps.executions.attemptCount(input.executionId, input.change) > 0) return
   const read = { newestId: null, roundId: deps.executions.rounds(input.executionId, input.change).at(-1)?.id ?? null, taskRevision: deps.tasks.store.get(taskId)?.revision ?? 1 }
   const head = await runGitAsync(['rev-parse', 'HEAD'], { cwd: changeRow.worktree })
   const headSha = head.stdout.trim()
@@ -123,7 +123,7 @@ export async function dispatchImplementAttempt(deps: DispatchDeps, input: { exec
   // the Retry's); the refusal surfaces after commit.
   let refusal: StepRefusal | null = null
   deps.executions.db.transaction(() => {
-    if (moved() || deps.executions.attempts(input.executionId, input.change).length > 0) return
+    if (moved() || deps.executions.attemptCount(input.executionId, input.change) > 0) return
     const fresh = deps.plans.revision(execution.planId, execution.revision)
     const change = deps.executions.change(input.executionId, input.change)
     if (fresh === null || change === null || routeOf(fresh.content, change)?.group !== input.group) return
@@ -182,7 +182,7 @@ export async function ensureFixAttempt(deps: DispatchDeps, input: Omit<FixAttemp
   const round = deps.executions.rounds(input.executionId, input.change).at(-1) ?? null
   const taskId = changeRow.taskId
 
-  const existing = deps.executions.attempts(input.executionId, input.change)
+  const newest = deps.executions.latestAttemptFacts(input.executionId, input.change)
   // An attempt answers one round — its manifest's answers.roundId. The
   // newest attempt of the asked kind is reused only while it answers the
   // round the change now stands on (the failed round, or the round a newer
@@ -196,10 +196,14 @@ export async function ensureFixAttempt(deps: DispatchDeps, input: Omit<FixAttemp
   // reused row whose pins went stale is never sent: the send yields and the
   // owed step sends its successor (DC1).
   const kind = input.update === undefined ? 'fix' : 'update'
-  const newest = existing.at(-1)
-  if (newest !== undefined && newest.kind === kind && newest.manifest.answers !== undefined
-    && newest.manifest.answers.roundId === round?.id) {
-    return { id: newest.id, number: newest.number, manifestHash: newest.manifestHash }
+  // The newest row's manifest is opened only for a row of the asked kind —
+  // the one a reuse can take. A mint over the other kind needs that row's id
+  // and kind alone, so its payload — large, or no longer decodable — is
+  // neither read nor parsed.
+  const candidate = newest?.kind === kind ? deps.executions.latestAttemptForChange(input.executionId, input.change) : null
+  if (candidate !== null && candidate.kind === kind && candidate.manifest.answers !== undefined
+    && candidate.manifest.answers.roundId === round?.id) {
+    return { id: candidate.id, number: candidate.number, manifestHash: candidate.manifestHash }
   }
   // The pins this mint was decided on; the insert re-checks them after the git reads (invariant AL, review F6).
   const read = { newestId: newest?.id ?? null, roundId: round?.id ?? null, taskRevision: deps.tasks.store.get(taskId)?.revision ?? 1 }
@@ -376,8 +380,8 @@ export function sendPreReviewUpdate(deps: DispatchDeps, input: { executionId: st
  * only (AL2): the send re-derives it.
  */
 export async function dispatchOwedAttempt(deps: DispatchDeps, input: { executionId: string; change: string; group: string }): Promise<void> {
-  const owedRow = deps.executions.attempts(input.executionId, input.change).at(-1)
-  if (owedRow === undefined) return
+  const owedRow = deps.executions.latestAttemptForChange(input.executionId, input.change)
+  if (owedRow === null) return
   if (owedRow.kind === 'update' && owedRow.manifest.answers !== undefined
     && deps.executions.round(owedRow.manifest.answers.roundId)?.preReviewConflict?.kind === 'update') {
     return sendPreReviewUpdate(deps, input)
@@ -410,7 +414,7 @@ export async function redispatchStage(deps: DispatchDeps, row: { executionId: st
   if (execution === null) return
   const revision = deps.plans.revision(execution.planId, execution.revision)
   const caller = kawaiCaller(deps.team, row.executionId)
-  const newest = deps.executions.attempts(row.executionId, row.change).at(-1) ?? null
+  const newest = deps.executions.latestAttemptFacts(row.executionId, row.change)
   const assignments = row.taskId === null ? [] : deps.tasks.store.assignmentsOf(row.taskId)
   // A3 case 1: an owed newest row reads noActiveWork for a pause and no
   // redispatch here; the owed step dispatches it exactly once, next pass.

@@ -15,7 +15,10 @@
 // (the filtered tasks, flat), and Tree (the parent/subtask view, the
 // default). On the Board a selected card opens in a side sheet beside the
 // columns, which expands to the full page; List and Tree open the full page.
-import { useEffect, useMemo, useRef, useState } from 'react'
+// The search also names tasks by id (team-task-id-search D2/D3): an id match
+// is listed past the filters in every layout, and Enter opens the one task
+// an id names.
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import { filterTeamTaskRows, type TeamTaskRow } from '@shared/teamWorkspace'
 import { useReferencedSessions } from '../../hooks/useReferencedSessions'
@@ -31,6 +34,7 @@ import TaskListFilters, { queryFromFilters } from './TaskListFilters'
 import TasksFlowStrip from './flow/TasksFlowStrip'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import { TaskRow, buildTaskTree, filterTree } from './TaskTree'
+import { idMatchedTaskIds } from './taskIdQuery'
 import TaskBoard, { TASKS_LAYOUTS, TASKS_LAYOUT_LABELS, tasksLayoutOf } from './TaskBoard'
 import { usePlanTargetsRefresh } from './usePlanTargetsRefresh'
 import { parseContract } from '@shared/implementationContract'
@@ -93,7 +97,9 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   // except under a strip stage, which only a described row can be in.
   const filters = useTeamWorkspaceStore(state => state.views[teamPath]?.tabs.tasks.filters) ?? NO_FILTERS
   const rowsById = useMemo(() => new Map((rows ?? []).map(row => [row.id, row])), [rows])
-  const visibleTasks = useMemo(() => {
+  // Every task the search names by id, filters notwithstanding (D2).
+  const idMatched = useMemo(() => idMatchedTaskIds(view.tasks, search), [view.tasks, search])
+  const filteredTasks = useMemo(() => {
     const query = queryFromFilters(filters)
     // The closed-task default needs no read model: done/cancelled rows stay
     // out unless a search is active or the Status filter names them.
@@ -103,6 +109,16 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
     const keep = new Set(filterTeamTaskRows([...rows], { ...query, ...(searching ? { includeClosed: true } : {}) }).map(row => row.id))
     return view.tasks.filter(task => keep.has(task.id) || (!rowsById.has(task.id) && !hiddenClosed(task) && !query.stages))
   }, [view.tasks, rows, rowsById, filters, searching])
+  const { visibleTasks, outsideFilters } = useMemo(() => {
+    const filteredIds = new Set(filteredTasks.map(task => task.id))
+    const outside = new Set([...idMatched].filter(id => !filteredIds.has(id)))
+    return { visibleTasks: view.tasks.filter(task => filteredIds.has(task.id) || outside.has(task.id)), outsideFilters: outside }
+  }, [view.tasks, filteredTasks, idMatched])
+  // Enter opens the one task the search names by id; none or several leave the list as it is (D3).
+  const openIdMatch = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || idMatched.size !== 1) return
+    select([...idMatched][0]!)
+  }
   const tree = useMemo(() => filterTree(buildTaskTree(visibleTasks), search.trim()), [visibleTasks, search])
   const layout = tasksLayoutOf(filters.layout)
   // List flattens the tree's matches; Board lays the same tasks out by stage.
@@ -244,8 +260,8 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
             {TASKS_LAYOUT_LABELS[next]}
           </button>)}
         </div>
-        <input className="input" type="search" aria-label="Search tasks" placeholder="Search title and direction"
-          value={search} onChange={event => useTeamWorkspaceStore.getState().setSearch(teamPath, 'tasks', event.target.value)} />
+        <input className="input" type="search" aria-label="Search tasks" placeholder="Search title, direction, or task id"
+          value={search} onKeyDown={openIdMatch} onChange={event => useTeamWorkspaceStore.getState().setSearch(teamPath, 'tasks', event.target.value)} />
         {rows && <TaskListFilters teamPath={teamPath} rows={rows} filters={filters} plans={plans ?? []} />}
       </div>
       {rows && <div className="border-b border-border p-3">
@@ -328,11 +344,11 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
           {searching ? 'No tasks match the search' : 'No tasks match the filters'}
         </p>}
         {layout === 'board' && <TaskBoard tasks={flat} rows={rowsById} needle={search.trim()} sessions={sessions}
-          selectedId={view.selectedTaskId} onSelect={select} />}
+          selectedId={view.selectedTaskId} outsideFilters={outsideFilters} onSelect={select} />}
         {layout === 'list' && flat.map(task => <TaskRow key={task.id} node={{ task, children: [] }} needle={search.trim()} depth={0}
-          sessions={sessions} rows={rowsById} collapsedParents={collapsedSet} searching={searching} onToggleParent={toggleParent} onSelect={select} />)}
+          sessions={sessions} rows={rowsById} collapsedParents={collapsedSet} searching={searching} outsideFilters={outsideFilters} onToggleParent={toggleParent} onSelect={select} />)}
         {layout === 'tree' && tree.map(node => <TaskRow key={node.task.id} node={node} needle={search.trim()} depth={0}
-          sessions={sessions} rows={rowsById} collapsedParents={collapsedSet} searching={searching} onToggleParent={toggleParent} onSelect={select} />)}
+          sessions={sessions} rows={rowsById} collapsedParents={collapsedSet} searching={searching} outsideFilters={outsideFilters} onToggleParent={toggleParent} onSelect={select} />)}
       </div>
       </div>
       {sheet && <aside aria-label="Task" data-testid="task-sheet" className="w-[28rem] max-w-[50%] shrink-0 overflow-y-auto border-l border-border p-3">

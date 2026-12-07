@@ -115,8 +115,8 @@ export async function applyRoundStage(deps: RoundDeps, changeRow: { executionId:
   const entry = revision?.content.changes.find(candidate => candidate.change === changeRow.change) ?? null
 
   if (stage.kind === 'result' && stage.resultId !== null) {
-    const attempt = store.attempts(changeRow.executionId, changeRow.change).at(-1)
-    if (attempt === undefined) return
+    const attempt = store.latestAttemptFacts(changeRow.executionId, changeRow.change)
+    if (attempt === null) return
     const commit = deps.tasks.store.results.get(stage.resultId)?.commit
     if (commit === null || commit === undefined) return
     // A7: the superseded round's live push, PR, and rerun rows are

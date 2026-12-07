@@ -40,12 +40,13 @@ function versions(file: string): Array<{ version: number; name: string; backup_p
   } finally { db.close() }
 }
 
-test('process-workflow is migration 33, registered last, right after team-rework-settings (32)', () => {
+test('process-workflow is migration 33, registered right after team-rework-settings (32)', () => {
   expect(WORKFLOW_MIGRATION_VERSION).toBe(33)
   expect(reworkSettingsMigration.version).toBe(32)
-  expect(MIGRATIONS.at(-1)).toBe(processWorkflowMigration)
-  expect(MIGRATIONS.at(-2)).toBe(reworkSettingsMigration)
+  expect(MIGRATIONS.indexOf(processWorkflowMigration)).toBe(MIGRATIONS.indexOf(reworkSettingsMigration) + 1)
 })
+
+const UP_TO_33 = MIGRATIONS.filter(migration => migration.version <= 33)
 
 test('a real version-32 database upgrades to 33 after its backup, keeping every row, and a restart applies nothing', () => {
   const at32 = initDatabase({ path: dbPath, migrations: MIGRATIONS.filter(migration => migration.version <= 32) })
@@ -62,7 +63,7 @@ test('a real version-32 database upgrades to 33 after its backup, keeping every 
   expect(versions(dbPath).at(-1)).toMatchObject({ version: 32, name: 'team-rework-settings' })
   expect(WORKFLOW_TABLES.filter(table => table in before)).toEqual([])
 
-  initDatabase({ path: dbPath }).close()
+  initDatabase({ path: dbPath, migrations: UP_TO_33 }).close()
   const after = tables(dbPath)
   for (const [table, rows] of Object.entries(before)) expect(after[table], table).toEqual(rows)
   expect((after.process_reports as Array<{ snapshot: string }>)[0]!.snapshot).toBe(snapshot)
@@ -75,7 +76,7 @@ test('a real version-32 database upgrades to 33 after its backup, keeping every 
   expect(Object.keys(tables(backup)).filter(table => (WORKFLOW_TABLES as readonly string[]).includes(table))).toEqual([])
   expect(tables(backup).rework_acks).toEqual(before.rework_acks!)
 
-  initDatabase({ path: dbPath }).close()
+  initDatabase({ path: dbPath, migrations: UP_TO_33 }).close()
   expect(versions(dbPath)).toEqual(recorded)
   expect(tables(dbPath)).toEqual(after)
 })
