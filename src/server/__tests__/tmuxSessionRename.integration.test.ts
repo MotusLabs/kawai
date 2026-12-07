@@ -3,14 +3,19 @@
 // TMUX_TMPDIR socket (never the owner's server, I4): the production
 // `SessionManager.ensureSession` (default tmux runner and default legacy
 // name) renames a windowed `agentboard` session to `kawai` with every window
-// kept, and bootstrap's rewrite moves the stored targets (T3). A raced rename
-// (T5) leaves `agentboard` untouched and rewrites nothing.
+// kept, and startup's own step (`ensureManagedSessionAtStartup`, the function
+// bootstrap calls) moves the stored targets (T3). A raced rename (T5) leaves
+// `agentboard` untouched and rewrites nothing. The production prune, run in a
+// child launched on the same private socket, kills a grouped viewer whose
+// base keeps its windows and never an independent or orphaned windowed
+// session under a ws prefix (T7, T8, I3).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
+import path from 'node:path'
 import { SessionManager } from '../SessionManager'
 import { config } from '../config'
 import { initDatabase } from '../db'
-import { LEGACY_TMUX_SESSION } from '../tmuxFormat'
+import { ensureManagedSessionAtStartup } from '../startupPreflight'
 import { createTmuxTmpDir, isTmuxAvailable } from './testEnvironment'
 
 const tmuxAvailable = isTmuxAvailable()
@@ -85,12 +90,16 @@ if (!tmuxAvailable) {
       // and pid-file side effects are stubbed, so nothing outside the private
       // server is signalled or written.
       const manager = new SessionManager('kawai', { recoverTmuxSocket: () => false, rememberTmuxServerPid: () => {} })
-      const result = manager.ensureSession()
-      if (result.rewriteLegacyTargets) {
-        db.rewriteWindowSessionPrefix(LEGACY_TMUX_SESSION, 'kawai', { clearTarget: result.renamedLegacySession })
-      }
+      const results: unknown[] = []
+      const ensureSession = manager.ensureSession.bind(manager)
+      let prunes = 0
+      ensureManagedSessionAtStartup({
+        ensureSession: () => { const result = ensureSession(); results.push(result); return result },
+        scrubLeakedGlobalEnvironment: () => manager.scrubLeakedGlobalEnvironment(),
+      }, db, { managedSession: 'kawai', prune: () => { prunes++ } })
 
-      expect(result).toEqual({ canPruneWsSessions: true, rewriteLegacyTargets: true, renamedLegacySession: true })
+      expect(results).toEqual([{ canPruneWsSessions: true, rewriteLegacyTargets: true, renamedLegacySession: true }])
+      expect(prunes).toBe(1)
       expect(sessions()).toEqual(['kawai'])
       expect(windowIds('kawai')).toEqual(before)
       expect(tmux('display-message', '-p', '-t', `=kawai:${before[1]}`, '#{pane_pid}')).toBe(pane)
@@ -115,17 +124,44 @@ if (!tmuxAvailable) {
         return tmux(...plain) + '\n'
       }
       const manager = new SessionManager('kawai', { runTmux, legacySessionName: 'agentboard' })
-      const result = manager.ensureSession()
-      if (result.rewriteLegacyTargets) {
-        db.rewriteWindowSessionPrefix(LEGACY_TMUX_SESSION, 'kawai', { clearTarget: result.renamedLegacySession })
-      }
+      const results: Array<ReturnType<SessionManager['ensureSession']>> = []
+      const ensureSession = manager.ensureSession.bind(manager)
+      ensureManagedSessionAtStartup({
+        ensureSession: () => { const result = ensureSession(); results.push(result); return result },
+        scrubLeakedGlobalEnvironment: () => [],
+      }, db, { managedSession: 'kawai', prune: () => {} })
 
-      expect(result.renamedLegacySession).toBe(false)
-      expect(result.rewriteLegacyTargets).toBe(false)
+      expect(results.map((result) => [result.renamedLegacySession, result.rewriteLegacyTargets])).toEqual([[false, false]])
       expect(sessions()).toEqual(['agentboard', 'kawai'])
       expect(windowIds('agentboard')).toEqual(before)
       expect(db.getSessionById('tracked')?.currentWindow).toBe(`agentboard:${before[0]}`)
       db.db.close()
+    })
+
+    // Review F3: the production prune in a child whose launch env names the private socket.
+    // @covers: runtime-naming › Legacy per-connection tmux sessions are pruned › Leftover legacy viewer sessions are removed
+    test('T7/T8: the prune kills a grouped viewer of a live base, never an independent or orphaned windowed ws-prefixed session', () => {
+      for (const name of sessions()) if (name !== 'kawai') tmux('kill-session', '-t', `=${name}`)
+      // A viewer grouped with the base: its windows live on in `kawai`.
+      tmux('new-session', '-d', '-s', 'agentboard-ws-viewer', '-t', '=kawai')
+      // An independent session that only carries the prefix, with a window of its own.
+      tmux('new-session', '-d', '-s', 'agentboard-ws-independent', '-n', 'owned-window', 'sleep 600')
+      // Two viewers whose base is gone: the group's windows live only in them.
+      tmux('new-session', '-d', '-s', 'orphan-base', '-n', 'orphan-window', 'sleep 600')
+      tmux('new-session', '-d', '-s', 'kawai-ws-orphan-a', '-t', '=orphan-base')
+      tmux('new-session', '-d', '-s', 'kawai-ws-orphan-b', '-t', '=orphan-base')
+      tmux('kill-session', '-t', '=orphan-base')
+      const socket = tmux('display-message', '-p', '-t', '=kawai', '#{socket_path}')
+      expect(socket.startsWith(tmuxTmpDir)).toBe(true)
+
+      const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: tmuxTmpDir, TMUX_TMPDIR: tmuxTmpDir, TMUX_SESSION: 'kawai' }
+      const child = Bun.spawnSync([process.execPath, path.join(import.meta.dir, 'fixtures', 'pruneWsSessionsProbe.ts')], { env, stdout: 'pipe', stderr: 'pipe' })
+      expect({ exit: child.exitCode, stderr: child.stderr.toString() }).toEqual({ exit: 0, stderr: expect.any(String) })
+
+      expect(sessions()).toEqual(['agentboard-ws-independent', 'kawai', 'kawai-ws-orphan-a', 'kawai-ws-orphan-b'])
+      expect(tmux('list-windows', '-t', '=agentboard-ws-independent', '-F', '#{window_name}')).toBe('owned-window')
+      expect(tmux('list-windows', '-t', '=kawai-ws-orphan-a', '-F', '#{window_name}')).toBe('orphan-window')
+      expect(child.stdout.toString() + child.stderr.toString()).toContain('ws_sessions_pruned')
     })
   })
 }

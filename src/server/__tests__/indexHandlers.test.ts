@@ -7164,10 +7164,12 @@ describe('server startup side effects', () => {
         return {
           exitCode: 0,
           stdout: Buffer.from(
+            // name, attached, grouped, group: viewers grouped with the live base.
             tmuxOutput(
-              ['agentboard-ws-1', '0'],
-              ['agentboard-ws-2', '1'],
-              ['other', '0']
+              ['agentboard', '0', '1', 'agentboard'],
+              ['agentboard-ws-1', '0', '1', 'agentboard'],
+              ['agentboard-ws-2', '1', '1', 'agentboard'],
+              ['other', '0', '0', '']
             )
           ),
           stderr: Buffer.from(''),
@@ -7214,8 +7216,9 @@ describe('server startup side effects', () => {
           exitCode: 0,
           stdout: Buffer.from(
             tmuxOutput(
-              ['agentboard-ws-1', '0'],
-              ['agentboard-ws-2', '0']
+              ['agentboard', '0', '1', 'agentboard'],
+              ['agentboard-ws-1', '0', '1', 'agentboard'],
+              ['agentboard-ws-2', '0', '1', 'agentboard']
             )
           ),
           stderr: Buffer.from(''),

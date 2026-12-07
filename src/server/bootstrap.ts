@@ -16,10 +16,9 @@ import type { ServerWebSocket } from 'bun'
 import { Hono } from 'hono'
 import { staticAssetsMiddleware } from './staticAssets'
 import { config } from './config'
-import { LEGACY_TMUX_SESSION } from './tmuxFormat'
 import { logger, logLevel, openLogFile } from './logger'
 import { ensureTmux } from './prerequisites'
-import { checkPortAvailable, pruneOrphanedWsSessions } from './startupPreflight'
+import { checkPortAvailable, ensureManagedSessionAtStartup } from './startupPreflight'
 import { initDatabase, resolveDataDir } from './db'
 import { currentDataHome, type DataHome } from './dbSafety/dataHomeResolve'
 import { DatabaseStartupError } from './dbSafety/migrations'
@@ -120,40 +119,10 @@ export function startServer(): void {
     mouseMode: initialMouseMode,
     terminalColorsEnabled: config.terminalColorsEnabled,
   })
-  // Ensure the base tmux session exists so listing/orphan logic has a real
-  // session to read from. SessionManager creates it with a placeholder window
-  // (filtered out of listings) when missing.
-  try {
-    const ensureResult = sessionManager.ensureSession()
-    // Stored targets follow the renamed session before the first refresh
-    // (T3), and again whenever an interrupted rename left them behind (T6).
-    if (ensureResult.rewriteLegacyTargets) {
-      const rewritten = db.rewriteWindowSessionPrefix(LEGACY_TMUX_SESSION, config.tmuxSession, {
-        clearTarget: ensureResult.renamedLegacySession,
-      })
-      if (ensureResult.renamedLegacySession || rewritten > 0) {
-        logger.info('tmux_legacy_targets_rewritten', { from: LEGACY_TMUX_SESSION, to: config.tmuxSession, rows: rewritten })
-      }
-    }
-    // One-time: if an older build booted the tmux daemon with leaked
-    // launch env (NODE_ENV=production etc.), scrub it so new windows are clean.
-    // Startup only — never per refresh tick (each unset is a tmux spawn).
-    const scrubbedEnvVars = sessionManager.scrubLeakedGlobalEnvironment()
-    if (scrubbedEnvVars.length > 0) {
-      logger.info('tmux_global_env_scrubbed', { vars: scrubbedEnvVars })
-    }
-    if (ensureResult.canPruneWsSessions) {
-      pruneOrphanedWsSessions()
-    } else {
-      logger.warn('ws_session_prune_skipped', {
-        reason: 'session_group_lookup_unavailable',
-      })
-    }
-  } catch (error) {
-    logger.warn('startup_ensure_session_failed', {
-      message: error instanceof Error ? error.message : String(error),
-    })
-  }
+  // Ensure the base tmux session exists, move the stored targets after a
+  // legacy rename, scrub leaked env, and prune orphaned viewers (one
+  // production step, shared with the private-socket checkpoint test).
+  ensureManagedSessionAtStartup(sessionManager, db)
 
   // 3. Session registry, client hub, and remote sessions.
   const registry = new SessionRegistry()
