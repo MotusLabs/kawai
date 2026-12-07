@@ -1,6 +1,6 @@
 // Backup file names and retention (execution-safety-recovery D15), pure.
 // A snapshot of `<stem>.db` is `<stem>-<UTC stamp>-<reason>.db` in the
-// backups directory beside the database (`agentboard-…` in production); it is
+// backups directory beside the database (`kawai-…` in production); it is
 // written as `<name>.partial` and renamed into place, and a copy that fails
 // its integrity check becomes `<name>.corrupt`. The stamp is fixed-width and
 // sorts chronologically, so every "newest" below is a name comparison.

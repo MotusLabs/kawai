@@ -85,7 +85,7 @@ export function loadStoredSettings(db: SessionDatabase): StoredSettings {
   }
 
   // Global terminal colors: enabled by default so an ambient NO_COLOR on the
-  // Agentboard process does not flatten every managed terminal.
+  // Kawai process does not flatten every managed terminal.
   const terminalColorsEnabled = readStoredBoolean(db, TERMINAL_COLORS_ENABLED_KEY)
   if (terminalColorsEnabled !== null) {
     config.terminalColorsEnabled = terminalColorsEnabled

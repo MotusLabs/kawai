@@ -1,7 +1,7 @@
 /**
  * Resolve the display name for an externally-discovered tmux window.
  *
- * By default, agentboard uses the tmux session name for external windows,
+ * By default, Kawai uses the tmux session name for external windows,
  * because window names often auto-rename to the running process (e.g. `node`,
  * `zsh`) under tmux `automatic-rename on`, which is rarely meaningful.
  *

@@ -523,7 +523,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
 
     let proc: ReturnType<typeof Bun.spawn>
     try {
-      // Agentboard's browser PTY is UTF-8 even when a service manager gives
+      // Kawai's browser PTY is UTF-8 even when a service manager gives
       // the server a C locale. Force tmux's client to render UTF-8 output.
       proc = this.spawn(
         [

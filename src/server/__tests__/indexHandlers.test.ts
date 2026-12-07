@@ -1715,7 +1715,7 @@ describe('server message handlers', () => {
     expect(sent.find((message) => message.type === 'error')).toMatchObject({
       type: 'error',
       message:
-        'Worktree no longer exists: /wstest/repo. It may have been removed outside Agentboard; workspace metadata is refreshing.',
+        'Worktree no longer exists: /wstest/repo. It may have been removed outside Kawai; workspace metadata is refreshing.',
     })
 
     // A scoped workspace refresh of the missing path was requested (its seed
