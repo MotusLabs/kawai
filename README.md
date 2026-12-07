@@ -261,9 +261,10 @@ database (`~/.kawai/` when neither does).
 
 The server exits before opening any database when the migration record cannot
 be read, when it exists but neither database does, when `~/.kawai/kawai.db`
-exists but the record does not show the move finished, or when entries already
+exists but the record does not show the move finished, when entries already
 moved must go back while another process holds the old database (stop that
-process and start again). Its error names the
+process and start again), or when the database's journal, which moves with it,
+is not back beside `~/.agentboard/agentboard.db`. Its error names the
 record, both database paths and whether each exists, and the `pre-rename`
 backup. To repair:
 
@@ -271,7 +272,9 @@ backup. To repair:
 2. Inspect `~/.kawai/` and `~/.agentboard/`, and keep the side that holds the
    database. When neither does, copy the named `pre-rename` backup to
    `~/.agentboard/agentboard.db`.
-3. Move any stray entries to that side with that side's names.
+3. Move any stray entries to that side with that side's names, the database
+   journal (`agentboard.db-journal` or `kawai.db-journal`) always beside its
+   database.
 4. Remove `~/.kawai/.data-home-migration.json` and start again.
 
 ### Rollback

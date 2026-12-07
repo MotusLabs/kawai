@@ -41,6 +41,7 @@ Kawai rotates by reason:
 | `interval` | the newest 24 |
 | `startup` | the newest 7 |
 | `pre-migration-<n>` | every backup of the newest 3 migrations |
+| `pre-rename` | every one (see [The rename to Kawai](#the-rename-to-kawai)) |
 | `.corrupt` | the newest 3 |
 | `.partial` | the newest 3, never counting the one being written |
 
@@ -95,6 +96,16 @@ To go back to an older build after a migration, restore the `pre-migration-<n>` 
 - **The SDK transcripts** under the agents' own directories (for example `~/.claude/projects/`). These are never backed up by Kawai.
 
 Mail that the restored snapshot holds as claimed or pushed is not re-sent blindly. On start, mailbox reconciliation re-derives each such message's delivery: it is confirmed from the recipient's transcript, or held as uncertain for you to retry or discard in the Mailbox tab.
+
+## The rename to Kawai
+
+With default paths, the first start of the renamed build moves this directory to `~/.kawai/`. The steps, the repair of a refused start, and the rollback are in the README's [Upgrading from agentboard](../../README.md#upgrading-from-agentboard). For backups it means:
+
+- **A `pre-rename` backup comes first.** Under an exclusive lock on the old database, the server writes `backups/agentboard-<UTC time>-pre-rename.db` the same way as every backup (`.partial`, flush, rename, integrity check). Nothing moves unless it passes. Rotation never removes a `pre-rename` backup.
+- **Backups keep their series.** `backups/` moves to `~/.kawai/backups/`, and each `agentboard-*` backup in it is renamed `kawai-*`, so rotation counts old and new snapshots together. Files you put there keep their names.
+- **The move has a record.** `~/.kawai/.data-home-migration.json` names every planned move, the `pre-rename` backup, and the database it moves. It exists only while the move runs. While it exists, the server never opens or creates a database that is missing: a start that finds it either finishes the move, puts the moved entries back, or refuses.
+- **The journal stays with its database.** `agentboard.db-journal` moves together with the database and comes back with it. A restart serves the old database, or backs it up again, only when that journal is back beside it; otherwise it refuses, naming both of the journal's paths, so a half-written transaction is never read without it.
+- **A refusal names a backup.** Each refusal names the record, both database paths and whether each exists, and the `pre-rename` backup (and the newest one found, when that differs). To start from that backup, follow [Restoring a backup](#restoring-a-backup) with the side you keep, then remove the record.
 
 ## Backups stay on the host
 
