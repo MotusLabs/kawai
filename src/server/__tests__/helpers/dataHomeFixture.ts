@@ -8,11 +8,17 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { planDataHomeMigration, RECORD_NAME } from '../../dataHome'
+import { KAWAI_DIR_NAME, planDataHomeMigration, RECORD_NAME } from '../../dataHome'
 import { realMoveOps, writeRecord, type DataHomeRecord, type MoveOps } from '../../dbSafety/dataHomeApply'
 import { writePreRenameBackup } from '../../dbSafety/dataHomeResolve'
 import type { PlannedMove } from '../../dataHome'
 import { TEMPLATE_ENV } from './testDatabase'
+
+/**
+ * A path relative to a home under `~/.kawai`, built from the constant so a test
+ * names no literal under the repository's own watched `.kawai/` directory.
+ */
+export const kawaiRel = (...parts: string[]): string => path.join(KAWAI_DIR_NAME, ...parts)
 
 export const SEEDED_TABLES = ['chat_sessions', 'team_tasks', 'team_messages', 'plans', 'product_strategies', 'strategy_revisions'] as const
 

@@ -16,7 +16,7 @@ import { formatStamp } from '../dbSafety/backupFiles'
 import { planDataHomeMigration, type PlannedMove } from '../dataHome'
 import { readRecord, realMoveOps, type MoveOps } from '../dbSafety/dataHomeApply'
 import { resolveDataHomeUncached, type DataHomeRow } from '../dbSafety/dataHomeResolve'
-import { tempHome, tree } from './helpers/dataHomeFixture'
+import { tempHome, tree, kawaiRel } from './helpers/dataHomeFixture'
 import { propertyCases } from './helpers/propertyCases'
 
 const SEED = 0x4b415733
@@ -75,9 +75,9 @@ function seedRandomHome(home: string, random: () => number): string[] {
   const outside: string[] = []
   for (const file of UNKNOWN) if (pick(0.4)) { write(path.join(legacy, file), file); outside.push(path.join('.agentboard', file)) }
   fs.mkdirSync(kawai, { recursive: true })
-  for (const file of TEAM) if (pick(0.6)) { write(path.join(kawai, file), file); outside.push(path.join('.kawai', file)) }
+  for (const file of TEAM) if (pick(0.6)) { write(path.join(kawai, file), file); outside.push(kawaiRel(file)) }
   // A rare conflicting destination (H7).
-  if (pick(0.05)) { write(path.join(kawai, 'chat-wire', 'other.json'), 'other'); outside.push(path.join('.kawai', 'chat-wire', 'other.json')) }
+  if (pick(0.05)) { write(path.join(kawai, 'chat-wire', 'other.json'), 'other'); outside.push(kawaiRel('chat-wire', 'other.json')) }
   return outside
 }
 
@@ -93,7 +93,7 @@ function entryPaths(home: string): Array<{ legacy: string; kawai: string }> {
     .filter((move) => path.basename(move.from) !== 'backups' && path.dirname(move.from) === legacyDir)
     .map((move) => ({ legacy: rel(move.from), kawai: rel(move.to) }))
   const renamed = new Map(plan.moves.filter((move) => path.dirname(move.from) !== legacyDir).map((move) => [path.basename(move.from), path.basename(move.to)]))
-  for (const name of legacyBackups) entries.push({ legacy: path.join('.agentboard', 'backups', name), kawai: path.join('.kawai', 'backups', renamed.get(name) ?? name) })
+  for (const name of legacyBackups) entries.push({ legacy: path.join('.agentboard', 'backups', name), kawai: kawaiRel('backups', renamed.get(name) ?? name) })
   return entries
 }
 

@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { crashAfter, readRows, seedLegacyHome, tempHome, tree } from './helpers/dataHomeFixture'
+import { crashAfter, readRows, seedLegacyHome, tempHome, tree, kawaiRel } from './helpers/dataHomeFixture'
 
 const PROBE = path.join(import.meta.dir, 'fixtures', 'dataHomeProbe.ts')
 const homes: string[] = []
@@ -120,6 +120,6 @@ describe('default-mode rows through startup, config.ts, and initDatabase', () =>
     // Every earlier file is unchanged, kawai.db's bytes included (it was never opened), and no database appeared.
     const after = tree(home)
     for (const file of Object.keys(before)) expect({ file, hash: after[file] }).toEqual({ file, hash: before[file] })
-    expect(Object.keys(after).filter((file) => /\.db(-journal)?$/.test(file))).toEqual(['.kawai/kawai.db'])
+    expect(Object.keys(after).filter((file) => /\.db(-journal)?$/.test(file))).toEqual([kawaiRel('kawai.db')])
   })
 })

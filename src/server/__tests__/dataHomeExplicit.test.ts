@@ -10,7 +10,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import fs from 'node:fs'
 import path from 'node:path'
-import { crashAfter, seedLegacyHome, tempHome, tree } from './helpers/dataHomeFixture'
+import { crashAfter, seedLegacyHome, tempHome, tree, kawaiRel } from './helpers/dataHomeFixture'
 import { TEMPLATE_ENV } from './helpers/testDatabase'
 
 const PROBE = path.join(import.meta.dir, 'fixtures', 'dataHomeProbe.ts')
@@ -66,7 +66,7 @@ describe('explicit mode: witnesses W1–W13 through startup, config.ts, and init
     expect(notes).toContain(`the explicit database path ${target} is the Kawai default database's path`)
     expect(fs.existsSync(target)).toBe(true)
     // The target's footprint (kawai.db and its backups) is the only change: record bytes and the legacy home are as they were.
-    expectUnchangedOutside(home, before, ['.kawai/kawai.db', '.kawai/backups'])
+    expectUnchangedOutside(home, before, [kawaiRel('kawai.db'), kawaiRel('backups')])
     expect(open(home).json).toMatchObject({ row: 'H14', refusal: { when: 'early' } })
     fs.rmSync(at(home, ...RECORD))
     const legacyBefore = tree(at(home, '.agentboard'))
@@ -101,7 +101,7 @@ describe('explicit mode: witnesses W1–W13 through startup, config.ts, and init
       expect({ legacy, json: run.json }).toMatchObject({ legacy, json: { row: 'X', dir: p, dbPath: target, dataDir: path.dirname(target), opened: { ok: true } } })
       expect(fs.existsSync(target)).toBe(true)
       expectUnchangedOutside(home, before, ['custom/'])
-      expect(Object.keys(tree(home)).filter((file) => file.startsWith('.kawai/') && !(file in before))).toEqual([])
+      expect(Object.keys(tree(home)).filter((file) => file.startsWith(kawaiRel('') + path.sep) && !(file in before))).toEqual([])
     }
   })
 

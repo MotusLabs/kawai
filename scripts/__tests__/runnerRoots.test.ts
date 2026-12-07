@@ -15,7 +15,7 @@ import { isProcDead } from './fixtures/runnerProbe/procState'
 const REPO_ROOT = path.resolve(import.meta.dir, '..', '..')
 const RUNNER = path.join(REPO_ROOT, 'scripts', 'test-runner.ts')
 const FIXTURE_DIR = path.join(REPO_ROOT, 'scripts', '__tests__', 'fixtures', 'runnerProbe')
-const ROOT_PREFIX = 'agentboard-tests-'
+const ROOT_PREFIX = 'kawai-tests-'
 
 interface ProbeEntry {
   name: string
@@ -94,6 +94,7 @@ describe('the real runner gives each file its own root', () => {
     for (const entry of entries) {
       expect(entry.db).not.toBe(process.env.KAWAI_DB_PATH)
       expect(entry.db).toContain(ROOT_PREFIX)
+      expect(path.basename(entry.db)).toBe('kawai.db')
       expect(fs.existsSync(entry.db)).toBe(false)
       expect(fs.existsSync(entry.claude)).toBe(false)
     }

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { resolveDataHomeUncached, type ResolveOptions } from '../dbSafety/dataHomeResolve'
-import { faultyOps, readRows, seedLegacyHome, tempHome as makeHome, tree } from './helpers/dataHomeFixture'
+import { faultyOps, readRows, seedLegacyHome, tempHome as makeHome, tree, kawaiRel } from './helpers/dataHomeFixture'
 
 const homes: string[] = []
 
@@ -51,12 +51,12 @@ describe('default-mode rows H2–H11', () => {
     expect([resolved.row, resolved.dbPath, resolved.legacy]).toEqual(['H8', path.join(home, '.kawai', 'kawai.db'), false])
     expect(readRows(path.join(home, '.kawai', 'kawai.db'))).toEqual(rows)
     const after = tree(home)
-    expect(after['.kawai/chat-tasks/s1.json']).toBe(before['.agentboard/chat-tasks/s1.json']!)
-    expect(after['.kawai/kawai.log']).toBe(before['.agentboard/agentboard.log']!)
-    expect(after['.kawai/kawai.log.1']).toBe(before['.agentboard/agentboard.log.1']!)
-    expect(after['.kawai/backups/my-own-copy.db']).toBe(before['.agentboard/backups/my-own-copy.db']!)
+    expect(after[kawaiRel('chat-tasks/s1.json')]).toBe(before['.agentboard/chat-tasks/s1.json']!)
+    expect(after[kawaiRel('kawai.log')]).toBe(before['.agentboard/agentboard.log']!)
+    expect(after[kawaiRel('kawai.log.1')]).toBe(before['.agentboard/agentboard.log.1']!)
+    expect(after[kawaiRel('backups/my-own-copy.db')]).toBe(before['.agentboard/backups/my-own-copy.db']!)
     // Program files, launchd logs, and the existing team files are unchanged; the record is removed.
-    for (const kept of ['.agentboard/app/bin/agentboard', '.agentboard/launchd.out.log', '.kawai/groups/lead.md', '.kawai/teams.json']) {
+    for (const kept of ['.agentboard/app/bin/agentboard', '.agentboard/launchd.out.log', kawaiRel('groups/lead.md'), kawaiRel('teams.json')]) {
       expect({ kept, hash: after[kept] }).toEqual({ kept, hash: before[kept] })
     }
     expect(fs.existsSync(path.join(home, '.kawai', '.data-home-migration.json'))).toBe(false)
@@ -129,7 +129,7 @@ describe('default-mode rows H2–H11', () => {
     expect([resolved.row, resolved.dbPath]).toEqual(['H9', path.join(home, '.agentboard', 'agentboard.db')])
     expect(resolved.notes.join(' ')).toContain('EXDEV')
     const after = tree(home)
-    expect(Object.keys(after).filter((file) => file.startsWith('.kawai/')).sort()).toEqual(['.kawai/groups/lead.md', '.kawai/teams.json'])
+    expect(Object.keys(after).filter((file) => file.startsWith(kawaiRel('') + path.sep)).sort()).toEqual([kawaiRel('groups/lead.md'), kawaiRel('teams.json')])
     expect(after['.agentboard/chat-tasks/s1.json']).toBeDefined()
     expect(fs.existsSync(path.join(home, '.kawai', '.data-home-migration.json'))).toBe(false)
   })

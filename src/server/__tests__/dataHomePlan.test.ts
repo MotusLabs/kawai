@@ -3,6 +3,7 @@
 // a listing, the mode selection (W10, W10b), and the read-only passive home P.
 import { describe, expect, test } from 'bun:test'
 import path from 'node:path'
+import { kawaiRel } from './helpers/dataHomeFixture'
 import { passiveHome, planDataHomeMigration, selectDataHomeMode, type MigrationListing } from '../dataHome'
 
 const LEGACY = '/h/.agentboard'
@@ -40,24 +41,24 @@ describe('planDataHomeMigration (task 3.2)', () => {
     expect(plan.ok).toBe(true)
     if (!plan.ok) return
     expect(rel(plan.moves)).toEqual([
-      ['.agentboard/agentboard.log', '.kawai/kawai.log'],
-      ['.agentboard/agentboard.log.1', '.kawai/kawai.log.1'],
-      ['.agentboard/agentboard.log.2.gz', '.kawai/kawai.log.2.gz'],
-      ['.agentboard/chat-wire', '.kawai/chat-wire'],
-      ['.agentboard/chat-workers', '.kawai/chat-workers'],
-      ['.agentboard/chat-tasks', '.kawai/chat-tasks'],
-      ['.agentboard/chat-images', '.kawai/chat-images'],
-      ['.agentboard/tmux-server.pid', '.kawai/tmux-server.pid'],
-      ['.agentboard/tls-cert.pem', '.kawai/tls-cert.pem'],
-      ['.agentboard/tls-key.pem', '.kawai/tls-key.pem'],
-      ['.agentboard/backups', '.kawai/backups'],
+      ['.agentboard/agentboard.log', kawaiRel('kawai.log')],
+      ['.agentboard/agentboard.log.1', kawaiRel('kawai.log.1')],
+      ['.agentboard/agentboard.log.2.gz', kawaiRel('kawai.log.2.gz')],
+      ['.agentboard/chat-wire', kawaiRel('chat-wire')],
+      ['.agentboard/chat-workers', kawaiRel('chat-workers')],
+      ['.agentboard/chat-tasks', kawaiRel('chat-tasks')],
+      ['.agentboard/chat-images', kawaiRel('chat-images')],
+      ['.agentboard/tmux-server.pid', kawaiRel('tmux-server.pid')],
+      ['.agentboard/tls-cert.pem', kawaiRel('tls-cert.pem')],
+      ['.agentboard/tls-key.pem', kawaiRel('tls-key.pem')],
+      ['.agentboard/backups', kawaiRel('backups')],
       // Inside the moved directory: each backup the module wrote, corrupt and partial included.
-      ['.kawai/backups/agentboard-20260101T000000000Z-pre-migration-2.db', '.kawai/backups/kawai-20260101T000000000Z-pre-migration-2.db'],
-      ['.kawai/backups/agentboard-20260101T000000001Z-startup.db.corrupt', '.kawai/backups/kawai-20260101T000000001Z-startup.db.corrupt'],
-      ['.kawai/backups/agentboard-20260101T000000002Z-interval.db.partial', '.kawai/backups/kawai-20260101T000000002Z-interval.db.partial'],
+      [kawaiRel('backups/agentboard-20260101T000000000Z-pre-migration-2.db'), kawaiRel('backups/kawai-20260101T000000000Z-pre-migration-2.db')],
+      [kawaiRel('backups/agentboard-20260101T000000001Z-startup.db.corrupt'), kawaiRel('backups/kawai-20260101T000000001Z-startup.db.corrupt')],
+      [kawaiRel('backups/agentboard-20260101T000000002Z-interval.db.partial'), kawaiRel('backups/kawai-20260101T000000002Z-interval.db.partial')],
       // The journal immediately before its database, and the database last.
-      ['.agentboard/agentboard.db-journal', '.kawai/kawai.db-journal'],
-      ['.agentboard/agentboard.db', '.kawai/kawai.db'],
+      ['.agentboard/agentboard.db-journal', kawaiRel('kawai.db-journal')],
+      ['.agentboard/agentboard.db', kawaiRel('kawai.db')],
     ])
   })
 
@@ -71,7 +72,7 @@ describe('planDataHomeMigration (task 3.2)', () => {
       expect({ kept, planned: touched.has(kept) }).toEqual({ kept, planned: false })
     }
     for (const name of ['groups', 'teams.json', 'credentials.json', 'outbound.json', 'profiles.json', 'routing']) {
-      expect({ name, targeted: touched.has(`.kawai/${name}`) }).toEqual({ name, targeted: false })
+      expect({ name, targeted: touched.has(kawaiRel(name)) }).toEqual({ name, targeted: false })
     }
     // Backups the module did not write keep their names (they move with the directory).
     expect([...touched].some((file) => file.includes('my-own-copy') || file.includes('agentboard-manual'))).toBe(false)
@@ -88,7 +89,7 @@ describe('planDataHomeMigration (task 3.2)', () => {
 
   test('a database without a journal, log, or backups plans just the database', () => {
     const plan = planDataHomeMigration(listing({ legacyEntries: ['agentboard.db', 'app'], legacyBackups: [] }))
-    expect(plan.ok && rel(plan.moves)).toEqual([['.agentboard/agentboard.db', '.kawai/kawai.db']])
+    expect(plan.ok && rel(plan.moves)).toEqual([['.agentboard/agentboard.db', kawaiRel('kawai.db')]])
   })
 })
 
