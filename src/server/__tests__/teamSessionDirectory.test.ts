@@ -73,4 +73,16 @@ describe('SessionDirectory', () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  test('recordedRepositoryTeam: the newest repository team recorded for a session, never a path team', () => {
+    const directory = new SessionDirectory(open())
+    expect(directory.recordedRepositoryTeam('chat-1')).toBeUndefined()
+    directory.upsert('/gone/worktree', { sessionId: 'chat-1', name: 'Fix', group: null }, '2026-12-07T10:00:00.000Z')
+    expect(directory.recordedRepositoryTeam('chat-1')).toBeUndefined()
+    directory.upsert(TEAM, { sessionId: 'chat-1', name: 'Fix', group: 'devs' }, '2026-12-01T00:00:00.000Z')
+    expect(directory.recordedRepositoryTeam('chat-1')).toBe(TEAM)
+    directory.upsert(OTHER, { sessionId: 'chat-1', name: 'Fix', group: 'devs' }, '2026-12-02T00:00:00.000Z')
+    expect(directory.recordedRepositoryTeam('chat-1')).toBe(OTHER)
+    expect(directory.recordedRepositoryTeam('chat-2')).toBeUndefined()
+  })
 })

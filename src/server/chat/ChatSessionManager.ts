@@ -1205,6 +1205,7 @@ export class ChatSessionManager {
     this.teams = new SessionTeams({
       ...(options.profileCatalogHome ? { homeDir: options.profileCatalogHome } : {}),
       outbound: this.outbound,
+      recordedTeam: sessionId => this.directory.recordedRepositoryTeam(sessionId),
       onResolved: (sessionId) => {
         this.dispatcher?.notify()
         // A newly known team brings its group files' workers to the quota reader (D1).

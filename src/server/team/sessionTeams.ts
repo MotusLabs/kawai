@@ -5,6 +5,7 @@
 // Group display — label, and whether the group's file still exists — is read
 // from the team's catalog on demand, so a removed or edited file shows up the
 // next time the session is published.
+import fs from 'node:fs'
 import path from 'node:path'
 import { groupCatalogStamp, loadGroupCatalog, type GroupCatalog } from './groupCatalog'
 import type { GroupEffort } from './groupFile'
@@ -52,6 +53,11 @@ export class SessionTeams {
       onResolved?: (sessionId: string) => void
       /** The destinations loader (execution-safety-recovery D2); defaults to one on `homeDir`. */
       outbound?: OutboundDestinations
+      /**
+       * The repository team last recorded for a session (its common git
+       * dir), for a session whose project directory no longer exists.
+       */
+      recordedTeam?: (sessionId: string) => string | undefined
     } = {}
   ) {
     this.outbound = options.outbound
@@ -64,7 +70,7 @@ export class SessionTeams {
     if (current?.projectPath === projectPath) return current.pending ?? Promise.resolve()
     const entry: Entry = { projectPath, ...(current?.team ? { team: current.team } : {}) }
     this.entries.set(sessionId, entry)
-    entry.pending = resolveTeam(projectPath).then(team => {
+    entry.pending = this.resolve(sessionId, projectPath).then(team => {
       // A newer track() or forget() superseded this resolution.
       if (this.entries.get(sessionId) !== entry) return
       delete entry.pending
@@ -73,6 +79,23 @@ export class SessionTeams {
       if (changed) this.options.onResolved?.(sessionId)
     })
     return entry.pending
+  }
+
+  /**
+   * The session's team. A project directory that no longer exists (a removed
+   * worktree) is not a directory outside any repository: git can no longer
+   * say which repository it belonged to, so a session with a repository team
+   * recorded while the directory existed keeps that team instead of becoming
+   * a team of its own, keyed by a path that is gone. Without a recorded
+   * repository team the path resolves as before.
+   */
+  private async resolve(sessionId: string, projectPath: string): Promise<TeamIdentity> {
+    if (!fs.existsSync(projectPath)) {
+      const recorded = this.options.recordedTeam?.(sessionId)
+      const identity = recorded === undefined ? undefined : repositoryIdentity(recorded)
+      if (identity) return identity
+    }
+    return resolveTeam(projectPath)
   }
 
   forget(sessionId: string): void {
@@ -107,8 +130,7 @@ export class SessionTeams {
   identityFor(teamId: string): TeamIdentity | undefined {
     const member = this.membersOf(teamId)[0]
     if (member !== undefined) return this.teamOf(member)
-    const groupsRoot = path.basename(teamId) === '.git' ? path.dirname(teamId) : null
-    return groupsRoot === null ? undefined : { teamId, groupsRoot }
+    return repositoryIdentity(teamId)
   }
 
   /**
@@ -205,4 +227,9 @@ export class SessionTeams {
     cache?.set(team.teamId, catalog)
     return catalog
   }
+}
+
+/** A non-bare repository's team by its common dir `<main tree>/.git`, groups read from the main tree; undefined for any other id. */
+function repositoryIdentity(teamId: string): TeamIdentity | undefined {
+  return path.basename(teamId) === '.git' ? { teamId, groupsRoot: path.dirname(teamId) } : undefined
 }

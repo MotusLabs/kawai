@@ -102,6 +102,60 @@ describe('SessionTeams', () => {
     expect(teams.effortFor('s1', null, 'haiku')).toBeUndefined()
   })
 
+  // A removed worktree is not a directory outside any repository: a session
+  // with a recorded repository team keeps it, never becoming a team of its own
+  // keyed by the vanished path (hundreds of archived sessions of removed
+  // worktrees each became a phantom team on every restart).
+  test('a session whose project directory is gone keeps its recorded repository team', async () => {
+    const gone = path.join(root, 'removed-worktree')
+    const resolved: string[] = []
+    const asked: string[] = []
+    const teams = new SessionTeams({
+      homeDir: home, onResolved: id => resolved.push(id),
+      recordedTeam: id => { asked.push(id); return id === 's1' ? '/repo/.git' : undefined },
+    })
+    await teams.track('s1', gone)
+    expect(teams.teamOf('s1')).toEqual({ teamId: '/repo/.git', groupsRoot: '/repo' })
+    expect(teams.membersOf('/repo/.git')).toEqual(['s1'])
+    expect(teams.membersOf(gone)).toEqual([])
+    expect(resolved).toEqual(['s1'])
+    expect(asked).toEqual(['s1'])
+  })
+
+  test('a session whose project directory is gone and has no recorded repository team resolves the path as before', async () => {
+    const gone = path.join(root, 'removed-worktree')
+    const teams = new SessionTeams({ homeDir: home, recordedTeam: () => undefined })
+    await teams.track('s1', gone)
+    expect(teams.teamOf('s1')).toEqual({ teamId: gone, groupsRoot: gone })
+    // A recorded team that is not a repository's common dir is no repository team either.
+    const pathTeam = new SessionTeams({ homeDir: home, recordedTeam: () => '/old/path-team' })
+    await pathTeam.track('s2', gone)
+    expect(pathTeam.teamOf('s2')).toEqual({ teamId: gone, groupsRoot: gone })
+  })
+
+  test('an existing directory outside any repository is still a team of its own; the recorded team is not consulted', async () => {
+    const asked: string[] = []
+    const teams = new SessionTeams({ homeDir: home, recordedTeam: id => { asked.push(id); return '/repo/.git' } })
+    await teams.track('s3', b)
+    expect(teams.teamOf('s3')).toEqual({ teamId: b, groupsRoot: b })
+    expect(asked).toEqual([])
+  })
+
+  test('a session whose directory disappears and is tracked again moves from its path team to its recorded repository team', async () => {
+    const dir = path.join(root, 'soon-removed')
+    fs.mkdirSync(dir)
+    const resolved: string[] = []
+    const teams = new SessionTeams({ homeDir: home, onResolved: id => resolved.push(id), recordedTeam: () => '/repo/.git' })
+    await teams.track('s4', dir)
+    expect(teams.teamOf('s4')?.teamId).toBe(dir)
+    fs.rmSync(dir, { recursive: true })
+    teams.forget('s4')
+    await teams.track('s4', dir)
+    expect(teams.teamOf('s4')).toEqual({ teamId: '/repo/.git', groupsRoot: '/repo' })
+    expect(teams.membersOf(dir)).toEqual([])
+    expect(resolved).toEqual(['s4', 's4'])
+  })
+
   test('a superseded resolution is dropped', async () => {
     const resolved: string[] = []
     const teams = new SessionTeams({ homeDir: home, onResolved: id => resolved.push(id) })

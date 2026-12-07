@@ -49,6 +49,14 @@ export class SessionDirectory {
     return row ? mapRow(row) : null
   }
 
+  /** The repository team (a common dir `…/.git`) most recently recorded for a session, or undefined. */
+  recordedRepositoryTeam(sessionId: string): string | undefined {
+    const row = this.db.prepare(
+      `SELECT team_id FROM team_session_directory WHERE session_id = ? AND team_id LIKE '%/.git' ORDER BY updated_at DESC, rowid DESC LIMIT 1`
+    ).get(sessionId) as { team_id: string } | null
+    return row?.team_id
+  }
+
   /** Every recorded participant of a team, oldest first. */
   list(teamId: string): SessionDirectoryEntry[] {
     return (this.db.prepare(
