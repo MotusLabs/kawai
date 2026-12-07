@@ -7164,18 +7164,18 @@ describe('server startup side effects', () => {
         return {
           exitCode: 0,
           stdout: Buffer.from(
-            // name, attached, grouped, group: viewers grouped with the live base.
+            // id, name, attached, grouped, group: viewers grouped with the live base.
             tmuxOutput(
-              ['agentboard', '0', '1', 'agentboard'],
-              ['agentboard-ws-1', '0', '1', 'agentboard'],
-              ['agentboard-ws-2', '1', '1', 'agentboard'],
-              ['other', '0', '0', '']
+              ['$0', 'agentboard', '0', '1', 'agentboard'],
+              ['$1', 'agentboard-ws-1', '0', '1', 'agentboard'],
+              ['$2', 'agentboard-ws-2', '1', '1', 'agentboard'],
+              ['$3', 'other', '0', '0', '']
             )
           ),
           stderr: Buffer.from(''),
         } as ReturnType<typeof Bun.spawnSync>
       }
-      if (tmuxArgs[0] === 'kill-session') {
+      if (tmuxArgs[0] === 'if-shell') {
         return {
           exitCode: 0,
           stdout: Buffer.from(''),
@@ -7191,13 +7191,15 @@ describe('server startup side effects', () => {
 
     await loadIndex()
 
+    // Each kill runs under the tmux-server guard for the viewer's session id.
+    expect(calls.filter((command) => getTmuxArgs(command)[0] === 'kill-session')).toEqual([])
     const killCalls = calls.filter(
-      (command) => getTmuxArgs(command)[0] === 'kill-session'
+      (command) => getTmuxArgs(command)[0] === 'if-shell'
     )
     expect(killCalls).toHaveLength(1)
-    expect(killCalls[0]).toEqual(['tmux', 'kill-session', '-t', 'agentboard-ws-1'])
+    expect(killCalls[0]).toEqual(['tmux', 'if-shell', '-F', '-t', '$1', expect.any(String), "kill-session -t '$1'"])
     expect(calls.findIndex((command) => command[0] === 'ensure-session')).toBeLessThan(
-      calls.findIndex((command) => getTmuxArgs(command)[0] === 'kill-session')
+      calls.findIndex((command) => getTmuxArgs(command)[0] === 'if-shell')
     )
   })
 
