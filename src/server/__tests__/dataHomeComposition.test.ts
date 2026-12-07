@@ -42,23 +42,41 @@ function runProbe(mode: 'open' | 'start', home: string, extra: Record<string, st
   return { exit: run.exitCode, json, stderr: run.stderr.toString() }
 }
 
+/** Where inotify exists (Linux, every CI runner): elsewhere the diagnostics and the footprint checks still run. */
+const CAN_WATCH_OPENS = process.platform === 'linux'
+
 /**
  * `startServer` while every open of the given databases is recorded by inotify
  * (helpers/openWatch.ts). The files stay readable, so an open the code tried
  * and then swallowed still succeeds and is seen; the caller has already read
- * the tree, and the watch is armed after that read.
+ * the tree, and the watch is armed after that read. Without inotify `opened`
+ * is empty and the tree comparison alone stands for "never opened".
  */
 function startWatchingOpens(home: string, databases: string[]): ReturnType<typeof runProbe> & { opened: string[] } {
-  const watch = watchOpens(databases)
+  const watch = CAN_WATCH_OPENS ? watchOpens(databases) : null
   try {
     const run = runProbe('start', home)
-    return { ...run, opened: watch.opened() }
+    return { ...run, opened: watch?.opened() ?? [] }
   } finally {
-    watch.close()
+    watch?.close()
   }
 }
 
 describe('default-mode rows through startup, config.ts, and initDatabase', () => {
+  test.if(CAN_WATCH_OPENS)('the open watch sees a read-only open by another process, so an empty list from it means no open', () => {
+    const home = tempHome(homes)
+    const file = path.join(home, 'watched.db')
+    fs.writeFileSync(file, '')
+    const watch = watchOpens([file])
+    try {
+      expect(watch.opened()).toEqual([])
+      Bun.spawnSync([process.execPath, '-e', `try { new (require('bun:sqlite').Database)(${JSON.stringify(file)}, { readonly: true }).close() } catch {}`])
+      expect(watch.opened()).toEqual([file])
+    } finally {
+      watch.close()
+    }
+  })
+
   // @covers: runtime-naming › Legacy data directory is migrated on first start › Existing sessions survive the move
   test('H8 composed: the legacy home moves before config.ts loads; the log, pid file, and database are under ~/.kawai and the rows read back', () => {
     const home = tempHome(homes)

@@ -362,9 +362,15 @@ function settleJournalInRecord(record: DataHomeRecord, paths: Paths, ops: MoveOp
     writeRecord(paths.record, settled, ops)
     return null
   } catch (error) {
-    fs.rmSync(`${paths.record}.tmp`, { force: true })
+    // The journal first: a failed temp cleanup must not leave it to the release.
     keepJournalOnRelease(lock)
-    return `Rewriting the record without the journal that is back in place failed (${error instanceof Error ? error.message : String(error)}), so the legacy database is not opened.`
+    const primary = `Rewriting the record without the journal that is back in place failed (${error instanceof Error ? error.message : String(error)}), so the legacy database is not opened.`
+    try {
+      fs.rmSync(`${paths.record}.tmp`, { force: true })
+      return primary
+    } catch (cleanup) {
+      return `${primary} Removing ${paths.record}.tmp failed too (${cleanup instanceof Error ? cleanup.message : String(cleanup)}).`
+    }
   }
 }
 

@@ -277,6 +277,24 @@ describe('two starts: a settled journal leaves the kept record before the legacy
     expect(changedRows(cut.kawaiDb)).toBe(0)
   })
 
+  test('a failed rewrite whose temp cleanup fails too still keeps the replayed journal, and the refusal names both failures', () => {
+    const home = tempHome(homes)
+    const cut = hotJournalCut(home, -2)
+    // A non-empty directory at the temp path: the rewrite cannot open it and the cleanup cannot remove it.
+    fs.mkdirSync(`${cut.record}.tmp`)
+    fs.writeFileSync(path.join(`${cut.record}.tmp`, 'blocker'), '')
+    const strayLog = path.join(home, '.agentboard', 'agentboard.log')
+    const first = resolveDataHomeUncached({ env: {}, homeDir: home, ...free, ops: faultyOps({ undoTo: [strayLog] }) })
+    expect([first.row, first.dbPath, first.refusal?.when]).toEqual(['H13', null, 'early'])
+    expect(first.refusal!.message).toContain('Rewriting the record without the journal that is back in place failed (')
+    expect(first.refusal!.message).toContain(`Removing ${cut.record}.tmp failed too (`)
+    expect(fs.existsSync(cut.legacyJournal)).toBe(true)
+    fs.rmSync(`${cut.record}.tmp`, { recursive: true })
+    const second = resolveDataHomeUncached({ env: {}, homeDir: home, ...free })
+    expect([second.row, second.dbPath, second.refusal]).toEqual(['H13', cut.kawaiDb, null])
+    expect(changedRows(cut.kawaiDb)).toBe(0)
+  })
+
   test('H10 with a hot journal and a failed rewrite of the record: refuses late, the release keeps the replayed journal, and the next start migrates', () => {
     const home = tempHome(homes)
     seedLegacyHome(home)
