@@ -157,9 +157,17 @@ function listSessionsForPrune(): ListedSession[] | null {
   return listed
 }
 
-// Literals the guard embeds in a tmux format; anything else keeps the viewer.
-const GUARD_LITERAL = /^[A-Za-z0-9_-]+$/
 const GUARD_SESSION_ID = /^\$[0-9]+$/
+
+/** A literal inside a tmux format argument: `#`, `,` and `}` are escaped with `#`. */
+function formatLiteral(value: string): string {
+  return value.replace(/[#,}]/g, (char) => `#${char}`)
+}
+
+/** A literal prefix as an fnmatch pattern (`m:`), so any name compares by bytes, not display width. */
+function prefixPattern(prefix: string): string {
+  return formatLiteral(prefix.replace(/[\\*?[\]]/g, (char) => `\\${char}`)) + '*'
+}
 
 function allOf(conditions: string[]): string {
   return conditions.reduce((left, right) => `#{&&:${left},${right}}`)
@@ -169,26 +177,28 @@ function allOf(conditions: string[]): string {
  * The `if-shell -F` condition, evaluated by the tmux server on the viewer
  * `viewerId`, under which killing it keeps every window: the viewer is still
  * an unattached member of `group` under a ws prefix and not the base, and a
- * distinct member of `group` that is not itself prunable exists now. Null
- * when a literal cannot be embedded safely, so the viewer is kept.
+ * distinct member of `group` that is not itself prunable exists now. Group,
+ * base and prefixes are escaped into the format, so any session name is
+ * guarded (review F5). Null only when `viewerId` is not a session id.
  */
 export function wsPruneGuard(viewerId: string, group: string, base: string, prefixes: string[]): string | null {
-  if (!GUARD_SESSION_ID.test(viewerId) || ![group, base, ...prefixes].every((value) => GUARD_LITERAL.test(value))) {
+  if (!GUARD_SESSION_ID.test(viewerId) || prefixes.length === 0) {
     return null
   }
+  const groupLiteral = formatLiteral(group)
   const prefixed = prefixes
-    .map((prefix) => `#{==:#{=${prefix.length}:session_name},${prefix}}`)
+    .map((prefix) => `#{m:${prefixPattern(prefix)},#{session_name}}`)
     .reduce((left, right) => `#{||:${left},${right}}`)
   const prunable = allOf([
-    `#{!=:#{session_name},${base}}`,
+    `#{!=:#{session_name},${formatLiteral(base)}}`,
     prefixed,
     '#{==:#{session_attached},0}',
     '#{==:#{session_grouped},1}',
   ])
-  const survivor = `#{?${allOf([`#{==:#{session_group},${group}}`, `#{!=:#{session_id},${viewerId}}`])},#{?${prunable},,1},}`
+  const survivor = `#{?${allOf([`#{==:#{session_group},${groupLiteral}}`, `#{!=:#{session_id},${viewerId}}`])},#{?${prunable},,1},}`
   return allOf([
     `#{==:#{session_id},${viewerId}}`,
-    `#{==:#{session_group},${group}}`,
+    `#{==:#{session_group},${groupLiteral}}`,
     prunable,
     `#{!=:#{S:${survivor}},}`,
   ])
@@ -221,7 +231,7 @@ export function pruneOrphanedWsSessions(): void {
     // surviving member at the kill itself, by the stable session id.
     const guard = wsPruneGuard(candidate.id, candidate.group!, config.tmuxSession, prefixes)
     if (!guard) {
-      logger.warn('ws_session_prune_skipped', { reason: 'unguardable_name', session: candidate.name })
+      logger.warn('ws_session_prune_skipped', { reason: 'unguardable_session_id', session: candidate.name })
       continue
     }
     try {

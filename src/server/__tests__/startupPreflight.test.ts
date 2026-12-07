@@ -107,29 +107,34 @@ describe('pruneOrphanedWsSessions — T7/T8', () => {
     ])).toEqual(['agentboard-ws-work-ws-1'])
   })
 
-  // Review F3 round 2: the kill is conditional on the server, and a name the guard cannot embed is kept.
-  test('I3: every kill runs under the server-side guard for its viewer id and group; an unguardable name is kept', () => {
+  // Review F3 round 2 and F5: the kill is conditional on the server, for every group name.
+  test('I3: every kill runs under the server-side guard for its viewer id and group, including a group named work+ops', () => {
     config.tmuxSession = 'kawai'
     config.pruneWsSessions = true
     const commands: string[][] = []
     expect(runPrune([
       ['kawai', 0, 'kawai'],
       ['kawai-ws-a', 0, 'kawai'],
-      ['odd}base', 0, 'odd}base'],
-      ['kawai-ws-b', 0, 'odd}base'],
-    ], commands)).toEqual(['kawai-ws-a'])
-    const guarded = commands.find((args) => args[1] === 'if-shell')!
-    expect(guarded.slice(0, 5)).toEqual(['tmux', 'if-shell', '-F', '-t', '$1'])
-    expect(guarded[5]).toBe(wsPruneGuard('$1', 'kawai', 'kawai', ['kawai-ws-', 'agentboard-ws-'])!)
-    expect(commands.filter((args) => args[1] === 'if-shell')).toHaveLength(1)
+      ['work+ops', 0, 'work+ops'],
+      ['agentboard-ws-review', 0, 'work+ops'],
+    ], commands)).toEqual(['kawai-ws-a', 'agentboard-ws-review'])
+    const guarded = commands.filter((args) => args[1] === 'if-shell')
+    expect(guarded.map((args) => args.slice(0, 5))).toEqual([
+      ['tmux', 'if-shell', '-F', '-t', '$1'],
+      ['tmux', 'if-shell', '-F', '-t', '$3'],
+    ])
+    expect(guarded[0]![5]).toBe(wsPruneGuard('$1', 'kawai', 'kawai', ['kawai-ws-', 'agentboard-ws-'])!)
+    expect(guarded[1]![5]).toBe(wsPruneGuard('$3', 'work+ops', 'kawai', ['kawai-ws-', 'agentboard-ws-'])!)
   })
 
-  test('the guard refuses literals it cannot embed in a tmux format', () => {
-    expect(wsPruneGuard('$1', 'kawai', 'kawai', ['kawai-ws-'])).toEqual(expect.any(String))
+  // Review F5: names are escaped into the format, never refused; only a non-id viewer is.
+  test('the guard escapes format and glob characters and refuses only a viewer that is not a session id', () => {
     expect(wsPruneGuard('kawai-ws-a', 'kawai', 'kawai', ['kawai-ws-'])).toBeNull()
-    expect(wsPruneGuard('$1', 'ka,wai', 'kawai', ['kawai-ws-'])).toBeNull()
-    expect(wsPruneGuard('$1', 'kawai', 'ka#{x}', ['kawai-ws-'])).toBeNull()
-    expect(wsPruneGuard('$1', 'kawai', 'kawai', ['kawai ws-'])).toBeNull()
+    const guard = wsPruneGuard('$1', 'a,b#}c', 'b*s', ['b*s-ws-'])!
+    expect(guard).toContain('#{==:#{session_group},a#,b###}c}')
+    expect(guard).toContain('#{!=:#{session_name},b*s}')
+    expect(guard).toContain('#{m:b\\*s-ws-*,#{session_name}}')
+    expect(wsPruneGuard('$1', 'work+ops', 'kawai', ['kawai-ws-'])).toContain('#{==:#{session_group},work+ops}')
   })
 
   test('pruning disabled kills nothing', () => {
