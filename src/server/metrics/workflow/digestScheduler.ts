@@ -95,19 +95,35 @@ export class DigestScheduler {
       this.store.setState('heartbeat', String(now))
     })()
     this.started = true
-    for (const teamId of teams) this.safe(teamId, () => this.run(teamId, now))
+    this.runAll(teams, now)
   }
 
   tick(): void {
     if (!this.started) return this.startup()
     const now = this.now()
-    for (const teamId of this.deps.teams()) this.safe(teamId, () => this.run(teamId, now))
-    this.store.setState('heartbeat', String(now))
+    this.runAll(this.deps.teams(), now, () => this.store.setState('heartbeat', String(now)))
   }
 
-  private safe(teamId: string, work: () => boolean): void {
+  /**
+   * Every team's run, then `last`, in one transaction: one commit per pass,
+   * not one per team. With hundreds of known teams, a commit each (three
+   * fsyncs in rollback-journal mode) held the event loop for many seconds a
+   * minute. Each run's own transaction nests as a savepoint, so a team whose
+   * run fails rolls back only its own writes and keeps its owed spans, as
+   * before. `onDigest` fires after the commit, for the teams that wrote.
+   */
+  private runAll(teams: string[], now: number, last?: () => void): void {
+    const wrote: string[] = []
+    this.deps.db.transaction(() => {
+      for (const teamId of teams) this.safe(teamId, () => { if (this.run(teamId, now)) wrote.push(teamId) })
+      last?.()
+    })()
+    for (const teamId of wrote) this.safe(teamId, () => this.deps.onDigest?.(teamId))
+  }
+
+  private safe(teamId: string, work: () => void): void {
     try {
-      if (work()) this.deps.onDigest?.(teamId)
+      work()
     } catch (error) {
       logger.warn('process_digest_failed', { teamId, error: error instanceof Error ? error.message : String(error) })
     }
