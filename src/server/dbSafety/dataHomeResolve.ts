@@ -16,7 +16,7 @@ import {
 } from '../dataHome'
 import { backupFileName, formatStamp, parseBackupFile } from './backupFiles'
 import { integrityCheck, writeSnapshotFileSync } from './snapshotWrite'
-import { probeDatabaseInUse, releaseExclusiveLock, takeExclusiveLock, type LockResult, type ProbeResult } from './dataHomeGuard'
+import { keepJournalOnRelease, probeDatabaseInUse, releaseExclusiveLock, takeExclusiveLock, type LockResult, type ProbeResult } from './dataHomeGuard'
 import {
   applyMoves, journalAllowsLegacy, legacyDatabaseInPlace, movedEntries, placementComplete, readRecord, realMoveOps,
   recordedJournalPlace, removeRecord, rollBackRecorded, withoutSettledJournal, writeRecord, type DataHomeRecord, type JournalPlace,
@@ -267,7 +267,7 @@ function migrateLocked(paths: Paths, options: ResolveOptions, serve: Serve, refu
   }
   const strays = applied.strays.map((stray) => `${stray.to} (belongs at ${stray.from}: ${stray.error})`).join('; ')
   if (legacyDatabaseInPlace(plan.moves, paths.legacyDb)) {
-    const settled = settleJournalInRecord(record, paths, ops)
+    const settled = settleJournalInRecord(record, paths, ops, db)
     if (settled !== null) {
       return refuse('H10', 'late', `Kawai stops: ${cause}; not put back: ${strays}. ${settled} The pre-rename backup is ${backup}; the record ${paths.record} and every entry are kept as they are`)
     }
@@ -322,7 +322,7 @@ function reconcile(record: DataHomeRecord, paths: Paths, options: ResolveOptions
     }
     if (movedEntries(record).length > 0) {
       // Something still sits at a destination: keep the record and serve the legacy home.
-      const settled = settleJournalInRecord(record, paths, ops)
+      const settled = settleJournalInRecord(record, paths, ops, guard.db)
       if (settled !== null) return withNote(refuse('H13', 'early', refusalMessage(paths, `${notes.slice(1).join('; ')}. ${settled}`, record.backup)), note)
       return withNote(serve('H13', true, notes), note)
     }
@@ -351,8 +351,11 @@ function reconcile(record: DataHomeRecord, paths: Paths, options: ResolveOptions
  * since the open that follows may replay and remove it, and a later start
  * must not read that as a journal that never came back. Null on success (or
  * nothing to drop); otherwise why the rewrite failed, and the caller refuses.
+ * On failure the record still lists the journal, so the lock's release must
+ * not delete it: the lock replayed a journal that was at the legacy path when
+ * it was taken, and closing would remove it (note-9f2fb8c3).
  */
-function settleJournalInRecord(record: DataHomeRecord, paths: Paths, ops: MoveOps): string | null {
+function settleJournalInRecord(record: DataHomeRecord, paths: Paths, ops: MoveOps, lock: Database): string | null {
   const settled = withoutSettledJournal(record, paths.legacyDb)
   if (settled === null) return null
   try {
@@ -360,6 +363,7 @@ function settleJournalInRecord(record: DataHomeRecord, paths: Paths, ops: MoveOp
     return null
   } catch (error) {
     fs.rmSync(`${paths.record}.tmp`, { force: true })
+    keepJournalOnRelease(lock)
     return `Rewriting the record without the journal that is back in place failed (${error instanceof Error ? error.message : String(error)}), so the legacy database is not opened.`
   }
 }

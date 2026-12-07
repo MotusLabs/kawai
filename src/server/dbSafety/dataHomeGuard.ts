@@ -153,6 +153,23 @@ export function takeExclusiveLock(dbPath: string): LockResult {
   }
 }
 
+/**
+ * Make the coming release keep the legacy journal file. A lock taken while a
+ * hot journal sat at the legacy path replayed it, and closing would delete
+ * the file; a record that still lists the journal must find it at the next
+ * start. PERSIST keeps the file with its header zeroed (no longer hot) and
+ * creates none. A failure leaves the ordinary release, which the next start
+ * reads as a missing journal and refuses.
+ */
+export function keepJournalOnRelease(db: Database): void {
+  try {
+    db.exec('ROLLBACK')
+    db.exec('PRAGMA journal_mode = PERSIST')
+  } catch {
+    // Fail closed: see above.
+  }
+}
+
 /** End the lock: roll back the empty transaction and close the connection. */
 export function releaseExclusiveLock(db: Database): void {
   try {

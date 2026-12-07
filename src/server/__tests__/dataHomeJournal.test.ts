@@ -8,7 +8,9 @@
 // early with the record, the backups, and every entry kept. A journal back
 // in place while the record stays (a stray elsewhere) is dropped from the
 // record before the legacy database is served, so the open that replays and
-// removes it does not make the next start refuse (note-1789ceba).
+// removes it does not make the next start refuse (note-1789ceba). When that
+// rewrite fails, the refusal keeps the journal: the lock replayed one that
+// was at the legacy path, and its release must not delete it (note-9f2fb8c3).
 import { afterEach, describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import fs from 'node:fs'
@@ -59,27 +61,35 @@ function changedRows(file: string): number {
 function hotJournalCut(home: string, k = -1) {
   seedLegacyHome(home)
   const paths = layout(home)
-  const db = new Database(paths.legacyDb)
+  seedSpilledTable(paths.legacyDb)
+  const crashed = crashAfter(home, k, () => spillHotJournal(paths))
+  return { ...paths, ...crashed }
+}
+
+/** `ROWS` committed rows of the table the interrupted transaction changes. */
+function seedSpilledTable(legacyDb: string): void {
+  const db = new Database(legacyDb)
   db.exec('CREATE TABLE rule_j (id INTEGER PRIMARY KEY, v TEXT)')
   const insert = db.prepare('INSERT INTO rule_j (v) VALUES (?)')
   db.transaction(() => { for (let i = 0; i < ROWS; i++) insert.run(`before-${'x'.repeat(200)}`) })()
   insert.finalize()
   db.close(true)
-  const crashed = crashAfter(home, k, () => {
-    const image = `${paths.legacyDb}.image`
-    const live = new Database(paths.legacyDb)
-    live.exec('PRAGMA cache_size = 1')
-    live.exec('BEGIN')
-    live.exec("UPDATE rule_j SET v = 'after'")
-    fs.copyFileSync(paths.legacyDb, image)
-    fs.copyFileSync(paths.legacyJournal, `${image}-journal`)
-    live.exec('ROLLBACK')
-    live.close(true)
-    fs.copyFileSync(image, paths.legacyDb)
-    fs.renameSync(`${image}-journal`, paths.legacyJournal)
-    fs.rmSync(image)
-  })
-  return { ...paths, ...crashed }
+}
+
+/** Leave the legacy database as a crash mid-UPDATE would: spilled pages and their hot journal. */
+function spillHotJournal(paths: ReturnType<typeof layout>): void {
+  const image = `${paths.legacyDb}.image`
+  const live = new Database(paths.legacyDb)
+  live.exec('PRAGMA cache_size = 1')
+  live.exec('BEGIN')
+  live.exec("UPDATE rule_j SET v = 'after'")
+  fs.copyFileSync(paths.legacyDb, image)
+  fs.copyFileSync(paths.legacyJournal, `${image}-journal`)
+  live.exec('ROLLBACK')
+  live.close(true)
+  fs.copyFileSync(image, paths.legacyDb)
+  fs.renameSync(`${image}-journal`, paths.legacyJournal)
+  fs.rmSync(image)
 }
 
 function backupsUnder(dir: string): string[] {
@@ -221,15 +231,58 @@ describe('two starts: a settled journal leaves the kept record before the legacy
     expect(fs.existsSync(record)).toBe(false)
   })
 
-  test('a failed rewrite of the kept record refuses before the legacy database is opened: the journal stays recorded and in place', () => {
-    const home = tempHome(homes)
-    const cut = hotJournalCut(home)
+  /** Start 1 whose record rewrite fails, then start 2 with every operation working. */
+  function rewriteFailsThenRestart(home: string, paths: ReturnType<typeof layout>, faults: { renameTo?: string }, row: 'H10' | 'H13', when: 'early' | 'late'): void {
     const strayLog = path.join(home, '.agentboard', 'agentboard.log')
-    const resolved = resolveDataHomeUncached({ env: {}, homeDir: home, ...free, ops: faultyOps({ undoTo: [strayLog], renameTo: cut.record }) })
-    expect([resolved.row, resolved.dbPath, resolved.refusal?.when]).toEqual(['H13', null, 'early'])
-    expect(resolved.refusal!.message).toContain('Rewriting the record without the journal that is back in place failed')
+    let recordWrites = 0
+    const ops = {
+      rename(from: string, to: string) {
+        if (to === paths.record && ++recordWrites > (row === 'H10' ? 1 : 0)) throw new Error('EIO: record rewrite failed')
+        faultyOps({ ...faults, undoTo: [strayLog] }).rename(from, to)
+      },
+      fsyncDir: (dir: string) => faultyOps({}).fsyncDir(dir),
+    }
+    const first = resolveDataHomeUncached({ env: {}, homeDir: home, ...free, ops })
+    expect([first.row, first.dbPath, first.refusal?.when]).toEqual([row, null, when])
+    expect(first.refusal!.message).toContain('Rewriting the record without the journal that is back in place failed')
+    expect(fs.existsSync(`${paths.record}.tmp`)).toBe(false)
+    // The record still lists the journal, so the released lock kept it at the legacy path.
+    expect(recordedMoves(paths.record).some((move) => move.from === paths.legacyJournal)).toBe(true)
+    expect(fs.existsSync(paths.legacyJournal)).toBe(true)
+    const second = resolveDataHomeUncached({ env: {}, homeDir: home, ...free })
+    expect([second.row, second.dbPath, second.refusal]).toEqual(['H13', paths.kawaiDb, null])
+    expect(changedRows(paths.kawaiDb)).toBe(0)
+  }
+
+  test('a failed rewrite of the kept record, the journal moved: refuses before the legacy database is opened, keeps the journal recorded and in place, and the next start migrates', () => {
+    const home = tempHome(homes)
+    rewriteFailsThenRestart(home, hotJournalCut(home, -1), {}, 'H13', 'early')
+  })
+
+  test('a failed rewrite of the kept record, the journal not yet moved: the lock replayed it, its release keeps the file, and the next start migrates', () => {
+    const home = tempHome(homes)
+    rewriteFailsThenRestart(home, hotJournalCut(home, -2), {}, 'H13', 'early')
+  })
+
+  test('a start killed after the lock replayed a journal not yet moved, before the record rewrite: the journal stays at the legacy path and the next start migrates', () => {
+    const home = tempHome(homes)
+    const cut = hotJournalCut(home, -2)
+    const strayLog = path.join(home, '.agentboard', 'agentboard.log')
+    const child = Bun.spawnSync([process.execPath, path.join(import.meta.dir, 'fixtures', 'dataHomeKilledAtRewrite.ts'), home, cut.record, strayLog], { env: { PATH: process.env.PATH ?? '', HOME: home }, stdout: 'pipe', stderr: 'pipe' })
+    expect([child.signalCode, child.stdout.toString()]).toEqual(['SIGKILL', ''])
     expect(recordedMoves(cut.record).some((move) => move.from === cut.legacyJournal)).toBe(true)
     expect(recordedJournalPlace(cut.moves, cut.legacyDb)).toBe('legacy')
-    expect(fs.existsSync(`${cut.record}.tmp`)).toBe(false)
+    const second = resolveDataHomeUncached({ env: {}, homeDir: home, ...free })
+    expect([second.row, second.dbPath, second.refusal]).toEqual(['H13', cut.kawaiDb, null])
+    expect(changedRows(cut.kawaiDb)).toBe(0)
+  })
+
+  test('H10 with a hot journal and a failed rewrite of the record: refuses late, the release keeps the replayed journal, and the next start migrates', () => {
+    const home = tempHome(homes)
+    seedLegacyHome(home)
+    const paths = layout(home)
+    seedSpilledTable(paths.legacyDb)
+    spillHotJournal(paths)
+    rewriteFailsThenRestart(home, paths, { renameTo: paths.kawaiDb }, 'H10', 'late')
   })
 })
