@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { crashAfter, readRows, seedLegacyHome, tempHome, tree } from './helpers/dataHomeFixture'
+import { watchOpens } from './helpers/openWatch'
 
 const PROBE = path.join(import.meta.dir, 'fixtures', 'dataHomeProbe.ts')
 const homes: string[] = []
@@ -41,20 +42,19 @@ function runProbe(mode: 'open' | 'start', home: string, extra: Record<string, st
   return { exit: run.exitCode, json, stderr: run.stderr.toString() }
 }
 
-/** Any SQLite open of an unreadable database surfaces as one of these. */
-const SQLITE_OPEN_ERROR = /SQLITE_|unable to open|database is locked|not a database/i
-
 /**
- * `startServer` with the given databases unreadable for the run: any open of
- * one would fail with an SQLite error instead of the refusal. Modes are put
- * back before the caller reads the tree.
+ * `startServer` while every open of the given databases is recorded by inotify
+ * (helpers/openWatch.ts). The files stay readable, so an open the code tried
+ * and then swallowed still succeeds and is seen; the caller has already read
+ * the tree, and the watch is armed after that read.
  */
-function startWithDatabasesUnreadable(home: string, databases: string[]): ReturnType<typeof runProbe> {
-  for (const file of databases) fs.chmodSync(file, 0o000)
+function startWatchingOpens(home: string, databases: string[]): ReturnType<typeof runProbe> & { opened: string[] } {
+  const watch = watchOpens(databases)
   try {
-    return runProbe('start', home)
+    const run = runProbe('start', home)
+    return { ...run, opened: watch.opened() }
   } finally {
-    for (const file of databases) fs.chmodSync(file, 0o600)
+    watch.close()
   }
 }
 
@@ -131,10 +131,9 @@ describe('default-mode rows through startup, config.ts, and initDatabase', () =>
     const preRename = path.join(kawai, 'backups', 'kawai-20261201T000000000Z-pre-rename.db')
     fs.writeFileSync(preRename, 'backup bytes')
     const before = tree(home)
-    const { exit, json, stderr } = startWithDatabasesUnreadable(home, [path.join(kawai, 'kawai.db')])
-    expect([exit, json]).toEqual([1, null])
+    const { exit, json, stderr, opened } = startWatchingOpens(home, [path.join(kawai, 'kawai.db'), preRename])
+    expect([exit, json, opened]).toEqual([1, null, []])
     expect(stderr).toContain(`the newest pre-rename backup ${preRename}`)
-    expect(stderr).not.toMatch(SQLITE_OPEN_ERROR)
     expect(stderr).toContain(path.join(kawai, '.data-home-migration.json'))
     expect(stderr).toContain(`${path.join(kawai, 'kawai.db')} (present)`)
     expect(stderr).toContain(`${path.join(home, '.agentboard', 'agentboard.db')} (absent)`)
@@ -154,13 +153,12 @@ describe('default-mode rows through startup, config.ts, and initDatabase', () =>
     const movedBackup = path.join(home, '.kawai', 'backups', path.basename(crashed.backup).replace(/^agentboard-/, 'kawai-'))
     expect(fs.existsSync(movedBackup)).toBe(true)
     const before = tree(home)
-    const { exit, json, stderr } = startWithDatabasesUnreadable(home, [kawaiDb, legacyDb])
-    expect([exit, json]).toEqual([1, null])
+    const { exit, json, stderr, opened } = startWatchingOpens(home, [kawaiDb, legacyDb, movedBackup])
+    expect([exit, json, opened]).toEqual([1, null, []])
     for (const needle of [`Migration record: ${crashed.record}`, `${kawaiDb} (present)`, `${legacyDb} (present)`,
       `the record's pre-rename backup ${crashed.backup}`, `the newest pre-rename backup ${movedBackup}`]) {
       expect({ needle, found: stderr.includes(needle) }).toEqual({ needle, found: true })
     }
-    expect(stderr).not.toMatch(SQLITE_OPEN_ERROR)
     // Nothing moved, opened, or created: both databases, the record, and every other entry are as they were.
     expect(tree(home)).toEqual(before)
   })
