@@ -211,5 +211,5 @@ describe('property PH: no loss, single location (default mode)', () => {
     }
     // The seeds reach the roll-forward, the roll-back, and a fresh migration.
     if (total === CASES) for (const reached of ['H12->H12', 'H13->H13', 'H7|H8->H8']) expect([...seen]).toContain(reached)
-  })
+  }, 180_000) // 200 cases take about 9 s alone and 25 s at 50 cases under a loaded 4-worker check
 })
