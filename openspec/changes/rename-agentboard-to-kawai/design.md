@@ -210,7 +210,7 @@ All 35 original task ids at `f52963d0`, each mapped once.
 | 7.2 | moved; the final residual-name sweep needs every compat site to exist; `ChatSessionDriver.ts` reference retargeted | 6.4 |
 | 8.2 | kept | 6.5 |
 | 8.3 | **retired** — all three named changes are archived (see inventory); replaced by the archive-time re-derivation check for shared requirements | 6.6 |
-| 9.1 | replaced by the final campaign (clean committed pinned Bun 1.4.3 `bun run check --full-properties`, current verifier) | 6.7 |
+| 9.1 | replaced by the final campaign (clean committed `bun run check --full-properties` under the Bun version `.bun-version` declares, current verifier) | 6.7 |
 
 New tasks without an old id: 1.7, 2.2, 3.10, 4.6, 5.11, 6.8 (group
 checkpoints), 3.1 (blind second reading), 3.6 (crash reconciliation and its
@@ -540,6 +540,7 @@ byte. Seed `0x4b415735`; 100 cases. Bound: I5 holds whenever the undo renames su
 - `src/server/config.ts`
 - `src/server/db.ts`
 - `src/server/bootstrap.ts`
+- `src/server/logger.ts`
 - `src/server/dbSafety/**`
 - `src/server/chat/**`
 - `src/server/routes/**`
@@ -580,7 +581,7 @@ byte. Seed `0x4b415735`; 100 cases. Bound: I5 holds whenever the undo renames su
 - V2: At least one oracle test per group runs through the production composition (the real `config.ts`/`db.ts` load, the client entry, `SessionManager.ensureSession`, the updater flow, the installer scripts against fixture homes), and its mutant removes that wiring.
 - V3: The fixture-gated e2e coverage runs only through the private CI fixture path (listed by `scripts/e2e-fixture-specs.ts`; disposable checkout, database, and spare port with CI's fixture setup); `bun run test:e2e` is never run.
 - V4: The disposable rehearsals (tasks 4.5, 5.10) record their HOME, socket, build path outside `node_modules`, and local release server, and assert the A4–A7 outcomes.
-- V5: The result's head carries a clean committed pinned Bun 1.4.3 `bun run check --full-properties` pass, a zero-unresolved literal citation preflight, and `scripts/verify-result.ts` on that commit.
+- V5: The result's head carries a clean committed `bun run check --full-properties` pass under the Bun version that `.bun-version` declares at that commit (1.4.5 at 88169c3a), a zero-unresolved literal citation preflight, and `scripts/verify-result.ts` on that commit.
 
 ### Excluded
 - X1: Cutting over the owner's live install (its data directory, database, service unit, chat-env wiring, or the tmux session hosting live agents) — owner-only.
