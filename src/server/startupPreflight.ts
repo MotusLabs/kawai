@@ -6,6 +6,9 @@
 // only while its session group keeps a member that is not being pruned: an
 // independent session under a ws prefix, or a viewer whose group has no
 // surviving member, owns windows nothing else keeps and is left alone (I3).
+// The tmux server itself checks that condition and kills in one step
+// (`if-shell -F`), so a group change after the listing never makes the kill
+// take the last holder of a group's windows.
 import { config } from './config'
 import type { SessionDatabase } from './db'
 import { logger } from './logger'
@@ -154,6 +157,43 @@ function listSessionsForPrune(): ListedSession[] | null {
   return listed
 }
 
+// Literals the guard embeds in a tmux format; anything else keeps the viewer.
+const GUARD_LITERAL = /^[A-Za-z0-9_-]+$/
+const GUARD_SESSION_ID = /^\$[0-9]+$/
+
+function allOf(conditions: string[]): string {
+  return conditions.reduce((left, right) => `#{&&:${left},${right}}`)
+}
+
+/**
+ * The `if-shell -F` condition, evaluated by the tmux server on the viewer
+ * `viewerId`, under which killing it keeps every window: the viewer is still
+ * an unattached member of `group` under a ws prefix and not the base, and a
+ * distinct member of `group` that is not itself prunable exists now. Null
+ * when a literal cannot be embedded safely, so the viewer is kept.
+ */
+export function wsPruneGuard(viewerId: string, group: string, base: string, prefixes: string[]): string | null {
+  if (!GUARD_SESSION_ID.test(viewerId) || ![group, base, ...prefixes].every((value) => GUARD_LITERAL.test(value))) {
+    return null
+  }
+  const prefixed = prefixes
+    .map((prefix) => `#{==:#{=${prefix.length}:session_name},${prefix}}`)
+    .reduce((left, right) => `#{||:${left},${right}}`)
+  const prunable = allOf([
+    `#{!=:#{session_name},${base}}`,
+    prefixed,
+    '#{==:#{session_attached},0}',
+    '#{==:#{session_grouped},1}',
+  ])
+  const survivor = `#{?${allOf([`#{==:#{session_group},${group}}`, `#{!=:#{session_id},${viewerId}}`])},#{?${prunable},,1},}`
+  return allOf([
+    `#{==:#{session_id},${viewerId}}`,
+    `#{==:#{session_group},${group}}`,
+    prunable,
+    `#{!=:#{S:${survivor}},}`,
+  ])
+}
+
 export function pruneOrphanedWsSessions(): void {
   if (!config.pruneWsSessions) {
     return
@@ -170,32 +210,34 @@ export function pruneOrphanedWsSessions(): void {
   const hasSurvivor = (listed: ListedSession[], session: ListedSession) =>
     listed.some((other) => other.id !== session.id && other.group === session.group && !isCandidate(other))
 
-  const initial = listSessionsForPrune()
-  if (!initial) {
+  const listed = listSessionsForPrune()
+  if (!listed) {
     return
   }
   let pruned = 0
 
-  for (const candidate of initial.filter(isCandidate)) {
-    // Decide each kill on a fresh snapshot (a base may have gone since the
-    // first listing, I3) and kill by the stable session id, so a session
-    // recreated under the same name is never the target.
-    const current = listSessionsForPrune()
-    if (!current) {
-      break
+  for (const candidate of listed.filter((session) => isCandidate(session) && hasSurvivor(listed, session))) {
+    // The listing only proposes; the server re-checks the viewer and a
+    // surviving member at the kill itself, by the stable session id.
+    const guard = wsPruneGuard(candidate.id, candidate.group!, config.tmuxSession, prefixes)
+    if (!guard) {
+      logger.warn('ws_session_prune_skipped', { reason: 'unguardable_name', session: candidate.name })
+      continue
     }
-    const session = current.find(({ id }) => id === candidate.id)
-    if (!session || !isCandidate(session) || !hasSurvivor(current, session)) continue
     try {
-      const killResult = Bun.spawnSync(['tmux', 'kill-session', '-t', session.id], {
+      const killResult = Bun.spawnSync(
+        ['tmux', 'if-shell', '-F', '-t', candidate.id, guard, `kill-session -t '${candidate.id}'`],
+        { stdout: 'pipe', stderr: 'pipe', timeout: config.tmuxTimeoutMs },
+      )
+      if (killResult.signalCode === 'SIGTERM' || killResult.exitCode !== 0) {
+        continue
+      }
+      const gone = Bun.spawnSync(['tmux', 'has-session', '-t', candidate.id], {
         stdout: 'pipe',
         stderr: 'pipe',
         timeout: config.tmuxTimeoutMs,
       })
-      if (killResult.signalCode === 'SIGTERM' || killResult.exitCode === null) {
-        continue
-      }
-      if (killResult.exitCode === 0) {
+      if (gone.exitCode === 1) {
         pruned += 1
       }
     } catch {

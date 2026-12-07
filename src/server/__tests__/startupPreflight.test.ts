@@ -4,11 +4,11 @@
 // killed while their session group keeps a member that is not pruned;
 // attached ones, base sessions (the configured base even under a ws prefix),
 // other names, ungrouped (independent) ws-named sessions, and viewers whose
-// group has no surviving member in a listing taken just before the kill never
-// are (I3). Kills target the stable session id.
+// group has no surviving member never are (I3). Each kill runs under the
+// server-side guard (`wsPruneGuard`) for the viewer's stable session id.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { config } from '../config'
-import { pruneOrphanedWsSessions } from '../startupPreflight'
+import { pruneOrphanedWsSessions, wsPruneGuard } from '../startupPreflight'
 import { TMUX_FIELD_SEPARATOR } from '../tmuxFormat'
 
 const bunAny = Bun as typeof Bun & { spawnSync: typeof Bun.spawnSync }
@@ -26,28 +26,28 @@ type Row = [string, number, string | null]
 
 /**
  * Rows of `[name, attached, group]`; a null group lists the session ungrouped,
- * and a session's id is `$` plus its name. The first `list-sessions` returns
- * `sessions`; call n (1-based) returns `later[n - 1]`, else the last listing.
- * Returns the names of the killed sessions, mapped back from the kill target.
+ * and a session's id is `$` plus its row index. Returns the names of the
+ * sessions the prune asked the server to kill under its guard (the mock's
+ * server always lets the guard pass; the real guard runs on a private socket
+ * in tmuxSessionRename.integration.test.ts).
  */
-function runPrune(sessions: Row[], later: Row[][] = []): string[] {
+function runPrune(sessions: Row[], commands: string[][] = []): string[] {
   const killed: string[] = []
-  const listings = [sessions, ...later]
-  let lists = 0
-  const render = (rows: Row[]) => rows
-    .map(([name, attached, group]) => [`$${name}`, name, String(attached), group === null ? '0' : '1', group ?? ''].join(TMUX_FIELD_SEPARATOR))
+  const listing = sessions
+    .map(([name, attached, group], index) => [`$${index}`, name, String(attached), group === null ? '0' : '1', group ?? ''].join(TMUX_FIELD_SEPARATOR))
     .join('\n')
   bunAny.spawnSync = ((args: string[]) => {
+    commands.push(args)
     const subcommand = args[1] === '-u' ? args[2] : args[1]
-    if (subcommand === 'kill-session') {
+    if (subcommand === 'kill-session') throw new Error('an unguarded kill-session')
+    if (subcommand === 'if-shell') {
       const target = args[args.indexOf('-t') + 1]!
-      expect(target.startsWith('$')).toBe(true)
-      killed.push(target.slice(1))
+      expect(args.at(-1)).toBe(`kill-session -t '${target}'`)
+      killed.push(sessions[Number(target.slice(1))]![0])
     }
-    const listing = subcommand === 'list-sessions' ? render(listings[Math.min(lists++, listings.length - 1)]!) : ''
     return {
-      exitCode: 0,
-      stdout: Buffer.from(listing),
+      exitCode: subcommand === 'has-session' ? 1 : 0,
+      stdout: Buffer.from(subcommand === 'list-sessions' ? listing : ''),
       stderr: Buffer.from(''),
     } as ReturnType<typeof Bun.spawnSync>
   }) as typeof Bun.spawnSync
@@ -107,22 +107,29 @@ describe('pruneOrphanedWsSessions — T7/T8', () => {
     ])).toEqual(['agentboard-ws-work-ws-1'])
   })
 
-  // Review F3 round 2: each kill is decided on a fresh listing, never the first snapshot (I3).
-  test('I3: a base that disappears after the first listing keeps its last viewer; a viewer gone or reattached meanwhile is skipped', () => {
+  // Review F3 round 2: the kill is conditional on the server, and a name the guard cannot embed is kept.
+  test('I3: every kill runs under the server-side guard for its viewer id and group; an unguardable name is kept', () => {
     config.tmuxSession = 'kawai'
     config.pruneWsSessions = true
-    expect(runPrune(
-      [['kawai', 0, 'kawai'], ['agentboard-ws-viewer', 0, 'kawai']],
-      [[['agentboard-ws-viewer', 0, 'kawai']]],
-    )).toEqual([])
-    expect(runPrune(
-      [['kawai', 0, 'kawai'], ['kawai-ws-a', 0, 'kawai'], ['kawai-ws-b', 0, 'kawai'], ['kawai-ws-c', 0, 'kawai']],
-      [
-        [['kawai', 0, 'kawai'], ['kawai-ws-a', 1, 'kawai'], ['kawai-ws-b', 0, 'kawai'], ['kawai-ws-c', 0, 'kawai']],
-        [['kawai', 0, 'kawai'], ['kawai-ws-a', 1, 'kawai'], ['kawai-ws-c', 0, 'kawai']],
-        [['kawai', 0, 'kawai'], ['kawai-ws-a', 1, 'kawai'], ['kawai-ws-c', 0, 'kawai']],
-      ],
-    )).toEqual(['kawai-ws-c'])
+    const commands: string[][] = []
+    expect(runPrune([
+      ['kawai', 0, 'kawai'],
+      ['kawai-ws-a', 0, 'kawai'],
+      ['odd}base', 0, 'odd}base'],
+      ['kawai-ws-b', 0, 'odd}base'],
+    ], commands)).toEqual(['kawai-ws-a'])
+    const guarded = commands.find((args) => args[1] === 'if-shell')!
+    expect(guarded.slice(0, 5)).toEqual(['tmux', 'if-shell', '-F', '-t', '$1'])
+    expect(guarded[5]).toBe(wsPruneGuard('$1', 'kawai', 'kawai', ['kawai-ws-', 'agentboard-ws-'])!)
+    expect(commands.filter((args) => args[1] === 'if-shell')).toHaveLength(1)
+  })
+
+  test('the guard refuses literals it cannot embed in a tmux format', () => {
+    expect(wsPruneGuard('$1', 'kawai', 'kawai', ['kawai-ws-'])).toEqual(expect.any(String))
+    expect(wsPruneGuard('kawai-ws-a', 'kawai', 'kawai', ['kawai-ws-'])).toBeNull()
+    expect(wsPruneGuard('$1', 'ka,wai', 'kawai', ['kawai-ws-'])).toBeNull()
+    expect(wsPruneGuard('$1', 'kawai', 'ka#{x}', ['kawai-ws-'])).toBeNull()
+    expect(wsPruneGuard('$1', 'kawai', 'kawai', ['kawai ws-'])).toBeNull()
   })
 
   test('pruning disabled kills nothing', () => {

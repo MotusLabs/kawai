@@ -9,14 +9,15 @@
 // child launched on the same private socket, kills a grouped viewer whose
 // base keeps its windows and never an independent or orphaned windowed
 // session under a ws prefix, a configured base under a ws prefix, or the last
-// holder of a group whose base goes away after the first listing (T7, T8, I3).
+// holder of a group whose base goes away after the prune's listing; the
+// server-side guard is checked directly on the same socket (T7, T8, I3).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { SessionManager } from '../SessionManager'
 import { config } from '../config'
 import { initDatabase } from '../db'
-import { ensureManagedSessionAtStartup } from '../startupPreflight'
+import { ensureManagedSessionAtStartup, wsPruneGuard } from '../startupPreflight'
 import { createTmuxTmpDir, isTmuxAvailable } from './testEnvironment'
 
 const tmuxAvailable = isTmuxAvailable()
@@ -186,18 +187,46 @@ if (!tmuxAvailable) {
       expect(output).not.toContain('ws_sessions_pruned')
     })
 
-    // Review F3 round 2: a base gone after the first listing leaves its viewer as the last holder.
-    test('I3: a viewer whose base disappears after the first listing keeps the windows', () => {
+    // Review F3 round 2: the survivor removed after the prune's final client-side listing.
+    test('I3: a viewer whose base disappears after the final listing, just before the kill, keeps the windows', () => {
       for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
       tmux('new-session', '-d', '-s', 'kawai', '-n', 'owned-window', 'sleep 600')
       tmux('new-session', '-d', '-s', 'agentboard-ws-viewer', '-t', '=kawai')
       expect(tmux('display-message', '-p', '-t', '=kawai', '#{socket_path}').startsWith(tmuxTmpDir)).toBe(true)
 
-      const output = runProbe('kawai', '--kill-after-first-list', 'kawai')
+      const output = runProbe('kawai', '--kill-before-kill', 'kawai')
 
       expect(sessions()).toEqual(['agentboard-ws-viewer'])
       expect(tmux('list-windows', '-t', '=agentboard-ws-viewer', '-F', '#{window_name}')).toBe('owned-window')
       expect(output).not.toContain('ws_sessions_pruned')
+    })
+
+    // Review F3 round 2: the server evaluates the guard and kills in one step, on its current sessions.
+    test('the server-side guard kills a viewer only while a distinct non-prunable member of its group holds the windows', () => {
+      for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
+      const prefixes = ['kawai-ws-', 'agentboard-ws-']
+      const id = (name: string) => tmux('display-message', '-p', '-t', `${name}:`, '#{session_id}')
+      const guardedKill = (viewer: string, group: string, base = 'kawai') => {
+        const viewerId = id(viewer)
+        tmux('if-shell', '-F', '-t', viewerId, wsPruneGuard(viewerId, group, base, prefixes)!, `kill-session -t '${viewerId}'`)
+        return sessions()
+      }
+      tmux('new-session', '-d', '-s', 'kawai', '-n', 'owned-window', 'sleep 600')
+      tmux('new-session', '-d', '-s', 'kawai-ws-a', '-t', '=kawai')
+      tmux('new-session', '-d', '-s', 'agentboard-ws-b', '-t', '=kawai')
+      expect(tmux('display-message', '-p', '-t', 'kawai:', '#{socket_path}').startsWith(tmuxTmpDir)).toBe(true)
+
+      // A wrong group, or the configured base itself, is never killed.
+      expect(guardedKill('kawai-ws-a', 'other')).toEqual(['agentboard-ws-b', 'kawai', 'kawai-ws-a'])
+      expect(guardedKill('kawai', 'kawai')).toEqual(['agentboard-ws-b', 'kawai', 'kawai-ws-a'])
+      // The positive case: the base survives and keeps the windows.
+      expect(guardedKill('kawai-ws-a', 'kawai')).toEqual(['agentboard-ws-b', 'kawai'])
+      // The survivor is removed after the listing: the remaining viewer holds the windows and is kept.
+      tmux('new-session', '-d', '-s', 'kawai-ws-c', '-t', '=kawai')
+      tmux('kill-session', '-t', '=kawai')
+      expect(guardedKill('agentboard-ws-b', 'kawai')).toEqual(['agentboard-ws-b', 'kawai-ws-c'])
+      expect(guardedKill('kawai-ws-c', 'kawai')).toEqual(['agentboard-ws-b', 'kawai-ws-c'])
+      expect(tmux('list-windows', '-t', 'kawai-ws-c:', '-F', '#{window_name}')).toBe('owned-window')
     })
   })
 }

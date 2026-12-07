@@ -4,25 +4,27 @@
 // without an `env` option, so the child's tmux calls reach the socket its
 // launch environment names, never the owner's server (I4).
 //
-// With `--kill-after-first-list <name>`, the probe kills that session on the
-// same private socket right after the prune's first `list-sessions` returns,
-// so the prune's later decisions race a group change (review F3, I3).
+// With `--kill-before-kill <name>`, the probe kills that session on the same
+// private socket just before the prune's first destructive tmux command
+// (`if-shell` or `kill-session`) runs, after every client-side listing, so
+// only a guard inside the destructive command can see the group change
+// (review F3, I3).
 import { pruneOrphanedWsSessions } from '../../startupPreflight'
 
-const flag = process.argv.indexOf('--kill-after-first-list')
+const flag = process.argv.indexOf('--kill-before-kill')
 const raced = flag >= 0 ? process.argv[flag + 1] : undefined
 if (raced) {
   const bun = Bun as typeof Bun & { spawnSync: typeof Bun.spawnSync }
   const spawnSync = bun.spawnSync
-  let lists = 0
+  let fired = false
   bun.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
-    const result = spawnSync(...args)
     const argv = args[0] as string[]
-    if (argv.includes('list-sessions') && lists++ === 0) {
+    if (!fired && (argv.includes('if-shell') || argv.includes('kill-session'))) {
+      fired = true
       const killed = spawnSync(['tmux', 'kill-session', '-t', `=${raced}`], { stdout: 'pipe', stderr: 'pipe' })
       if (killed.exitCode !== 0) throw new Error(`probe could not kill ${raced}`)
     }
-    return result
+    return spawnSync(...args)
   }) as typeof Bun.spawnSync
 }
 
