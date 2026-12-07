@@ -12,8 +12,13 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Pull requests run the quality gates and e2e. A push to master merges a
+# pull request whose CI already ran those on the merge result, so it runs only
+# what pull requests skip: the coverage pass and its artifact
+# (ci-push-coverage-only).
 jobs:
   ci:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -33,31 +38,42 @@ jobs:
       - name: Type check
         run: bun run typecheck
 
+      # test:ci also covers the isolated files the coverage run skips.
       - name: Test
         run: bun run test:ci
-
-      # Pull requests run the unit suite once (test:ci also covers the isolated
-      # files the coverage run skips); master pushes add the coverage pass and
-      # the artifact. The upload keeps always() so a failed suite still leaves
-      # its coverage behind — but only on push.
-      - name: Test (coverage)
-        if: github.event_name == 'push'
-        run: bun run test:coverage
-
-      - name: Upload coverage artifact
-        if: always() && github.event_name == 'push'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: coverage-lcov
-          path: coverage/lcov.info
 
       - name: Build
         run: bun run build
 
+  # Pushes only. The upload keeps always() so a failed pass still leaves its
+  # coverage behind; coverage gates nothing.
+  coverage:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: ./.github/actions/setup-bun
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test (coverage)
+        run: bun run test:coverage
+
+      - name: Upload coverage artifact
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: coverage-lcov
+          path: coverage/lcov.info
+          retention-days: 7
+
   # Pull requests whose every changed path is documentation (the same rule the
   # pre-commit hook uses, scripts/docs-only-changes.sh) skip e2e: the suite
   # cannot be affected by them, and its slow serial run only adds noise.
-  # Pushes to master/main always run it.
+  # Pushes to master/main skip e2e: their pull request ran it.
   changes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -89,9 +105,9 @@ jobs:
 
   e2e:
     needs: changes
-    # Runs on pushes (changes skipped) and on PRs unless changes said
-    # docs-only; a failed or cancelled classification still runs e2e.
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    # Runs on PRs unless changes said docs-only; a failed or cancelled
+    # classification still runs e2e.
+    if: ${{ github.event_name == 'pull_request' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     # Pin browser CI to an OS supported by locked Playwright 1.57.
     runs-on: ubuntu-24.04
     timeout-minutes: 25
