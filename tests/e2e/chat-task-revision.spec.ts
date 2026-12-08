@@ -79,7 +79,7 @@ function seedUncertainRevisionNotice(taskId: string, revisionNumber: number) {
     const db = new Database(dbPath);
     db.exec('PRAGMA busy_timeout = 5000');
     const mail = new MailboxStore(db);
-    const assignments = new AssignmentStore(db);
+    const assignments = new AssignmentStore(db, mail);
     const tasks = new TaskStore(db, mail, assignments);
     await retryOnSqliteBusy(() => db.transaction(() => {
       const task = tasks.get(taskId);
@@ -88,7 +88,7 @@ function seedUncertainRevisionNotice(taskId: string, revisionNumber: number) {
       if (!revision) throw new Error('Revision not found: ' + revisionNumber);
       const sent = tasks.notices!.write(task, revision, {
         requestKey: 'seed-uncertain-' + crypto.randomUUID(),
-        sender: { actor: { kind: 'human', sessionId: null }, fromGroup: null, originPath: null },
+        sender: { actor: { kind: 'human', sessionId: null }, fromGroup: null, originPath: task.teamId },
         sessionExists: () => true,
       });
       if (sent.length !== 1) throw new Error('Expected 1 notice holder, got ' + sent.length);
