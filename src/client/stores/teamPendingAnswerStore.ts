@@ -18,6 +18,7 @@ import type { SendClientMessage } from '@shared/types'
 import { useSessionStore } from './sessionStore'
 import { useTeamPlanStore } from './teamPlanStore'
 import { useTeamWorkspaceDataStore } from './teamWorkspaceDataStore'
+import { newClientId } from '../utils/clientId'
 
 /** The undo window before a scheduled answer is sent. */
 export const UNDO_WINDOW_MS = 10_000
@@ -96,7 +97,7 @@ export const useTeamPendingAnswerStore = create<PendingAnswerState>((set, get) =
     notice: null,
     schedule: (draft, sendMessage, now = Date.now()) => {
       stop()
-      const pending: PendingAnswer = { draft, commandId: crypto.randomUUID(), deadline: now + UNDO_WINDOW_MS }
+      const pending: PendingAnswer = { draft, commandId: newClientId(), deadline: now + UNDO_WINDOW_MS }
       set({ pending, kept: null, notice: null })
       const offSession = useSessionStore.subscribe(check)
       const offPlans = useTeamPlanStore.subscribe(check)
@@ -109,7 +110,7 @@ export const useTeamPendingAnswerStore = create<PendingAnswerState>((set, get) =
         if (current !== pending) return
         stop()
         set({ pending: null })
-        const requestId = crypto.randomUUID()
+        const requestId = newClientId()
         useTeamPlanStore.getState().begin(draft.teamPath, requestId, 'decide')
         sendMessage({
           type: 'team-plan-decide', teamPath: draft.teamPath, requestId, planId: draft.planId, cardId: draft.cardId,

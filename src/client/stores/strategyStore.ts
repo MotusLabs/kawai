@@ -15,6 +15,7 @@ import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { ProductStrategy, StrategyContent, StrategyDetail, StrategyDraft } from '@shared/productStrategy'
 import type { StrategyImpactDetail } from '@shared/strategyImpact'
+import { newClientId } from '../utils/clientId'
 
 export type StrategyAction = 'save' | 'submit' | 'approve' | 'withdraw' | 'decide' | 'request'
 
@@ -139,11 +140,11 @@ export const useStrategyStore = create<StrategyState>(set => ({
     pending: { ...state.views[teamKey]?.pending, [requestId]: action }, error: null, conflict: null, impactError: null, impactNotice: null,
   })),
   armImpact: (teamKey, slot) => set(state => update(state, teamKey, {
-    impactCommands: { ...state.views[teamKey]?.impactCommands, [slot]: { commandId: crypto.randomUUID(), payload: null } },
+    impactCommands: { ...state.views[teamKey]?.impactCommands, [slot]: { commandId: newClientId(), payload: null } },
     impactError: null,
   })),
   impactCommand: (teamKey, slot, payload, requestId) => {
-    let commandId: string = crypto.randomUUID()
+    let commandId: string = newClientId()
     set(state => {
       const view = state.views[teamKey]
       if (!view?.open) return state

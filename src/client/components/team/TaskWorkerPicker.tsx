@@ -9,6 +9,7 @@ import { useEffect, useRef } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import type { CapacityGroup, CapacityProvider, CapacityWorker } from '@shared/teamCapacity'
 import { useTeamTaskStore } from '../../stores/teamTaskStore'
+import { newClientId } from '../../utils/clientId'
 
 const time = (iso: string) => new Date(iso).toLocaleString()
 
@@ -52,7 +53,7 @@ export function TaskWorkerPicker({ teamPath, group, value, onChange, sendMessage
   // and cooldowns move, and a team switch must never show another team's.
   useEffect(() => {
     if (!connected || !group) return
-    send.current({ type: 'team-task-capacity', teamPath, requestId: crypto.randomUUID() })
+    send.current({ type: 'team-task-capacity', teamPath, requestId: newClientId() })
   }, [teamPath, group, connected])
   if (!group) return null
   const counted = capacity?.groups.find(candidate => candidate.id === group)

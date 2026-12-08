@@ -8,6 +8,7 @@
 // brings releases what was still pending for that team.
 import { create } from 'zustand'
 import type { SendClientMessage, ServerMessage } from '@shared/types'
+import { newClientId } from '../utils/clientId'
 
 type ThresholdResult = Extract<ServerMessage, { type: 'team-workspace-rework-threshold-result' }>
 type AckResult = Extract<ServerMessage, { type: 'team-workspace-rework-ack-result' }>
@@ -37,7 +38,7 @@ export const useTeamReworkStore = create<ReworkState>((set, get) => ({
   acknowledge: (send, teamKey, taskId, rounds, note = '') => {
     const previous = get().acks[teamKey]?.[taskId]
     const same = previous && !previous.done && previous.rounds === rounds && previous.note === note.trim()
-    const commandId = same ? previous.commandId : crypto.randomUUID()
+    const commandId = same ? previous.commandId : newClientId()
     const ack: ReworkAck = { commandId, taskId, rounds, note: note.trim(), pending: true, error: null, done: false }
     set(state => ({ acks: { ...state.acks, [teamKey]: { ...state.acks[teamKey], [taskId]: ack } } }))
     send({ type: 'team-workspace-rework-ack', teamPath: teamKey, commandId, taskId, rounds, ...(ack.note ? { note: ack.note } : {}) })

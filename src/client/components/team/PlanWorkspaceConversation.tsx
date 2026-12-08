@@ -48,6 +48,7 @@ import {
 } from '../../stores/planWorkspaceScopeStore'
 import ChatSurface from '../chat/ChatSurface'
 import { transferBindingsOnReset } from '../../utils/planWorkspaceResetTransfer'
+import { newClientId } from '../../utils/clientId'
 
 const ROLE_LABELS: Record<PlanWorkspaceRole, string> = { architect: 'Architect', lead: 'Lead' }
 const AVAILABILITY_LABELS: Record<WorkspaceBindingView['availability'], string> = {
@@ -126,11 +127,11 @@ export default function PlanWorkspaceConversation({ teamPath, sessions, connecte
   const ownRequests = useRef(new Set<string>())
   const bindRole = (target: PlanWorkspaceRole, sessionId: string, expectedVersion: number | null) => {
     if (!connected) return
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     ownRequests.current.add(requestId)
     setBindError(null)
     sendMessage({
-      type: 'team-plan-workspace-bind', teamPath, requestId, commandId: crypto.randomUUID(),
+      type: 'team-plan-workspace-bind', teamPath, requestId, commandId: newClientId(),
       role: target, sessionId, expectedVersion,
     })
   }

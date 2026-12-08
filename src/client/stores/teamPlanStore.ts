@@ -41,6 +41,7 @@ import type { ImpactGate, PlanImpact } from '@shared/strategyImpact'
 import type { PlanRevisionValidation } from '@shared/planValidation'
 import type { PlanIntegrationView, PromotionPreview } from '@shared/planIntegration'
 import type { ApplyPreview, HoldView, PauseView } from '@shared/planRevisionControl'
+import { newClientId } from '../utils/clientId'
 
 export type PlanAction = 'approve' | 'withdraw' | 'finish' | 'reopen' | 'validate' | 'assess' | 'decide' | 'override' | 'start' | 'stop' | 'retry' | 'preview' | 'promote' | 'cancel-promotion'
   | 'hold-place' | 'hold-release' | 'hold-extend' | 'pause' | 'pause-resolve' | 'apply' | 'approve-publication'
@@ -251,10 +252,10 @@ export const useTeamPlanStore = create<PlanState>(set => ({
   arm: (teamKey, slot) => set(state => {
     const view = state.views[teamKey]
     if (!view?.open) return state
-    return update(state, teamKey, { commands: { ...view.commands, [slot]: { commandId: crypto.randomUUID(), payload: null } } })
+    return update(state, teamKey, { commands: { ...view.commands, [slot]: { commandId: newClientId(), payload: null } } })
   }),
   command: (teamKey, slot, payload, requestId) => {
-    let commandId: string = crypto.randomUUID()
+    let commandId: string = newClientId()
     set(state => {
       const view = state.views[teamKey]
       if (!view?.open) return state
@@ -305,11 +306,11 @@ export const useTeamPlanStore = create<PlanState>(set => ({
       const intent = previous?.intent ?? {
         type: 'team-plan-approve-publication', teamPath, planId, cardId,
         expectedHandoffId: review.link.handoffId, expectedBindingHash: review.link.bindingHash,
-        rationale: rationale.trim() || null, commandId: crypto.randomUUID(),
+        rationale: rationale.trim() || null, commandId: newClientId(),
       }
       if (intent.teamPath !== teamPath || intent.planId !== planId || intent.expectedHandoffId !== review.link.handoffId ||
           intent.expectedBindingHash !== review.link.bindingHash) return state
-      const requestId = crypto.randomUUID()
+      const requestId = newClientId()
       command = { ...intent, requestId }
       return update(state, teamPath, {
         pending: { ...view.pending, [requestId]: 'approve-publication' },

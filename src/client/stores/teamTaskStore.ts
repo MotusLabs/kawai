@@ -15,6 +15,7 @@ import type { ServerMessage } from '@shared/types'
 import type { SessionDirectoryEntry } from '@shared/team'
 import type { HumanTaskDetail, TaskDispatchPreview, TaskTargetOptions, TeamTaskSummary } from '@shared/teamTasks'
 import type { TeamCapacityAnswer } from '@shared/teamCapacity'
+import { newClientId } from '../utils/clientId'
 
 export type TaskAction = 'create' | 'create-assign' | 'assign' | 'draft' | 'publish' | 'notify' | 'note' | 'status' | 'handoff' | 'accept' | 'release' | 'recheck' | 'decide-dispute'
 
@@ -202,7 +203,7 @@ export const useTeamTaskStore = create<TaskState>(set => ({
     pending: { ...state.views[teamKey]?.pending, [requestId]: action }, error: null,
   })),
   command: (teamKey, slot, payload, requestId) => {
-    let requestKey: string = crypto.randomUUID()
+    let requestKey: string = newClientId()
     set(state => {
       const view = state.views[teamKey]
       if (!view?.open) return state
@@ -224,7 +225,7 @@ export const useTeamTaskStore = create<TaskState>(set => ({
     const view = state.views[teamKey]
     if (!view?.open) return state
     return { views: { ...state.views, [teamKey]: { ...view,
-      flow: { requestKey: crypto.randomUUID(), mode, taskId: null, assignFailed: false },
+      flow: { requestKey: newClientId(), mode, taskId: null, assignFailed: false },
       error: null,
     } } }
   }),
@@ -241,7 +242,7 @@ export const useTeamTaskStore = create<TaskState>(set => ({
       (view.flow.sentPayload.targetKind !== payload.targetKind || view.flow.sentPayload.targetId !== payload.targetId ||
         (view.flow.sentPayload.worker ?? '') !== payload.worker || view.flow.sentPayload.instruction !== payload.instruction)
     const flow = { ...view.flow, assignFailed: false, sentPayload: payload,
-      ...(changed ? { requestKey: crypto.randomUUID() } : {}) }
+      ...(changed ? { requestKey: newClientId() } : {}) }
     return { views: { ...state.views, [teamKey]: { ...view, flow, error: null } } }
   }),
   beginPreview: (teamKey, requestId) => set(state => {

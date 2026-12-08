@@ -17,6 +17,7 @@ import {
 } from '@shared/strategyImpact'
 import { useStrategyStore, type StrategyView } from '../../stores/strategyStore'
 import { useTeamGroups } from '../chat/useTeamGroups'
+import { newClientId } from '../../utils/clientId'
 
 export const decideSlot = (reviewId: string, planId: string) => `decide:${reviewId}:${planId}`
 export const requestSlot = (reviewId: string) => `request:${reviewId}`
@@ -33,7 +34,7 @@ interface DialogProps {
 function sendImpact(teamPath: string, slot: string, action: 'decide' | 'request', payload: Record<string, unknown>,
   build: (ids: { requestId: string; commandId: string }) => Parameters<SendClientMessage>[0], sendMessage: SendClientMessage) {
   const store = useStrategyStore.getState()
-  const requestId = crypto.randomUUID()
+  const requestId = newClientId()
   const commandId = store.impactCommand(teamPath, slot, JSON.stringify(payload), requestId)
   store.begin(teamPath, requestId, action)
   sendMessage(build({ requestId, commandId }))

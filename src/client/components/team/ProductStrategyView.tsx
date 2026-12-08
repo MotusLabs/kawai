@@ -26,6 +26,7 @@ import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import type { StrategySubView } from '../../utils/teamLocation'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import StrategyBanner, { DIRECTION_SECTIONS, SECTION_LABELS, changedSections } from './StrategyBanner'
+import { newClientId } from '../../utils/clientId'
 
 
 /** Overview sections that start collapsed (team-workspace-pages 5.2). */
@@ -70,7 +71,7 @@ export default function ProductStrategyView({ teamPath, view, sendMessage, conne
     sendMessage(message)
   }
   const withdrawRevision = (target: number) => {
-    request({ type: 'strategy-withdraw', teamPath, requestId: crypto.randomUUID(), revision: target, commandId: crypto.randomUUID() }, 'withdraw')
+    request({ type: 'strategy-withdraw', teamPath, requestId: newClientId(), revision: target, commandId: newClientId() }, 'withdraw')
   }
 
   return <div data-testid="product-strategy" className="flex h-full min-h-0 flex-col">
@@ -98,7 +99,7 @@ export default function ProductStrategyView({ teamPath, view, sendMessage, conne
         activeSub === 'overview'
           ? <CaptureForm capture={capture} setCapture={setCapture} connected={connected} busy={busy} onCapture={() => {
               request({
-                type: 'strategy-save-draft', teamPath, requestId: crypto.randomUUID(),
+                type: 'strategy-save-draft', teamPath, requestId: newClientId(),
                 productId: capture.productId.trim(), title: capture.title.trim(), content: { purpose: capture.purpose.trim() },
                 expectedDraftHash: null,
               }, 'save')
@@ -227,7 +228,7 @@ function ReviewBody({ revision, detail, sessions, connected, busy, request, team
     ? detail.revisions.find(entry => entry.revision === detail.strategy.currentApprovedRevision)
     : null
   // One command id per (revision, dialog) — a retry reuses it, so the server replays.
-  const [commandId] = useState(() => crypto.randomUUID())
+  const [commandId] = useState(() => newClientId())
   const [scope, setScope] = useState('')
   const [openQuestions, setOpenQuestions] = useState('')
   return <section data-testid={`strategy-review-${revision.revision}`}>
@@ -255,7 +256,7 @@ function ReviewBody({ revision, detail, sessions, connected, busy, request, team
       <div className="flex flex-wrap gap-2">
         <button type="button" className="btn btn-primary" disabled={!connected || busy} data-testid={`approve-${revision.revision}`}
           onClick={() => request({
-            type: 'strategy-approve', teamPath, requestId: crypto.randomUUID(),
+            type: 'strategy-approve', teamPath, requestId: newClientId(),
             revision: revision.revision, contentHash: revision.contentHash, commandId,
             expectedCurrentRevision: detail.strategy.currentApprovedRevision,
             ...(scope.trim() ? { approvalScope: scope.trim() } : {}),
@@ -304,16 +305,16 @@ function DraftSubView({ detail, view, teamPath, connected, busy, request }: {
         retained={retained} onRetain={next => retain(teamPath, next)}
         onReload={() => useStrategyStore.getState().adoptConflict(teamPath)}
         onSave={payload => request({
-          type: 'strategy-save-draft', teamPath, requestId: crypto.randomUUID(),
+          type: 'strategy-save-draft', teamPath, requestId: newClientId(),
           content: payload.content, impactProposal: payload.impactProposal ?? undefined,
           expectedDraftHash: payload.expectedDraftHash, expectedBaseRevision: payload.expectedBaseRevision,
         }, 'save')} />
       <div className="mt-2 flex gap-2">
         <button type="button" className="btn text-sm" disabled={!connected || busy} data-testid="strategy-submit"
-          onClick={() => request({ type: 'strategy-submit', teamPath, requestId: crypto.randomUUID() }, 'submit')}>Submit draft for review</button>
+          onClick={() => request({ type: 'strategy-submit', teamPath, requestId: newClientId() }, 'submit')}>Submit draft for review</button>
         {detail.drafts.find(draft => draft.draftId === 'human') && connected && <button type="button" className="btn text-sm" disabled={busy}
           data-testid="strategy-withdraw-draft"
-          onClick={() => request({ type: 'strategy-withdraw', teamPath, requestId: crypto.randomUUID(), draftId: 'human', commandId: crypto.randomUUID() }, 'withdraw')}>Withdraw draft</button>}
+          onClick={() => request({ type: 'strategy-withdraw', teamPath, requestId: newClientId(), draftId: 'human', commandId: newClientId() }, 'withdraw')}>Withdraw draft</button>}
       </div>
     </div>
   </div>

@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react'
 import type { ClientMessage, SendClientMessage } from '@shared/types'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
+import { newClientId } from '../../utils/clientId'
 
 const EMPTY_FAILURES: Array<{ name: string; message: string }> = []
 
@@ -31,7 +32,7 @@ export default function PlanExecutionStartDialog({ teamPath, planId, revision, c
   // The standing is the server's, fetched as the dialog opens (15.4): the
   // same pre-reads Start itself runs, with no write.
   const requestPreview = () => {
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamPlanStore.getState().beginPreview(teamPath, requestId, standingKey)
     onSend({ type: 'team-plan-execution-preview', teamPath, requestId, planId, revision })
   }
@@ -45,7 +46,7 @@ export default function PlanExecutionStartDialog({ teamPath, planId, revision, c
 
   const send = () => {
     const store = useTeamPlanStore.getState()
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     const payload = JSON.stringify({ planId, revision, contentHash })
     const commandId = store.command(teamPath, slot, payload, requestId)
     store.begin(teamPath, requestId, 'start')
