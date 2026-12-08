@@ -39,6 +39,7 @@ import { idMatchedTaskIds } from './taskIdQuery'
 import TaskBoard, { TASKS_LAYOUTS, TASKS_LAYOUT_LABELS, tasksLayoutOf } from './TaskBoard'
 import { usePlanTargetsRefresh } from './usePlanTargetsRefresh'
 import { parseContract } from '@shared/implementationContract'
+import { newClientId } from '../../utils/clientId'
 
 export default function TeamTasksView({ teamPath, projectPath, view, rows, waitingForWorkspace = false, sendMessage, connected, connectionEpoch = 0, onSelectedTask, onOpenThread, onCreateWorktree, onOpenMailbox, onOpenSession }: {
   teamPath: string
@@ -139,7 +140,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
   const requestTargets = () => {
     const worktree = useTeamTaskStore.getState().views[teamPath]?.draft.worktree.trim()
     useTeamTaskStore.getState().beginTargets(teamPath)
-    sendMessage({ type: 'team-task-targets', teamPath, requestId: crypto.randomUUID(), ...(worktree ? { worktree } : {}) })
+    sendMessage({ type: 'team-task-targets', teamPath, requestId: newClientId(), ...(worktree ? { worktree } : {}) })
   }
   // StrictMode fires an effect twice on mount with identical deps; the
   // per-signature ref keeps the request single. A disconnect clears the
@@ -172,7 +173,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
   // The worker choice applies to a group target only (I3).
   const groupWorker = draft.targetKind === 'group' ? draft.worker : ''
   const preview = () => {
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamTaskStore.getState().beginPreview(teamPath, requestId)
     sendMessage({
       type: 'team-task-preview', teamPath, requestId,
@@ -205,7 +206,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
     }
     const armed = useTeamTaskStore.getState().views[teamPath]!.flow!
     useTeamTaskStore.getState().flowSendCreate(teamPath, payload)
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamTaskStore.getState().begin(teamPath, requestId, assign ? 'create-assign' : 'create')
     sendMessage({
       type: 'team-task-create', teamPath, requestId, requestKey: armed.requestKey,
@@ -225,7 +226,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
     if (!flow || flow.mode !== 'create-and-assign' || !flow.taskId || flow.assignFailed || busy) return
     const payload = { kind: draft.targetKind as 'group' | 'session', id: draft.targetId }
     useTeamTaskStore.getState().flowSendAssign(teamPath, { targetKind: payload.kind, targetId: payload.id, worker: groupWorker, instruction: draft.instruction })
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamTaskStore.getState().begin(teamPath, requestId, 'assign')
     sendMessage({
       type: 'team-task-assign', teamPath, requestId, taskId: flow.taskId, requestKey: flow.requestKey,

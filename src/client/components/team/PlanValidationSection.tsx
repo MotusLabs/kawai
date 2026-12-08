@@ -28,7 +28,7 @@ function sendDecision(teamPath: string, sendMessage: SendClientMessage, slot: st
 /** Send the Validate request (D11): no command id — a repeat with unchanged inputs writes nothing. */
 function sendValidate(teamPath: string, sendMessage: SendClientMessage, planId: string, revision: number) {
   const store = useTeamPlanStore.getState()
-  const requestId = crypto.randomUUID()
+  const requestId = newClientId()
   store.begin(teamPath, requestId, 'validate')
   sendMessage({ type: 'team-plan-validate', teamPath, requestId, planId, revision })
 }
@@ -41,6 +41,7 @@ function sendAssessment(teamPath: string, sendMessage: SendClientMessage, slot: 
 
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import { sendPlanCommand } from './PlanCommandDialog'
+import { newClientId } from '../../utils/clientId'
 
 export const VALIDATION_ROW_TITLES = {
   alignment: 'Product alignment',

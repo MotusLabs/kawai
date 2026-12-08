@@ -10,6 +10,7 @@ import type { LiveParticipant } from '@shared/participants'
 import type { SessionDirectoryEntry } from '@shared/team'
 import { useTeamMessageStore, type MessageView } from '../../stores/teamMessageStore'
 import ParticipantName from '../chat/ParticipantName'
+import { newClientId } from '../../utils/clientId'
 
 export interface RecipientOption {
   id: string
@@ -59,7 +60,7 @@ export default function TeamMessageComposer({ teamPath, mode, groups = [], sessi
   const sendDisabled = disabled || !body.trim()
   const send = () => {
     if (sendDisabled) return
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamMessageStore.getState().beginSend(teamPath, requestId)
     sendMessage({
       type: 'team-message-send', teamPath, requestId, body: body.trim(),

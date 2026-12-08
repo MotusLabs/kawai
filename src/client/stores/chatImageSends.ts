@@ -4,8 +4,9 @@
 // correlated refusal brings the submitted text back into the draft.
 import type { ChatSendDelivery, SendClientMessage, ServerMessage } from '@shared/types'
 import { isChatImageId, type ChatImage } from '@shared/chatImages'
+import { newClientId } from '../utils/clientId'
 import { useChatStore } from './chatStore'
-import { newClientId, useChatImageDrafts, type ImageSendAttempt } from './chatImageDrafts'
+import { useChatImageDrafts, type ImageSendAttempt } from './chatImageDrafts'
 import { usePlanWorkspaceScopeStore, type CapturedWorkspaceScope } from './planWorkspaceScopeStore'
 
 export async function submitImageDraft(input: {

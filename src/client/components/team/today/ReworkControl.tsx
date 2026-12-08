@@ -11,6 +11,7 @@ import type { SendClientMessage, ServerMessage } from '@shared/types'
 import { useTeamReworkStore } from '../../../stores/teamReworkStore'
 import { openParticipantChat } from '../../chat/openParticipant'
 import { Refusal } from './TodayInlineControls'
+import { newClientId } from '../../../utils/clientId'
 
 type Subscribe = (listener: (message: ServerMessage) => void) => () => void
 
@@ -40,7 +41,7 @@ export default function ReworkControl({ teamPath, row, connected, sendMessage, s
   const recipient = holder && holder.kind !== 'human' && holder.id !== null ? { kind: holder.kind, id: holder.id } : null
   const send = () => {
     if (!recipient) return
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     request.current = requestId
     setSendError(null)
     setSent(false)

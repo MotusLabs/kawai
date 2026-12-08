@@ -64,7 +64,8 @@ import { AsideRow } from './ChatRow'
 import { agentLabelOf } from './transcriptLayout'
 import { useHistoryAnchor } from './useHistoryAnchor'
 import { useRevealRow } from './useRevealRow'
-import { newClientId, useChatImageDrafts } from '../../stores/chatImageDrafts'
+import { useChatImageDrafts } from '../../stores/chatImageDrafts'
+import { newClientId } from '../../utils/clientId'
 import { submitImageDraft, trackQueuedTextSend } from '../../stores/chatImageSends'
 
 const EMPTY = emptyTranscript()

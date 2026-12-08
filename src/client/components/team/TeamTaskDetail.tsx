@@ -36,6 +36,7 @@ import TaskFindingsSection from './TaskFindingsSection'
 import TaskReleaseDialog from './TaskReleaseDialog'
 import { TaskWorkerPicker } from './TaskWorkerPicker'
 import { copyTextExact } from '../../utils/copyText'
+import { newClientId } from '../../utils/clientId'
 
 interface DetailAssignForm {
   kind: AssignTargetKind
@@ -112,7 +113,7 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
   }
   const disabled = !connected || Object.keys(view.pending).length > 0
   const act: TaskActFn = (action: TaskAction, message, command) => {
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     const store = useTeamTaskStore.getState()
     // Publish and notify carry the armed command key (task-revision-publication D2/D4).
     const requestKey = command ? store.command(teamPath, command.slot, command.payload, requestId) : undefined
@@ -129,7 +130,7 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
   // The worker choice applies to a group target only (I3).
   const groupWorker = form.kind === 'group' ? form.worker : ''
   const previewAssign = () => {
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamTaskStore.getState().beginPreview(teamPath, requestId)
     setForm(current => ({ ...current, preview: true }))
     sendMessage({
@@ -144,7 +145,7 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
     const payload = JSON.stringify([form.kind, form.id, groupWorker, form.instruction])
     // Reuse the key while the form still asks for the same dispatch; an edit
     // is a new intent (the refused one wrote nothing, so re-keying is safe).
-    const requestKey = form.requestKey && form.sent === payload ? form.requestKey : crypto.randomUUID()
+    const requestKey = form.requestKey && form.sent === payload ? form.requestKey : newClientId()
     setForm(current => ({ ...current, requestKey, sent: payload }))
     act('assign', {
       type: 'team-task-assign', requestKey,

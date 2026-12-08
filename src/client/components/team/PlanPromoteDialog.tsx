@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import type { ClientMessage, SendClientMessage } from '@shared/types'
 import type { PlanIntegrationView } from '@shared/planIntegration'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
+import { newClientId } from '../../utils/clientId'
 
 const EMPTY: Array<{ name: string; message: string }> = []
 
@@ -32,7 +33,7 @@ export default function PlanPromoteDialog({ teamPath, planId, view, connected, o
   useEffect(() => { if (open && armed === undefined) setOpen(false) }, [open, armed])
 
   const requestPreview = () => {
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamPlanStore.getState().beginPromotionPreview(teamPath, requestId, previewKey)
     onSend({ type: 'team-plan-promotion-preview', teamPath, requestId, planId, branch: view.branch })
   }
@@ -49,7 +50,7 @@ export default function PlanPromoteDialog({ teamPath, planId, view, connected, o
   const send = () => {
     if (fromSha === null) return
     const store = useTeamPlanStore.getState()
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     const commandId = store.command(teamPath, slot, JSON.stringify({ planId, branch: view.branch, fromSha }), requestId)
     store.begin(teamPath, requestId, 'promote')
     const message: ClientMessage = { type: 'team-plan-promote', teamPath, requestId, planId, branch: view.branch, fromSha, commandId }

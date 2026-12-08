@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import type { ClientMessage, SendClientMessage } from '@shared/types'
 import type { PromotionStep, PromotionView } from '@shared/planIntegration'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
+import { newClientId } from '../../utils/clientId'
 
 const STEP_LABELS: Record<PromotionStep, string> = {
   branch: 'creating the promotion branch',
@@ -50,7 +51,7 @@ export default function PlanPromotionRow({ teamPath, promotion, connected, onSen
 
   const send = () => {
     const store = useTeamPlanStore.getState()
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     const trimmed = reason.trim()
     const commandId = store.command(teamPath, slot, JSON.stringify({ promotionId: promotion.id, reason: trimmed }), requestId)
     store.begin(teamPath, requestId, 'cancel-promotion')

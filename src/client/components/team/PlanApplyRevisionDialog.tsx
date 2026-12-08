@@ -18,6 +18,7 @@ import type { ApplyPreview } from '@shared/planRevisionControl'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import { sendPlanCommand } from './PlanCommandDialog'
 import PlanHoldCommandFrame from './PlanHoldCommandFrame'
+import { newClientId } from '../../utils/clientId'
 
 const CHOICES = ['continue', 'adapt', 'restart'] as const
 type Choice = (typeof CHOICES)[number]
@@ -87,7 +88,7 @@ export default function PlanApplyRevisionDialog({ teamPath, execution, revision,
   const ready = preview !== null && rationale.trim() !== '' && needed.every(change => choices[change] !== undefined)
   const open = () => {
     setChoices({}); setRationale('')
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamPlanStore.getState().beginApplyPreview(teamPath, requestId, key)
     onSend({ type: 'team-plan-execution-apply-preview', teamPath, requestId, executionId: execution.id, revision })
   }
