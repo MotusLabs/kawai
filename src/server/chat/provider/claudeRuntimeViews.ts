@@ -90,17 +90,19 @@ export function timeoutNote(waitMs: number): string {
 
 /**
  * Kawai's resolved event: who decided (Kawai's own policy grant reads as
- * policy, the package's caller as the user), the policy's tool, and a
- * deadline's answer texts.
+ * policy, the package's caller as the user), the policy's tool and call
+ * id, and a deadline's answer texts.
  */
-export function resolvedDraft(event: Extract<AgentEvent, { type: 'request_resolved' }>, grantedByPolicy: boolean, tool: string | undefined, deadlineAnswers: Record<string, ChatQuestionAnswer> | undefined): ChatEventDraft {
+export function resolvedDraft(event: Extract<AgentEvent, { type: 'request_resolved' }>, grantedByPolicy: boolean, card: { tool: string; toolCallId: string } | undefined, deadlineAnswers: Record<string, ChatQuestionAnswer> | undefined): ChatEventDraft {
   const decidedBy = grantedByPolicy || event.decidedBy === 'policy' ? 'policy' : event.decidedBy === 'timeout' ? 'timeout' : event.decidedBy === 'caller' ? 'user' : undefined
   return {
     type: 'request_resolved',
     requestId: event.requestId,
     outcome: event.outcome,
     ...(decidedBy ? { decidedBy } : {}),
-    ...(decidedBy === 'policy' && tool ? { tool } : {}),
+    ...(decidedBy === 'policy' && card?.tool ? { tool: card.tool } : {}),
+    // A policy grant names its call (quiet-tool-rows D4); never an empty id.
+    ...(decidedBy === 'policy' && card?.toolCallId ? { toolCallId: card.toolCallId } : {}),
     ...(decidedBy === 'timeout' && deadlineAnswers ? { answers: joinedAnswers(deadlineAnswers) } : {}),
   } as ChatEventDraft
 }

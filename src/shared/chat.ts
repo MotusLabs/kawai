@@ -263,6 +263,12 @@ export type ChatEvent =
       /** Tool name for policy grants that never showed a card. */
       tool?: string
       /**
+       * The granted call's id on a policy grant, when the runtime held a
+       * non-empty one; the transcript then marks that call instead of
+       * drawing a row (quiet-tool-rows D4, D5).
+       */
+      toolCallId?: string
+      /**
        * The labels an automatic (timeout) answer chose, keyed by question
        * text; present only on `decidedBy: 'timeout'` resolutions.
        */
