@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { ClaudeExecutableCheck } from './claudeExecutable'
+import { createFixtureTranscriptWriter, isSafeFixtureSessionId } from './developmentFixtureTranscript'
 import type { ChatQueryFactory } from './provider/claudeDriverTypes'
 import { readEnv } from '../env'
 
@@ -102,6 +103,13 @@ export function relayProbeTarget(baseUrl: string | undefined, allowedOrigin: str
 const resultUsage = { usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }
 
 export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire }) => {
+  /** The conversation id, a resumed one kept as the CLI keeps it (the package refuses a substituted resume, task 6.1). */
+  const hasResume = typeof options.resume === 'string' && options.resume !== ''
+  if (hasResume && !isSafeFixtureSessionId(options.resume!)) {
+    throw new Error(`Invalid fixture resume session id: ${options.resume}`)
+  }
+  const sessionId = hasResume ? options.resume! : crypto.randomUUID()
+  const transcript = createFixtureTranscriptWriter(sessionId, options.cwd, hasResume)
   const frame = (dir: 'out' | 'in' | 'lifecycle', value: unknown) => wire?.record(dir, JSON.stringify(value))
   frame('lifecycle', { event: 'spawn', command: 'fixture', args: [], cwd: options.cwd ?? null })
   const events: SDKMessage[] = []
@@ -114,14 +122,13 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
   let current: string | undefined
   const echo = () => (current ? { user_message_uuid: current, user_message_uuids: [current] } : {})
   const controller = new AbortController()
-  /** The conversation id, a resumed one kept as the CLI keeps it (the package refuses a substituted resume, task 6.1). */
-  const sessionId = typeof options.resume === 'string' && options.resume !== '' ? options.resume : 'fixture'
   /** The background scenario's tasks, answering getTaskOutput/stopTask. */
   const backgroundTasks = new Map<string, { output: string; lines: string[]; stopped?: boolean }>()
   const push = (message: Record<string, unknown>) => {
     if (closed) return
     const sdkMessage = { uuid: crypto.randomUUID(), session_id: sessionId, ...message } as SDKMessage
     frame('in', sdkMessage)
+    transcript.recordSdkMessage(sdkMessage)
     events.push(sdkMessage)
     wake?.()
     wake = null
@@ -465,6 +472,7 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
     for await (const message of prompt) {
       if (closed) break
       frame('out', message)
+      transcript.recordUserPrompt(message)
       const content = message.message.content
       running = true
       current = message.uuid
