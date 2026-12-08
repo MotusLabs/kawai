@@ -88,7 +88,7 @@ Each stall episode SHALL send one message from Kawai to the plan's Lead role, ta
 - **THEN** the Lead role receives one message from Kawai, tagged `plan-stall`, carrying the diagnosis card's question and options, and the stall sweep sends nothing more for it
 
 ### Requirement: A stopped change alerts the Lead role once per stop
-While its execution runs, a change that stops SHALL send one message from Kawai to the plan's Lead role, tagged `plan-stop` and `stop:<reason>` and routed under that role's profiles. It SHALL name the change, the stop reason as a label with its detail, the rounds with their outcomes, the changes blocked by it, and that Retry is the owner's. A durable record SHALL keep each stop to one alert across restarts. Stops of a finished execution SHALL raise no alert. With no Lead role, the stop SHALL be an owner attention item only. Stop alerts SHALL not count as stall alerts in the team's summary.
+While its execution runs, a stopped change SHALL send the plan's Lead role one Kawai message tagged `plan-stop`/`stop:<reason>`, routed by the role's profiles, naming the change, reason as label and detail, round outcomes, blocked changes, Retry as the owner's. A durable record SHALL keep one alert per stop across restarts. Finished executions SHALL raise no alert. With no Lead role the stop SHALL be an owner attention item only. Stop alerts SHALL not count as stall alerts in team summaries.
 
 #### Scenario: One alert across a restart
 - **WHEN** a stop is alerted and the server restarts while the change stays stopped

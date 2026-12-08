@@ -6,7 +6,7 @@ Keeps team work moving when a provider profile hits its limit: limit events are 
 ## Requirements
 
 ### Requirement: Limit events are recorded per profile
-The system SHALL record a limit event when a chat agent's request fails with a rate-limit, billing, or overload error other than Codex `serverOverloaded`, marking whether it was a retried attempt or the final failure, with the profile, its provider, session, group, time, HTTP status, error message, the limit window when named, and provider reset time when given, read from error text in the provider's `limitResetTimeZone` when it has no zone. Limit events SHALL persist across restart for at least 24 hours.
+The system SHALL record a limit event when a chat agent request fails with a rate-limit, billing, or overload error other than Codex `serverOverloaded`, marking a retried attempt or the final failure, with the profile, its provider, session, group, time, HTTP status, error message, the limit window when named, and provider reset time when given, read from error text in the provider's `limitResetTimeZone` when it has none. Limit events SHALL persist across restart for at least 24 hours.
 
 #### Scenario: Final rate-limit failure
 - **WHEN** an agent on profile `glm` of provider `zai` ends its turn with a rate-limit error after retries
