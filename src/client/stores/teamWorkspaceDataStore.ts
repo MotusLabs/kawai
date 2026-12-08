@@ -13,14 +13,33 @@
 // itself is the snapshot's `approvalDefault`, so every view follows a push.
 import { create } from 'zustand'
 import type { AttentionItem, TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
+import type { ServerMessage } from '@shared/types'
 
-type WorkspaceSnapshotMessage = TeamWorkspaceSnapshot & { teamPath: string; teamId: string }
+export type WorkspaceMessage = Extract<ServerMessage, { type: 'team-workspace-snapshot' | 'team-workspace' | 'team-workspace-attention' }>
+
+interface FullOpen {
+  requestId: string
+  closedRows: boolean
+  /** Shared by the workspace and palette for one foreground visit on this connection. */
+  activation: object
+}
 
 export interface TeamWorkspaceData {
   /** Server team id of the last snapshot; null before the first. */
   teamId: string | null
   /** The last authoritative read, null until the first snapshot arrives. */
   snapshot: TeamWorkspaceSnapshot | null
+  attention?: AttentionItem[]
+  fullOpen?: FullOpen | null
+  /** The open that made the cached full snapshot available. */
+  snapshotOpen?: FullOpen
+}
+
+export function workspaceSnapshotFor(view: TeamWorkspaceData | undefined, activation: object, closedRows = false): TeamWorkspaceSnapshot | null {
+  const opened = view?.snapshotOpen
+  if (!opened || opened.activation !== activation) return null
+  if (closedRows && (!opened.closedRows || opened !== view?.fullOpen)) return null
+  return view?.snapshot ?? null
 }
 
 /** A team default approval save: waiting for its result, and the last refusal. */
@@ -46,11 +65,13 @@ interface TeamWorkspaceDataState {
   seen: Set<string>
   /** Create the team's slot; an existing one keeps its last read. */
   open: (teamKey: string) => void
+  beginFullOpen: (teamKey: string, open: FullOpen) => void
+  endFullOpen: (teamKey: string, requestId: string) => void
   /**
    * Replace the team's read model. Returns the items that just became
    * human-required and were never seen — the caller toasts exactly those.
    */
-  apply: (message: WorkspaceSnapshotMessage) => AttentionItem[]
+  apply: (message: WorkspaceMessage) => AttentionItem[]
   /** Move a view to the chat's new team key; a view already there wins. */
   rekey: (from: string, to: string) => void
 }
@@ -69,20 +90,44 @@ export const useTeamWorkspaceDataStore = create<TeamWorkspaceDataState>((set, ge
   open: teamKey => set(state => state.views[teamKey]
     ? state
     : { views: { ...state.views, [teamKey]: { teamId: null, snapshot: null } } }),
+  beginFullOpen: (teamKey, fullOpen) => set(state => ({
+    views: { ...state.views, [teamKey]: { ...(state.views[teamKey] ?? { teamId: null, snapshot: null }), fullOpen } },
+  })),
+  endFullOpen: (teamKey, requestId) => set(state => {
+    const view = state.views[teamKey]
+    if (view?.fullOpen?.requestId !== requestId) return state
+    return { views: { ...state.views, [teamKey]: { ...view, fullOpen: null } } }
+  }),
   apply: message => {
-    const { teamPath, teamId, ...snapshot } = message
+    const { teamPath, teamId, attention, type } = message
     const state = get()
     const view = state.views[teamPath]
     // Only a team whose page opened has a slot: a reply for a team never
     // opened here (or whose slot a rekey moved away) is dropped.
     if (!view) return []
-    const humanIds = snapshot.attention.filter(item => item.requiresHuman).map(item => item.id)
-    const fresh = view.snapshot === null
+    let updated: TeamWorkspaceData = { ...view, teamId, attention }
+    if (type !== 'team-workspace-attention') {
+      const { type: _type, teamPath: _path, teamId: _id, ...data } = message
+      const { requestId, ...snapshot } = data as TeamWorkspaceSnapshot & { requestId?: string }
+      const open = view.fullOpen
+      if (type === 'team-workspace-snapshot') {
+        const legacy = requestId === undefined && snapshot.closedRows === undefined
+        if (!legacy && (!open || requestId !== open.requestId || snapshot.closedRows !== open.closedRows)) return []
+        if (open && view.snapshotOpen === open) return []
+        updated = { ...updated, snapshot, ...(open ? { snapshotOpen: open } : {}) }
+      } else {
+        if (open && (view.snapshotOpen !== open || snapshot.closedRows !== view.snapshot?.closedRows)) return []
+        // A legacy background subscription can still deliver full pushes.
+        if (open || !view.snapshotOpen) updated.snapshot = snapshot
+      }
+    }
+    const humanIds = attention.filter(item => item.requiresHuman).map(item => item.id)
+    const fresh = view.attention === undefined
       ? []
-      : snapshot.attention.filter(item => item.requiresHuman && !state.seen.has(item.id))
+      : attention.filter(item => item.requiresHuman && !state.seen.has(item.id))
     const seen = new Set(state.seen)
     for (const id of humanIds) seen.add(id)
-    set({ seen, views: { ...state.views, [teamPath]: { teamId, snapshot } } })
+    set({ seen, views: { ...state.views, [teamPath]: updated } })
     return fresh
   },
   rekey: (from, to) => set(state => {

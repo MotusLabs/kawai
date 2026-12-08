@@ -370,7 +370,7 @@ KAWAI_REMOTE_ALLOW_ATTACH=false
 KAWAI_REMOTE_ALLOW_CONTROL=false
 KAWAI_LOG_WATCH_MODE=watch
 KAWAI_PASTE_IMAGE_MAX_BYTES=41943040
-KAWAI_WS_DEFLATE=false
+# KAWAI_WS_DEFLATE=false # disable WebSocket compression
 KAWAI_LOG_MATCH_YIELD_MS=25
 ```
 
@@ -388,7 +388,7 @@ Each `KAWAI_*` name still accepts its former `AGENTBOARD_*` spelling for now. Th
 
 `PRUNE_WS_SESSIONS` removes orphaned `kawai-ws-*` tmux sessions, and those an agentboard build left (`agentboard-ws-*`), on startup (set to `false` to disable).
 
-`KAWAI_WS_DEFLATE` enables per-message WebSocket compression (default off). Terminal output is escape-sequence-heavy and frames are coalesced per connection, so per-frame deflate CPU costs more on the keystroke-echo path than it saves on a LAN/Tailscale link. Set to `true` on slow links where bandwidth matters more than latency.
+`KAWAI_WS_DEFLATE` controls WebSocket compression. By default, clients that negotiate deflate receive non-terminal messages compressed at 16,384 encoded UTF-8 bytes or more, including the message envelope. Terminal output and control messages stay uncompressed in that mode. Set `true` to compress every outbound message for negotiating clients or `false` to disable deflate. The general legacy environment fallback applies when the current setting is absent or empty.
 
 `KAWAI_LOG_MATCH_YIELD_MS` paces log matching: the pause in milliseconds inserted between consecutive tmux scrollback captures during a match pass (default 25, clamped to 0–250). Lower values finish matching faster but contend more with interactive terminal traffic.
 

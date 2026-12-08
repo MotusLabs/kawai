@@ -11,12 +11,14 @@
 // (Delivery); Agents the Members view; Insights the Metrics view.
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { SendClientMessage, ServerMessage } from '@shared/types'
+import { workspaceSessionReferenceInput } from '@shared/sessionReferences'
+import { isClosedTaskStatus } from '@shared/teamWorkspace'
 import { useReferencedSessions } from '../../hooks/useReferencedSessions'
 import { useSessionStore, selectSessionFromRows } from '../../stores/sessionStore'
 import { useStrategyStore } from '../../stores/strategyStore'
 import { useTeamMessageStore } from '../../stores/teamMessageStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
-import { useTeamWorkspaceDataStore } from '../../stores/teamWorkspaceDataStore'
+import { useTeamWorkspaceDataStore, workspaceSnapshotFor } from '../../stores/teamWorkspaceDataStore'
 import { useTeamMailboxStore } from '../../stores/teamMailboxStore'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import { useTeamAuditStore } from '../../stores/teamAuditStore'
@@ -49,7 +51,10 @@ import {
   type TeamLocation,
 } from '../../utils/teamLocation'
 
-export default function TeamWorkspaceView({ teamKey, location, sendMessage, subscribe, onOpenNewSession, connected, connectionEpoch, onCreateWorktree, narrow = false }: {
+// Full-open replies are correlated within this browser page.
+let nextFullOpen = 0
+
+export default function TeamWorkspaceView({ teamKey, location, sendMessage, subscribe, onOpenNewSession, connected, connectionEpoch, onCreateWorktree, narrow = false, workspaceActivation }: {
   teamKey: string
   location: TeamLocation
   sendMessage: SendClientMessage
@@ -64,12 +69,17 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
   onCreateWorktree?: (projectPath: string) => void
   /** Below 768 px (D9): the bottom bar replaces the rail, and Today renders as the phone inbox. */
   narrow?: boolean
+  workspaceActivation?: object
 }) {
   // The page follows the location store directly, so a navigation re-renders
   // it even when a host's prop has not caught up; the prop seeds the first
   // render (App already gates mounting on a location existing).
   const storedLocation = useTeamLocationStore(state => state.location)
   const currentLocation = storedLocation ?? location
+  const area = currentLocation.tab
+  const closedRows = area === 'tasks'
+  const localActivation = useMemo(() => ({}), [teamKey, connected, connectionEpoch])
+  const activation = workspaceActivation ?? localActivation
   const liveRows = useSessionStore(state => state.sessions)
   const archivedRows = useSessionStore(state => state.archivedChats)
   const hasLoaded = useSessionStore(state => state.hasLoaded)
@@ -77,6 +87,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
   const workspace = useTeamWorkspaceStore(state => state.views[teamKey])
   const strategy = useStrategyStore(state => state.views[teamKey])
   const workspaceData = useTeamWorkspaceDataStore(state => state.views[teamKey])
+  const snapshot = workspaceSnapshotFor(workspaceData, activation)
   const navigate = useTeamLocationStore(state => state.navigate)
 
   // The page is open for this team; state stays across visits (D8).
@@ -111,14 +122,17 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
   // authoritative snapshot on open and on every reconnect, then pushes (D6).
   useEffect(() => {
     if (!connected || unknown) return
-    useTeamWorkspaceDataStore.getState().open(teamKey)
-    sendMessage({ type: 'team-workspace-open', teamPath: teamKey })
-    return () => sendMessage({ type: 'team-workspace-close', teamPath: teamKey })
-  }, [teamKey, connected, connectionEpoch, unknown, sendMessage])
+    const requestId = `workspace-open-${++nextFullOpen}`
+    useTeamWorkspaceDataStore.getState().beginFullOpen(teamKey, { requestId, closedRows, activation })
+    sendMessage({ type: 'team-workspace-open', teamPath: teamKey, requestId, ...(closedRows ? { closedRows } : {}) })
+    return () => {
+      useTeamWorkspaceDataStore.getState().endFullOpen(teamKey, requestId)
+      sendMessage({ type: 'team-workspace-close', teamPath: teamKey })
+    }
+  }, [teamKey, connected, unknown, sendMessage, closedRows, activation])
 
   // Conversations (D6): its view owns the Threads and Delivery subscriptions;
   // the URL names the sub-view and the selected thread (D3).
-  const area = currentLocation.tab
   const conversationSub = conversationSubOf(currentLocation)
   const messagesOpen = area === 'conversations' && conversationSub === 'threads' && !unknown
   const mailboxOpen = area === 'conversations' && conversationSub === 'delivery' && !unknown
@@ -191,9 +205,15 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
     if (!metricsOpen) return
     resolveMetricsWindow(teamKey, currentLocation.window, window => navigate({ teamKey, tab: 'insights', window }, { replace: true }))
   }, [metricsOpen, teamKey, currentLocation.window, navigate])
+  const workspaceReferences = (area === 'agents' || area === 'today') && snapshot
+    ? workspaceSessionReferenceInput({
+        tasks: snapshot.closedRows === false ? snapshot.tasks : snapshot.tasks.filter(row => !isClosedTaskStatus(row.status)),
+        attention: snapshot.attention, members: snapshot.members,
+      })
+    : null
   const sessions = useReferencedSessions(messagesOpen ? messages : mailboxOpen ? mailbox
-    : tasksOpen ? tasks : plansOpen ? plans : auditOpen ? audit : metricsOpen ? metrics
-    : area === 'agents' || area === 'today' ? workspaceData : area === 'strategy' ? strategy : null)
+    : tasksOpen ? (snapshot ? tasks : null) : plansOpen ? plans : auditOpen ? audit : metricsOpen ? metrics
+    : area === 'strategy' ? strategy : workspaceReferences)
   // Report authors and link actors by name; a killed session shows its id.
   const sessionName = useCallback((sessionId: string) => selectSessionFromRows(sessions, sessionId)?.name ?? sessionId, [sessions])
 
@@ -210,7 +230,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
   const plansList = plans?.plans ?? null
 
   return <main data-testid="team-workspace" data-team-key={teamKey} className="flex min-h-0 min-w-0 flex-1 bg-team-bg text-team-text">
-    {!narrow && <TeamRail area={area} onOpen={openArea} snapshot={workspaceData?.snapshot ?? null} plans={plansList} strategy={strategy} />}
+    {!narrow && <TeamRail area={area} onOpen={openArea} snapshot={snapshot} plans={plansList} strategy={strategy} />}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <header className="border-b border-team-border px-3 py-2">
       <h2 className="truncate font-medium" data-testid="team-workspace-title" title={teamKey}>{AREA_LABELS[area]}</h2>
@@ -219,7 +239,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
     </header>
     {/* The current area's view; an unknown area reads as Today, so the body always has a view. */}
     <div className="flex min-h-0 flex-1 flex-col" data-testid={`team-area-body-${area}`}>
-      {area === 'today' && <TodayView teamKey={teamKey} snapshot={workspaceData?.snapshot ?? null} navigate={navigate}
+      {area === 'today' && <TodayView teamKey={teamKey} snapshot={snapshot} navigate={navigate}
         sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected && !unknown} connectionEpoch={connectionEpoch}
         sessions={liveRows} groups={groups.groups.map(group => group.id)} narrow={narrow} />}
       {area === 'conversations' && !unknown && <ConversationsView teamKey={teamKey} sub={conversationSub} selectedId={currentLocation.id}
@@ -234,18 +254,19 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
         })}
       />}
       {area === 'agents' && !unknown && <AgentsView teamKey={teamKey}
-        members={workspaceData?.snapshot?.members ?? []} loaded={workspaceData?.snapshot != null}
-        selectedGroup={currentLocation.id} reworkAlertRounds={workspaceData?.snapshot?.reworkAlertRounds}
+        members={snapshot?.members ?? []} loaded={snapshot != null}
+        selectedGroup={currentLocation.id} reworkAlertRounds={snapshot?.reworkAlertRounds}
         connected={connected} sendMessage={sendMessage} navigate={navigate}
         onOpenSession={openParticipantChat}
-        approvalControl={workspaceData?.snapshot != null && <TeamApprovalDefaultControl
-          teamPath={teamKey} value={workspaceData.snapshot.approvalDefault ?? null}
-          autoRequestedBy={workspaceData.snapshot.autoRequestedBy ?? []} connected={connected} sendMessage={sendMessage} />}
-        setupControl={workspaceData?.snapshot != null && <TeamSetupControl
-          teamPath={teamKey} available={workspaceData.snapshot.setupAvailable === true}
+        approvalControl={snapshot != null && <TeamApprovalDefaultControl
+          teamPath={teamKey} value={snapshot.approvalDefault ?? null}
+          autoRequestedBy={snapshot.autoRequestedBy ?? []} connected={connected} sendMessage={sendMessage} />}
+        setupControl={snapshot != null && <TeamSetupControl
+          teamPath={teamKey} available={snapshot.setupAvailable === true}
           connected={connected} sendMessage={sendMessage} />} />}
       {tasksOpen && tasks && <TeamTasksView
-        teamPath={teamKey} projectPath={teamKey} view={tasks} rows={workspaceData?.snapshot?.tasks} sendMessage={sendMessage} connected={connected}
+        teamPath={teamKey} projectPath={teamKey} view={tasks} rows={workspaceSnapshotFor(workspaceData, activation, true)?.tasks}
+        waitingForWorkspace={snapshot === null} sendMessage={sendMessage} connected={connected}
         connectionEpoch={connectionEpoch}
         onSelectedTask={taskId => navigate(taskId
           ? { teamKey, tab: 'tasks', id: taskId }
@@ -278,7 +299,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
         onOpenThread={threadId => navigate({ teamKey, tab: 'conversations', sub: 'threads', id: threadId })}
       /></AreaLayout>}
     </div>
-    {narrow && <BottomBar area={area} onOpen={openArea} snapshot={workspaceData?.snapshot ?? null} plans={plansList} />}
+    {narrow && <BottomBar area={area} onOpen={openArea} snapshot={snapshot} plans={plansList} />}
     </div>
   </main>
 }

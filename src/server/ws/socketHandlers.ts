@@ -79,9 +79,7 @@ export function createWebSocketHandlers(deps: WebSocketHandlerDeps) {
     sendPings: true,
     backpressureLimit: hub.backpressureLimit,
     closeOnBackpressureLimit: true,
-    // Off by default (design D3): per-frame deflate CPU lands on the
-    // keystroke-echo path; KAWAI_WS_DEFLATE=true restores it.
-    perMessageDeflate: config.wsPerMessageDeflate,
+    perMessageDeflate: hub.wsDeflate !== 'off',
     open(ws: ServerWebSocket<WSData>) {
       sockets.add(ws)
       // Stop coalescing as soon as the hub rejects this socket. The close

@@ -2,13 +2,12 @@
 // push are the same full-set replace. The store returns the attention items
 // that newly need the human; each raises one toast, keyed by its identity.
 // Set up team's answers go to the setup store under the same routed key.
-import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
+import { useTeamWorkspaceDataStore, type WorkspaceMessage } from '../stores/teamWorkspaceDataStore'
 import { useTeamSetupStore } from '../stores/teamSetupStore'
 import { routedTeamPath } from '../utils/teamKeyAliases'
 import { toastManager } from '../components/Toast'
 import type { ServerMessage } from '@shared/types'
 
-type WorkspaceMessage = Extract<ServerMessage, { type: 'team-workspace-snapshot' | 'team-workspace' }>
 type ApprovalResult = Extract<ServerMessage, { type: 'team-workspace-approval-default-result' }>
 type SetupMessage = Extract<ServerMessage, { type: 'team-workspace-setup-preview-result' | 'team-workspace-setup-result' }>
 
@@ -31,15 +30,15 @@ export function handleTeamApprovalDefaultResult(message: ApprovalResult): void {
   store.applyApprovalResult({ ...result, teamPath: routedTeamPath(message.teamPath, store.views) })
 }
 
-export function handleTeamWorkspaceMessage(message: WorkspaceMessage): void {
+export function handleTeamWorkspaceMessage(message: WorkspaceMessage): boolean {
   const store = useTeamWorkspaceDataStore.getState()
   const teamPath = routedTeamPath(message.teamPath, store.views)
-  const { type: _type, ...payload } = message
-  for (const item of store.apply({ ...payload, teamPath })) {
+  for (const item of store.apply({ ...message, teamPath })) {
     toastManager.add({
       title: `${item.nextAction}: ${item.owner.label}`,
       description: item.cause,
       type: 'warning',
     })
   }
+  return store.views[teamPath]?.snapshot !== useTeamWorkspaceDataStore.getState().views[teamPath]?.snapshot
 }

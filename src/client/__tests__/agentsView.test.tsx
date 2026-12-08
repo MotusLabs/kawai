@@ -47,7 +47,7 @@ const mount = (location: TeamLocation) => {
       sendMessage={message => sent.push(message)} connected connectionEpoch={0} />)
   })
   active.push(renderer)
-  act(() => { useTeamWorkspaceDataStore.getState().apply({ teamPath: '/repo', teamId: 'team', ...snapshot([group('devs'), group('reviewers', { warnings: ['cap fell back'] })]) }) })
+  act(() => { useTeamWorkspaceDataStore.getState().apply({ type: 'team-workspace-snapshot', teamPath: '/repo', teamId: 'team', ...snapshot([group('devs'), group('reviewers', { warnings: ['cap fell back'] })]) }) })
   return renderer
 }
 

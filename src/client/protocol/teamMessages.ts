@@ -49,10 +49,12 @@ export function handleTeamMessage(message: TeamMessage, _deps: MessageRouterDeps
     // on that subscription, so its wait is released (D5; the reconnect path
     // never delivers the old command's result).
     case 'team-workspace-snapshot':
-      handleTeamWorkspaceMessage(message)
-      useTeamReworkStore.getState().dropPending(routed(message, useTeamWorkspaceDataStore.getState().views).teamPath)
+      if (handleTeamWorkspaceMessage(message)) {
+        useTeamReworkStore.getState().dropPending(routed(message, useTeamWorkspaceDataStore.getState().views).teamPath)
+      }
       return
-    case 'team-workspace': handleTeamWorkspaceMessage(message); return
+    case 'team-workspace':
+    case 'team-workspace-attention': handleTeamWorkspaceMessage(message); return
     case 'team-workspace-approval-default-result': handleTeamApprovalDefaultResult(message); return
     // The rework alert's answers (team-workspace-redesign D5), keyed like the snapshot.
     case 'team-workspace-rework-threshold-result':

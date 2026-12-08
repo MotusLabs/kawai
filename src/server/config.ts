@@ -5,6 +5,7 @@ import { parseChatProviderEnv } from './chat/chatProviderEnv'
 import { isEnvSet, readEnv } from './env'
 import { homeFileNames } from './dataHome'
 import { servedHome } from './dbSafety/dataHomeResolve'
+import type { WsDeflateMode } from './ws/compression'
 
 const terminalModeRaw = process.env.TERMINAL_MODE
 const terminalMode =
@@ -143,11 +144,9 @@ const remoteAllowAttach = isEnvSet('REMOTE_ALLOW_ATTACH')
   ? readEnv('REMOTE_ALLOW_ATTACH') === 'true'
   : remoteAllowControl
 
-// Per-message WebSocket compression. Opt-in only (literal `true`): terminal
-// output is escape-sequence-heavy, coalesced frames are fewer and larger, and
-// per-frame deflate/inflate CPU sits directly on the keystroke-echo path on
-// LAN/Tailscale links where bandwidth is not binding.
-const wsPerMessageDeflate = readEnv('WS_DEFLATE') === 'true'
+// Default to large non-terminal frames to keep deflate off the output echo path.
+const deflate = readEnv('WS_DEFLATE')
+const wsDeflate: WsDeflateMode = deflate === 'true' ? 'all' : deflate === 'false' ? 'off' : 'large'
 
 // Pause between consecutive tmux scrollback captures during a log-match pass
 // (design D4). Match bursts otherwise monopolize the single-threaded tmux
@@ -268,6 +267,6 @@ export const config = {
   tmuxMutationTimeoutMs,
   pasteImageMaxBytes,
   chatProviderEnv,
-  wsPerMessageDeflate,
+  wsDeflate,
   logMatchYieldMs,
 }

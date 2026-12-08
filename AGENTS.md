@@ -135,7 +135,7 @@ build info under `node_modules/`, never committed).
 ## How It Works
 
 - Single tmux session (default: `kawai`; an `agentboard` session left by an older build is renamed at startup) with one window per project
-- Backend discovers windows, streams terminal output via WebSocket
+- Backend discovers windows, streams terminal output via WebSocket. Deflate defaults to outbound non-terminal messages of at least 16,384 encoded UTF-8 bytes for negotiating clients. `KAWAI_WS_DEFLATE=true` compresses all outbound messages for those clients and `false` disables negotiation. The general legacy environment fallback applies.
 - Parses Claude/Codex JSONL logs from `~/.claude/projects/` and `~/.codex/sessions/` for status
 - Status: unknown -> working -> waiting (derived from log events)
 - Codex chats retry a terminal model-capacity failure (`serverOverloaded`) inside the package for at most ten minutes from the first one, with one continuation input and no quota event, cooldown or mail release; Stop, new input, urgent mail and teardown cancel it, and nothing survives a restart (`docs/architecture/chat.md`, "Codex capacity recovery").

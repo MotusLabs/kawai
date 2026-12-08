@@ -294,7 +294,7 @@ describe('AD3 and TY — Today composition', () => {
   test('TY3: a reconnect replaying unchanged items raises no toast; a new item does', () => {
     const store = useTeamWorkspaceDataStore.getState()
     store.open(TEAM)
-    const frame = (attention: AttentionItem[]) => ({ teamPath: TEAM, teamId: 't', ...snapshotOf(attention) })
+    const frame = (attention: AttentionItem[]) => ({ type: 'team-workspace-snapshot' as const, teamPath: TEAM, teamId: 't', ...snapshotOf(attention) })
     expect(store.apply(frame([approval]))).toEqual([])
     expect(store.apply(frame([approval])).map(entry => entry.id)).toEqual([])
     expect(store.apply(frame([approval, question])).map(entry => entry.id)).toEqual([question.id])

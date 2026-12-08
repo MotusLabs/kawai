@@ -23,7 +23,7 @@ afterEach(() => {
 })
 
 interface ProbeRun {
-  result: { remoteHosts: string[]; perMessageDeflate: boolean; chatEnvKeys: string[] }
+  result: { remoteHosts: string[]; perMessageDeflate: boolean; wsDeflate: string; chatEnvKeys: string[] }
   stdout: string
   stderr: string
   home: string
@@ -63,10 +63,11 @@ function filesUnder(root: string): string[] {
 }
 
 describe('checkpoint 1.7: legacy names through the real config and its consumers', () => {
-  test('control: with neither name the poller has no hosts and deflate is off', () => {
+  test('control: with neither name the poller has no hosts and deflate is negotiated', () => {
     const run = runProbe({})
     expect(run.result.remoteHosts).toEqual([])
-    expect(run.result.perMessageDeflate).toBe(false)
+    expect(run.result.perMessageDeflate).toBe(true)
+    expect(run.result.wsDeflate).toBe('large')
     expect(run.stderr).not.toContain('is deprecated')
   })
 
@@ -82,6 +83,20 @@ describe('checkpoint 1.7: legacy names through the real config and its consumers
     expect(run.result.perMessageDeflate).toBe(true)
     expect(warningLines(run.stderr, 'REMOTE_HOSTS')).toEqual([legacyEnvWarning('REMOTE_HOSTS')])
     expect(warningLines(run.stderr, 'WS_DEFLATE')).toEqual([])
+  })
+
+  // @covers: terminal-streaming › WebSocket compression applies to large non-terminal messages › The current setting takes precedence over the alias
+  test('C7–C10: Rename fallback and precedence choose the effective compression mode at the handlers', () => {
+    for (const [current, legacy, mode, warns] of [
+      ['false', 'true', 'off', false], ['TRUE', 'false', 'large', false],
+      ['', 'true', 'all', true], [undefined, 'false', 'off', true],
+    ] as const) {
+      const vars: Record<string, string> = { AGENTBOARD_WS_DEFLATE: legacy }
+      if (current !== undefined) vars.KAWAI_WS_DEFLATE = current
+      const run = runProbe(vars)
+      expect(run.result).toMatchObject({ wsDeflate: mode, perMessageDeflate: mode !== 'off' })
+      expect(warningLines(run.stderr, 'WS_DEFLATE')).toEqual(warns ? [legacyEnvWarning('WS_DEFLATE')] : [])
+    }
   })
 
   // @covers: runtime-naming › Legacy environment names log a deprecation warning › One warning per legacy variable

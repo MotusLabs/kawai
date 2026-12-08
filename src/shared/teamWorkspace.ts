@@ -235,6 +235,10 @@ export interface TeamTaskRowQuery {
   includeClosed?: boolean
 }
 
+export function isClosedTaskStatus(status: TaskStatus): boolean {
+  return status === 'done' || status === 'cancelled'
+}
+
 /** Apply the task list's filters, including the closed-task default. */
 export function filterTeamTaskRows(rows: TeamTaskRow[], query: TeamTaskRowQuery = {}): TeamTaskRow[] {
   const search = query.search?.trim().toLowerCase()
@@ -242,8 +246,7 @@ export function filterTeamTaskRows(rows: TeamTaskRow[], query: TeamTaskRowQuery 
     if (search && !row.title.toLowerCase().includes(search)) return false
     // Closed tasks stay searchable but sit outside the default list; an
     // explicit status filter for their own status also surfaces them.
-    const closed = row.status === 'done' || row.status === 'cancelled'
-    if (closed && !search && !query.includeClosed && query.status !== row.status) return false
+    if (isClosedTaskStatus(row.status) && !search && !query.includeClosed && query.status !== row.status) return false
     if (query.status && row.status !== query.status) return false
     if (query.awaitingHuman && !row.requiresHuman) return false
     if (query.awaitingAcceptance && row.stage !== 'awaiting-acceptance') return false
@@ -375,6 +378,8 @@ export interface MorningSummary {
 
 /** What `team-workspace-open` answers and every change push replaces (D1). */
 export interface TeamWorkspaceSnapshot {
+  /** Present on projected wire snapshots. Legacy servers always included closed rows. */
+  closedRows?: boolean
   tasks: TeamTaskRow[]
   attention: AttentionItem[]
   members: TeamMemberRow[]
@@ -391,7 +396,7 @@ export interface TeamWorkspaceSnapshot {
    */
   setupAvailable?: boolean
   summary: MorningSummary
-  /** Last known identity of killed sessions named by rows and items. */
+  /** Known directory entries for session IDs named by projected tasks, attention, and members. */
   directory: SessionDirectoryEntry[]
   /** The team's rework alert threshold, 2–10 (team-workspace-redesign D5); absent reads as the default 3. */
   reworkAlertRounds?: number
