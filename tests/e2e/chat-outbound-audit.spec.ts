@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
 import { ensureSessions, openToday } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 /** A repository team whose origin is its own: a push there is an allowed send. */
 function auditTeam() {

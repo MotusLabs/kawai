@@ -20,7 +20,7 @@ import {
 const SCRIPT = path.resolve(import.meta.dir, '..', 'e2e-fixture-specs.ts')
 const REPO_ROOT = path.resolve(import.meta.dir, '..', '..')
 const BUN_BIN = path.dirname(process.execPath)
-const FIXTURE_VAR = 'AGENTBOARD_CHAT_FIXTURE'
+const FIXTURE_VAR = 'KAWAI_CHAT_FIXTURE'
 
 // ---------- fixture listings for the pure rule ----------
 
@@ -208,7 +208,7 @@ describe('the lister CLI', () => {
       'real-gated.spec.ts': SKIPPED_BOTH_WAYS,
     })
     try {
-      const result = runLister(repo, { AGENTBOARD_CHAT_FIXTURE: 'irrelevant-in-parent' })
+      const result = runLister(repo, { KAWAI_CHAT_FIXTURE: 'irrelevant-in-parent' })
       expect(result.status, result.stderr).toBe(0)
       const expected = ['tests/e2e/gated-top.spec.ts', 'tests/e2e/helper-gated.spec.ts', 'tests/e2e/nested/deep/gated-nested.spec.ts']
       expect((result.stdout ?? '').trim().split('\n').sort()).toEqual(expected)
@@ -264,7 +264,7 @@ describe('the lister CLI', () => {
 // ---------- the step check over fixture workflows ----------
 
 const FIXTURE_RUN =
-  'specs=$(bun scripts/e2e-fixture-specs.ts)\nNODE_ENV=development AGENTBOARD_CHAT_FIXTURE=1 E2E_PORT=4174 bunx playwright test $specs --workers=1'
+  'specs=$(bun scripts/e2e-fixture-specs.ts)\nNODE_ENV=development KAWAI_CHAT_FIXTURE=1 E2E_PORT=4174 bunx playwright test $specs --workers=1'
 const FIXTURE_STEP_NAME = 'Run chat fixture e2e tests'
 
 function baseWorkflow(): Record<string, unknown> {
@@ -336,7 +336,7 @@ describe('checkFixtureStep', () => {
     const e2e = (continued.jobs as Record<string, unknown>).e2e as Record<string, unknown>
     const steps = e2e.steps as Record<string, unknown>[]
     steps[steps.length - 1].run =
-      'specs=$(bun scripts/e2e-fixture-specs.ts)\nNODE_ENV=development AGENTBOARD_CHAT_FIXTURE=1 \\\nE2E_PORT=4174 bunx playwright test $specs \\\n--workers=1'
+      'specs=$(bun scripts/e2e-fixture-specs.ts)\nNODE_ENV=development KAWAI_CHAT_FIXTURE=1 \\\nE2E_PORT=4174 bunx playwright test $specs \\\n--workers=1'
     expect(checkFixtureStep(continued)).toEqual([])
   })
 
@@ -370,12 +370,12 @@ describe('checkFixtureStep', () => {
   })
 
   const outputCases: StepCase[] = [
-    { label: 'a missing lister assignment', subject: FIXTURE_STEP_NAME, run: 'NODE_ENV=development AGENTBOARD_CHAT_FIXTURE=1 E2E_PORT=4174 bunx playwright test --workers=1' },
+    { label: 'a missing lister assignment', subject: FIXTURE_STEP_NAME, run: 'NODE_ENV=development KAWAI_CHAT_FIXTURE=1 E2E_PORT=4174 bunx playwright test --workers=1' },
     { label: 'a third command', subject: FIXTURE_STEP_NAME, run: withArgs('\necho listed') },
     { label: 'a variable other than the one it assigns', subject: FIXTURE_STEP_NAME, run: FIXTURE_RUN.replace('$specs', '$list') },
     { label: 'no $<name> at all', subject: FIXTURE_STEP_NAME, run: FIXTURE_RUN.replace(' $specs', '') },
     { label: 'an assignment outside the allowlist', subject: FIXTURE_STEP_NAME, run: FIXTURE_RUN.replace('NODE_ENV=', 'NO_CACHE=1 NODE_ENV=') },
-    { label: 'AGENTBOARD_CHAT_FIXTURE=1 missing', subject: FIXTURE_STEP_NAME, run: FIXTURE_RUN.replace('AGENTBOARD_CHAT_FIXTURE=1 ', '') },
+    { label: 'KAWAI_CHAT_FIXTURE=1 missing', subject: FIXTURE_STEP_NAME, run: FIXTURE_RUN.replace('KAWAI_CHAT_FIXTURE=1 ', '') },
   ]
   for (const stepCase of outputCases) {
       // @covers: github-workflows › The unit suite guards the fixture list › Output not passed to Playwright
@@ -400,10 +400,10 @@ describe('checkFixtureStep', () => {
   }
 
   const elsewhereCases: StepCase[] = [
-    { label: 'the variable in another step run', subject: 'Run e2e tests', mainRun: 'echo AGENTBOARD_CHAT_FIXTURE && bunx playwright test --workers=1' },
-    { label: 'the variable in another step env', subject: 'env', buildEnv: { AGENTBOARD_CHAT_FIXTURE: '0' } },
-    { label: 'the variable in a job env', subject: 'jobs › e2e › env', jobEnv: { AGENTBOARD_CHAT_FIXTURE: '1' } },
-    { label: 'the variable in the workflow env', subject: 'workflow › env', workflowEnv: { AGENTBOARD_CHAT_FIXTURE: '1' } },
+    { label: 'the variable in another step run', subject: 'Run e2e tests', mainRun: 'echo KAWAI_CHAT_FIXTURE && bunx playwright test --workers=1' },
+    { label: 'the variable in another step env', subject: 'env', buildEnv: { KAWAI_CHAT_FIXTURE: '0' } },
+    { label: 'the variable in a job env', subject: 'jobs › e2e › env', jobEnv: { KAWAI_CHAT_FIXTURE: '1' } },
+    { label: 'the variable in the workflow env', subject: 'workflow › env', workflowEnv: { KAWAI_CHAT_FIXTURE: '1' } },
   ]
   for (const stepCase of elsewhereCases) {
       // @covers: github-workflows › The unit suite guards the fixture list › Fixture variable elsewhere in the workflow

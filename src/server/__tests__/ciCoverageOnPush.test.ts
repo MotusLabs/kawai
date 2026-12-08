@@ -84,10 +84,10 @@ describe('artifact retention and runners', () => {
       String(step.uses ?? '').startsWith('actions/upload-artifact@'),
     )
     expect(uploads.map((step) => (step.with as Record<string, unknown>).name).sort()).toEqual([
-      'agentboard-darwin-arm64',
-      'agentboard-darwin-x64',
-      'agentboard-linux-arm64',
-      'agentboard-linux-x64',
+      'kawai-darwin-arm64',
+      'kawai-darwin-x64',
+      'kawai-linux-arm64',
+      'kawai-linux-x64',
     ])
     for (const step of uploads) expect((step.with as Record<string, unknown>)['retention-days']).toBe(1)
   })

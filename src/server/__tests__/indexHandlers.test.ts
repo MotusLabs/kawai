@@ -415,6 +415,7 @@ mock.module('../logger', () => ({
     warn: (event: string, data?: Record<string, unknown>) => pushLogEntry('warn', event, data),
     error: (event: string, data?: Record<string, unknown>) => pushLogEntry('error', event, data),
   },
+  openLogFile: () => {},
 }))
 mock.module('../db', () => ({
   resolveDataDir: () => path.join(os.tmpdir(), `agentboard-index-handlers-${process.pid}`),
@@ -1715,7 +1716,7 @@ describe('server message handlers', () => {
     expect(sent.find((message) => message.type === 'error')).toMatchObject({
       type: 'error',
       message:
-        'Worktree no longer exists: /wstest/repo. It may have been removed outside Agentboard; workspace metadata is refreshing.',
+        'Worktree no longer exists: /wstest/repo. It may have been removed outside Kawai; workspace metadata is refreshing.',
     })
 
     // A scoped workspace refresh of the missing path was requested (its seed
@@ -5993,13 +5994,13 @@ describe('server fetch handlers', () => {
   test('bootstrap mounts compressed static assets using the configured absolute root', async () => {
     const { brotliCompressSync } = await import('node:zlib')
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kawai-static-mount-'))
-    const previous = process.env.AGENTBOARD_STATIC_DIR
+    const previous = process.env.KAWAI_STATIC_DIR
     const source = Buffer.from('console.log("configured root")')
     try {
       await fs.mkdir(path.join(root, 'assets'))
       await fs.writeFile(path.join(root, 'assets', 'index-fixture.js'), source)
       await fs.writeFile(path.join(root, 'assets', 'index-fixture.js.br'), brotliCompressSync(source))
-      process.env.AGENTBOARD_STATIC_DIR = root
+      process.env.KAWAI_STATIC_DIR = root
       const { serveOptions } = await loadIndex()
       const response = await serveOptions.fetch!.call({} as Bun.Server<unknown>,
         new Request('http://localhost/assets/index-fixture.js', { headers: { 'Accept-Encoding': 'br' } }), {} as Bun.Server<unknown>)
@@ -6010,8 +6011,8 @@ describe('server fetch handlers', () => {
       expect(response.headers.get('Vary')).toBe('Accept-Encoding')
       expect(Buffer.from(await response.arrayBuffer())).toEqual(brotliCompressSync(source))
     } finally {
-      if (previous === undefined) delete process.env.AGENTBOARD_STATIC_DIR
-      else process.env.AGENTBOARD_STATIC_DIR = previous
+      if (previous === undefined) delete process.env.KAWAI_STATIC_DIR
+      else process.env.KAWAI_STATIC_DIR = previous
       await fs.rm(root, { recursive: true, force: true })
     }
   })
@@ -6463,7 +6464,7 @@ describe('server fetch handlers', () => {
 
       expect(capturedCommandPrefix).toEqual(['swift', '-e'])
       expect(capturedTimeout).toBe(10000)
-      expect(capturedEnv?.AGENTBOARD_PASTE_IMAGE_MAX_BYTES).toBe(String(defaultConfig.pasteImageMaxBytes))
+      expect(capturedEnv?.KAWAI_PASTE_IMAGE_MAX_BYTES).toBe(String(defaultConfig.pasteImageMaxBytes))
       expect(response.status).toBe(200)
       expect(response.headers.get('cache-control')).toBe('no-store')
       expect(await response.json()).toEqual({ path: imagePath, isImage: true })
@@ -7163,16 +7164,18 @@ describe('server startup side effects', () => {
         return {
           exitCode: 0,
           stdout: Buffer.from(
+            // id, name, attached, grouped, group: viewers grouped with the live base.
             tmuxOutput(
-              ['agentboard-ws-1', '0'],
-              ['agentboard-ws-2', '1'],
-              ['other', '0']
+              ['$0', 'agentboard', '0', '1', 'agentboard'],
+              ['$1', 'agentboard-ws-1', '0', '1', 'agentboard'],
+              ['$2', 'agentboard-ws-2', '1', '1', 'agentboard'],
+              ['$3', 'other', '0', '0', '']
             )
           ),
           stderr: Buffer.from(''),
         } as ReturnType<typeof Bun.spawnSync>
       }
-      if (tmuxArgs[0] === 'kill-session') {
+      if (tmuxArgs[0] === 'if-shell') {
         return {
           exitCode: 0,
           stdout: Buffer.from(''),
@@ -7188,13 +7191,15 @@ describe('server startup side effects', () => {
 
     await loadIndex()
 
+    // Each kill runs under the tmux-server guard for the viewer's session id.
+    expect(calls.filter((command) => getTmuxArgs(command)[0] === 'kill-session')).toEqual([])
     const killCalls = calls.filter(
-      (command) => getTmuxArgs(command)[0] === 'kill-session'
+      (command) => getTmuxArgs(command)[0] === 'if-shell'
     )
     expect(killCalls).toHaveLength(1)
-    expect(killCalls[0]).toEqual(['tmux', 'kill-session', '-t', 'agentboard-ws-1'])
+    expect(killCalls[0]).toEqual(['tmux', 'if-shell', '-F', '-t', '$1', expect.any(String), "kill-session -t '$1'"])
     expect(calls.findIndex((command) => command[0] === 'ensure-session')).toBeLessThan(
-      calls.findIndex((command) => getTmuxArgs(command)[0] === 'kill-session')
+      calls.findIndex((command) => getTmuxArgs(command)[0] === 'if-shell')
     )
   })
 
@@ -7213,8 +7218,9 @@ describe('server startup side effects', () => {
           exitCode: 0,
           stdout: Buffer.from(
             tmuxOutput(
-              ['agentboard-ws-1', '0'],
-              ['agentboard-ws-2', '0']
+              ['agentboard', '0', '1', 'agentboard'],
+              ['agentboard-ws-1', '0', '1', 'agentboard'],
+              ['agentboard-ws-2', '0', '1', 'agentboard']
             )
           ),
           stderr: Buffer.from(''),

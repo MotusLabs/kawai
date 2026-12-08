@@ -59,8 +59,8 @@ describe('scripts/test-preload.ts', () => {
       expect(fs.statSync(snap.home!).isDirectory()).toBe(true)
       expect(snap.claudeConfigDir).toBe(path.join(fileRoot, 'claude'))
       expect(snap.codexHome).toBe(path.join(fileRoot, 'codex'))
-      expect(snap.logFile).toBe(path.join(fileRoot, 'agentboard.log'))
-      expect(snap.dbPath).toBe(path.join(fileRoot, 'agentboard.db'))
+      expect(snap.logFile).toBe(path.join(fileRoot, 'kawai.log'))
+      expect(snap.dbPath).toBe(path.join(fileRoot, 'kawai.db'))
     } finally {
       fs.rmSync(runRoot, { recursive: true, force: true })
     }

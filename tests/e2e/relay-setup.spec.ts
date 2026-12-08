@@ -32,7 +32,7 @@ import { join } from 'node:path'
 import { startFixtureRelay, stubClaudeCliSource } from './fixtures/fixtureRelay'
 import { ServerProcess } from './fixtures/serverProcess'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture step')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture step')
 
 test.describe.configure({ mode: 'serial' })
 
@@ -132,7 +132,7 @@ function dbCount(table: string, sql: string): number {
     `console.log(String(has?.n ? db.query(process.env.DB_SQL).get()?.n : 0))`,
     `db.close()`,
   ].join('\n')
-  return Number(execFileSync('bun', ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: join(root, 'agentboard.db'), DB_TABLE: table, DB_SQL: sql } }).trim())
+  return Number(execFileSync('bun', ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: join(root, 'kawai.db'), DB_TABLE: table, DB_SQL: sql } }).trim())
 }
 
 /** One scalar from the disposable instance's database (a row state, a
@@ -147,7 +147,7 @@ function dbScalar(sql: string): string {
     `console.log(String(has?.n ? (db.query(process.env.DB_SQL).get() ?? {}).v ?? 'missing' : 'missing'))`,
     `db.close()`,
   ].join('\n')
-  return String(execFileSync('bun', ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: join(root, 'agentboard.db'), DB_SQL: sql } }).trim())
+  return String(execFileSync('bun', ['-e', script], { encoding: 'utf8', env: { ...process.env, DB_PATH: join(root, 'kawai.db'), DB_SQL: sql } }).trim())
 }
 
 /** True when one chat-wire capture carries the delivered mail's envelope out
@@ -219,25 +219,25 @@ test.beforeAll(async () => {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       HOME: home,
       NODE_ENV: 'development',
-      AGENTBOARD_CHAT_FIXTURE: '1',
+      KAWAI_CHAT_FIXTURE: '1',
       // The probe's credential authority (fixture-relay F2): the harness
       // owns the pin, and the probe reads it from this server process
       // environment — the one state the launch composition cannot set or
       // replace. The stub CLI's pin is baked into its generated script.
-      AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: relayHandle!.baseUrl,
+      KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: relayHandle!.baseUrl,
       PORT: String(port),
       HOSTNAME: '127.0.0.1',
-      AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'),
-      AGENTBOARD_DB_PATH: join(root, 'agentboard.db'),
+      KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'),
+      KAWAI_DB_PATH: join(root, 'kawai.db'),
       LOG_FILE: join(root, 'server.log'),
       TMUX_TMPDIR: join(root, 'tmux'),
       TMUX: '',
       TMUX_SESSION: 'kawai-relay-setup',
-      AGENTBOARD_TMUX_PID_FILE: join(root, 'tmux.pid'),
+      KAWAI_TMUX_PID_FILE: join(root, 'tmux.pid'),
       CLAUDE_CONFIG_DIR: join(root, 'claude-config'),
       CODEX_HOME: join(root, 'codex'),
       PI_HOME: join(root, 'pi'),
-      AGENTBOARD_REMOTE_HOSTS: '',
+      KAWAI_REMOTE_HOSTS: '',
       KAWAI_CLAUDE_PATH: stubPath,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -268,7 +268,7 @@ test.afterAll(async () => {
       copyFileSync(join(root, 'server.log'), 'test-results/fr-artifacts/server.log')
       copyFileSync(join(home, '.kawai', 'providers.json'), 'test-results/fr-artifacts/providers.json')
       cpSync(join(root, 'chat-wire'), 'test-results/fr-artifacts/chat-wire', { recursive: true })
-      copyFileSync(join(root, 'agentboard.db'), 'test-results/fr-artifacts/agentboard.db')
+      copyFileSync(join(root, 'kawai.db'), 'test-results/fr-artifacts/kawai.db')
     } catch { /* copy whatever exists */ }
   }
   rmSync(root, { recursive: true, force: true })

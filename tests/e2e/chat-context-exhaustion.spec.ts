@@ -16,11 +16,11 @@ import { rmSync } from 'node:fs'
 import { createChat, reopenTask, resultsTeam, say } from './support/taskResults'
 import { openSession, openToday, unfoldAgentWaits } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 test.describe.configure({ mode: 'serial' })
 
 function isolatedDb(): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   return dbPath
 }

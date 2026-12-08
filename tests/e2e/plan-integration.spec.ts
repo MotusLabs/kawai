@@ -11,7 +11,7 @@
 // candidate is marked promoted. The implementer's result and the reviewer's
 // findings arrive through the agent tool path against the same database.
 // Local execution requires the fixture webServer
-// (AGENTBOARD_CHAT_FIXTURE=1); CI runs it — never run test:e2e against a
+// (KAWAI_CHAT_FIXTURE=1); CI runs it — never run test:e2e against a
 // live kawai server.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { initPlanRepository, validateUntilReady } from './fixtures/planWalkthrough'
 import { ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 const GITHUB_URL = 'https://github.com/acme/integration-walk.git'
 const CHANGE = 'int-api'
@@ -61,7 +61,7 @@ function originRef(origin: string, branch: string): string {
 
 /** Seed the approved integration-branch plan (and only the plan) through the stores, as the human. */
 function seedPlan(root: string): void {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   execFileSync('bun', ['-e', `
     import { initDatabase } from './src/server/db';
@@ -88,7 +88,7 @@ function seedPlan(root: string): void {
 
 /** The implementer's result, then the review claimant's passing findings — the agent tool path. */
 function submitRound(root: string, mode: 'result' | 'findings', implementer: string): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   const script = `
     import { join } from 'node:path';

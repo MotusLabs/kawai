@@ -10,7 +10,7 @@ coverage
 .idea
 playwright-report
 test-results
-systemd/agentboard.service
+systemd/kawai.service
 # Nightshift plan artifacts (keep out of version control)
 .nightshift-plan
 /.agentcache

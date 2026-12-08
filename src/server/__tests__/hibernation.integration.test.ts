@@ -55,8 +55,8 @@ if (!tmuxAvailable || !localhostBindable) {
           PORT: String(port),
           TMUX_SESSION: sessionName,
           DISCOVER_PREFIXES: '',
-          AGENTBOARD_LOG_POLL_MS: '0',
-          AGENTBOARD_DB_PATH: dbPath,
+          KAWAI_LOG_POLL_MS: '0',
+          KAWAI_DB_PATH: dbPath,
         }
         if (tmuxTmpDir) {
           env.TMUX_TMPDIR = tmuxTmpDir

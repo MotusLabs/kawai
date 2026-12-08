@@ -9,7 +9,7 @@
 // progress), the task opened from the plan and marked done (the change
 // done), and the plan completed. The view is reached through the Team
 // page's `#/team/<key>/plans` route and its tab strip (durable-plans D12).
-// Local execution requires the fixture webServer (AGENTBOARD_CHAT_FIXTURE=1);
+// Local execution requires the fixture webServer (KAWAI_CHAT_FIXTURE=1);
 // CI runs it — never run test:e2e against a live kawai server.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { initPlanRepository, serveDeltas, validateUntilReady } from './fixtures/planWalkthrough'
 import { clickTeamTab, ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 async function createChat(page: Page, root: string, name: string, group: string) {
   await ensureSessions(page)
@@ -36,7 +36,7 @@ async function createChat(page: Page, root: string, name: string, group: string)
 
 /** Create a plan and submit two revisions as the lead agent would: through the plan tool handlers, bound to its session. */
 function seedPlanAsAgent(sessionId: string) {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   execFileSync('bun', ['-e', `
     import { initDatabase } from './src/server/db';

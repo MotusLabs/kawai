@@ -2,7 +2,7 @@
 
 ## Reporting Security Issues
 
-We take the security of Agentboard seriously. If you believe you have found a security vulnerability, please report it to us privately. **Please do not report security vulnerabilities through public GitHub issues, discussions, or pull requests.**
+We take the security of Kawai seriously. If you believe you have found a security vulnerability, please report it to us privately. **Please do not report security vulnerabilities through public GitHub issues, discussions, or pull requests.**
 
 Instead, please report them via:
 - [GitHub Security Advisory](https://github.com/MotusLabs/kawai/security/advisories/new)
@@ -30,7 +30,7 @@ Instead, please report them via:
 
 ## Security Considerations
 
-Agentboard provides a web-based interface to tmux terminal sessions. By design, it grants terminal access to connected clients.
+Kawai provides a web-based interface to tmux terminal sessions. By design, it grants terminal access to connected clients.
 
 ---
 Last updated: February 2026

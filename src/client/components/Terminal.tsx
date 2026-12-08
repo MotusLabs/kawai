@@ -1284,7 +1284,7 @@ export default function Terminal({
     }
   }, [containerRef, hibernatingSession])
 
-  // Use session names as mobile tab labels only when AGENTBOARD_PREFER_WINDOW_NAME is
+  // Use session names as mobile tab labels only when KAWAI_PREFER_WINDOW_NAME is
   // enabled AND every session has a distinct, non-empty name. Otherwise tabs would
   // repeat the same label and numeric indices remain the better signal.
   const mobileTabsUseNames = useMemo(() => {
@@ -1494,7 +1494,7 @@ export default function Terminal({
             {sessions.map((s, index) => {
               const isActive = s.id === session.id
               // Use session name as the label when all sessions have a distinct,
-              // non-empty name (e.g. with AGENTBOARD_PREFER_WINDOW_NAME=true and
+              // non-empty name (e.g. with KAWAI_PREFER_WINDOW_NAME=true and
               // user-named windows). Otherwise fall back to numeric index — names
               // would just repeat (e.g. all `dev`) and add no signal.
               const label = mobileTabsUseNames ? s.name.trim() : index + 1

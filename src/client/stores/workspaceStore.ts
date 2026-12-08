@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { safeStorage } from '../utils/storage'
+import { withLegacyFallback } from '../utils/legacyStorage'
 import { parseWorkspaceSnapshot } from '../../shared/workspaceValidation'
 import {
   FALLBACK_ARCHIVE_SECTION_KEY,
@@ -107,8 +108,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       },
     }),
     {
-      name: 'agentboard-workspace',
-      storage: createJSONStorage(() => safeStorage),
+      name: 'kawai-workspace',
+      storage: createJSONStorage(() => withLegacyFallback(safeStorage, 'agentboard-workspace')),
       partialize: (state) => ({
         collapsedSectionIds: state.collapsedSectionIds,
         archiveSectionExpanded: state.archiveSectionExpanded,

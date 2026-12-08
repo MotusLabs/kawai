@@ -28,12 +28,12 @@ interface SeedRequest {
 }
 
 async function main({ repo, session, title, taskId, rounds = 0, acceptance = false }: SeedRequest) {
-  const database = process.env.AGENTBOARD_DB_PATH
+  const database = process.env.KAWAI_DB_PATH
   const fixtureRoot = process.env.E2E_TMUX_TMPDIR
   const refusal = 'Team task seed requires the isolated Playwright fixture database'
   if (!database || !fixtureRoot) throw new Error(refusal)
   const file = realpathSync(database)
-  if (basename(file) !== 'agentboard.db' || dirname(file) !== realpathSync(fixtureRoot)) throw new Error(refusal)
+  if (basename(file) !== 'kawai.db' || dirname(file) !== realpathSync(fixtureRoot)) throw new Error(refusal)
   const { teamId } = await resolveTeam(repo)
   const sessions = initDatabase({ path: file })
   try {

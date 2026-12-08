@@ -21,7 +21,7 @@ import { seedMail } from './support/workspaceSeed'
 import { openToday } from './support/teamAreas'
 import { expectFocusRing, go, pressOn, recordSent, seedDecision, seedTask, tabTo } from './support/teamMode'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 const COMMANDS = new Set(['chat-approval', 'chat-answer', 'team-plan-decide', 'team-task-accept-result', 'team-mailbox-retry',
   'team-plan-execution-retry', 'team-workspace-rework-ack'])

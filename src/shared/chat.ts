@@ -607,10 +607,10 @@ export interface ClaudeProfileMetadata {
 }
 
 /**
- * Which side of the Agentboard <-> Claude Code process boundary a captured
+ * Which side of the Kawai <-> Claude Code process boundary a captured
  * protocol frame came from: `out` = written to the process stdin, `in` = read
  * from its stdout, `stderr` = its stderr, `lifecycle` = spawn/exit/error
- * records Agentboard writes about the process itself.
+ * records Kawai writes about the process itself.
  */
 export type ChatWireDirection = 'out' | 'in' | 'stderr' | 'lifecycle'
 

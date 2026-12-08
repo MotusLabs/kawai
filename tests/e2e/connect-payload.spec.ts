@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ServerProcess } from './fixtures/serverProcess'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development fixture')
 
 // @covers: session-updates › The session list leaves out archived chats › Archived chats stay off the connect payload
 // @covers: workspace-navigation › Reconnects skip an unchanged workspace snapshot › Reconnect with an unchanged workspace
@@ -16,11 +16,11 @@ test('synthetic 778/771 connect payload omits archived rows and unchanged worksp
   const port = Number(process.env.E2E_PORT || 4173) + 190
   const url = `http://127.0.0.1:${port}`
   const env = { ...process.env, HOME: root, TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'payload-browser',
-    NODE_ENV: 'development', AGENTBOARD_CHAT_FIXTURE: '0', AGENTBOARD_DB_PATH: join(root, 'agentboard.db'),
-    LOG_FILE: join(root, 'agentboard.log'), AGENTBOARD_TMUX_PID_FILE: join(root, 'tmux.pid'),
+    NODE_ENV: 'development', KAWAI_CHAT_FIXTURE: '0', KAWAI_DB_PATH: join(root, 'kawai.db'),
+    LOG_FILE: join(root, 'kawai.log'), KAWAI_TMUX_PID_FILE: join(root, 'tmux.pid'),
     CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'), PI_HOME: join(root, 'pi'),
-    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', AGENTBOARD_REMOTE_HOSTS: '',
-    AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
+    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', KAWAI_REMOTE_HOSTS: '',
+    KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
   for (const name of ['claude', 'codex', 'pi']) mkdirSync(join(root, name))
   const connections: Array<{ url: string; frames: string[] }> = []
   page.on('websocket', socket => {
@@ -32,7 +32,7 @@ test('synthetic 778/771 connect payload omits archived rows and unchanged worksp
   try {
     // Archived history may outlive its project directory. This fixture avoids
     // unrelated per-chat Git discovery for 771 identical existing paths.
-    execFileSync('bun', ['tests/e2e/fixtures/seedArchive.ts', env.AGENTBOARD_DB_PATH, root, '771', '6', join(root, 'deleted-archive-project')], { env })
+    execFileSync('bun', ['tests/e2e/fixtures/seedArchive.ts', env.KAWAI_DB_PATH, root, '771', '6', join(root, 'deleted-archive-project')], { env })
     execFileSync('tmux', ['new-session', '-d', '-s', 'payload-browser', '-n', 'test', '-c', root, 'bash --noprofile --norc'], { env })
     server.spawn('bun', ['src/server/index.ts'], { cwd: process.cwd(), env, stdio: ['ignore', 'pipe', 'pipe'] })
     let all: Array<{ archivedAt?: string | null }> = []

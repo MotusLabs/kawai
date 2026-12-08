@@ -22,10 +22,10 @@ export function documentScrollFixture(fixtureEnv: Record<string, string | undefi
   const dbPath = join(home, 'fixture.db')
   const env = {
     ...fixtureEnv, HOME: home, NODE_ENV: 'development',
-    AGENTBOARD_DB_PATH: dbPath, LOG_FILE: join(home, 'server.log'),
+    KAWAI_DB_PATH: dbPath, LOG_FILE: join(home, 'server.log'),
     CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex'), PI_HOME: join(home, 'pi'),
     TMUX_TMPDIR: home, TMUX: '', TMUX_SESSION: 'scroll-fixture',
-    AGENTBOARD_TMUX_PID_FILE: join(home, 'tmux.pid'), AGENTBOARD_REMOTE_HOSTS: '',
+    KAWAI_TMUX_PID_FILE: join(home, 'tmux.pid'), KAWAI_REMOTE_HOSTS: '',
     CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '',
   }
   const seed = execFileSync('bun', ['-e', `
@@ -106,7 +106,7 @@ export function documentScrollFixture(fixtureEnv: Record<string, string | undefi
     async start(page: Page) {
       execFileSync('tmux', ['new-session', '-d', '-s', 'scroll-fixture'], { env })
       server.spawn('bun', ['src/server/index.ts'], { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...env, PORT: port, HOSTNAME: '127.0.0.1', AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client') } })
+        env: { ...env, PORT: port, HOSTNAME: '127.0.0.1', KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client') } })
       await expect.poll(async () => {
         try { return (await page.request.get(url, { timeout: 1000 })).ok() } catch { return false }
       }, { timeout: 30_000, message: 'isolated scroll server starts' }).toBe(true)

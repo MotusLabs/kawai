@@ -1,7 +1,7 @@
 // The credential composition owner (provider-credential-store S3): one per
 // server, built at bootstrap over the one production credential store. Per
 // variable, *resolution* — what the auth gate, injection, the availability
-// probe, and provider usage pulls read — is process env < AGENTBOARD_CHAT_ENV
+// probe, and provider usage pulls read — is process env < KAWAI_CHAT_ENV
 // seed < store, any kind, a blank exporting empty and an absent entry passing through; an
 // unreadable, unsafe, or malformed store composes as absent. *Delivery* —
 // what a launch receives — is resolution minus every registered name (the
@@ -48,7 +48,7 @@ export function deliveryEnv(resolution: Env, registered: ReadonlySet<string>): E
   if (Object.hasOwn(delivered, '__proto__')) {
     delete delivered['__proto__']
     // The name alone: the line never carries the value.
-    console.warn('[agentboard] Leaving __proto__ out of the launch environment: it is not a valid variable name.')
+    console.warn('[kawai] Leaving __proto__ out of the launch environment: it is not a valid variable name.')
   }
   return delivered
 }
@@ -70,7 +70,7 @@ export function storeReasonText(reason: string): string {
 
 export interface CredentialCompositionOptions {
   store: CredentialStore
-  /** The parsed AGENTBOARD_CHAT_ENV seed. */
+  /** The parsed KAWAI_CHAT_ENV seed. */
   seed: ChatProviderEnv
   /** The process environment; injected in tests. */
   processEnv?: () => Env

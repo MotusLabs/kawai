@@ -1,3 +1,7 @@
+// logger.test.ts - The pino wrapper: levels, the event field, and the
+// deferred file sink (rename-agentboard-to-kawai task 3.7): importing the
+// logger opens no file; `openLogFile` opens it, writes the lines logged
+// earlier first from a bounded buffer, and reports what overflowed.
 import { afterEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -46,6 +50,7 @@ describe('logger', () => {
     expect(typeof mod.logger.error).toBe('function')
     expect(typeof mod.flushLogger).toBe('function')
     expect(typeof mod.closeLogger).toBe('function')
+    expect(typeof mod.openLogFile).toBe('function')
   })
 
   test('writes to log file when LOG_FILE is set', async () => {
@@ -58,6 +63,7 @@ describe('logger', () => {
 
     const mod = await import(`../logger?file-${Date.now()}`)
     closeLogger = mod.closeLogger
+    mod.openLogFile()
 
     mod.logger.info('test_event', { foo: 'bar' })
     mod.flushLogger()
@@ -81,6 +87,7 @@ describe('logger', () => {
 
     const mod = await import(`../logger?level-${Date.now()}`)
     closeLogger = mod.closeLogger
+    mod.openLogFile()
 
     mod.logger.debug('debug_event')
     mod.logger.info('info_event')
@@ -107,6 +114,7 @@ describe('logger', () => {
 
     const mod = await import(`../logger?default-${Date.now()}`)
     closeLogger = mod.closeLogger
+    mod.openLogFile()
 
     mod.logger.debug('debug_event')
     mod.logger.info('info_event')
@@ -131,6 +139,7 @@ describe('logger', () => {
 
     const mod = await import(`../logger?invalid-${Date.now()}`)
     closeLogger = mod.closeLogger
+    mod.openLogFile()
 
     mod.logger.debug('debug_event')
     mod.logger.info('info_event')
@@ -156,6 +165,7 @@ describe('logger', () => {
 
     const mod = await import(`../logger?event-${Date.now()}`)
     closeLogger = mod.closeLogger
+    mod.openLogFile()
 
     mod.logger.info('my_custom_event', { key: 'value' })
     mod.flushLogger()
@@ -183,6 +193,7 @@ describe('logger', () => {
 
     const mod = await import(`../logger?override-${Date.now()}`)
     closeLogger = mod.closeLogger
+    mod.openLogFile()
 
     // Pass data that tries to override event field
     mod.logger.info('correct_event', { event: 'wrong_event', other: 'data' })
@@ -196,6 +207,65 @@ describe('logger', () => {
 
     mod.closeLogger()
     closeLogger = null
+    fs.rmSync(tmpDir, { recursive: true })
+  })
+
+  test('importing the logger opens no file; lines logged before openLogFile come first, in order, once it opens', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'logger-test-'))
+    const logFile = path.join(tmpDir, 'nested', 'deferred.log')
+    process.env.LOG_FILE = logFile
+    process.env.LOG_LEVEL = 'info'
+    process.env.NODE_ENV = 'production'
+
+    const mod = await import(`../logger?deferred-${Date.now()}`)
+    closeLogger = mod.closeLogger
+    mod.logger.info('before_one')
+    mod.logger.info('before_two')
+    mod.flushLogger()
+    expect([fs.existsSync(path.dirname(logFile)), mod.logFileOpen()]).toEqual([false, false])
+
+    mod.openLogFile()
+    mod.logger.info('after_open')
+    mod.flushLogger()
+    const events = fs.readFileSync(logFile, 'utf-8').trim().split('\n').map((line: string) => JSON.parse(line).event)
+    expect(events).toEqual(['before_one', 'before_two', 'after_open'])
+    fs.rmSync(tmpDir, { recursive: true })
+  })
+
+  test('lines past the buffer bound are counted and reported once the file opens', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'logger-test-'))
+    const logFile = path.join(tmpDir, 'overflow.log')
+    process.env.LOG_FILE = logFile
+    process.env.LOG_LEVEL = 'info'
+    process.env.NODE_ENV = 'production'
+
+    const mod = await import(`../logger?overflow-${Date.now()}`)
+    closeLogger = mod.closeLogger
+    for (let index = 0; index < mod.MAX_BUFFERED_LINES + 7; index++) mod.logger.info('early', { index })
+    mod.openLogFile()
+    mod.flushLogger()
+    const entries = fs.readFileSync(logFile, 'utf-8').trim().split('\n').map((line: string) => JSON.parse(line))
+    expect(entries).toHaveLength(mod.MAX_BUFFERED_LINES + 1)
+    expect(entries.slice(0, -1).map((entry: { index: number }) => entry.index)).toEqual(Array.from({ length: mod.MAX_BUFFERED_LINES }, (_, index) => index))
+    expect(entries.at(-1)).toMatchObject({ event: 'log_buffer_overflow', dropped: 7, kept: mod.MAX_BUFFERED_LINES })
+    fs.rmSync(tmpDir, { recursive: true })
+  })
+
+  test('openLogFile is idempotent: a second call neither reopens nor repeats the buffered lines', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'logger-test-'))
+    const logFile = path.join(tmpDir, 'once.log')
+    process.env.LOG_FILE = logFile
+    process.env.NODE_ENV = 'production'
+
+    const mod = await import(`../logger?once-${Date.now()}`)
+    closeLogger = mod.closeLogger
+    mod.logger.info('buffered')
+    mod.openLogFile()
+    mod.openLogFile()
+    mod.logger.info('later')
+    mod.flushLogger()
+    const events = fs.readFileSync(logFile, 'utf-8').trim().split('\n').map((line: string) => JSON.parse(line).event)
+    expect(events).toEqual(['buffered', 'later'])
     fs.rmSync(tmpDir, { recursive: true })
   })
 })

@@ -13,7 +13,8 @@
 // ANTHROPIC_BASE_URL once made the host-login worker look supported to tests
 // that expect it unsupported, and an ambient key reaches env-comparing
 // output): every ANTHROPIC_* and OPENROUTER_* name, the exact names
-// OPENAI_API_KEY, OPENAI_BASE_URL and AGENTBOARD_CHAT_ENV, and every
+// OPENAI_API_KEY, OPENAI_BASE_URL, KAWAI_CHAT_ENV and its legacy name
+// AGENTBOARD_CHAT_ENV, and every
 // credential or env name the shipped provider catalog
 // (config/providers.default.json) declares outside those families. The
 // removal goes by name only — no value is read or printed — and runs before
@@ -45,6 +46,8 @@ const PROVIDER_ENV_NAMES = [
   'OPENAI_API_KEY',
   'OPENAI_BASE_URL',
   // The server's own chat-env seed carries credentials and routing.
+  'KAWAI_CHAT_ENV',
+  // Its deprecated name, still read by the server (env.ts).
   'AGENTBOARD_CHAT_ENV',
   // config/providers.default.json: provider "zai". Its other declared names
   // (the routing and model maps, the OpenRouter keys) carry the prefixes.
@@ -73,7 +76,7 @@ if (runRoot) {
   process.env.HOME = homeDir
   process.env.CLAUDE_CONFIG_DIR = claudeDir
   process.env.CODEX_HOME = codexDir
-  process.env.LOG_FILE = path.join(fileRoot, 'agentboard.log')
-  process.env.AGENTBOARD_DB_PATH = path.join(fileRoot, 'agentboard.db')
+  process.env.LOG_FILE = path.join(fileRoot, 'kawai.log')
+  process.env.KAWAI_DB_PATH = path.join(fileRoot, 'kawai.db')
   removeProviderEnv()
 }

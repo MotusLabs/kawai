@@ -1,7 +1,7 @@
 // The MODIFIED "Named profiles configure independent provider sessions"
 // requirement of provider-credential-store: the effective global provider
 // overrides are now the store's launch-env entries over the
-// AGENTBOARD_CHAT_ENV seed, per variable. Each scenario resolves the shipped
+// KAWAI_CHAT_ENV seed, per variable. Each scenario resolves the shipped
 // catalog's real profiles (resolveClaudeProfileDetail) over the composition
 // bootstrap builds (createServerCredentials over a real database and a
 // disposable HOME), so the profile rules are shown on the store's output.

@@ -6,7 +6,7 @@
 // repository approval document changing nothing (S09). The view is reached
 // through the Team page's `#/team/<key>/strategy` route with its sub-views
 // (team-workspace-pages 6.1/5.2), not a chat header panel. Local execution
-// requires the fixture webServer (AGENTBOARD_CHAT_FIXTURE=1); CI runs it —
+// requires the fixture webServer (KAWAI_CHAT_FIXTURE=1); CI runs it —
 // never run test:e2e against a live kawai server.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 async function createChat(page: Page, root: string, name: string, group: string) {
   await ensureSessions(page)
@@ -40,7 +40,7 @@ async function openTeamStrategy(page: Page, root: string, sub?: 'overview' | 'dr
 
 /** Overwrite the human draft row directly in the durable DB — the client never sees a push, so its next save carries a stale hash. */
 function overwriteDraftBehindServer(storedPurpose: string) {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   execFileSync('bun', ['-e', `
     import { Database } from 'bun:sqlite';

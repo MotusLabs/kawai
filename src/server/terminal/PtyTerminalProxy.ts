@@ -13,6 +13,7 @@ import {
   withTmuxUtf8Flag,
 } from '../tmuxFormat'
 import { sanitizedTmuxEnv } from '../tmuxEnv'
+import { readEnv } from '../env'
 
 const CLIENT_TTY_FORMAT = buildTmuxFormat([
   '#{client_tty}',
@@ -31,10 +32,10 @@ const CLIENT_IDENTITY_FORMAT = buildTmuxFormat([
 // `set-clipboard` is a server-global tmux option, so enabling it touches the
 // user's whole tmux server (and isn't reverted on disconnect). It's on by
 // default because the clipboard poll needs a paste buffer to read; set
-// AGENTBOARD_TMUX_SET_CLIPBOARD=0 (or =false) to leave the user's setting alone.
+// KAWAI_TMUX_SET_CLIPBOARD=0 (or =false) to leave the user's setting alone.
 const SET_CLIPBOARD_ENABLED =
-  process.env.AGENTBOARD_TMUX_SET_CLIPBOARD !== '0' &&
-  process.env.AGENTBOARD_TMUX_SET_CLIPBOARD !== 'false'
+  readEnv('TMUX_SET_CLIPBOARD') !== '0' &&
+  readEnv('TMUX_SET_CLIPBOARD') !== 'false'
 
 
 interface TmuxTargetIdentity {
@@ -503,7 +504,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
     // user-gesture rule. `set-clipboard` is a SERVER option: with the modern
     // `external` default tmux forwards an app's OSC 52 to the outer terminal
     // but stores no buffer for the poll to read; `on` makes it store one.
-    // Opt-out via AGENTBOARD_TMUX_SET_CLIPBOARD=0 to avoid the global change.
+    // Opt-out via KAWAI_TMUX_SET_CLIPBOARD=0 to avoid the global change.
     if (SET_CLIPBOARD_ENABLED) {
       try {
         this.runTmuxMutation(['set-option', '-s', 'set-clipboard', 'on'])
@@ -522,7 +523,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
 
     let proc: ReturnType<typeof Bun.spawn>
     try {
-      // Agentboard's browser PTY is UTF-8 even when a service manager gives
+      // Kawai's browser PTY is UTF-8 even when a service manager gives
       // the server a C locale. Force tmux's client to render UTF-8 output.
       proc = this.spawn(
         [

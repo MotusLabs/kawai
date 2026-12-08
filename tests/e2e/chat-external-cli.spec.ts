@@ -133,19 +133,19 @@ test('external CLI chat: streaming, approvals, question, interrupt, debug, resum
   const mockPort = await mock.listen()
   const port = process.env.KAWAI_EXTERNAL_CLI_PORT || '4191'
   const url = `http://127.0.0.1:${port}`
-  const dbPath = join(root, 'agentboard.db')
+  const dbPath = join(root, 'kawai.db')
   const serverEnv = (extra: Record<string, string | undefined>) => ({
     ...process.env,
-    NODE_ENV: 'development', AGENTBOARD_CHAT_FIXTURE: '0',
+    NODE_ENV: 'development', KAWAI_CHAT_FIXTURE: '0',
     PORT: port, HOSTNAME: '127.0.0.1',
-    AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'),
-    AGENTBOARD_DB_PATH: dbPath,
-    LOG_FILE: join(root, 'agentboard.log'),
+    KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'),
+    KAWAI_DB_PATH: dbPath,
+    LOG_FILE: join(root, 'kawai.log'),
     TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'kawai-external-cli',
-    AGENTBOARD_TMUX_PID_FILE: join(root, 'tmux.pid'),
+    KAWAI_TMUX_PID_FILE: join(root, 'tmux.pid'),
     CLAUDE_CONFIG_DIR: claudeConfig, CODEX_HOME: join(root, 'codex'), PI_HOME: join(root, 'pi'),
-    AGENTBOARD_REMOTE_HOSTS: '',
-    AGENTBOARD_CHAT_ENV: `ANTHROPIC_BASE_URL=http://127.0.0.1:${mockPort}/probe;ANTHROPIC_API_KEY=synthetic-external-cli-key`,
+    KAWAI_REMOTE_HOSTS: '',
+    KAWAI_CHAT_ENV: `ANTHROPIC_BASE_URL=http://127.0.0.1:${mockPort}/probe;ANTHROPIC_API_KEY=synthetic-external-cli-key`,
     ...extra,
   })
   const proc = new ServerProcess()

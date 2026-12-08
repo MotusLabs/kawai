@@ -6,7 +6,7 @@ import { initDatabase } from '../../../../src/server/db'
 import { reportBackups } from './reportBackups'
 
 test('migrates a new database', () => {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   initDatabase({ path: dbPath }).close()
   reportBackups('migration', dbPath)
 })

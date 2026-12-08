@@ -1,4 +1,4 @@
-import { describe, expect, test, afterEach } from 'bun:test'
+import { describe, expect, test, afterEach, beforeEach } from 'bun:test'
 import { Database as SQLiteDatabase } from 'bun:sqlite'
 import { initDatabase, resolveDataDir } from '../db'
 import fs from 'node:fs'
@@ -741,24 +741,36 @@ describe('db', () => {
 })
 
 describe('resolveDataDir', () => {
-  const original = process.env.AGENTBOARD_DB_PATH
+  const original = { db: process.env.KAWAI_DB_PATH, home: process.env.HOME }
+  let home = ''
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-data-dir-'))
+    process.env.HOME = home
+  })
   afterEach(() => {
-    if (original === undefined) delete process.env.AGENTBOARD_DB_PATH
-    else process.env.AGENTBOARD_DB_PATH = original
-  })
-  const defaultDir = path.join(process.env.HOME || process.env.USERPROFILE || '', '.agentboard')
-
-  test('is the directory of AGENTBOARD_DB_PATH', () => {
-    process.env.AGENTBOARD_DB_PATH = '/srv/agentboard/data/board.db'
-    expect(resolveDataDir()).toBe('/srv/agentboard/data')
+    if (original.db === undefined) delete process.env.KAWAI_DB_PATH
+    else process.env.KAWAI_DB_PATH = original.db
+    process.env.HOME = original.home
+    fs.rmSync(home, { recursive: true, force: true })
   })
 
-  test('falls back to the default data dir when unset, empty, or in-memory', () => {
-    delete process.env.AGENTBOARD_DB_PATH
-    expect(resolveDataDir()).toBe(defaultDir)
-    process.env.AGENTBOARD_DB_PATH = ' '
-    expect(resolveDataDir()).toBe(defaultDir)
-    process.env.AGENTBOARD_DB_PATH = ':memory:'
-    expect(resolveDataDir()).toBe(defaultDir)
+  test('is the directory of KAWAI_DB_PATH', () => {
+    process.env.KAWAI_DB_PATH = '/srv/kawai/data/board.db'
+    expect(resolveDataDir()).toBe('/srv/kawai/data')
+  })
+
+  test('falls back to the passive home when unset, blank, or in-memory: ~/.kawai, or ~/.agentboard while only the legacy database exists', () => {
+    for (const value of [undefined, ' ', ':memory:']) {
+      if (value === undefined) delete process.env.KAWAI_DB_PATH
+      else process.env.KAWAI_DB_PATH = value
+      expect({ value, dir: resolveDataDir() }).toEqual({ value, dir: path.join(home, '.kawai') })
+    }
+    fs.mkdirSync(path.join(home, '.agentboard'))
+    fs.writeFileSync(path.join(home, '.agentboard', 'agentboard.db'), '')
+    delete process.env.KAWAI_DB_PATH
+    expect(resolveDataDir()).toBe(path.join(home, '.agentboard'))
+    fs.mkdirSync(path.join(home, '.kawai'))
+    fs.writeFileSync(path.join(home, '.kawai', 'kawai.db'), '')
+    expect(resolveDataDir()).toBe(path.join(home, '.kawai'))
   })
 })
