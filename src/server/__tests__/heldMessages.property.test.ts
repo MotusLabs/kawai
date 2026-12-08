@@ -87,26 +87,49 @@ async function runCase(seed: number): Promise<Outcome> {
   const urgent: Array<{ id: string; body: string }> = []
   const mailState = (mailId: string) => harness.manager.mailbox.store.get(mailId)?.state
 
-  // The handoff step: the release removes the head entry and calls the
-  // driver with no await between. Urgent direct mail claimed, or queued while
-  // the idle pass (waiting) or the interrupt path (working) would deliver it
-  // now, must go first (the order rule, D3), whether or not it is ever
-  // admitted later.
   const removeHead = held.removeHead.bind(held)
   held.removeHead = (sessionId, entryId) => {
-    const status = harness.status()
-    const card = pending()
     const entry = removeHead(sessionId, entryId)
-    if (entry) {
-      for (const mail of urgent) {
-        const state = mailState(mail.id)
-        const deliverable = state === 'queued' && (status === 'waiting' || status === 'working') && !card
-        if (state === 'claimed' || deliverable) p1.push(`${entry.text} handed at step ${step} (${status}) while ${mail.body} was ${state}`)
-      }
-    }
     agree(`release step after ${entry?.text ?? 'nothing'}`)
     return entry
   }
+
+  // The handoff, observed at the driver call itself. Texts ever listed are
+  // held texts; `retired` are those a cancel, take, Stop or archive removed
+  // while not yet handed over, and `handedOver` those the driver was given.
+  const everListed = () => new Set(harness.heldOf(tab).flat().map(entry => entry.text))
+  const retired = new Set<string>()
+  const handedOver = new Set<string>()
+  const retireUnhanded = () => { for (const text of everListed()) if (!handedOver.has(text)) retired.add(text) }
+  const drivers = (harness.manager as unknown as { drivers: Map<string, { send(...args: unknown[]): unknown }> }).drivers
+  const watched = new WeakSet<object>()
+  const watchDriver = () => {
+    const driver = drivers.get(id)
+    if (!driver || watched.has(driver)) return
+    watched.add(driver)
+    const send = driver.send.bind(driver)
+    driver.send = (...args: unknown[]) => {
+      const text = String(args[0])
+      if (everListed().has(text)) {
+        if (handedOver.has(text)) p1.push(`${text} handed to the driver twice`)
+        if (retired.has(text)) p1.push(`${text} handed at step ${step} after it was removed`)
+        if (list().some(entry => entry.text === text)) p1.push(`${text} handed at step ${step} while still listed`)
+        // Urgent direct mail claimed, or queued while the idle pass (waiting)
+        // or the interrupt path (working) would deliver it now, goes first
+        // (the order rule, D3), whether or not it is ever admitted later.
+        const status = harness.status()
+        const card = pending()
+        for (const mail of urgent) {
+          const state = mailState(mail.id)
+          const deliverable = state === 'queued' && (status === 'waiting' || status === 'working') && !card
+          if (state === 'claimed' || deliverable) p1.push(`${text} handed at step ${step} (${status}) while ${mail.body} was ${state}`)
+        }
+        handedOver.add(text)
+      }
+      return send(...args)
+    }
+  }
+  watchDriver()
 
   // `prepare` holds the next release's driver preparation open, its entry
   // still listed, for the next `index + 1` commands (interleavings before
@@ -150,6 +173,7 @@ async function runCase(seed: number): Promise<Outcome> {
   let archived = false
   for (const command of script) {
     step += 1
+    watchDriver()
     if (openGate && gateFor <= 0) { releaseGate(); await settleStep() }
     gateFor -= 1
     const status = harness.status()
@@ -159,11 +183,13 @@ async function runCase(seed: number): Promise<Outcome> {
     switch (command.kind) {
       case 'hold': await harness.send(tab, `H${step}`, { delivery: 'when-idle' }); break
       case 'sendNow': await harness.send(tab, `N${step}`, { delivery: 'now' }); break
-      case 'cancel': if (target && harness.manager.cancelHeld(id, target.id).ok) removed.add(target.text); break
-      case 'take': if (target && harness.manager.takeHeld(id, target.id).ok) removed.add(target.text); break
+      case 'cancel': if (target && harness.manager.cancelHeld(id, target.id).ok) { removed.add(target.text); retired.add(target.text) } break
+      case 'take': if (target && harness.manager.takeHeld(id, target.id).ok) { removed.add(target.text); retired.add(target.text) } break
       case 'stop':
         if (status === 'working' || status === 'permission' || entries.length > 0) {
           for (const entry of entries) removed.add(entry.text)
+          // Every held text not yet handed over is returned and never sent.
+          retireUnhanded()
           await harness.handle(tab, { type: 'chat-interrupt', sessionId: id })
         }
         break
@@ -179,6 +205,7 @@ async function runCase(seed: number): Promise<Outcome> {
       case 'prepare': if (!openGate) { armed = true; gateFor = command.index + 1 } break
       case 'archive':
         for (const entry of entries) removed.add(entry.text)
+        retireUnhanded()
         harness.manager.archive(id)
         archived = true
         break
@@ -188,7 +215,9 @@ async function runCase(seed: number): Promise<Outcome> {
   }
   // Drive the session to rest: answer cards, end turns, until nothing is held or running.
   releaseGate()
-  if (!archived) await settleStep()
+  // An archived session still lets a held preparation finish: nothing may reach the driver.
+  if (archived) await quiesce(harness)
+  else await settleStep()
   for (let round = 0; !archived && round < 60; round += 1) {
     step += 1
     const request = harness.manager.getPendingRequests(id)[0]

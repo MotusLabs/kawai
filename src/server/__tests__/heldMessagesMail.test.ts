@@ -244,7 +244,8 @@ describe('the release and urgent direct mail (A12)', () => {
     await h.send(tab, 'HELD-A', { delivery: 'when-idle' })
     await h.send(tab, 'HELD-B', { delivery: 'when-idle' })
     // The release prepares the driver for "HELD-A", still listed, and waits.
-    const gate = h.gateDriver(() => h!.manager.held.peek(h!.sessionId)?.text === 'HELD-A')
+    // The release's first driver preparation, for "HELD-A".
+    const gate = h.gateDriver(() => h!.manager.held.releasing(h!.sessionId))
     await h.endTurn()
     await until(() => gate.reached())
     urgent('A12 pre-handoff urgent')
@@ -266,7 +267,8 @@ describe('the release and urgent direct mail (A12)', () => {
     await h.attach(tab)
     await h.openTurn(tab, 'first')
     await h.send(tab, 'HELD-A', { delivery: 'when-idle' })
-    const gate = h.gateDriver(() => h!.manager.held.peek(h!.sessionId)?.text === 'HELD-A')
+    // The release's first driver preparation, for "HELD-A".
+    const gate = h.gateDriver(() => h!.manager.held.releasing(h!.sessionId))
     await h.endTurn()
     await until(() => gate.reached())
     // Due and deliverable, but no dispatch pass has claimed it yet.
@@ -295,7 +297,8 @@ describe('the release and urgent direct mail (A12)', () => {
     await h.send(tab, 'HELD-A', { delivery: 'when-idle' })
     await h.send(tab, 'HELD-B', { delivery: 'when-idle' })
     // "HELD-A" is handed over; the release then prepares the driver for "HELD-B" and waits.
-    const gate = h.gateDriver(() => h!.manager.held.peek(h!.sessionId)?.text === 'HELD-B')
+    let preparations = 0
+    const gate = h.gateDriver(() => h!.manager.held.releasing(h!.sessionId) && ++preparations === 2)
     await h.endTurn()
     await until(() => gate.reached() && handed('HELD-A'))
     urgent('A12 mid-release urgent')

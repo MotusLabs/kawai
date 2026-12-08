@@ -119,7 +119,8 @@ describe('removal while the release prepares the driver (I2, F1)', () => {
     for (const text of texts) await h.send(tab, text, { delivery: 'when-idle' })
     const held = h.manager.held
     const first = held.peek(h.sessionId)!
-    const gate = h.gateDriver(() => held.peek(h!.sessionId)?.id === first.id)
+    // The first driver preparation of the release.
+    const gate = h.gateDriver(() => held.releasing(h!.sessionId))
     await h.endTurn()
     await until(() => gate.reached())
     // The entry is still listed while the driver is prepared.
