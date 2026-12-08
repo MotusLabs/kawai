@@ -211,46 +211,48 @@ batch), so the rule is a property of the loaded set, not of arrival order:
   re-runs `toolEntries` over the merged list.
 - The window's cut rules do not change.
 
-Emission order, from code:
+Emission order (conventional, not enforced). Nothing in this change
+depends on it, because the client pass is order independent:
 
 - Claude: the call comes from the assistant frame
   (`packages/agent-runtime/src/claude/frames.ts:138–140`, one `tool_call`
   per `tool_use` block). The grant comes from the CLI's `can_use_tool`
-  control request: `requests.ts:87–90` emits the request and `settle`
-  (`requests.ts:160–166`) the resolution, which `claudeRuntime.ts:437–446`
-  maps through `resolvedDraft`. The CLI sends that request after the
-  assistant frame that holds the `tool_use`, and the tool's result after the
-  resolution; `developmentFixture.ts:224–239` scripts the same order. The
-  runtime does not enforce it.
+  request: `canUseTool` (`requests.ts:68–94`) emits the request with the
+  native `toolUseID` at once, without waiting for or checking any assistant
+  frame, and `settle` (`requests.ts:160–166`) emits the resolution, which
+  `claudeRuntime.ts:437–446` maps through `resolvedDraft`. The CLI
+  conventionally sends the assistant frame first, and
+  `developmentFixture.ts:224–239` scripts that order, but the runtime does
+  not enforce it.
 - Codex: the call is emitted at `item/started`
   (`packages/agent-runtime/src/codex/events.ts:87–93`), where
-  `codexRuntime.ts:505` also records the item's input. The approval request
-  for that item arrives afterwards (`codexRuntime.ts:454–457` reads that
-  recorded input for the card), and the resolution (`codex/requests.ts:261`)
-  precedes `item/completed`, which carries the result.
+  `codexRuntime.ts:505` records the item's input. The approval request
+  conventionally follows. `codexRuntime.ts:454–475` takes the request's
+  `itemId` and auto-grants even when the `itemInputs` lookup misses, so a
+  grant can be emitted for an item whose call has not been seen.
 
-So in both runtimes a granted call is ordered call, then grant, then
-result, inside one turn. Can a window cut fall between call and grant?
+What the window cuts do and do not give. The cut rules are unchanged, and
+they do not guarantee that a call and its grant are delivered together:
 
-- Not on a turn boundary: units start at `turn_started` or a first-seen
-  `turnId` (`historyWindow.ts:77–90`), and the grant, which carries no turn,
-  sits in the unit of the turn it was resolved in.
-- Not on a quiet cut inside one oversized turn: `partStarts`
-  (`historyWindow.ts:132–141`) never starts a part while a `tool_call` is
-  still waiting for its `tool_result`, and the grant lies between the two.
-- It can only when the order above is broken: a grant delivered before
-  its call, inside an oversized turn, can sit at the end of one part with
-  the call opening the next. No runtime emits that order today; the
-  order-independent pass covers it anyway. The age cut (24 hours) moves
-  both out of the attach window together, which is not a separation: a
-  page brings them back together.
+- A part never starts while a `tool_call` is waiting for its
+  `tool_result` (`partStarts`, `historyWindow.ts:132–141`), so a
+  conventional call, grant, result sequence stays inside one part. It can
+  still fall wholly outside the attach window, and a later page delivers
+  the whole part.
+- A grant emitted before its call is not protected: the attach window can
+  hold the call while the grant falls in the older page, or the reverse.
+- Either way the client marks the call once both are loaded.
 
-G11–G13 pin these cases on the client and through the real manager, and G9
-and G10 keep the in-window attach and the restart.
+G11 pins the client merge in both orders, by page and by live batch; G12
+the conventional order beyond the attach window, through the real manager;
+G13 a real page boundary through `historyWindow` for a conventional pair;
+G14 the reversed order across a cut. G9 and G10 keep the in-window attach
+and the restart.
 
 **Lifetime.** No new storage. A grant is in `liveEvents` from the moment it
 is resolved until the session is killed or the server stops; within that
-time a snapshot or page carries it whenever the window reaches it. After a
+time a snapshot or page carries it when the window reaches it. Every warm
+promise therefore assumes no restart since the grant. After a
 server restart the replayed transcript holds no policy resolution, so the
 call shows no mark and no standalone row appears, which is what today's
 standalone row already does. If a later change releases a session's live
@@ -319,9 +321,9 @@ decided by the Team Lead:
 - [Expanding a large payload while disconnected shows nothing] → Retry
   appears and works once the link is back. Small payloads are unaffected.
 - [A grant separated from its call by the history window shows no mark
-  until both are loaded] → The cut rules cannot separate them in the
-  emission order both runtimes use (D5); paging in the missing half marks
-  the call (G11, G12). The header indicator still shows the policy.
+  until both are loaded] → Paging in, or a live batch delivering, the
+  missing half marks the call (D5, G11–G14). The header indicator still
+  shows the policy.
 - [After a server restart no granted call is marked] → Unchanged from
   today, where the standalone row also disappears (D5, Lifetime).
 - [A stale browser tab built before this change] → It shows an elided
@@ -430,7 +432,9 @@ the `<summary>` under test is the one the app composes.
 ### G — the auto-approved mark
 
 G1–G8 and G11 render through `ChatMessages` and the client store; G9, G10,
-G12 and G13 run through the real `ChatSessionManager`.
+G12 and G13 run through the real `ChatSessionManager`; G14 runs through the
+real `historyWindow` and the client store. Every warm row assumes no server
+restart since the grant.
 
 | # | Events | Expected |
 |---|---|---|
@@ -445,8 +449,9 @@ G12 and G13 run through the real `ChatSessionManager`.
 | G9 | warm: a session's driver emits `tool_call` `a` and a policy `request_resolved` `toolCallId: a`; a second client then attaches | its `chat-snapshot` holds the resolution with `toolCallId: a`; rendering that snapshot marks `a` |
 | G10 | cold: a fresh manager over the same session record, after the server stopped, replays a transcript that holds call `a` | the snapshot holds call `a` and no resolution with `decidedBy: 'policy'`; rendering it shows neither `tool-auto-approved` nor `auto-approved` |
 | G11 | client store, a cut between the two: (a) a snapshot holds call `a` and not its grant, then a `beforeId` page delivers the grant; (b) a snapshot holds the grant and not call `a`, then a page delivers the call; (c) a snapshot holds call `a`, then a live `chat-events` batch delivers the grant | before the missing half arrives: no `tool-auto-approved` and no `auto-approved` element; after it: `a` marked, still one row for `a`, no `auto-approved` element |
-| G12 | real manager: call `a` and its policy grant, then more than 24 hours of newer turns in the same session, all held in memory; a client attaches, then pages back until the page holds `a` | the snapshot holds neither `a` nor its grant (no row, no mark); the page that brings `a` also holds its grant; rendering snapshot plus pages marks `a` |
-| G13 | real manager and real `historyWindow`: one oversized turn whose events go call `a`, grant `a`, many large events, result `a`; a client attaches with the newest part only, then pages | no attach or page window holds `a` without its grant, or the grant without `a`; after paging, `a` is marked |
+| G12 | warm, conventional order, real manager: call `a`, its policy grant and result `a` in one turn, then more than 24 hours of newer turns in the same session, all in memory with no restart; a client attaches, then pages back until its loaded history holds `a` and its grant | before that: no `tool-auto-approved` and no `auto-approved` element for `a`; after it: `a` is marked, one row for `a` |
+| G13 | warm, conventional order, real `historyWindow` and manager: one turn whose events are call `a`, grant `a`, ten small events, result `a`, then 500 newer `assistant_text` events of the same turn with distinct message ids (each its own quiet part); attach, then one `beforeId` page from the attach window's first id | the attach window holds the 500 newer events and none of `a`, its grant or result, with `hasOlder` true; the page ends with result `a`, holds call `a`, grant `a` and result `a` together, and the attach window's first event is the one right after result `a` (the page boundary); after the page, `a` is marked |
+| G14 | reversed order across a cut, real `historyWindow` and the client store: one turn whose events are grant `a`, then call `a`, result `a`, then 498 newer single-event quiet parts; attach, then one `beforeId` page | the attach window starts at call `a` and holds no grant, and `a` shows no `tool-auto-approved` and no `auto-approved` element; the page holds grant `a`; after the page, `a` is marked and still one row |
 
 ### R — the grant's id (runtime views)
 
@@ -466,7 +471,7 @@ G12 and G13 run through the real `ChatSessionManager`.
 | B2 | two hundred `tool_result`s of 2,000,000 × U+0001, published within one flush tick | messages of 128 and 72 events; each delivered result has `output` `''` and `outputElided.totalBytes` 2,000,000 |
 
 Hazards consulted in `docs/oracle-hazards.md`: M1 (production wiring) is
-answered by T4, T12, G9, G10, G12, G13 and V3, which run through the real manager and
+answered by T4, T12, G9, G10, G12–G14 and V3, which run through the real manager and
 connections rather than the pure functions alone.
 
 ## Implementation contract
@@ -478,7 +483,8 @@ connections rather than the pure functions alone.
 - A2: Table C rows C1–C12 hold through the rendered `ChatMessages`
   transcript over a fake `fetch`.
 - A3: Table G rows G1–G8 and G11 hold, read from the rendered
-  transcript; G9, G10, G12 and G13 hold through the real manager.
+  transcript; G9, G10, G12 and G13 hold through the real manager; G14
+  holds through the real `historyWindow`.
 - A4: Table R rows R1–R5 hold, read from the events each runtime emits.
 - A5: Table H rows H1–H4 hold; `toolCallLabel.test.ts` passes unchanged.
 - A6: Table B rows B1–B2 hold.

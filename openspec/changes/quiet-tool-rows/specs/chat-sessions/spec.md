@@ -16,7 +16,7 @@ server restart.
 - **THEN** its chat view header shows the auto-approve indicator, and the indicator disappears when the policy returns to manual
 
 #### Scenario: Transcript distinguishes who approved
-- **WHEN** one tool use is allowed by the user and another is granted by the auto policy
+- **WHEN** one tool use is allowed by the user and another is granted by the auto policy, the server has not restarted since the grant, and the client's loaded history holds both tool uses and both decisions
 - **THEN** the second's expanded tool entry says it was auto-approved, and the first is marked as allowed by the user
 
 #### Scenario: Policy change is recorded
@@ -24,35 +24,35 @@ server restart.
 - **THEN** a notice stating the new policy appears in the transcript of every attached client and in the snapshot sent to clients that attach later
 
 #### Scenario: A granted tool use adds no row
-- **WHEN** the auto policy grants a tool use and the grant names its tool call
+- **WHEN** the auto policy grants a tool use, the grant names its tool call, the server has not restarted since the grant, and the client's loaded history holds both the tool use and the grant
 - **THEN** the transcript shows one row for that tool use, the collapsed row shows no approval note, and no separate auto-approved row appears
 
 #### Scenario: A grant arriving before its call is still marked
-- **WHEN** the policy grant is delivered before the tool call it names
-- **THEN** the tool entry, once shown, carries the auto-approved mark in its expanded details
+- **WHEN** the policy grant is delivered to the client before the tool call it names, the server has not restarted since the grant, and the tool call is then loaded
+- **THEN** no mark or row is shown while only the grant is loaded, and once both are loaded the tool entry carries the auto-approved mark in its expanded details
 
 #### Scenario: A grant that names no tool call keeps its row
 - **WHEN** a policy grant carries no tool call id, as in history stored before grants named their call
 - **THEN** the transcript shows a separate auto-approved row naming the tool
 
 #### Scenario: A reconnecting client sees the mark
-- **WHEN** a client attaches after the auto policy granted a tool use, the server has not restarted since the grant, and the attach window holds the tool use
+- **WHEN** a client attaches after the auto policy granted a tool use, the server has not restarted since the grant, and the attach window holds both the tool use and its grant
 - **THEN** that tool entry's expanded details carry the auto-approved mark
 
 #### Scenario: Loading the missing half completes the mark
-- **WHEN** the client's loaded history holds a granted tool use without its grant, or the grant without its tool use, and an earlier history page or a live update then delivers the missing one
+- **WHEN** the server has not restarted since the grant, the client's loaded history holds a granted tool use without its grant, or the grant without its tool use, and an earlier history page or a live update then delivers the missing one
 - **THEN** no auto-approved mark or row is shown before it arrives, and afterwards the tool entry carries the mark in its expanded details
 
 #### Scenario: An older granted tool use is marked once paged in
-- **WHEN** a client attaches to a chat whose granted tool use is older than the attach window, and pages back until that tool use is loaded
-- **THEN** the page that delivers the tool use also delivers its grant, and the tool entry carries the auto-approved mark
+- **WHEN** a client attaches to a chat whose granted tool use and grant are both older than the attach window, the server has not restarted since the grant, and the client pages back until its loaded history holds both
+- **THEN** no mark or row is shown for them before that, and afterwards the tool entry carries the auto-approved mark, whichever pages delivered the two
 
 #### Scenario: A restart drops the mark
-- **WHEN** a client attaches to a chat after a server restart, and its replayed transcript holds a tool use the auto policy granted before the restart
+- **WHEN** a client attaches to a chat after a server restart, and its loaded history holds a tool use the auto policy granted before the restart, replayed from the transcript with no grant
 - **THEN** the tool entry shows no auto-approved mark and no separate auto-approved row appears
 
 #### Scenario: A background task or worker row carries the mark
-- **WHEN** the auto policy grants a tool use that the transcript draws as a background-task or worker row, and the grant names its tool call
+- **WHEN** the auto policy grants a tool use that the transcript draws as a background-task or worker row, the grant names its tool call, the server has not restarted since the grant, and the client's loaded history holds both the tool use and the grant
 - **THEN** that row's expanded details carry the auto-approved mark, its summary is unchanged, and no separate auto-approved row appears
 
 ### Requirement: Collapsed tool entries show a short handle
