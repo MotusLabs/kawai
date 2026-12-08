@@ -19,7 +19,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture step')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture step')
 
 /** The real CLI: KAWAI_CLAUDE_PATH, else `claude` on PATH, as the server resolves it. */
 function claudeExecutable(): string | null {

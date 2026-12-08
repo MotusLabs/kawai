@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 async function createChat(page: Page, root: string, name: string, group: string) {
   await ensureSessions(page)
@@ -43,7 +43,7 @@ test('parked rows show a short id and Cancel; cancelling removes the work and it
   try {
     await page.goto('/')
     const dev = await createChat(page, root, 'Browser developer', 'devs')
-    const dbPath = process.env.AGENTBOARD_DB_PATH!
+    const dbPath = process.env.KAWAI_DB_PATH!
     if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
     const seeded = JSON.parse(execFileSync('bun', ['-e', `
       import { Database } from 'bun:sqlite';

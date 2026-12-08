@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SESSION_NAME=${TMUX_SESSION:-agentboard}
+SESSION_NAME=${TMUX_SESSION:-kawai}
 WINDOW_NAME=${1:-$(basename "$PWD")}
 
 if ! tmux has-session -t "$SESSION_NAME" 2>/dev/null; then

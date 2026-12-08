@@ -27,12 +27,12 @@ import { retryOnSqliteBusy } from '../../../src/server/__tests__/sqliteBusyRetry
 interface SeedRequest { repo: string; lead: string; title: string; question: string; options: string[]; stopped?: boolean }
 
 async function main({ repo, lead, title, question, options, stopped = false }: SeedRequest) {
-  const database = process.env.AGENTBOARD_DB_PATH
+  const database = process.env.KAWAI_DB_PATH
   const fixtureRoot = process.env.E2E_TMUX_TMPDIR
   const refusal = 'Team mode seed requires the isolated Playwright fixture database'
   if (!database || !fixtureRoot) throw new Error(refusal)
   const file = realpathSync(database)
-  if (basename(file) !== 'agentboard.db' || dirname(file) !== realpathSync(fixtureRoot)) throw new Error(refusal)
+  if (basename(file) !== 'kawai.db' || dirname(file) !== realpathSync(fixtureRoot)) throw new Error(refusal)
   const team = await resolveTeam(repo)
   const sessions = initDatabase({ path: file })
   try {

@@ -8,7 +8,7 @@
 import { test, expect } from '@playwright/test'
 import { tabTo } from './support/teamMode'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 const page_ = (before: number, targetTabIndex = 0) =>
   `<main>${Array.from({ length: before }, (_, i) => `<button>b${i}</button>`).join('')}` +

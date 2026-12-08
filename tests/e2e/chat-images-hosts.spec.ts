@@ -10,8 +10,8 @@ import type { ChatImage } from '../../src/shared/chatImages'
 import type { ServerMessage } from '../../src/shared/types'
 import { ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
-test.use({ imageServerEnvironment: { AGENTBOARD_CHAT_FIXTURE: '1' } })
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.use({ imageServerEnvironment: { KAWAI_CHAT_FIXTURE: '1' } })
 
 async function paste(page: Page) {
   await page.getByLabel('Message Claude').evaluate((target, base64) => {

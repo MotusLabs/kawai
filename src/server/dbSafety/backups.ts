@@ -30,6 +30,9 @@ import {
   type BackupFile,
   type BackupReason,
 } from './backupFiles'
+import { integrityCheck, writeSnapshotFileSync } from './snapshotWrite'
+
+export { integrityCheck }
 
 export const BACKUP_INTERVAL_MS = 60 * 60 * 1000
 
@@ -88,14 +91,7 @@ export class DatabaseBackups {
     const taken = this.take(reason)
     if ('error' in taken) return this.fail(reason, null, taken.error)
     try {
-      const fd = fs.openSync(taken.partial, 'w', 0o600)
-      try {
-        fs.writeSync(fd, taken.bytes)
-        fs.fsyncSync(fd)
-      } finally {
-        fs.closeSync(fd)
-      }
-      fs.renameSync(taken.partial, taken.final)
+      writeSnapshotFileSync(taken.final, taken.bytes)
     } catch (error) {
       return this.fail(reason, taken.partial, errorText(error))
     }
@@ -302,21 +298,6 @@ export function listBackupFiles(dir: string, stem: string): BackupFile[] {
   let names: string[]
   try { names = fs.readdirSync(dir) } catch { return [] }
   return names.flatMap(name => parseBackupFile(stem, name) ?? [])
-}
-
-/** `PRAGMA integrity_check` over a separate read-only connection: null when ok, else the first problem. */
-export function integrityCheck(file: string): string | null {
-  let copy: Database | null = null
-  try {
-    copy = new Database(file, { readonly: true })
-    const rows = copy.prepare('PRAGMA integrity_check').all() as Array<{ integrity_check: string }>
-    const problems = rows.map(row => row.integrity_check).filter(value => value !== 'ok')
-    return rows.length === 0 ? 'no result' : problems.length > 0 ? problems.slice(0, 3).join('; ') : null
-  } catch (error) {
-    return errorText(error)
-  } finally {
-    copy?.close()
-  }
 }
 
 /** bun's report for a `serialize()` that returned no copy under a concurrent writer. */

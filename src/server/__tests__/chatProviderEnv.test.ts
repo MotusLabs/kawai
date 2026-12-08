@@ -4,6 +4,7 @@ import {
   CHAT_PROVIDER_ENV_MAX_ENTRIES,
   CHAT_PROVIDER_ENV_MAX_VALUE_LENGTH,
   effectiveChatEnv,
+  malformedEntryWarning,
   parseChatProviderEnv,
   validateChatProviderEnv,
 } from '../chat/chatProviderEnv'
@@ -40,6 +41,21 @@ describe('parseChatProviderEnv', () => {
     expect(warn).toHaveBeenCalledTimes(3)
   })
 
+  // @covers: runtime-naming › Legacy environment names log a deprecation warning › Secrets are not logged
+  test('a malformed pair is reported by position and defect, with no fragment of its text', () => {
+    const raw = 'zq-bare-secret-7c1;1zq-badname-4e2=zq-badvalue-9a0; ;GOOD=zq-valid-3b8'
+    expect(parseChatProviderEnv(raw)).toEqual({ GOOD: 'zq-valid-3b8' })
+    expect(warn.mock.calls).toEqual([
+      [malformedEntryWarning(1, 'no-delimiter')],
+      [malformedEntryWarning(2, 'invalid-name')],
+    ])
+    expect(warn.mock.calls[0]).toEqual(['[kawai] Ignoring malformed KAWAI_CHAT_ENV entry 1: it has no "=" between a name and a value.'])
+    const logged = JSON.stringify(warn.mock.calls)
+    for (const fragment of ['zq-bare', 'secret-7c1', 'zq-badname', '4e2', 'zq-badvalue', '9a0', 'zq-valid', '3b8']) {
+      expect({ fragment, logged: logged.includes(fragment) }).toEqual({ fragment, logged: false })
+    }
+  })
+
   // @covers: provider-credentials › `__proto__` is not a credential or launch-env name › Environment sources leave `__proto__` out
   test('a __proto__ pair is skipped by name only: one warning names it and never its value, and the other pairs survive', () => {
     const env = parseChatProviderEnv('__proto__=zq-seed-proto-value;constructor=zq-ctor;prototype=zq-proto-name;Mixed_Legacy_Name=zq-mixed')
@@ -48,7 +64,7 @@ describe('parseChatProviderEnv', () => {
     expect(Object.getOwnPropertyDescriptor(env, 'prototype')?.value).toBe('zq-proto-name')
     expect(env.Mixed_Legacy_Name).toBe('zq-mixed')
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0]).toEqual(['[agentboard] Ignoring malformed AGENTBOARD_CHAT_ENV entry "__proto__": it is not a valid environment variable name.'])
+    expect(warn.mock.calls[0]).toEqual(['[kawai] Ignoring malformed KAWAI_CHAT_ENV entry "__proto__": it is not a valid environment variable name.'])
   })
 })
 
@@ -104,7 +120,7 @@ describe('buildChatOptionsEnv', () => {
   })
 
   test('effectiveChatEnv does not mutate process.env', () => {
-    effectiveChatEnv({ AGENTBOARD_TEST_ONLY_VAR: '1' })
-    expect(process.env.AGENTBOARD_TEST_ONLY_VAR).toBeUndefined()
+    effectiveChatEnv({ KAWAI_TEST_ONLY_VAR: '1' })
+    expect(process.env.KAWAI_TEST_ONLY_VAR).toBeUndefined()
   })
 })

@@ -144,7 +144,7 @@ asks for (pay-per-token gateways such as OpenRouter refuse a request whose
 reservation exceeds the remaining credit). A file that fails validation is skipped, and
 the rest of the catalog still resolves — the failure is never silent: the
 picker shows it as a warning next to the profile list, and every launch
-resolution logs it (`chat_profile_catalog_errors` in agentboard.log).
+resolution logs it (`chat_profile_catalog_errors` in kawai.log).
 
 ## Provider credentials
 
@@ -404,7 +404,7 @@ holds a credential value outside the credential store.
   is carried by the development chat fixture's relay probe
   (`developmentFixture.ts`) with the launch environment the driver
   composed, forwarded only to the 127.0.0.1 origin the fixture setup opts
-  in (`AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN`, read from the server's own
+  in (`KAWAI_CHAT_RELAY_FIXTURE_ORIGIN`, read from the server's own
   environment rather than the composed launch environment, so a seed or
   store entry cannot aim it elsewhere — exact match, port included; the
   stub CLI's pin is baked into its generated script by the fixture
@@ -442,7 +442,7 @@ string.
 **`__proto__` is not a variable name.** Kawai refuses `__proto__` at every
 source that admits a name, and never drops it silently: Settings answers
 with its invalid-name error, a store file that holds it is malformed (repair
-it by hand), `AGENTBOARD_CHAT_ENV` skips the pair and logs its name, the
+it by hand), `KAWAI_CHAT_ENV` skips the pair and logs its name, the
 startup migration skips it and Settings lists the skip by name, and a Claude
 or Codex launch leaves out an inherited `__proto__` variable and logs its
 name. A log line carries the name only, never a value. `constructor` and
@@ -451,11 +451,11 @@ themselves.
 
 **Composition, per variable.** The gate and every launch resolve each
 variable from, lowest first: the server process environment,
-`AGENTBOARD_CHAT_ENV`, then the store. A higher source replaces one variable, never the
+`KAWAI_CHAT_ENV`, then the store. A higher source replaces one variable, never the
 whole set, so a seed-only key survives a store entry for another name.
 Claude launches then remove every registered name (catalog bindings, secret
 sources, and retained names) before applying the profile. Codex launches
-keep their filtered process environment: store and `AGENTBOARD_CHAT_ENV`
+keep their filtered process environment: store and `KAWAI_CHAT_ENV`
 entries never reach a Codex launch, and registered names are withheld from
 it too. A store that cannot be read composes as absent — the lower sources
 apply — and Settings shows why.
@@ -473,7 +473,7 @@ variables (never their values). To launch, clear the store entry, or store
 it blank to launch with that variable empty. Default, named
 non-credentialed, and wrapper launches are unaffected: they receive the
 store value in their environment only. A transport value from the server
-environment or `AGENTBOARD_CHAT_ENV` is still pinned on credentialed
+environment or `KAWAI_CHAT_ENV` is still pinned on credentialed
 launches as before, which copies it onto the command line too — keep
 passwords out of transport variables used by credentialed profiles.
 
@@ -658,7 +658,7 @@ Claude settings files cannot redirect it.
 Terminal commands are unaffected: kawai writes no executables, and existing
 `claude-*` wrapper scripts remain yours to maintain or delete.
 
-Resolution starts with the server environment, applies AGENTBOARD_CHAT_ENV
+Resolution starts with the server environment, applies KAWAI_CHAT_ENV
 and then the credential store per variable (see [Credential store](#credential-store)), then
 cleans and applies named-profile controlled variables. Controlled variables
 are routing, model and model aliases, attribution, and auto-compaction fields

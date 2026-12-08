@@ -22,7 +22,7 @@ import { cleanGitEnv } from '../../src/server/git/gitCommand'
 import { ServerProcess } from './fixtures/serverProcess'
 import { ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development fixture')
 
 function git(args: string[], cwd: string): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf-8', env: cleanGitEnv() })
@@ -48,11 +48,11 @@ test('from the New Session notice to the Members tab, Set up team writes the thr
   const url = `http://127.0.0.1:${port}`
   const server = new ServerProcess()
   const env = { ...process.env, HOME: home, TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'team-setup',
-    NODE_ENV: 'development', AGENTBOARD_CHAT_FIXTURE: '1', AGENTBOARD_DB_PATH: join(root, 'agentboard.db'),
-    LOG_FILE: join(root, 'agentboard.log'), AGENTBOARD_TMUX_PID_FILE: join(root, 'tmux.pid'),
+    NODE_ENV: 'development', KAWAI_CHAT_FIXTURE: '1', KAWAI_DB_PATH: join(root, 'kawai.db'),
+    LOG_FILE: join(root, 'kawai.log'), KAWAI_TMUX_PID_FILE: join(root, 'tmux.pid'),
     CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'), PI_HOME: join(root, 'pi'),
-    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', AGENTBOARD_REMOTE_HOSTS: '',
-    AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
+    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', KAWAI_REMOTE_HOSTS: '',
+    KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
   try {
     git(['init', '-q'], repo)
     git(['-c', 'user.email=t@e', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init'], repo)

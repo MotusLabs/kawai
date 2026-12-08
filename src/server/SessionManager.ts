@@ -10,10 +10,13 @@ import { generateSessionName } from './nameGenerator'
 import { logger } from './logger'
 import { resolveProjectPath } from './paths'
 import { TmuxTimeoutError } from './tmuxTimeout'
-import { isLeakedLaunchEnvVar, sanitizedTmuxEnv } from './tmuxEnv'
+import { STATIC_DIR_NAMES, isLeakedLaunchEnvVar, sanitizedTmuxEnv } from './tmuxEnv'
 import {
   BOOTSTRAP_WINDOW_COMMAND,
   BOOTSTRAP_WINDOW_NAME,
+  LEGACY_TMUX_SESSION,
+  isBootstrapWindowName,
+  wsSessionPrefixes,
   buildTmuxFormat,
   isBootstrapPlaceholderCommand,
   splitTmuxFields,
@@ -50,6 +53,15 @@ type GroupLookupResult =
 
 interface EnsureSessionResult {
   canPruneWsSessions: boolean
+  /**
+   * Stored `<legacy>:` window targets should now point at the managed
+   * session: it was just renamed from the legacy one (T3), or it already
+   * existed and no legacy session remains (T6). False otherwise (T1, T2,
+   * T4, T5).
+   */
+  rewriteLegacyTargets: boolean
+  /** The managed session was renamed from the legacy one at this start (T3). */
+  renamedLegacySession: boolean
 }
 
 interface PaneCapture {
@@ -109,6 +121,7 @@ export class SessionManager {
   private terminalColorsEnabled: boolean
   private recoverTmuxSocket: RecoverTmuxSocket
   private rememberTmuxServerPid: RememberTmuxServerPid
+  private legacySessionName: string | null
 
   constructor(
     sessionName = config.tmuxSession,
@@ -121,6 +134,7 @@ export class SessionManager {
       terminalColorsEnabled = config.terminalColorsEnabled ?? true,
       recoverTmuxSocket: recoverTmuxSocketOverride,
       rememberTmuxServerPid: rememberTmuxServerPidOverride,
+      legacySessionName,
     }: {
       runTmux?: TmuxRunner
       capturePaneContent?: CapturePane
@@ -130,6 +144,12 @@ export class SessionManager {
       terminalColorsEnabled?: boolean
       recoverTmuxSocket?: RecoverTmuxSocket
       rememberTmuxServerPid?: RememberTmuxServerPid
+      /**
+       * A session to rename to `sessionName` at startup when only it exists.
+       * Defaults to `agentboard` for the production default session (no
+       * `TMUX_SESSION` override, T1), and to none under a custom runner.
+       */
+      legacySessionName?: string | null
     } = {}
   ) {
     this.sessionName = sessionName
@@ -147,19 +167,25 @@ export class SessionManager {
     this.rememberTmuxServerPid =
       rememberTmuxServerPidOverride ??
       (runTmuxOverride ? () => {} : persistTmuxServerPid)
+    const defaultLegacy = !runTmuxOverride && !config.tmuxSessionOverridden ? LEGACY_TMUX_SESSION : null
+    const legacy = legacySessionName === undefined ? defaultLegacy : legacySessionName
+    this.legacySessionName = legacy && legacy !== sessionName ? legacy : null
   }
 
   ensureSession(): EnsureSessionResult {
     let canPruneWsSessions = true
+    let rewriteLegacyTargets = false
+    let renamedLegacySession = false
     try {
       // Use exact-match (`=` prefix) so a session group with the same name
-      // (e.g. created by per-connection `agentboard-ws-*` sessions joined via
-      // `new-session -t agentboard`) does NOT satisfy this check. Without
-      // exact match, `has-session -t agentboard` returns success whenever any
-      // session is in the `agentboard` group, the base session never gets
+      // (e.g. created by per-connection `kawai-ws-*` sessions joined via
+      // `new-session -t kawai`) does NOT satisfy this check. Without
+      // exact match, `has-session -t kawai` returns success whenever any
+      // session is in the `kawai` group, the base session never gets
       // created, and listings filter out every `-ws-` session they see →
       // empty windowSet → live windows get orphaned.
       this.runTmux(['has-session', '-t', `=${this.sessionName}`])
+      rewriteLegacyTargets = this.legacySessionName !== null && !this.namedSessionExists(this.legacySessionName)
     } catch (error) {
       if (error instanceof TmuxTimeoutError) {
         throw error
@@ -173,7 +199,8 @@ export class SessionManager {
           this.runTmux(['has-session', '-t', `=${this.sessionName}`])
           this.configureSession()
           this.recordTmuxServerPid()
-          return { canPruneWsSessions }
+          rewriteLegacyTargets = this.legacySessionName !== null && !this.namedSessionExists(this.legacySessionName)
+          return { canPruneWsSessions, rewriteLegacyTargets, renamedLegacySession }
         } catch (retryError) {
           if (retryError instanceof TmuxTimeoutError) {
             throw retryError
@@ -202,30 +229,73 @@ export class SessionManager {
         }
       }
 
-      const groupLookup = this.findSessionInGroup()
-      if (groupLookup.sessionName) {
-        this.runTmux([
-          'new-session', '-d',
-          '-s', this.sessionName,
-          '-t', `=${groupLookup.sessionName}`,
-        ])
+      if (this.renameLegacySession()) {
+        // Renamed from the legacy session (T3): every window and process kept.
+        renamedLegacySession = true
+        rewriteLegacyTargets = true
+      } else if (this.legacySessionName !== null && this.namedSessionExists(this.sessionName)) {
+        // A raced start created or renamed the managed session meanwhile (T5 → T2).
       } else {
-        canPruneWsSessions = groupLookup.reliable
-        // Create the base session with a placeholder window. Tmux requires every
-        // session to have at least one window, so we use a known-named window
-        // running `tail -f /dev/null`. Listings filter this window out so it's
-        // invisible to users.
-        this.runTmux([
-          'new-session', '-d',
-          '-s', this.sessionName,
-          '-n', BOOTSTRAP_WINDOW_NAME,
-          BOOTSTRAP_WINDOW_COMMAND,
-        ])
+        const groupLookup = this.findSessionInGroup()
+        if (groupLookup.sessionName) {
+          this.runTmux([
+            'new-session', '-d',
+            '-s', this.sessionName,
+            '-t', `=${groupLookup.sessionName}`,
+          ])
+        } else {
+          canPruneWsSessions = groupLookup.reliable
+          // Create the base session with a placeholder window. Tmux requires every
+          // session to have at least one window, so we use a known-named window
+          // running `tail -f /dev/null`. Listings filter this window out so it's
+          // invisible to users.
+          this.runTmux([
+            'new-session', '-d',
+            '-s', this.sessionName,
+            '-n', BOOTSTRAP_WINDOW_NAME,
+            BOOTSTRAP_WINDOW_COMMAND,
+          ])
+        }
       }
     }
     this.configureSession()
     this.recordTmuxServerPid()
-    return { canPruneWsSessions }
+    return { canPruneWsSessions, rewriteLegacyTargets, renamedLegacySession }
+  }
+
+  /** Whether a session named exactly `name` exists; false when tmux reports it (or the server) absent. */
+  private namedSessionExists(name: string): boolean {
+    try {
+      this.runTmux(['has-session', '-t', `=${name}`])
+      return true
+    } catch (error) {
+      if (error instanceof TmuxTimeoutError || !isTmuxSessionAbsentError(error)) throw error
+      return false
+    }
+  }
+
+  /**
+   * Rename the legacy session to the managed name when the managed session is
+   * absent and the legacy one exists (T3). `rename-session` keeps every
+   * window and process; nothing is ever killed (I3). A failed rename (raced
+   * by another start, T5) is reported and leaves both sessions as they are.
+   */
+  private renameLegacySession(): boolean {
+    const legacy = this.legacySessionName
+    if (!legacy || !this.namedSessionExists(legacy)) return false
+    try {
+      this.runTmux(['rename-session', '-t', `=${legacy}`, this.sessionName])
+    } catch (error) {
+      if (error instanceof TmuxTimeoutError) throw error
+      logger.warn('tmux_legacy_session_rename_failed', {
+        from: legacy,
+        to: this.sessionName,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return false
+    }
+    logger.info('tmux_legacy_session_renamed', { from: legacy, to: this.sessionName })
+    return true
   }
 
   private recordTmuxServerPid(): void {
@@ -248,10 +318,10 @@ export class SessionManager {
     }
   }
 
-  // One-time repair for a tmux server daemon that an older agentboard booted
+  // One-time repair for a tmux server daemon that an older build booted
   // with its launch environment (see tmuxEnv.ts): unset the leaked vars from
   // the daemon's global environment so future panes are clean. Guarded on the
-  // AGENTBOARD_STATIC_DIR fingerprint — the daemon may be the user's own
+  // KAWAI_STATIC_DIR / AGENTBOARD_STATIC_DIR fingerprint (either name, E10) — the daemon may be the user's own
   // shared server, and a NODE_ENV they set deliberately must survive; only a
   // daemon whose global env carries our launcher's fingerprint gets scrubbed.
   // Call once at startup, not per refresh tick (each unset is a synchronous
@@ -272,7 +342,7 @@ export class SessionManager {
       const eq = line.indexOf('=')
       if (eq <= 0) continue
       const name = line.slice(0, eq)
-      if (name === 'AGENTBOARD_STATIC_DIR') fingerprint = true
+      if (STATIC_DIR_NAMES.includes(name)) fingerprint = true
       if (isLeakedLaunchEnvVar(name)) leaked.push(name)
     }
     if (!fingerprint) return []
@@ -364,11 +434,11 @@ export class SessionManager {
 
       // Keep existing grouped websocket client sessions in sync with the
       // base session mouse mode toggle.
-      const wsPrefix = `${this.sessionName}-ws-`
+      const wsPrefixes = wsSessionPrefixes(this.sessionName)
       let groupedSessions: string[] = []
       try {
         groupedSessions = this.listSessions().filter((name) =>
-          name.startsWith(wsPrefix)
+          wsPrefixes.some((prefix) => name.startsWith(prefix))
         )
       } catch (error) {
         if (isTmuxSessionAbsentError(error)) {
@@ -690,9 +760,9 @@ export class SessionManager {
   }
 
   private listExternalWindows(): TerminalSession[] {
-    const wsPrefix = `${this.sessionName}-ws-`
+    const wsPrefixes = wsSessionPrefixes(this.sessionName)
     const allSessions = this.listSessions().filter(
-      (sessionName) => !sessionName.startsWith(wsPrefix)
+      (sessionName) => !wsPrefixes.some((prefix) => sessionName.startsWith(prefix))
     )
     const sessions =
       config.discoverPrefixes.length === 0
@@ -747,7 +817,7 @@ export class SessionManager {
           this.now
         )
         // For external sessions, use session name as display name (more meaningful than window name).
-        // With AGENTBOARD_PREFER_WINDOW_NAME=true, use window name when distinct from session name.
+        // With KAWAI_PREFER_WINDOW_NAME=true, use window name when distinct from session name.
         const displayName = source === 'external'
           ? resolveExternalDisplayName(sessionName, window.name, config.preferWindowName)
           : window.name
@@ -805,14 +875,15 @@ export class SessionManager {
   }
 
   private assertNotReservedWindowName(name: string): void {
-    if (name === BOOTSTRAP_WINDOW_NAME) {
-      throw new Error(`"${BOOTSTRAP_WINDOW_NAME}" is reserved`)
+    if (isBootstrapWindowName(name)) {
+      throw new Error(`"${name}" is reserved`)
     }
   }
 
   /**
    * The reserved placeholder window is invisible in every session: leftover
-   * base-style sessions (e2e fixtures, `new-session -n __agentboard_root__`)
+   * base-style sessions (e2e fixtures, `new-session -n __kawai_root__` or the legacy
+   * `__agentboard_root__`)
    * otherwise surface as phantom "terminal" rows that only run `tail` — they
    * cannot be killed (external + allowKillExternal off) nor used as a terminal.
    * In the managed session the name alone is enough (it is reserved there and
@@ -820,7 +891,7 @@ export class SessionManager {
    * so a user window that merely shares the name stays visible.
    */
   private isBootstrapWindow(sessionName: string, window: WindowInfo): boolean {
-    if (window.name !== BOOTSTRAP_WINDOW_NAME) {
+    if (!isBootstrapWindowName(window.name)) {
       return false
     }
     return (

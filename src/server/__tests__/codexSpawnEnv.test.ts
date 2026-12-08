@@ -33,7 +33,8 @@ describe('the Codex spawn environment (task 3.2, design D4)', () => {
       HOME: '/home/smoke',
       LANG: 'C.UTF-8',
       CODEX_HOME: '/elsewhere',
-      AGENTBOARD_CHAT_ENV: 'ANTHROPIC_BASE_URL=https://gw.example.internal',
+      KAWAI_CHAT_ENV: 'ANTHROPIC_BASE_URL=https://gw.example.internal',
+      AGENTBOARD_CHAT_ENV: 'ANTHROPIC_BASE_URL=https://legacy.example.internal',
       ANTHROPIC_API_KEY: 'not-a-real-key',
       ANTHROPIC_BASE_URL: 'https://gw.example.internal',
       CLAUDE_CODE_ATTRIBUTION_HEADER: 'x',
@@ -45,11 +46,13 @@ describe('the Codex spawn environment (task 3.2, design D4)', () => {
     expect(env.LANG).toBe('C.UTF-8')
     // The provider variables never reach the child: every ANTHROPIC_* and
     // CLAUDE_CODE_* name, CLAUDE_CONFIG_DIR (R2-4), and the
-    // AGENTBOARD_CHAT_ENV overrides.
+    // KAWAI_CHAT_ENV overrides.
     expect(env.ANTHROPIC_API_KEY).toBeUndefined()
     expect(env.ANTHROPIC_BASE_URL).toBeUndefined()
     expect(env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBeUndefined()
     expect(env.CLAUDE_CONFIG_DIR).toBeUndefined()
+    expect(env.KAWAI_CHAT_ENV).toBeUndefined()
+    // E10: the stripper drops the legacy spelling too.
     expect(env.AGENTBOARD_CHAT_ENV).toBeUndefined()
     expect(Object.keys(env).some(name => name.startsWith('ANTHROPIC_') || name.startsWith('CLAUDE_CODE_')))
       .toBe(false)
@@ -80,7 +83,7 @@ describe('the Codex spawn environment (task 3.2, design D4)', () => {
       expect(Object.getOwnPropertyDescriptor(env, 'constructor')?.value).toBe('zq-ctor')
       expect(Object.getOwnPropertyDescriptor(env, 'prototype')?.value).toBe('zq-proto-name')
       expect(warn).toHaveBeenCalledTimes(1)
-      expect(warn.mock.calls[0]).toEqual(['[agentboard] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.'])
+      expect(warn.mock.calls[0]).toEqual(['[kawai] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.'])
       expect(warn.mock.calls[0]!.join(' ')).not.toContain('zq-inherited-proto-value')
       // No inherited entry, no line.
       delete serverEnv.__proto__

@@ -1,6 +1,6 @@
 // E2E: the Workspace and Remote fallback panes docked at the bottom of the
 // workspace navigator. The remote host comes from the config's stub ssh
-// (AGENTBOARD_REMOTE_HOSTS), so the Remote pane holds a batch of synthetic
+// (KAWAI_REMOTE_HOSTS), so the Remote pane holds a batch of synthetic
 // rows; a tmux window outside every discovered worktree feeds the Workspace
 // pane. These specs measure real layout: the default 25% share, independent
 // scrolling, drag resize surviving reload, proportional shrink at a short
@@ -53,7 +53,7 @@ async function paneMetrics(page: Page) {
 /** Fresh layout preferences: the share assertions assume no stored fractions. */
 async function clearPersistedLayout(page: Page) {
   await page.evaluate(() => {
-    localStorage.removeItem('agentboard-settings')
+    localStorage.removeItem('kawai-settings')
   })
 }
 

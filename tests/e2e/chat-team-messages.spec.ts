@@ -18,7 +18,7 @@ import { killChat } from './support/chatHeader'
 import { ServerProcess } from './fixtures/serverProcess'
 import { clickTeamTab, ensureSessions, openSession } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 /** A throwaway team directory with two roles, canonically resolved like the server. */
 function teamRoot() {
@@ -186,7 +186,7 @@ test('E06: named senders, chronological threads, task filtering, and a killed se
     const lead = await createChat(page, root, 'Browser team lead', 'leads')
     const dev = await createChat(page, root, 'Browser developer', 'devs')
     const ids = seed({
-      dbPath: process.env.AGENTBOARD_DB_PATH!, team: root, lead, dev,
+      dbPath: process.env.KAWAI_DB_PATH!, team: root, lead, dev,
     })
 
     // The team's Messages tab is delivered history and pending mail together,
@@ -311,7 +311,7 @@ test('createChat binds to the session created for the requested root, not a reta
     // The task is seeded into the fresh team; walking the created lead's
     // chats into its team view must find it there (the stale first-match
     // helper would open the old team, whose task list has no Export CSV).
-    const ids = seed({ dbPath: process.env.AGENTBOARD_DB_PATH!, team: freshRoot, lead, dev })
+    const ids = seed({ dbPath: process.env.KAWAI_DB_PATH!, team: freshRoot, lead, dev })
     await openSession(page, lead)
     await page.getByTestId('chat-team-button').click()
     await clickTeamTab(page, 'tasks')
@@ -331,11 +331,11 @@ test('E11 slice: uncertain retry keeps its recipient, history, and survives a re
   const root = teamRoot()
   const port = process.env.KAWAI_TEAM_MESSAGES_PORT || '4192'
   const url = `http://127.0.0.1:${port}`
-  const dbPath = join(root, 'agentboard.db')
+  const dbPath = join(root, 'kawai.db')
   const proc = new ServerProcess()
   const start = async () => {
     // Same guard as playwright.config.ts's webServer command: the server pins
-    // AGENTBOARD_STATIC_DIR, so a clean tree has to build before it can serve.
+    // KAWAI_STATIC_DIR, so a clean tree has to build before it can serve.
     if (!existsSync(join(process.cwd(), 'dist/client'))) {
       execFileSync('bun', ['run', 'build'], { cwd: process.cwd(), stdio: 'inherit' })
     }
@@ -343,14 +343,14 @@ test('E11 slice: uncertain retry keeps its recipient, history, and survives a re
       cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        NODE_ENV: 'development', AGENTBOARD_CHAT_FIXTURE: '1',
+        NODE_ENV: 'development', KAWAI_CHAT_FIXTURE: '1',
         PORT: port, HOSTNAME: '127.0.0.1',
-        AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'),
-        AGENTBOARD_DB_PATH: dbPath, LOG_FILE: join(root, 'agentboard.log'),
+        KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'),
+        KAWAI_DB_PATH: dbPath, LOG_FILE: join(root, 'kawai.log'),
         TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'kawai-team-messages',
-        AGENTBOARD_TMUX_PID_FILE: join(root, 'tmux.pid'),
+        KAWAI_TMUX_PID_FILE: join(root, 'tmux.pid'),
         CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'), PI_HOME: join(root, 'pi'),
-        AGENTBOARD_REMOTE_HOSTS: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '',
+        KAWAI_REMOTE_HOSTS: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '',
       },
     })
     await expect.poll(async () => {

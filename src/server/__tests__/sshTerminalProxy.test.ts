@@ -395,7 +395,7 @@ describe('SshTerminalProxy', () => {
     )
     expect(loadCall).toBeDefined()
     const loadCmd = loadCall!.args[loadCall!.args.length - 1]
-    expect(loadCmd).toContain('agentboard-paste-conn-paste-1')
+    expect(loadCmd).toContain('kawai-paste-conn-paste-1')
     expect(loadCall!.stdin).toBe('line1\nline2\nline3')
 
     // Replayed with -d -p against the remote session's active pane.
@@ -406,7 +406,7 @@ describe('SshTerminalProxy', () => {
     const pasteCmd = pasteCall!.args[pasteCall!.args.length - 1]
     expect(pasteCmd).toContain('-d')
     expect(pasteCmd).toContain('-p')
-    expect(pasteCmd).toContain('agentboard-paste-conn-paste-1')
+    expect(pasteCmd).toContain('kawai-paste-conn-paste-1')
     expect(pasteCmd).toContain('test-paste-session')
 
     // Paste must never reach the raw interactive pty (auto-submit risk).
@@ -575,9 +575,9 @@ describe('SshTerminalProxy sync terminal feature', () => {
     expect(attachCmd).not.toContain('-T sync')
   })
 
-  test('AGENTBOARD_TMUX_SYNC=0 disables the sync feature', async () => {
-    const saved = process.env.AGENTBOARD_TMUX_SYNC
-    process.env.AGENTBOARD_TMUX_SYNC = '0'
+  test('KAWAI_TMUX_SYNC=0 disables the sync feature', async () => {
+    const saved = process.env.KAWAI_TMUX_SYNC
+    process.env.KAWAI_TMUX_SYNC = '0'
     try {
       const harness = createSshHarness({
         spawnPipeOverride: versionAnswers({ createVersion: '3.4' }),
@@ -587,9 +587,9 @@ describe('SshTerminalProxy sync terminal feature', () => {
       expect(attachCmd).not.toContain('-T sync')
     } finally {
       if (saved === undefined) {
-        delete process.env.AGENTBOARD_TMUX_SYNC
+        delete process.env.KAWAI_TMUX_SYNC
       } else {
-        process.env.AGENTBOARD_TMUX_SYNC = saved
+        process.env.KAWAI_TMUX_SYNC = saved
       }
     }
   })

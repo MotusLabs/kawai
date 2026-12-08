@@ -29,11 +29,11 @@ export const imageChatTest = base.extend<{ imageServer: ImageServer; imageServer
       server.spawn('bun', ['src/server/index.ts'], {
         cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, ...imageServerEnvironment, HOME: root, TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'image-e2e',
-          NODE_ENV: 'development', AGENTBOARD_DB_PATH: join(root, 'agentboard.db'),
-          LOG_FILE: join(root, 'agentboard.log'), AGENTBOARD_TMUX_PID_FILE: join(root, 'tmux.pid'),
+          NODE_ENV: 'development', KAWAI_DB_PATH: join(root, 'kawai.db'),
+          LOG_FILE: join(root, 'kawai.log'), KAWAI_TMUX_PID_FILE: join(root, 'tmux.pid'),
           CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'), PI_HOME: join(root, 'pi'),
-          CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', AGENTBOARD_REMOTE_HOSTS: '',
-          FAKE_TRANSCRIPT: transcript, AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' },
+          CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', KAWAI_REMOTE_HOSTS: '',
+          FAKE_TRANSCRIPT: transcript, KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' },
       })
       const until = Date.now() + 30_000
       let ready = false

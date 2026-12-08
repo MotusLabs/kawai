@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url'
 
 const port = Number(process.env.E2E_PORT) || 4173
 const tmuxSession =
-  process.env.E2E_TMUX_SESSION || `agentboard-e2e-${Date.now()}`
+  process.env.E2E_TMUX_SESSION || `kawai-e2e-${Date.now()}`
 
 process.env.E2E_TMUX_SESSION = tmuxSession
 
-// Run the whole suite against a private tmux server. The agentboard server
+// Run the whole suite against a private tmux server. The Kawai server
 // creates per-connection grouped sessions (`<base>-ws-<uuid>`) that only its
 // own dispose() or its next startup's pruner can reap; when Playwright
 // SIGKILLs the webServer they used to leak onto the user's live tmux server
@@ -43,9 +43,9 @@ const piDir = join(tmuxTmpDir, 'pi')
 mkdirSync(claudeDir, { recursive: true })
 mkdirSync(codexDir, { recursive: true })
 mkdirSync(piDir, { recursive: true })
-process.env.AGENTBOARD_DB_PATH = `${tmuxTmpDir}/agentboard.db`
-process.env.LOG_FILE = `${tmuxTmpDir}/agentboard.log`
-process.env.AGENTBOARD_TMUX_PID_FILE = `${tmuxTmpDir}/tmux-server.pid`
+process.env.KAWAI_DB_PATH = `${tmuxTmpDir}/kawai.db`
+process.env.LOG_FILE = `${tmuxTmpDir}/kawai.log`
+process.env.KAWAI_TMUX_PID_FILE = `${tmuxTmpDir}/tmux-server.pid`
 process.env.CLAUDE_CONFIG_DIR = claudeDir
 process.env.CODEX_HOME = codexDir
 process.env.PI_HOME = piDir
@@ -54,7 +54,7 @@ process.env.PI_HOME = piDir
 // codexHome — never the user's ~/.codex — passes the login gate, and the
 // fake app-server stands in for the Codex executable so the carve-out
 // (ChatSessionManager's codexGatesApply) runs the real Codex path and gates
-// under AGENTBOARD_CHAT_FIXTURE. chat-codex.spec.ts writes FAKE_TRANSCRIPT
+// under KAWAI_CHAT_FIXTURE. chat-codex.spec.ts writes FAKE_TRANSCRIPT
 // before creating its chat — every app-server child while it exists replays
 // run 1 of it — and removes the file (with its rollout) when done, so a
 // later spec's Codex child finds no transcript and exits at once, harmless
@@ -165,20 +165,20 @@ export default defineConfig({
     headless: true,
   },
   webServer: {
-    // AGENTBOARD_STATIC_DIR is pinned to the repo build: when e2e runs from a
-    // shell inside a live agentboard session, the inherited env points at the
+    // KAWAI_STATIC_DIR is pinned to the repo build: when e2e runs from a
+    // shell inside a live Kawai session, the inherited env points at the
     // installed npm package's bundle and the tests would exercise stale code.
-    // AGENTBOARD_REMOTE_HOSTS + the stub-bin PATH front give the Remote pane
+    // KAWAI_REMOTE_HOSTS + the stub-bin PATH front give the Remote pane
     // its sessions (see the ssh stub above). A fresh server is required for
     // those to be active — with reuseExistingServer an older server may
     // answer without them; run on a fresh E2E_PORT when that bites.
     // Auth is pinned empty so the suite is hermetic: bun auto-loads the repo's
     // .env, which may carry a real CLAUDE_CODE_OAUTH_TOKEN, and that would make
     // chat creation silently succeed against the developer's own credentials.
-    // Chat tests that need a working backend opt in via AGENTBOARD_CHAT_FIXTURE,
+    // Chat tests that need a working backend opt in via KAWAI_CHAT_FIXTURE,
     // which injects its own authCheck. chat-real.spec.ts spawns its own server
     // and is unaffected.
-    command: `[ -d dist/client ] || bun run build && PATH=${stubBinDir}:$PATH LC_ALL=C LANG=C PORT=${port} TMUX_SESSION=${tmuxSession} AGENTBOARD_REMOTE_HOSTS=${remoteHost} AGENTBOARD_STATIC_DIR=dist/client CLAUDE_CODE_OAUTH_TOKEN= ANTHROPIC_API_KEY= bun src/server/index.ts`,
+    command: `[ -d dist/client ] || bun run build && PATH=${stubBinDir}:$PATH LC_ALL=C LANG=C PORT=${port} TMUX_SESSION=${tmuxSession} KAWAI_REMOTE_HOSTS=${remoteHost} KAWAI_STATIC_DIR=dist/client CLAUDE_CODE_OAUTH_TOKEN= ANTHROPIC_API_KEY= bun src/server/index.ts`,
     url: `http://localhost:${port}`,
     reuseExistingServer: !process.env.CI,
     timeout: 120000,

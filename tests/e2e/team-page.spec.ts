@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { ServerProcess } from './fixtures/serverProcess'
 import { clickTeamTab, ensureSessions, teamAreaBody } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 // Workspace discovery runs on its own cadence; the entry trails the session,
 // and on hosts where fs.watch cannot be allocated it waits for the 30s
@@ -42,11 +42,11 @@ function useIsolatedServer(root: string) {
   // collides; KAWAI_TEAM_PAGE_PORT still overrides.
   const port = process.env.KAWAI_TEAM_PAGE_PORT || String((Number(process.env.E2E_PORT) || 4173) + 100)
   const url = `http://127.0.0.1:${port}`
-  const dbPath = join(root, 'agentboard.db')
+  const dbPath = join(root, 'kawai.db')
   const proc = new ServerProcess()
   const start = async (page: Page) => {
     // Same guard as playwright.config.ts's webServer command: the server pins
-    // AGENTBOARD_STATIC_DIR, so a clean tree has to build before it can serve.
+    // KAWAI_STATIC_DIR, so a clean tree has to build before it can serve.
     if (!existsSync(join(process.cwd(), 'dist/client'))) {
       execFileSync('bun', ['run', 'build'], { cwd: process.cwd(), stdio: 'inherit' })
     }
@@ -61,14 +61,14 @@ function useIsolatedServer(root: string) {
       cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        NODE_ENV: 'development', AGENTBOARD_CHAT_FIXTURE: '1',
+        NODE_ENV: 'development', KAWAI_CHAT_FIXTURE: '1',
         PORT: port, HOSTNAME: '127.0.0.1',
-        AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'),
-        AGENTBOARD_DB_PATH: dbPath, LOG_FILE: join(root, 'agentboard.log'),
+        KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'),
+        KAWAI_DB_PATH: dbPath, LOG_FILE: join(root, 'kawai.log'),
         TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'kawai-team-page',
-        AGENTBOARD_TMUX_PID_FILE: join(root, 'tmux.pid'),
+        KAWAI_TMUX_PID_FILE: join(root, 'tmux.pid'),
         CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'), PI_HOME: join(root, 'pi'),
-        AGENTBOARD_REMOTE_HOSTS: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '',
+        KAWAI_REMOTE_HOSTS: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '',
       },
     })
     await expect.poll(async () => {

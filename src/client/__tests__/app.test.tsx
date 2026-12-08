@@ -2471,7 +2471,7 @@ describe('App', () => {
       })
       activeRenderer = renderer
 
-      // AGENTBOARD_PROJECT_DIR wins over the server's working directory.
+      // KAWAI_PROJECT_DIR wins over the server's working directory.
       expect(
         renderer.root.findByType(NewSessionModal).props.defaultProjectDir
       ).toBe('/srv/work')

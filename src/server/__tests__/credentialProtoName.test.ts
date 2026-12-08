@@ -26,9 +26,9 @@ import { freshTestDatabase } from './helpers/testDatabase'
 
 const PROTO = '__proto__'
 const PROTO_MESSAGE = 'launch.childEnv.__proto__ is refused: __proto__ is not a valid environment variable name'
-const SEED_LINE = '[agentboard] Ignoring malformed AGENTBOARD_CHAT_ENV entry "__proto__": it is not a valid environment variable name.'
-const CLAUDE_LINE = '[agentboard] Leaving __proto__ out of the launch environment: it is not a valid variable name.'
-const CODEX_LINE = '[agentboard] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.'
+const SEED_LINE = '[kawai] Ignoring malformed KAWAI_CHAT_ENV entry "__proto__": it is not a valid environment variable name.'
+const CLAUDE_LINE = '[kawai] Leaving __proto__ out of the launch environment: it is not a valid variable name.'
+const CODEX_LINE = '[kawai] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.'
 /** A store a previous run left, a valid sibling beside the probe, and a registered name. */
 const KEPT = 'Ok_Kept'
 const SIBLING = 'Ok_Sibling'
@@ -175,7 +175,7 @@ const SOURCES: Source[] = [
     const composition = new CredentialComposition({ store, seed: {}, processEnv: () => ({}) })
     return { state, migration: composition.listing(new Set(), state).migration, listed: listed(store) }
   }],
-  ['AGENTBOARD_CHAT_ENV', async (p) => ({
+  ['KAWAI_CHAT_ENV', async (p) => ({
     env: ownEntries(parseChatProviderEnv(`${p.name}=${p.value};${SIBLING}=zq-sibling`)), warnings: warnLines(),
   })],
   ['server validator', async (p) => ({ verdict: validateChatProviderEnv(envOf([p.name, p.value])) })],
@@ -237,7 +237,7 @@ const EXPECTED: Record<string, (p: Probe) => Row> = {
     const skipped = p.refused ? [p.name] : []
     return { state: complete(skipped), migration: complete(skipped), listed: keptAnd(...(p.refused ? [SIBLING] : [SIBLING, p.name])) }
   },
-  AGENTBOARD_CHAT_ENV: p => ({ env: envOf([SIBLING, 'zq-sibling'], ...(p.refused ? [] : [[p.name, p.value] as [string, string]])), warnings: p.refused ? [SEED_LINE] : [] }),
+  KAWAI_CHAT_ENV: p => ({ env: envOf([SIBLING, 'zq-sibling'], ...(p.refused ? [] : [[p.name, p.value] as [string, string]])), warnings: p.refused ? [SEED_LINE] : [] }),
   'server validator': p => ({
     verdict: p.refused
       ? { ok: false, error: '"__proto__" is not a valid environment variable name.' }

@@ -12,7 +12,7 @@ export interface ServerInfo {
   tailscaleIp: string | null
   protocol: string
   cwd?: string | null
-  /** AGENTBOARD_PROJECT_DIR, when the server was started with it. */
+  /** KAWAI_PROJECT_DIR, when the server was started with it. */
   defaultProjectDir?: string | null
   /** Build version of the server, e.g. `1.0.0-17` or `1.0.0-dev`. */
   version?: string

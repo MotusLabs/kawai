@@ -34,13 +34,13 @@ test('a glm limit forwards progressed work to the default member, and later mail
   const git = spawnSync('git', ['init', '--quiet', repo], { env: cleanGitEnv(), encoding: 'utf8' })
   if (git.status !== 0) throw new Error(git.stderr)
   const priorConfig = process.env.CLAUDE_CONFIG_DIR
-  const priorHold = process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
+  const priorHold = process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
   // The fixture keys glm detection on the launch env's opus mapping; an
   // ambient one (an agent dev shell carries GLM values) would mark the
   // default-profile member as glm and its turns would never succeed.
   const priorOpus = process.env.ANTHROPIC_DEFAULT_OPUS_MODEL
   // The handoff header mentions tool calls, which plays the fixture's tool turn.
-  process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = '0'
+  process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = '0'
   const configDir = path.join(root, 'claude')
   process.env.CLAUDE_CONFIG_DIR = configDir
   delete process.env.ANTHROPIC_DEFAULT_OPUS_MODEL
@@ -127,8 +127,8 @@ test('a glm limit forwards progressed work to the default member, and later mail
     manager.shutdown(); db.close()
     if (priorConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = priorConfig
-    if (priorHold === undefined) delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-    else process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = priorHold
+    if (priorHold === undefined) delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+    else process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = priorHold
     if (priorOpus === undefined) delete process.env.ANTHROPIC_DEFAULT_OPUS_MODEL
     else process.env.ANTHROPIC_DEFAULT_OPUS_MODEL = priorOpus
     fs.rmSync(root, { recursive: true, force: true })
@@ -141,8 +141,8 @@ test('a glm limit keeps juniors mail off glm-flash while its provider cools', as
   const git = spawnSync('git', ['init', '--quiet', repo], { env: cleanGitEnv(), encoding: 'utf8' })
   if (git.status !== 0) throw new Error(git.stderr)
   const priorConfig = process.env.CLAUDE_CONFIG_DIR
-  const priorHold = process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-  process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = '0'
+  const priorHold = process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+  process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = '0'
   const configDir = path.join(root, 'claude')
   process.env.CLAUDE_CONFIG_DIR = configDir
   const transcriptDir = path.join(configDir, 'projects', 'fixture')
@@ -203,8 +203,8 @@ test('a glm limit keeps juniors mail off glm-flash while its provider cools', as
     manager.shutdown(); db.close()
     if (priorConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = priorConfig
-    if (priorHold === undefined) delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-    else process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = priorHold
+    if (priorHold === undefined) delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+    else process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = priorHold
     fs.rmSync(root, { recursive: true, force: true })
   }
 }, 20_000)

@@ -9,12 +9,13 @@ import { resolveExternalDisplayName } from './displayName'
 import { normalizeProjectPath } from './logDiscovery'
 import { extractRecentUserMessagesFromTmux } from './logmatch'
 import {
-  BOOTSTRAP_WINDOW_NAME,
   buildTmuxFormat,
   isBootstrapPlaceholderCommand,
+  isBootstrapWindowName,
   splitTmuxFields,
   splitTmuxLines,
   withTmuxUtf8Flag,
+  wsSessionPrefixes,
 } from './tmuxFormat'
 import {
   inferCachedSessionStatus,
@@ -311,15 +312,15 @@ function listAllWindows(
 ): TerminalSession[] {
   const allWindows = listAllWindowData()
   const now = Date.now()
-  const wsPrefix = `${managedSession}-ws-`
+  const wsPrefixes = wsSessionPrefixes(managedSession)
 
   const sessions: TerminalSession[] = []
 
   for (const window of allWindows) {
     const { sessionName } = window
 
-    // Skip websocket proxy sessions
-    if (sessionName.startsWith(wsPrefix)) {
+    // Skip websocket proxy sessions (current and legacy prefixes, T7)
+    if (wsPrefixes.some((prefix) => sessionName.startsWith(prefix))) {
       continue
     }
 
@@ -327,7 +328,7 @@ function listAllWindows(
     // and (name + placeholder command) anywhere so leftover base-style
     // sessions do not surface as phantom terminal rows.
     if (
-      window.windowName === BOOTSTRAP_WINDOW_NAME &&
+      isBootstrapWindowName(window.windowName) &&
       (sessionName === managedSession ||
         isBootstrapPlaceholderCommand(window.command))
     ) {

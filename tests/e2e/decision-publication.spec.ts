@@ -7,7 +7,7 @@ import { createChat } from './fixtures/planWalkthrough'
 import type { ClientMessage, ServerMessage } from '../../src/shared/types'
 import { cleanGitEnv } from '../../src/server/git/gitCommand'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 interface Seed {
   planId: string

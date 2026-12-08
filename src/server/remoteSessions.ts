@@ -9,6 +9,8 @@ import {
   buildTmuxFormat,
   splitTmuxFields,
   splitTmuxLines,
+  LEGACY_TMUX_SESSION,
+  wsSessionPrefixes,
 } from './tmuxFormat'
 import {
   inferSessionStatus,
@@ -397,7 +399,10 @@ function parseTmuxWindows(
   const lines = splitTmuxLines(output)
   const now = Date.now()
   const sessions: TerminalSession[] = []
-  const wsPrefix = `${tmuxSessionPrefix}-ws-`
+  // A remote host may still run the legacy build (R1-R3): both names are
+  // managed, and both per-connection prefixes are skipped.
+  const managedNames = new Set([tmuxSessionPrefix, LEGACY_TMUX_SESSION])
+  const wsPrefixes = wsSessionPrefixes(tmuxSessionPrefix)
 
   for (const line of lines) {
     const parts = splitTmuxFields(line, 8)
@@ -420,12 +425,12 @@ function parseTmuxWindows(
     }
 
     // Skip internal proxy sessions (created by SshTerminalProxy)
-    if (sessionName.startsWith(wsPrefix)) {
+    if (wsPrefixes.some((prefix) => sessionName.startsWith(prefix))) {
       continue
     }
 
     // Apply discover prefix filtering (same logic as SessionManager.listExternalWindows)
-    if (sessionName !== tmuxSessionPrefix && discoverPrefixes.length > 0) {
+    if (!managedNames.has(sessionName) && discoverPrefixes.length > 0) {
       if (!discoverPrefixes.some((prefix) => sessionName.startsWith(prefix))) {
         continue
       }
@@ -438,7 +443,7 @@ function parseTmuxWindows(
     const normalizedCommand = normalizePaneStartCommand(command || '')
     const agentType = inferAgentType(normalizedCommand)
     const id = buildRemoteSessionId(host, sessionName, windowIndex, windowId)
-    const isManagedSession = sessionName === tmuxSessionPrefix
+    const isManagedSession = managedNames.has(sessionName)
     const displayName = isManagedSession
       ? (windowName || tmuxWindow)
       : (resolveExternalDisplayName(sessionName, windowName, config.preferWindowName) || tmuxWindow)

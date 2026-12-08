@@ -17,15 +17,15 @@ test('real chat approvals, questions, interrupt, reconnect, restart, recovery, a
   mkdirSync(claude)
   const env = {
     ...process.env,
-    NODE_ENV: 'development', AGENTBOARD_CHAT_FIXTURE: '0',
+    NODE_ENV: 'development', KAWAI_CHAT_FIXTURE: '0',
     PORT: port, HOSTNAME: '127.0.0.1',
-    AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'),
-    AGENTBOARD_DB_PATH: join(root, 'agentboard.db'),
-    LOG_FILE: join(root, 'agentboard.log'),
+    KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'),
+    KAWAI_DB_PATH: join(root, 'kawai.db'),
+    LOG_FILE: join(root, 'kawai.log'),
     TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'kawai-real-chat',
-    AGENTBOARD_TMUX_PID_FILE: join(root, 'tmux.pid'),
+    KAWAI_TMUX_PID_FILE: join(root, 'tmux.pid'),
     CLAUDE_CONFIG_DIR: claude, CODEX_HOME: join(root, 'codex'), PI_HOME: join(root, 'pi'),
-    AGENTBOARD_REMOTE_HOSTS: '', ANTHROPIC_API_KEY: '',
+    KAWAI_REMOTE_HOSTS: '', ANTHROPIC_API_KEY: '',
   }
   const proc = new ServerProcess()
   const start = async () => {

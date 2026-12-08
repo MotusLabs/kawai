@@ -6,7 +6,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-export const RUN_ROOT_PREFIX = 'agentboard-tests-'
+export const RUN_ROOT_PREFIX = 'kawai-tests-'
+/** Roots older runners (before rename-agentboard-to-kawai) left; swept by the same rules. */
+export const LEGACY_RUN_ROOT_PREFIX = 'agentboard-tests-'
 const OWNER_MARKER = 'owner.json'
 const KILL_GRACE_MS = 10_000
 const UNMARKED_ROOT_MAX_AGE_MS = 24 * 60 * 60 * 1000
@@ -82,7 +84,7 @@ export function sweepStaleRoots(tmpDir: string = os.tmpdir(), now: number = Date
     return removed
   }
   for (const name of names) {
-    if (!name.startsWith(RUN_ROOT_PREFIX)) continue
+    if (!name.startsWith(RUN_ROOT_PREFIX) && !name.startsWith(LEGACY_RUN_ROOT_PREFIX)) continue
     const root = path.join(tmpDir, name)
     let stat: fs.Stats
     try {

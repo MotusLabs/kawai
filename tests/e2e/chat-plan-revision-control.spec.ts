@@ -7,7 +7,7 @@
 // Kawai's `push-checkpoint` effect pushes it), the target turns Paused once
 // the push settles and the holder is idle, and the owner's Continue decides
 // it; the hold is then released. Local execution requires the fixture
-// webServer (AGENTBOARD_CHAT_FIXTURE=1); CI runs it — never run test:e2e
+// webServer (KAWAI_CHAT_FIXTURE=1); CI runs it — never run test:e2e
 // against a live kawai server.
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -17,10 +17,10 @@ import { join } from 'node:path'
 import { setTimeout as pollDelay } from 'node:timers/promises'
 import { createChat, git, initOrigin, initPlanRepository, seedPlan, validateUntilReady } from './fixtures/planWalkthrough'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 const isolatedDb = (): string => {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse touching a non-isolated database')
   return dbPath
 }

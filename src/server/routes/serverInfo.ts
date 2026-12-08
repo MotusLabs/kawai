@@ -67,7 +67,7 @@ export function createServerInfoRoutes(deps: ServerInfoRouteDeps) {
       // Working directory of the server process; the fallback default project
       // directory for new sessions.
       cwd: process.cwd(),
-      // AGENTBOARD_PROJECT_DIR, when set: takes precedence over cwd as the
+      // KAWAI_PROJECT_DIR, when set: takes precedence over cwd as the
       // default project directory. An explicit browser setting still wins.
       defaultProjectDir: config.defaultProjectDir,
       // Build version of this server (see ./version), shown in the UI.

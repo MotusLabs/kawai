@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets users inspect the raw JSON protocol exchanged between Agentboard and the
+Lets users inspect the raw JSON protocol exchanged between Kawai and the
 Claude Code process behind each chat session, for any session and after the
 fact, to diagnose chat behavior without adding ad-hoc logging.
 

@@ -21,7 +21,7 @@ const macPasteboardSwiftScript = `
 import AppKit
 import Foundation
 
-let maxBytes = Int(ProcessInfo.processInfo.environment["AGENTBOARD_PASTE_IMAGE_MAX_BYTES"] ?? "") ?? 0
+let maxBytes = Int(ProcessInfo.processInfo.environment["KAWAI_PASTE_IMAGE_MAX_BYTES"] ?? "") ?? 0
 let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff"]
 
 func emit(path: String?, isImage: Bool) {
@@ -47,7 +47,7 @@ for item in items {
 
 for item in items {
   if let data = item.data(forType: .png), data.count > 0, (maxBytes <= 0 || data.count <= maxBytes) {
-    let path = NSTemporaryDirectory() + "agentboard-paste-" + UUID().uuidString + ".png"
+    let path = NSTemporaryDirectory() + "kawai-paste-" + UUID().uuidString + ".png"
     try data.write(to: URL(fileURLWithPath: path), options: .atomic)
     emit(path: path, isImage: true)
     exit(0)
@@ -136,7 +136,7 @@ export function createPasteRoutes() {
           timeout: MAC_PASTEBOARD_TIMEOUT_MS,
           env: {
             ...process.env,
-            AGENTBOARD_PASTE_IMAGE_MAX_BYTES: String(config.pasteImageMaxBytes),
+            KAWAI_PASTE_IMAGE_MAX_BYTES: String(config.pasteImageMaxBytes),
           },
         }
       )

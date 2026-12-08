@@ -78,7 +78,7 @@ export function createWebSocketHandlers(deps: WebSocketHandlerDeps) {
     idleTimeout: 40,
     sendPings: true,
     // Off by default (design D3): per-frame deflate CPU lands on the
-    // keystroke-echo path; AGENTBOARD_WS_DEFLATE=true restores it.
+    // keystroke-echo path; KAWAI_WS_DEFLATE=true restores it.
     perMessageDeflate: config.wsPerMessageDeflate,
     open(ws: ServerWebSocket<WSData>) {
       sockets.add(ws)

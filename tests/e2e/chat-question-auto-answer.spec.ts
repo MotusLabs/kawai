@@ -11,7 +11,7 @@ import { killChat } from './support/chatHeader'
 // open view. One worker, one session alive at a time.
 test.describe.configure({ mode: 'serial' })
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 const transcript = (page: Page) => page.getByTestId('chat-transcript')
 
