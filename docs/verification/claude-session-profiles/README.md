@@ -1,5 +1,9 @@
 # Claude session profiles verification
 
+> Recorded before Kawai was renamed from agentboard: the `AGENTBOARD_*` variables below are now
+> `KAWAI_*` (the old names still work, with a deprecation warning), the default data home is
+> `~/.kawai/`, and the default tmux session is `kawai`. The commands and results are kept as run.
+
 Verified on 2026-10-05 with the installed SDK 0.3.289 and Bun 1.4.2.
 Implementation commit: 5b523fd.
 

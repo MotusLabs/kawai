@@ -19,6 +19,7 @@ import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import type { TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import { useWorkspaceStore } from '../stores/workspaceStore'
+import { beginArchiveConnection, mergeArchiveRows, useArchiveRowsStore } from '../stores/archivedChatRows'
 import type { TeamLocation } from '../utils/teamLocation'
 
 const hashOf = (seed: string): string => `h-${seed.slice(0, 12)}`
@@ -128,7 +129,9 @@ test('RL1–RL2: the rail groups Today; Work: Plans, Tasks, Conversations; Direc
 
 test('mounting opens the workspace read model; unmount closes it; a reconnect re-opens for a fresh snapshot', () => {
   const page = mountPage({ teamKey: '/repo', tab: 'tasks' })
-  expect(sent.filter(message => message.type === 'team-workspace-open')).toEqual([{ type: 'team-workspace-open', teamPath: '/repo' }])
+  expect(sent.filter(message => message.type === 'team-workspace-open')).toEqual([{
+    type: 'team-workspace-open', teamPath: '/repo', requestId: expect.any(String), closedRows: true,
+  }])
   act(() => { page.renderer.unmount() })
   expect(sent).toContainEqual({ type: 'team-workspace-close', teamPath: '/repo' })
 })
@@ -164,15 +167,15 @@ test('a pushed approval appears in the attention queue on every tab without a re
   const page = mountPage({ teamKey: '/repo', tab: 'today' })
   expect(textOf(find(page.renderer, 'attention-summary')[0]!)).toContain('loading')
   const empty = { items: [] }
-  const push = (attention: TeamWorkspaceSnapshot['attention']) => act(() => {
+  const push = (attention: TeamWorkspaceSnapshot['attention'], type: 'team-workspace-snapshot' | 'team-workspace' = 'team-workspace') => act(() => {
     useTeamWorkspaceDataStore.getState().apply({
-      teamPath: '/repo', teamId: 'team', tasks: [], attention, members: [], approvalDefault: null, autoRequestedBy: [], directory: [],
+      type, teamPath: '/repo', teamId: 'team', tasks: [], attention, members: [], approvalDefault: null, autoRequestedBy: [], directory: [],
       summary: { since: '2026-10-14T00:00:00.000Z', completedResults: empty, capacityWaits: empty, approvals: empty,
         uncertainDeliveries: empty, finishedTurnsWithoutResult: empty, outbound: empty,
         landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty },
     })
   })
-  push([])
+  push([], 'team-workspace-snapshot')
   expect(find(page.renderer, 'attention-empty')).toHaveLength(1)
   push([{ id: 'approval:a', kind: 'approval', cause: 'Approval requested: Bash', owner: { kind: 'session', id: 's', label: 'dev' },
     impact: {}, nextAction: 'Answer approval', link: { kind: 'chat', id: 's' }, requiresHuman: true }])
@@ -182,6 +185,55 @@ test('a pushed approval appears in the attention queue on every tab without a re
   page.update()
   expect(find(page.renderer, 'team-members')).toHaveLength(1)
   expect(find(page.renderer, 'team-area-count-today').map(node => node.props['aria-label'])).toEqual(['1 need you'])
+})
+
+// @covers: team-workspace › Team views request rows only for sessions they name › Today does not fetch the archive
+// @covers: team-workspace › Team views request rows only for sessions they name › Opening Team does not page through archived chats
+// @covers: team-workspace › Team views request rows only for sessions they name › Summary-only links load on demand
+test('R1–R4: mounted Today and Agents resolve only unloaded references and summary links open on click', async () => {
+  const previousFetch = globalThis.fetch
+  const batches: string[][] = []
+  useArchiveRowsStore.setState(useArchiveRowsStore.getInitialState(), true)
+  beginArchiveConnection(50)
+  globalThis.fetch = (async (url: string) => {
+    if (url.startsWith('/api/chat/sessions/rows?')) {
+      batches.push(new URL(url, 'http://fixture').searchParams.get('ids')!.split(','))
+      return Response.json({ rows: [], unknown: [] })
+    }
+    return Response.json({ groups: [] })
+  }) as typeof fetch
+  try {
+    mergeArchiveRows([{ ...chatAt('/repo'), id: 'cached', archivedAt: '2026-10-14T00:00:00Z' }], [])
+    const page = mountPage({ teamKey: '/repo', tab: 'today' })
+    const empty = { items: [] }
+    const data: TeamWorkspaceSnapshot = {
+      tasks: [], attention: [], members: [], approvalDefault: null, autoRequestedBy: ['requesting-group'],
+      directory: Array.from({ length: 1071 }, (_, i) => ({ sessionId: `archive-${i}`, name: 'Archived', group: null })),
+      summary: { since: '2026-10-14T00:00:00Z', completedResults: empty, capacityWaits: empty, approvals: empty,
+        uncertainDeliveries: empty, outbound: empty, landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty,
+        finishedTurnsWithoutResult: { items: [{ id: 'summary', label: 'Summary chat', link: { kind: 'chat', id: 'summary-only' } }] } },
+    }
+    const wire = async (type: 'team-workspace-snapshot' | 'team-workspace', snapshot: TeamWorkspaceSnapshot) => {
+      act(() => { useTeamWorkspaceDataStore.getState().apply({ ...snapshot, type, teamPath: '/repo', teamId: 'team' }) })
+      await act(async () => { await Bun.sleep(15) })
+    }
+    await wire('team-workspace-snapshot', data)
+    expect(batches, 'R1/R4 initial requests').toEqual([])
+    const bucket = find(page.renderer, 'today-bucket').find(node => textOf(node).startsWith('Finished turns without a result'))!
+    act(() => { bucket.props.onClick() })
+    act(() => { find(page.renderer, 'today-bucket-item')[0]!.props.onClick() })
+    expect(useSessionStore.getState().selectedSessionId).toBe('summary-only')
+    const targets = ['one', 'two', 'three', 'four', 'cached', 'chat-/repo']
+    act(() => { useTeamLocationStore.getState().navigate({ teamKey: '/repo', tab: 'agents' }) })
+    await wire('team-workspace', { ...data, tasks: targets.map(id => ({
+      id, title: id, status: 'open', stage: 'unstarted', accountable: { kind: 'session', id, label: id }, groupId: null,
+      worktree: null, waitingReason: null, needsReevaluation: false, acknowledgement: null, nextAction: null, requiresHuman: false,
+    })) })
+    expect(batches, 'R2/R3').toEqual([['one', 'two', 'three', 'four']])
+  } finally {
+    globalThis.fetch = previousFetch
+    useArchiveRowsStore.setState(useArchiveRowsStore.getInitialState(), true)
+  }
 })
 
 test('a tab click navigates the location and records the last-used tab', () => {

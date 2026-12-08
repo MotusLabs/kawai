@@ -6,7 +6,7 @@ import { freshTestDatabase } from '../../../../src/server/__tests__/helpers/test
 import { reportBackups } from './reportBackups'
 
 test('opens a fresh database from the template', () => {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   freshTestDatabase(dbPath).close()
   reportBackups('helper', dbPath)
 })

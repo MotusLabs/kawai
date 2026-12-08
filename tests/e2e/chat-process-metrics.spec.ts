@@ -7,7 +7,7 @@
 // sliced by group-file hash, read through its tool handler, must match what
 // the Metrics tab shows for the same window and slice: every metric's value
 // and n, and every slice row's key, value, and n.
-// Local execution requires the fixture webServer (AGENTBOARD_CHAT_FIXTURE=1);
+// Local execution requires the fixture webServer (KAWAI_CHAT_FIXTURE=1);
 // CI runs it — never run test:e2e against a live kawai server.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -16,12 +16,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 interface MetricRead { id: string; text: string; n: number; slices: Array<{ key: string; text: string; n: number }> | null }
 
 function isolatedDb(): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse touching a non-isolated database')
   return dbPath
 }

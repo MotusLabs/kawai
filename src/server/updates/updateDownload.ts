@@ -46,7 +46,7 @@ export interface VerifiedTarball {
 export async function downloadAndVerify(options: DownloadAndVerifyOptions): Promise<VerifiedTarball> {
   const { release, platform, stagingDir } = options
   const doFetch = options.fetchImpl ?? fetch
-  const tarballName = `agentboard-${platform}.tar.gz`
+  const tarballName = `kawai-${platform}.tar.gz`
   const assetNamed = (name: string) => release.assets.find((asset) => asset.name === name)
   const tarballAsset = assetNamed(tarballName)
   const checksumAsset = assetNamed(CHECKSUM_ASSET_NAME)

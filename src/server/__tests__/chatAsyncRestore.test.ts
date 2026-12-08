@@ -13,9 +13,13 @@ import type { ChatEvent } from '../../shared/chat'
 import type { ServerMessage } from '../../shared/types'
 import { ChatConnections } from '../chat/ChatConnections'
 import { ChatSessionManager } from '../chat/ChatSessionManager'
+import { spawnSync } from 'node:child_process'
 import { fixtureQueryFactory } from '../chat/developmentFixture'
 import { initDatabase, type SessionDatabase } from '../db'
+import { cleanGitEnv } from '../git/gitCommand'
 import { SessionRegistry } from '../SessionRegistry'
+import { SessionDirectory } from '../team/sessionDirectory'
+import { clearTeamCache } from '../team/teamIdentity'
 
 const TRANSCRIPT = [
   JSON.stringify({
@@ -27,6 +31,11 @@ const TRANSCRIPT = [
     message: { id: 'msg_1', content: [{ type: 'text', text: 'hi' }] },
   }),
 ].join('\n')
+
+function git(args: string[], cwd?: string) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: cleanGitEnv() })
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
+}
 
 describe('async chat restore and history', () => {
   let tempDir: string
@@ -206,5 +215,98 @@ describe('async chat restore and history', () => {
     // Client A, subscribed throughout, saw the same deltas live.
     const firstLive = first.flatMap(message => message.type === 'chat-events' ? deltas(message.events) : [])
     expect(firstLive).toEqual(['0', '1', '2', '3'])
+  })
+
+  // Archived sessions of removed worktrees (agent-teams D6): at restore, a
+  // session whose directory is gone keeps the team recorded for it when git
+  // confirms that team is a repository, with the groups the resolver gives a
+  // live checkout of it — never a team keyed by the vanished path, and never
+  // roles read off a path's spelling. Without such a record the path resolves
+  // as before.
+  test('restore keeps missing-directory sessions in the repository team git confirms, with no new phantom rows', async () => {
+    clearTeamCache()
+    const role = (dir: string, label: string) => {
+      fs.mkdirSync(path.join(dir, '.kawai', 'groups'), { recursive: true })
+      fs.writeFileSync(path.join(dir, '.kawai', 'groups', 'devs.md'), `---\nlabel: ${label}\n---\nBuild.`)
+    }
+    const commit = (dir: string) => git(['-c', 'user.email=t@e', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init'], dir)
+    // A conventional repository with a linked worktree, later removed.
+    const repo = path.join(tempDir, 'repo')
+    git(['init', '-q', repo]); commit(repo); role(repo, 'Repo devs')
+    const linked = path.join(tempDir, 'repo-linked')
+    git(['worktree', 'add', '-q', '-b', 'linked', linked], repo)
+    // A separate git dir whose checkout later moves away; the checkout carried its own role.
+    const objects = path.join(tempDir, 'metadata', 'objects.git')
+    const separate = path.join(tempDir, 'separate')
+    fs.mkdirSync(path.dirname(objects))
+    git(['init', '-q', `--separate-git-dir=${objects}`, separate]); commit(separate); role(separate, 'Separate devs')
+    // An ordinary directory named .git, worked in as a plain project; only its parent carries a role.
+    const plainParent = path.join(tempDir, 'plain-parent')
+    const plainGit = path.join(plainParent, '.git')
+    fs.mkdirSync(plainGit, { recursive: true }); role(plainParent, 'Plain parent devs')
+    const neverRecorded = path.join(tempDir, 'never-recorded')
+    // A second checkout with a separate git dir that survives; only a child folder the session worked in is deleted.
+    const keptObjects = path.join(tempDir, 'metadata', 'kept.git')
+    const kept = path.join(tempDir, 'kept')
+    git(['init', '-q', `--separate-git-dir=${keptObjects}`, kept]); commit(kept); role(kept, 'Kept devs')
+    const keptChild = path.join(kept, 'child-project')
+    fs.mkdirSync(keptChild)
+
+    // The teams the normal resolver recorded while each directory existed.
+    const directory = new SessionDirectory(db.db)
+    const seedArchived = (projectPath: string, recorded: string[]) => {
+      const sessionId = `chat-${crypto.randomUUID()}`
+      const now = new Date().toISOString()
+      db.insertChatSession({
+        sessionId, name: path.basename(projectPath), projectPath, sdkSessionId: null, groupId: 'devs',
+        status: 'waiting', createdAt: now, lastActivityAt: now, archivedAt: now,
+      })
+      recorded.forEach((teamId, index) => directory.upsert(teamId, { sessionId, name: 'old', group: 'devs' }, `2026-12-0${index + 1}T00:00:00.000Z`))
+      return sessionId
+    }
+    const fromWorktree = seedArchived(linked, [path.join(repo, '.git')])
+    const fromSeparate = seedArchived(separate, [objects])
+    const fromPlainGit = seedArchived(plainGit, [plainGit])
+    const unrecorded = seedArchived(neverRecorded, [])
+    const fromKeptChild = seedArchived(keptChild, [keptObjects])
+
+    fs.rmSync(linked, { recursive: true, force: true })
+    fs.renameSync(separate, path.join(tempDir, 'separate-moved'))
+    fs.rmSync(plainGit, { recursive: true, force: true })
+    fs.rmSync(keptChild, { recursive: true, force: true })
+    clearTeamCache()
+
+    const rowsBefore = db.db.prepare('SELECT team_id, session_id FROM team_session_directory ORDER BY team_id, session_id').all()
+    const manager = createManager()
+    await manager.whenRestored()
+    const sessions = [fromWorktree, fromSeparate, fromPlainGit, unrecorded, fromKeptChild]
+    const teamIdOf = (id: string) => (manager as unknown as { teams: { resolvedTeamOf(id: string): Promise<{ teamId: string } | undefined> } }).teams.resolvedTeamOf(id)
+    await Promise.all(sessions.map(teamIdOf))
+
+    // Team records: the repository teams git confirms, each with its own sessions.
+    expect(manager.teamRecords(path.join(repo, '.git')).map(record => record.sessionId)).toEqual([fromWorktree])
+    expect(manager.teamRecords(objects).map(record => record.sessionId)).toEqual([fromSeparate])
+    expect(manager.teamRecords(keptObjects).map(record => record.sessionId)).toEqual([fromKeptChild])
+    expect(manager.teamRecords(keptChild)).toEqual([])
+    expect(manager.teamRecords(linked)).toEqual([])
+    expect(manager.teamRecords(separate)).toEqual([])
+    // The plain .git directory is no repository: its session falls back to the path, as does the unrecorded one.
+    expect(manager.teamRecords(plainGit).map(record => record.sessionId)).toEqual([fromPlainGit])
+    expect(manager.teamRecords(neverRecorded).map(record => record.sessionId)).toEqual([unrecorded])
+
+    // Role publication: the main tree's role for the conventional repository; no role for the
+    // separate checkout that moved away, nor read off the plain .git path's parent.
+    expect(registry.get(fromWorktree)).toMatchObject({ groupLabel: 'Repo devs', groupMissing: false })
+    expect(registry.get(fromSeparate)).toMatchObject({ groupLabel: 'devs', groupMissing: true })
+    expect(registry.get(fromPlainGit)).toMatchObject({ groupLabel: 'devs', groupMissing: true })
+    // A deleted child of a surviving separate-git-dir checkout keeps that checkout's role.
+    expect(registry.get(fromKeptChild)).toMatchObject({ groupLabel: 'Kept devs', groupMissing: false })
+
+    // No new rows keyed by a vanished path for the recovered sessions; only the unrecorded
+    // session's fallback records its path, as before.
+    const rowsAfter = db.db.prepare('SELECT team_id, session_id FROM team_session_directory ORDER BY team_id, session_id').all()
+    const added = (rowsAfter as Array<{ team_id: string; session_id: string }>)
+      .filter(row => !(rowsBefore as Array<{ team_id: string; session_id: string }>).some(old => old.team_id === row.team_id && old.session_id === row.session_id))
+    expect(added).toEqual([{ team_id: neverRecorded, session_id: unrecorded }])
   })
 })

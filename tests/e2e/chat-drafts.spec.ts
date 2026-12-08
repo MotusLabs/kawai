@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { killChat, archiveChat } from './support/chatHeader'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 const composer = (page: import('@playwright/test').Page) => page.getByLabel('Message Claude')
 
@@ -48,7 +48,7 @@ test('composer drafts are kept per chat while switching and cleared per session 
   await expect(composer(page)).toHaveValue('draft for A')
 
   // Submitting clears only the submitting chat's draft.
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.getByRole('button', { name: /^Send( now)?$/ }).click()
   await expect(page.getByTestId('chat-transcript')).toContainText('draft for A')
   await expect(composer(page)).toHaveValue('')
   await openChat(page, 'Drafts B')

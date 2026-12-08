@@ -20,7 +20,8 @@
 // an id names.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { SendClientMessage } from '@shared/types'
-import { filterTeamTaskRows, type TeamTaskRow } from '@shared/teamWorkspace'
+import { filterTeamTaskRows, isClosedTaskStatus, type TeamTaskRow } from '@shared/teamWorkspace'
+import type { TaskStatus } from '@shared/teamTasks'
 import { useReferencedSessions } from '../../hooks/useReferencedSessions'
 import { useTeamTaskStore, type TaskCreatePayload, type TaskView } from '../../stores/teamTaskStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
@@ -38,13 +39,15 @@ import { idMatchedTaskIds } from './taskIdQuery'
 import TaskBoard, { TASKS_LAYOUTS, TASKS_LAYOUT_LABELS, tasksLayoutOf } from './TaskBoard'
 import { usePlanTargetsRefresh } from './usePlanTargetsRefresh'
 import { parseContract } from '@shared/implementationContract'
+import { newClientId } from '../../utils/clientId'
 
-export default function TeamTasksView({ teamPath, projectPath, view, rows, sendMessage, connected, connectionEpoch = 0, onSelectedTask, onOpenThread, onCreateWorktree, onOpenMailbox, onOpenSession }: {
+export default function TeamTasksView({ teamPath, projectPath, view, rows, waitingForWorkspace = false, sendMessage, connected, connectionEpoch = 0, onSelectedTask, onOpenThread, onCreateWorktree, onOpenMailbox, onOpenSession }: {
   teamPath: string
   projectPath: string
   view: TaskView
   /** The workspace read model's task rows (stage, accountable, wait); absent until its snapshot. */
   rows?: readonly TeamTaskRow[]
+  waitingForWorkspace?: boolean
   sendMessage: SendClientMessage
   connected: boolean
   /** Bumps on every reconnect, so the form's plan subscription is re-sent. */
@@ -60,7 +63,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   /** Open a participant's chat; the Team page passes the navigator's opener. */
   onOpenSession?: (sessionId: string) => void
 }) {
-  const sessions = useReferencedSessions(view)
+  const sessions = useReferencedSessions(waitingForWorkspace ? null : view)
   const plans = useTeamPlanStore(state => state.views[teamPath]?.plans)
   const { groups } = useTeamGroups(connected, projectPath)
   const draft = view.draft
@@ -91,24 +94,23 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   // matching subtask is shown under its parent (5.5).
   const searching = search.trim() !== ''
   const toggleParent = (taskId: string) => useTeamWorkspaceStore.getState().toggleSectionCollapsed(teamPath, 'tasks', `parent:${taskId}`)
-  // Filters apply to the read model's rows (stage, group, worktree, who must
-  // act); closed tasks leave the default list but stay searchable (spec). A
-  // task the read model has not described yet is kept rather than hidden —
-  // except under a strip stage, which only a described row can be in.
+  // Status and text search can use the task list while row-dependent filters wait.
   const filters = useTeamWorkspaceStore(state => state.views[teamPath]?.tabs.tasks.filters) ?? NO_FILTERS
+  const query = useMemo(() => queryFromFilters(filters), [filters])
+  const needsRows = Object.keys(query).some(key => key !== 'status')
+  const waitingForRows = waitingForWorkspace || (!rows && needsRows)
   const rowsById = useMemo(() => new Map((rows ?? []).map(row => [row.id, row])), [rows])
   // Every task the search names by id, filters notwithstanding (D2).
   const idMatched = useMemo(() => idMatchedTaskIds(view.tasks, search), [view.tasks, search])
   const filteredTasks = useMemo(() => {
-    const query = queryFromFilters(filters)
-    // The closed-task default needs no read model: done/cancelled rows stay
-    // out unless a search is active or the Status filter names them.
-    const hiddenClosed = (task: { status: string }) =>
-      (task.status === 'done' || task.status === 'cancelled') && !searching && query.status !== task.status
-    if (!rows) return view.tasks.filter(task => !hiddenClosed(task))
+    if (waitingForRows) return []
+    const matchesStatus = ({ status }: { status: TaskStatus }) => query.status
+      ? query.status === status
+      : searching || !isClosedTaskStatus(status)
+    if (!rows) return view.tasks.filter(matchesStatus)
     const keep = new Set(filterTeamTaskRows([...rows], { ...query, ...(searching ? { includeClosed: true } : {}) }).map(row => row.id))
-    return view.tasks.filter(task => keep.has(task.id) || (!rowsById.has(task.id) && !hiddenClosed(task) && !query.stages))
-  }, [view.tasks, rows, rowsById, filters, searching])
+    return view.tasks.filter(task => keep.has(task.id) || (!needsRows && !rowsById.has(task.id) && matchesStatus(task)))
+  }, [view.tasks, rows, rowsById, query, searching, waitingForRows, needsRows])
   const { visibleTasks, outsideFilters } = useMemo(() => {
     const filteredIds = new Set(filteredTasks.map(task => task.id))
     const outside = new Set([...idMatched].filter(id => !filteredIds.has(id)))
@@ -138,7 +140,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   const requestTargets = () => {
     const worktree = useTeamTaskStore.getState().views[teamPath]?.draft.worktree.trim()
     useTeamTaskStore.getState().beginTargets(teamPath)
-    sendMessage({ type: 'team-task-targets', teamPath, requestId: crypto.randomUUID(), ...(worktree ? { worktree } : {}) })
+    sendMessage({ type: 'team-task-targets', teamPath, requestId: newClientId(), ...(worktree ? { worktree } : {}) })
   }
   // StrictMode fires an effect twice on mount with identical deps; the
   // per-signature ref keeps the request single. A disconnect clears the
@@ -171,7 +173,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   // The worker choice applies to a group target only (I3).
   const groupWorker = draft.targetKind === 'group' ? draft.worker : ''
   const preview = () => {
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamTaskStore.getState().beginPreview(teamPath, requestId)
     sendMessage({
       type: 'team-task-preview', teamPath, requestId,
@@ -204,7 +206,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
     }
     const armed = useTeamTaskStore.getState().views[teamPath]!.flow!
     useTeamTaskStore.getState().flowSendCreate(teamPath, payload)
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamTaskStore.getState().begin(teamPath, requestId, assign ? 'create-assign' : 'create')
     sendMessage({
       type: 'team-task-create', teamPath, requestId, requestKey: armed.requestKey,
@@ -224,7 +226,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
     if (!flow || flow.mode !== 'create-and-assign' || !flow.taskId || flow.assignFailed || busy) return
     const payload = { kind: draft.targetKind as 'group' | 'session', id: draft.targetId }
     useTeamTaskStore.getState().flowSendAssign(teamPath, { targetKind: payload.kind, targetId: payload.id, worker: groupWorker, instruction: draft.instruction })
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     useTeamTaskStore.getState().begin(teamPath, requestId, 'assign')
     sendMessage({
       type: 'team-task-assign', teamPath, requestId, taskId: flow.taskId, requestKey: flow.requestKey,
@@ -243,7 +245,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
   const createCommitted = flow?.taskId != null
   return <div data-testid="team-tasks" className="flex h-full min-h-0 flex-col">
     {!connected && <p role="status" className="p-3 text-secondary">Disconnected — reconnect to update tasks.</p>}
-    {view.loading && <p role="status" className="p-3">Loading tasks…</p>}
+    {(view.loading || waitingForRows) && <p role="status" className="p-3">Loading tasks…</p>}
     {view.error && <p role="alert" className="border-b border-border p-3 text-sm text-danger">{view.error}</p>}
     {view.selectedTaskId && !sheet ? (
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -339,8 +341,8 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, sendM
               </>}
           </form>
         </details>
-        {view.tasks.length === 0 && !view.loading && <p className="text-sm text-secondary">No tasks yet</p>}
-        {tree.length === 0 && view.tasks.length > 0 && <p className="text-sm text-secondary" data-testid="task-no-matches">
+        {view.tasks.length === 0 && !view.loading && !waitingForRows && <p className="text-sm text-secondary">No tasks yet</p>}
+        {tree.length === 0 && view.tasks.length > 0 && !waitingForRows && <p className="text-sm text-secondary" data-testid="task-no-matches">
           {searching ? 'No tasks match the search' : 'No tasks match the filters'}
         </p>}
         {layout === 'board' && <TaskBoard tasks={flat} rows={rowsById} needle={search.trim()} sessions={sessions}

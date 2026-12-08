@@ -3,8 +3,8 @@ import { imageChatTest as test } from './fixtures/imageChatServer'
 import { CHAT_IMAGE_RED_BASE64 } from '../fixtures/chatImage'
 import { archiveChat } from './support/chatHeader'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
-test.use({ imageServerEnvironment: { AGENTBOARD_CHAT_FIXTURE: '1' } })
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.use({ imageServerEnvironment: { KAWAI_CHAT_FIXTURE: '1' } })
 
 async function pasteImage(page: Page) {
   await page.getByLabel('Message Claude').evaluate((textarea, data) => {
@@ -45,7 +45,7 @@ test('image-only paste uploads on Send, renders real pixels, survives reload and
   await page.getByRole('button', { name: 'Remove image 1' }).click()
   await expect(page.getByLabel('Attached images').getByRole('img')).toHaveCount(1)
   const before = await page.getByTestId('chat-transcript').getByRole('img').count()
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.getByRole('button', { name: /^Send( now)?$/ }).click()
   await expect(page.getByLabel('Attached images')).toHaveCount(0)
   const images = page.getByTestId('chat-transcript').getByRole('img', { name: 'Attached image 1' })
   await expect(images).toHaveCount(before + 1)
@@ -74,12 +74,12 @@ test('upload refusal and local reset retain the editable image draft', async ({ 
   await openFixture(page)
   await pasteImage(page)
   await page.getByLabel('Message Claude').fill('/clear')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.getByRole('button', { name: /^Send( now)?$/ }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'Remove the attached images' })).toBeVisible()
   await expect(page.getByLabel('Message Claude')).toHaveValue('/clear')
   await page.getByLabel('Message Claude').fill('screenshot')
   await page.route('**/api/chat/*/images', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Injected upload failure' }) }))
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.getByRole('button', { name: /^Send( now)?$/ }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Injected upload failure' })).toBeVisible()
   await expect(page.getByLabel('Message Claude')).toHaveValue('screenshot')
   await expect(page.getByLabel('Attached images').getByRole('img')).toHaveCount(1)

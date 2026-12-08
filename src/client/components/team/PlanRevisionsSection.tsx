@@ -14,6 +14,7 @@ import type { PlanRevisionValidation } from '@shared/planValidation'
 import PlanCommandDialog, { sendPlanCommand } from './PlanCommandDialog'
 import PlanValidationSection, { standingLabel } from './PlanValidationSection'
 import { PLAN_REVISION_LABELS, eventLabel, pinLabel, planActorLabel, shortHash } from './planLabels'
+import { newClientId } from '../../utils/clientId'
 
 export default function PlanRevisionsSection({ teamPath, detail, sessions, sendMessage, connected, busy, validation, onCaptureStrategy }: {
   teamPath: string
@@ -152,7 +153,7 @@ function ApproveStanding({ teamPath, planId, revision, entry, sendMessage, conne
       {' '}<button type="button" className="btn text-chat-meta" data-testid={`plan-approve-refused-${revision.revision}-validate`}
         disabled={!connected || busy}
         onClick={() => {
-          const requestId = crypto.randomUUID()
+          const requestId = newClientId()
           useTeamPlanStore.getState().begin(teamPath, requestId, 'validate')
           sendMessage({ type: 'team-plan-validate', teamPath, requestId, planId, revision: revision.revision })
         }}>Validate</button>

@@ -6,7 +6,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { killChat } from './support/chatHeader'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 // The development fixture's reply to "markdown" (src/server/chat/developmentFixture.ts).
 const SHOWCASE = [

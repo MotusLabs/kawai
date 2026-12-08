@@ -23,6 +23,7 @@ import PlanWorkspaceReader, { type ReaderRefAdd, type ReaderWorktree } from './P
 import PlanWorkspaceArtifacts from './PlanWorkspaceArtifacts'
 import PlanWorkspaceHealth from './PlanWorkspaceHealth'
 import PlanWorkspaceConversation, { type OpenNewSessionForRole } from './PlanWorkspaceConversation'
+import { newClientId } from '../../utils/clientId'
 
 export default function PlanWorkspaceSection({ teamPath, detail, sessions, connected, connectionEpoch, sendMessage, subscribe, onOpenNewSession }: {
   teamPath: string
@@ -248,10 +249,10 @@ function WorkspaceBody({ teamPath, detail, sessions, snapshot, view, connected, 
       executionId={view.executionId} view={view} worktrees={worktrees} connected={connected}
       onOpenDocument={(selection: WorkspaceDocumentSelection | null) => store.openDocument(teamPath, selection)}
       onAddRef={(payload: ReaderRefAdd) => {
-        const requestId = crypto.randomUUID()
+        const requestId = newClientId()
         useTeamPlanWorkspaceStore.getState().begin(teamPath, requestId, 'ref-add')
         sendMessage({
-          type: 'team-plan-workspace-ref-add', teamPath, requestId, commandId: crypto.randomUUID(),
+          type: 'team-plan-workspace-ref-add', teamPath, requestId, commandId: newClientId(),
           planId, label: payload.label, kind: payload.kind,
           ...(payload.changeName !== undefined ? { changeName: payload.changeName } : {}),
           ...(payload.worktreeId !== undefined ? { worktreeId: payload.worktreeId } : {}),
@@ -260,9 +261,9 @@ function WorkspaceBody({ teamPath, detail, sessions, snapshot, view, connected, 
         })
       }}
       onRemoveRef={refId => {
-        const requestId = crypto.randomUUID()
+        const requestId = newClientId()
         useTeamPlanWorkspaceStore.getState().begin(teamPath, requestId, 'ref-remove')
-        sendMessage({ type: 'team-plan-workspace-ref-remove', teamPath, requestId, commandId: crypto.randomUUID(), refId })
+        sendMessage({ type: 'team-plan-workspace-ref-remove', teamPath, requestId, commandId: newClientId(), refId })
       }} />
     {view.expanded.map(change => (
       <ChecklistSubscription key={change} teamPath={teamPath} planId={planId} change={change}

@@ -13,6 +13,7 @@
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { OutboundAuditBackups, OutboundAuditCounts, OutboundAuditFilters, OutboundAuditRow } from '@shared/outbound'
+import { newClientId } from '../utils/clientId'
 
 export type AuditAction = 'page' | 'more' | 'acknowledge'
 
@@ -116,11 +117,11 @@ export const useTeamAuditStore = create<AuditState>(set => ({
     rows: null, counts: null, cursor: null, loading: true, error: null,
   })),
   arm: teamKey => set(state => update(state, teamKey, {
-    command: { commandId: crypto.randomUUID(), payload: null }, error: null,
+    command: { commandId: newClientId(), payload: null }, error: null,
   })),
   disarm: teamKey => set(state => update(state, teamKey, { command: null })),
   command: (teamKey, payload, requestId) => {
-    let commandId: string = crypto.randomUUID()
+    let commandId: string = newClientId()
     set(state => {
       const view = state.views[teamKey]
       if (!view?.open) return state

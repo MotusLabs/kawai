@@ -21,7 +21,7 @@ class PipePaneTerminalProxy extends TerminalProxyBase {
     this.monitorEnabled = options.monitorTargets ?? true
     this.pipeRoot = path.join(
       os.tmpdir(),
-      'agentboard-pipes',
+      'kawai-pipes',
       sanitizeConnectionId(options.connectionId)
     )
   }

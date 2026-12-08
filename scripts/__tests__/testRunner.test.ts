@@ -350,7 +350,7 @@ describe('run-root ownership', () => {
 
   test('a marked root whose owner is alive with a matching start time survives the sweep', () => {
     const dir = makeRootsDir()
-    const live = path.join(dir, 'agentboard-tests-live')
+    const live = path.join(dir, 'kawai-tests-live')
     fs.mkdirSync(live)
     writeOwnerMarker(live)
     const marker = readOwnerMarker(live)
@@ -369,7 +369,7 @@ describe('run-root ownership', () => {
     const starttime = readProcStartTime(deadPid)
     expect(await deadChild.exited).toBe(0)
 
-    const root = path.join(dir, 'agentboard-tests-dead')
+    const root = path.join(dir, 'kawai-tests-dead')
     fs.mkdirSync(root)
     writeOwnerMarker(root, { pid: deadPid, starttime })
     expect(isOwnerAlive(deadPid, starttime)).toBe(false)
@@ -381,7 +381,7 @@ describe('run-root ownership', () => {
 
   test('a live pid with a different start time (pid reuse) is removed', () => {
     const dir = makeRootsDir()
-    const root = path.join(dir, 'agentboard-tests-reused')
+    const root = path.join(dir, 'kawai-tests-reused')
     fs.mkdirSync(root)
     writeOwnerMarker(root, { pid: process.pid, starttime: '1' })
     expect(isOwnerAlive(process.pid, '1')).toBe(false)
@@ -391,8 +391,8 @@ describe('run-root ownership', () => {
 
   test('an unmarked root is kept while fresh and removed after 24 h', () => {
     const dir = makeRootsDir()
-    const fresh = path.join(dir, 'agentboard-tests-fresh')
-    const old = path.join(dir, 'agentboard-tests-old')
+    const fresh = path.join(dir, 'kawai-tests-fresh')
+    const old = path.join(dir, 'kawai-tests-old')
     fs.mkdirSync(fresh)
     fs.mkdirSync(old)
     const yesterday = new Date(Date.now() - 25 * 60 * 60 * 1000)
@@ -404,10 +404,30 @@ describe('run-root ownership', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  test('roots under the legacy agentboard-tests- prefix are swept by the same rules: a live owner is kept, a dead one removed', async () => {
+    const dir = makeRootsDir()
+    const live = path.join(dir, 'agentboard-tests-live')
+    fs.mkdirSync(live)
+    writeOwnerMarker(live)
+    const deadChild = Bun.spawn([process.execPath, '-e', ''])
+    const starttime = readProcStartTime(deadChild.pid)
+    expect(await deadChild.exited).toBe(0)
+    const dead = path.join(dir, 'agentboard-tests-dead')
+    fs.mkdirSync(dead)
+    writeOwnerMarker(dead, { pid: deadChild.pid, starttime })
+    const other = path.join(dir, 'other-tests-dead')
+    fs.mkdirSync(other)
+    writeOwnerMarker(other, { pid: deadChild.pid, starttime })
+
+    expect(sweepStaleRoots(dir)).toEqual([dead])
+    expect([fs.existsSync(live), fs.existsSync(other)]).toEqual([true, true])
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
   test('a malformed marker counts as unmarked: fresh is kept, old is removed', () => {
     const dir = makeRootsDir()
-    const fresh = path.join(dir, 'agentboard-tests-broken-fresh')
-    const old = path.join(dir, 'agentboard-tests-broken-old')
+    const fresh = path.join(dir, 'kawai-tests-broken-fresh')
+    const old = path.join(dir, 'kawai-tests-broken-old')
     fs.mkdirSync(fresh)
     fs.mkdirSync(old)
     fs.writeFileSync(path.join(fresh, 'owner.json'), '{not json')

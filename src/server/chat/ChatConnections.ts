@@ -26,6 +26,7 @@
 import type {
   ChatActivity,
   ChatBackgroundTask,
+  ChatHeldMessage,
   ChatCommandState,
   ChatContextUsage,
   ChatEvent,
@@ -58,10 +59,18 @@ import { MetricsConnections } from '../metrics/metricsConnections'
 import { isWorkflowCommand } from '../metrics/workflow/workflowCommands'
 import type { TeamMessage } from '../../shared/team'
 import { chatImageSendError } from '../../shared/chatImages'
+import { elideToolEvent } from './toolOutputElision'
 
 /** Frames per debug page reply. */
 export const CHAT_DEBUG_PAGE_SIZE = 200
 const MAX_BATCH = 128
+export const CHAT_EVENTS_MAX_BYTES = 262_144
+
+interface EventBatch {
+  events: ChatEvent[]
+  /** UTF-8 bytes including the message envelope, array brackets and commas. */
+  bytes: number
+}
 
 export interface ChatConnection {
   send(message: ServerMessage): void
@@ -69,7 +78,7 @@ export interface ChatConnection {
 
 export class ChatConnections {
   private readonly subscriptions = new Map<ChatConnection, Set<string>>()
-  private readonly batches = new Map<ChatConnection, Map<string, ChatEvent[]>>()
+  private readonly batches = new Map<ChatConnection, Map<string, EventBatch>>()
   /** Latest activity per connection and session, sent by the next flush. */
   private readonly activityBatches = new Map<ChatConnection, Map<string, ChatActivity | null>>()
   /** Latest context-usage reading per connection and session (design D5). */
@@ -137,6 +146,17 @@ export class ChatConnections {
     this.promotionConnections = new PromotionConnections(manager)
     this.outboundConnections = new OutboundConnections(manager)
     this.metricsConnections = new MetricsConnections(manager)
+  }
+
+  /**
+   * A session's held list changed (chat-held-messages D6): the full list, a
+   * level signal sent at once to every connection subscribed to the session,
+   * so it reaches clients before the send's own acceptance answer.
+   */
+  publishHeld(sessionId: string, held: ChatHeldMessage[]): void {
+    for (const [connection, sessions] of this.subscriptions) {
+      if (sessions.has(sessionId)) connection.send({ type: 'chat-held-messages', sessionId, held })
+    }
   }
 
   /**
@@ -311,17 +331,24 @@ export class ChatConnections {
   }
 
   publish(sessionId: string, event: ChatEvent): void {
+    if (!this.subscriptions.size) return
+    const delivered = elideToolEvent(event)
+    const eventBytes = Buffer.byteLength(JSON.stringify(delivered))
+    const envelopeBytes = Buffer.byteLength(JSON.stringify({ type: 'chat-events', sessionId, events: [] }))
     for (const [connection, sessions] of this.subscriptions) {
       if (!sessions.has(sessionId)) continue
-      const batches = this.batches.get(connection) ?? new Map<string, ChatEvent[]>()
-      const events = batches.get(sessionId) ?? []
-      const previous = events.findLast(candidate => 'turnId' in candidate)
-      if (events.length >= MAX_BATCH || (previous && 'turnId' in previous && 'turnId' in event && previous.turnId !== event.turnId)) {
-        connection.send({ type: 'chat-events', sessionId, events: [...events] })
-        events.length = 0
+      const batches = this.batches.get(connection) ?? new Map<string, EventBatch>()
+      let batch = batches.get(sessionId) ?? { events: [], bytes: envelopeBytes }
+      const previous = batch.events.findLast(candidate => 'turnId' in candidate)
+      const turnChanged = previous && 'turnId' in delivered && previous.turnId !== delivered.turnId
+      if (batch.events.length && (batch.events.length >= MAX_BATCH || turnChanged ||
+          batch.bytes + 1 + eventBytes > CHAT_EVENTS_MAX_BYTES)) {
+        connection.send({ type: 'chat-events', sessionId, events: batch.events })
+        batch = { events: [], bytes: envelopeBytes }
       }
-      events.push(event)
-      batches.set(sessionId, events)
+      batch.bytes += eventBytes + (batch.events.length ? 1 : 0)
+      batch.events.push(delivered)
+      batches.set(sessionId, batch)
       this.batches.set(connection, batches)
     }
     this.scheduleFlush()
@@ -482,9 +509,9 @@ export class ChatConnections {
     const batches = new Map(this.batches)
     this.batches.clear()
     for (const [connection, sessions] of batches) {
-      for (const [sessionId, events] of sessions) {
+      for (const [sessionId, batch] of sessions) {
         if (this.subscriptions.get(connection)?.has(sessionId)) {
-          connection.send({ type: 'chat-events', sessionId, events })
+          connection.send({ type: 'chat-events', sessionId, events: batch.events })
         }
       }
     }
@@ -741,7 +768,7 @@ export class ChatConnections {
         // post-acceptance one — rethrown so the router's fire-and-forget
         // still logs it; a send without a readable id keeps today's
         // frame-less behavior.
-        let accepted: { type: 'chat-send-result'; sessionId: string; requestId: string; accepted: true } | null = null
+        let accepted: { type: 'chat-send-result'; sessionId: string; requestId: string; accepted: true; held?: true } | null = null
         try {
           const inputError = chatImageSendError(message.text, message.images, message.requestId)
           if (inputError) {
@@ -756,9 +783,14 @@ export class ChatConnections {
               return
             }
           }
-          const result = message.images !== undefined
-            ? await this.manager.send(sessionId, message.text, envelope ?? undefined, message.images)
-            : await this.manager.send(sessionId, message.text, envelope ?? undefined)
+          // `delivery` (chat-held-messages D1) is passed only when present,
+          // so a delivery-less send takes exactly today's path (I4).
+          const delivery = message.delivery === 'when-idle' || message.delivery === 'now' ? message.delivery : undefined
+          const result = delivery !== undefined
+            ? await this.manager.send(sessionId, message.text, envelope ?? undefined, message.images, delivery)
+            : message.images !== undefined
+              ? await this.manager.send(sessionId, message.text, envelope ?? undefined, message.images)
+              : await this.manager.send(sessionId, message.text, envelope ?? undefined)
           if (!result.ok) {
             connection.send({ type: 'error', message: result.error, ...sendCorrelation })
             return
@@ -770,7 +802,7 @@ export class ChatConnections {
           // failure delivering it can never read as a refusal of a send the
           // manager accepted — no blind post-acceptance error.
           if (sendCorrelation.requestId !== undefined) {
-            accepted = { type: 'chat-send-result', sessionId, requestId: sendCorrelation.requestId, accepted: true }
+            accepted = { type: 'chat-send-result', sessionId, requestId: sendCorrelation.requestId, accepted: true, ...(result.held ? { held: true as const } : {}) }
           }
         } catch (cause) {
           if (sendCorrelation.requestId !== undefined) {
@@ -788,8 +820,23 @@ export class ChatConnections {
         return
       }
       case 'chat-interrupt': {
-        const result = this.manager.interrupt(sessionId)
+        // Stop returns the held entries to this connection only (D4); the
+        // emptied list reaches every attached client through the broadcast.
+        const result = this.manager.interrupt(sessionId, { returnHeld: true })
         if (!result.ok) connection.send({ type: 'error', message: result.error })
+        else if (result.returned?.length) connection.send({ type: 'chat-held-returned', sessionId, entries: result.returned })
+        return
+      }
+      case 'chat-held-cancel': {
+        const result = this.manager.cancelHeld(sessionId, message.heldId)
+        if (!result.ok) connection.send({ type: 'error', message: result.error, sessionId })
+        return
+      }
+      case 'chat-held-take': {
+        // Edit (D6): the entry goes back to the requesting connection only.
+        const result = this.manager.takeHeld(sessionId, message.heldId)
+        if (!result.ok) connection.send({ type: 'error', message: result.error, sessionId })
+        else connection.send({ type: 'chat-held-returned', sessionId, entries: [result.entry] })
         return
       }
       case 'chat-archive': {

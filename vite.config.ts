@@ -2,8 +2,8 @@ import { createLogger, defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'node:path'
-import fs from 'node:fs'
 import { shouldSuppressProxyLog } from './src/shared/devProxyErrors'
+import { devHttpsOptions } from './scripts/lib/devTls'
 
 // Backend restarts and browser reloads tear down proxied sockets mid-write.
 // Filter the expected socket errors while keeping unrelated Vite errors visible.
@@ -74,23 +74,7 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       allowedHosts,
-      https: (() => {
-        const homeDir = process.env.HOME
-        if (!homeDir) {
-          return undefined
-        }
-        const certFile = path.join(homeDir, '.agentboard', 'tls-cert.pem')
-        const keyFile = path.join(homeDir, '.agentboard', 'tls-key.pem')
-        if (fs.existsSync(certFile) && fs.existsSync(keyFile)) {
-          try {
-            return { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) }
-          } catch {
-            // Fall back to HTTP when local certs are unreadable/invalid.
-            return undefined
-          }
-        }
-        return undefined
-      })(),
+      https: devHttpsOptions(process.env.HOME),
       watch: {
         // Sibling git worktrees live under the project root. Edits there belong
         // to another branch's checkout, not this dev server, and watching them

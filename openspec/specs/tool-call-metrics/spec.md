@@ -6,7 +6,7 @@ Make tool-call failures of managed chat agents observable by tool and by cause, 
 ## Requirements
 
 ### Requirement: Tool calls are admitted and identified within bounds
-Every admitted tool call SHALL carry a bounded identity: a CLI built-in or exact `kawai-team` member by name in both runtimes; ambiguous shapes (`mcp__dynamic__…`, extra separators, collapsed agent tools, empty, bare `echo`) `unknown`; any other distinct raw name one of at most 96 opaque live slots, the 97th `unknown`. Only slotted identities are reliable. Admission follows the live-driver contract and fences; replay never enters. Raw foreign/unrecognized names, inputs, and outputs SHALL NOT be stored; specified bounded built-in/exact catalogue identity names are permitted.
+Each admitted call SHALL carry a bounded identity: a CLI built-in or exact `kawai-team` member name in both runtimes; ambiguous shapes (`mcp__dynamic__…`, extra separators, collapsed agent tools, empty) `unknown`; other distinct raw names one of ≤96 opaque live slots, the 97th `unknown`. Only slotted identities are reliable. Admission follows the live-driver contract and fences, never replay. Raw foreign/unrecognized names, inputs, outputs SHALL NOT be stored; bounded identity names are allowed.
 
 #### Scenario: Same team tool in both runtimes
 - **WHEN** a Claude agent calls `mcp__kawai-team__task_submit_result` and a Codex agent calls `task_submit_result` in the `kawai-team` namespace

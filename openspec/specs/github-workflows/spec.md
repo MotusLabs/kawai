@@ -1,6 +1,6 @@
 ## Purpose
 
-Define the observable behavior of agentboard's GitHub Actions workflows: every job runs on GitHub-hosted runners, is time-bounded, resolves dependencies through a registry setup that probes the cluster npm proxy and falls back to the public registry, and produces the same release artifacts as before.
+Define the observable behavior of Kawai's GitHub Actions workflows: every job runs on GitHub-hosted runners, is time-bounded, resolves dependencies through a registry setup that probes the cluster npm proxy and falls back to the public registry, and produces the same release artifacts as before.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ The release build job SHALL produce all four platform binaries (`darwin-arm64`, 
 
 #### Scenario: All four platforms build on one runner
 - **WHEN** the release build job runs
-- **THEN** it uploads four artifacts named `agentboard-<platform>`, each containing `bin/agentboard` for that platform and `dist/client`
+- **THEN** it uploads four artifacts named `kawai-<platform>`, each containing `bin/kawai` for that platform and `dist/client`
 
 #### Scenario: Frontend is built once
 - **WHEN** the release build job runs
@@ -137,6 +137,10 @@ The release publish job SHALL upload a SHA256 checksum file on the GitHub Releas
 - **WHEN** a checksum cannot be computed for one of the platform tarballs
 - **THEN** the publish job fails and no release is created
 
+#### Scenario: Legacy tarballs are covered
+- **WHEN** a release publishes both `kawai-<platform>.tar.gz` and `agentboard-<platform>.tar.gz`
+- **THEN** the checksum file has an entry for each of the eight tarballs
+
 ### Requirement: Workflows run one pinned Bun version
 Every workflow SHALL install the Bun version named in the repository's single version file through the shared setup action, and no workflow or step MAY name a Bun version of its own. Release binaries SHALL embed exactly that version as their runtime.
 
@@ -220,3 +224,14 @@ The unit suite SHALL fail, naming the step, job, or file at fault, when:
 #### Scenario: Spec the configuration stops collecting
 - **WHEN** the Playwright configuration stops collecting a spec that refers to the fixture variable
 - **THEN** the unit suite fails, naming the spec
+
+### Requirement: Releases publish legacy-named tarballs during the transition
+During the transition window, each release SHALL also publish `agentboard-<platform>.tar.gz` for the four platforms. Each one SHALL contain the same build as its `kawai-<platform>.tar.gz`, packaged as `bin/agentboard` plus `dist/client`, so already-installed updaters that fetch only the legacy name still update.
+
+#### Scenario: Legacy updater finds its tarball
+- **WHEN** an installed legacy build checks a release cut during the transition window
+- **THEN** that release carries `agentboard-<platform>.tar.gz` for its platform, with `bin/agentboard` and `dist/client`
+
+#### Scenario: Legacy and Kawai tarballs carry the same build
+- **WHEN** both tarballs for a platform are extracted
+- **THEN** `bin/agentboard` and `bin/kawai` are byte-identical and their `dist/client` trees match

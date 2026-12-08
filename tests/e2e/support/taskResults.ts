@@ -59,7 +59,7 @@ export async function createChat(page: Page, root: string, name: string, group: 
 export async function say(page: Page, session: string, text: string) {
   await openSession(page, session)
   await page.getByLabel('Message Claude').fill(text)
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.getByRole('button', { name: /^Send( now)?$/ }).click()
 }
 
 /** Open the Team page on a tab (team-workspace-pages 4.1): the chat header's Team button when a chat shows, else the navigator's Team entry; in Team mode on that team, only the area changes. */
@@ -136,7 +136,7 @@ export async function openTaskId(page: Page) {
  * result id and the commit it names.
  */
 export function seedCheckedResult(taskId: string, session: string, worktree: string): { id: string; sha: string } {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree, encoding: 'utf8', env: cleanGitEnv() }).trim()
   const id = execFileSync('bun', ['-e', `
@@ -169,7 +169,7 @@ export function seedCheckedResult(taskId: string, session: string, worktree: str
 
 /** Seed a result for the task, submitted by `session` at the task's current revision; returns its id. */
 export function seedResult(taskId: string, session: string, worktree: string | null): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   return execFileSync('bun', ['-e', `
     import { Database } from 'bun:sqlite';

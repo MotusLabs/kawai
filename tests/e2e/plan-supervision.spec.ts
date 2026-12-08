@@ -8,7 +8,7 @@
 // diagnosis instead of a fourth fix: the report reads the convergence stall,
 // the Kawai-asked card shows its options, and the change row reads the open
 // count by review (review-convergence 7.2). Local execution requires
-// the fixture webServer (AGENTBOARD_CHAT_FIXTURE=1); CI runs it — never run
+// the fixture webServer (KAWAI_CHAT_FIXTURE=1); CI runs it — never run
 // test:e2e against a live kawai server.
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -19,7 +19,7 @@ import { setTimeout as pollDelay } from 'node:timers/promises'
 import { createChat, git, initOrigin, initPlanRepository, seedPlan, submitRound, validateUntilReady } from './fixtures/planWalkthrough'
 import { openToday } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 /**
  * One decision tool call as a session — the agent tool path
@@ -27,7 +27,7 @@ test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development cha
  * database the server runs on. Returns the handler's outcome.
  */
 function decisionTool(root: string, sessionId: string, tool: 'ask' | 'record', input: Record<string, unknown>): Record<string, unknown> {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   const script = `
     import { initDatabase } from './src/server/db';
@@ -81,7 +81,7 @@ function decisionTool(root: string, sessionId: string, tool: 'ask' | 'record', i
  * `session.taskId`, so the ask must come from this session.
  */
 async function taskHolder(root: string, deadline?: number): Promise<string> {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse reading a non-isolated database')
   const script = `
     import { initDatabase } from './src/server/db';

@@ -10,12 +10,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ClientMessage, SendClientMessage } from '@shared/types'
 import { useTeamPlanStore, type PlanAction } from '../../stores/teamPlanStore'
+import { newClientId } from '../../utils/clientId'
 
 /** Send a plan command from a dialog slot: the slot's command id, a fresh request id, and the pending entry. */
 export function sendPlanCommand(teamPath: string, sendMessage: SendClientMessage, action: PlanAction, slot: string,
   payload: Record<string, unknown>, build: (ids: { requestId: string; commandId: string }) => ClientMessage) {
   const store = useTeamPlanStore.getState()
-  const requestId = crypto.randomUUID()
+  const requestId = newClientId()
   const commandId = store.command(teamPath, slot, JSON.stringify(payload), requestId)
   store.begin(teamPath, requestId, action)
   sendMessage(build({ requestId, commandId }))

@@ -9,6 +9,8 @@ import type { AgentType, ChatNameSource, SessionStatus } from '../shared/types'
 import type { ChatRuntime } from './chat/provider/driver'
 import { parseApprovalPolicy } from './chat/approvalPolicy'
 import { resolveProjectPath } from './paths'
+import { selectDataHomeMode } from './dataHome'
+import { defaultDatabasePath, servedHome } from './dbSafety/dataHomeResolve'
 import { DatabaseBackups } from './dbSafety/backups'
 import { migrateSchema, type Migration } from './dbSafety/migrations'
 import { compactDatabase, startIncremental } from './dbSafety/compaction'
@@ -138,6 +140,15 @@ export interface SessionDatabase {
     tmuxWindow: string,
     extraPatch?: ClaimCurrentWindowPatch
   ) => AgentSessionRecord | null
+  /**
+   * Point stored window targets on session `from` at session `to` in one
+   * transaction (rename-agentboard-to-kawai Decision 3, T3/T6). With
+   * `clearTarget`, rows already on `to:` are first cleared (dead: `to` did
+   * not exist before the rename). A `from:` row whose `to:` counterpart
+   * exists is cleared, since tmux window ids are server-wide and the `to:`
+   * row is the live one; the rest are rewritten. Returns rows rewritten.
+   */
+  rewriteWindowSessionPrefix: (from: string, to: string, options?: { clearTarget?: boolean }) => number
   getSessionById: (sessionId: string) => AgentSessionRecord | null
   getSessionByLogPath: (logPath: string) => AgentSessionRecord | null
   getSessionByWindow: (tmuxWindow: string) => AgentSessionRecord | null
@@ -174,28 +185,24 @@ export interface SessionDatabase {
   backups: DatabaseBackups | null
 }
 
-const DEFAULT_DATA_DIR = path.join(
-  process.env.HOME || process.env.USERPROFILE || '',
-  '.agentboard'
-)
-const DEFAULT_DB_PATH = path.join(DEFAULT_DATA_DIR, 'agentboard.db')
-const DB_PATH_ENV = 'AGENTBOARD_DB_PATH'
-
-/** The database path from AGENTBOARD_DB_PATH, or the default data dir. */
+/**
+ * The database path: a non-blank KAWAI_DB_PATH (read through env.ts) as
+ * given, else the default-mode database of the settled data home
+ * (rename-agentboard-to-kawai Decision 2; a blank value is default mode, W10).
+ */
 function resolveDbPath(): string {
-  const envPath = process.env[DB_PATH_ENV]?.trim()
-  const resolvedEnvPath =
-    envPath && envPath !== ':memory:' ? resolveProjectPath(envPath) : envPath
-  return resolvedEnvPath ?? DEFAULT_DB_PATH
+  const mode = selectDataHomeMode()
+  if (mode.kind === 'explicit') return mode.value === ':memory:' ? ':memory:' : resolveProjectPath(mode.value)
+  return defaultDatabasePath()
 }
 
 /**
- * Directory beside agentboard.db for sibling data (chat wire logs). An
- * in-memory database falls back to the default data directory.
+ * Directory beside the database for sibling data (chat wire logs). An
+ * in-memory database falls back to the served data home.
  */
 export function resolveDataDir(): string {
   const dbPath = resolveDbPath()
-  return !dbPath || dbPath === ':memory:' ? DEFAULT_DATA_DIR : path.dirname(dbPath)
+  return dbPath === ':memory:' ? servedHome().dir : path.dirname(dbPath)
 }
 
 /**
@@ -416,6 +423,26 @@ export function initDatabase(
         | undefined
       return row ? mapRow(row) : null
     },
+    rewriteWindowSessionPrefix: (from, to, options = {}) =>
+      db.transaction(() => {
+        const fromPrefix = `${from}:`
+        const toPrefix = `${to}:`
+        if (options.clearTarget) {
+          db.prepare(
+            'UPDATE agent_sessions SET current_window = NULL WHERE substr(current_window, 1, length($p)) = $p'
+          ).run({ $p: toPrefix })
+        }
+        db.prepare(
+          `UPDATE agent_sessions SET current_window = NULL
+           WHERE substr(current_window, 1, length($from)) = $from
+             AND EXISTS (SELECT 1 FROM agent_sessions live
+                         WHERE live.current_window = $to || substr(agent_sessions.current_window, length($from) + 1))`
+        ).run({ $from: fromPrefix, $to: toPrefix })
+        return db.prepare(
+          `UPDATE agent_sessions SET current_window = $to || substr(current_window, length($from) + 1)
+           WHERE substr(current_window, 1, length($from)) = $from`
+        ).run({ $from: fromPrefix, $to: toPrefix }).changes
+      })(),
     claimCurrentWindow: (sessionId, tmuxWindow, extraPatch) => {
       const fieldMap: Record<string, string> = {
         displayName: 'display_name',

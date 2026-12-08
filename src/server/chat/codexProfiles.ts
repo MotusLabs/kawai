@@ -7,6 +7,9 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { RegisteredNameRefusal } from './secretNameRegistry'
+import { envNames } from '../env'
+
+const CHAT_ENV_NAMES: readonly string[] = envNames('CHAT_ENV')
 
 /** The environment a Codex home resolves against; both optional. */
 export interface CodexHomeEnv {
@@ -56,7 +59,7 @@ export const CODEX_PROVIDER_LABEL = 'Codex'
  * server's own environment with CODEX_HOME set — PATH and HOME survive, so
  * a `#!/usr/bin/env node` codex starts — minus the provider variables:
  * every ANTHROPIC_* and CLAUDE_CODE_* variable (PROFILE_CONTROLLED_ENV is a
- * subset), CLAUDE_CONFIG_DIR (R2-4), and the AGENTBOARD_CHAT_ENV overrides,
+ * subset), CLAUDE_CONFIG_DIR (R2-4), and the KAWAI_CHAT_ENV overrides (under either name),
  * which must never steer another agent runtime — and every variable the
  * catalog names as a credential (openrouter-provider D3, task 1.8), so no
  * Codex agent inherits another provider's key. Configuration travels as
@@ -81,13 +84,13 @@ export function codexSpawnEnv(
   for (const [name, value] of Object.entries(serverEnv)) {
     if (value === undefined) continue
     if (withheld.has(name)) continue
-    if (name === 'AGENTBOARD_CHAT_ENV') continue
+    if (CHAT_ENV_NAMES.includes(name)) continue
     if (name === 'CLAUDE_CONFIG_DIR') continue
     if (name.startsWith('ANTHROPIC_') || name.startsWith('CLAUDE_CODE_')) continue
     if (name === '__proto__') {
       // The name alone: the line never carries the value. console, like the
       // chatProviderEnv.ts warnings (this module stays free of the logger).
-      console.warn('[agentboard] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.')
+      console.warn('[kawai] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.')
       continue
     }
     env[name] = value

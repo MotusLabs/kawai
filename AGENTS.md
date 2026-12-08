@@ -20,7 +20,8 @@ a bare `bun test` keeps the old shared-process mode. The preload
 (`scripts/test-preload.ts`) also removes the launching shell's provider
 variables from every child's `process.env`, so a local run sees what CI sees
 (CI exports none): every `ANTHROPIC_*` and `OPENROUTER_*` name,
-`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `AGENTBOARD_CHAT_ENV`, and every
+`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `KAWAI_CHAT_ENV` and its legacy name
+`AGENTBOARD_CHAT_ENV`, and every
 credential or env name `config/providers.default.json` declares. It goes by
 name only, never reading or printing a value. The transport variables
 (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`,
@@ -133,13 +134,14 @@ build info under `node_modules/`, never committed).
 
 ## How It Works
 
-- Single tmux session (default: `agentboard`) with one window per project
-- Backend discovers windows, streams terminal output via WebSocket
+- Single tmux session (default: `kawai`; an `agentboard` session left by an older build is renamed at startup) with one window per project
+- Backend discovers windows, streams terminal output via WebSocket. Deflate defaults to outbound non-terminal messages of at least 16,384 encoded UTF-8 bytes for negotiating clients. `KAWAI_WS_DEFLATE=true` compresses all outbound messages for those clients and `false` disables negotiation. The general legacy environment fallback applies.
 - Parses Claude/Codex JSONL logs from `~/.claude/projects/` and `~/.codex/sessions/` for status
 - Status: unknown -> working -> waiting (derived from log events)
 - Codex chats retry a terminal model-capacity failure (`serverOverloaded`) inside the package for at most ten minutes from the first one, with one continuation input and no quota event, cooldown or mail release; Stop, new input, urgent mail and teardown cancel it, and nothing survives a restart (`docs/architecture/chat.md`, "Codex capacity recovery").
+- Chat history windows (`bounded-chat-snapshot` D1–D6) send up to 500 events and 512 KiB of delivered event JSON on attach and each earlier page. An oversized newest part can stand alone, and reconnect or search anchors can widen the window. Quiet cuts keep same-turn tool pairs and continuing assistant messages together. The budget includes workspace metadata and the tool previews: a result's output is capped at 2 KiB of JSON string bytes, and a call input over 2 KiB keeps its keys and short values with each longer string cut to 256 bytes; approval inputs stay whole. Expanding a preview downloads the original over a read-only, session-scoped HTTP route (result text as `text/plain`, call input as JSON). Live chat batches include the envelope in their 256 KiB cap and send individually oversized events alone. A rejected WebSocket send closes the connection for resync. Any inbound message on the current socket settles a liveness deadline, and only a matching armed pong on a visible page samples RTT.
 - Claude auto-compaction windows: catalog `autoCompactWindow` (profile, provider, model) and role `autoCompactWindow`/`profileAutoCompactWindow` (warnings only) resolve role profile > role default > catalog > legacy env at each spawn in `src/server/chat/claudeCompaction.ts`, set the window and clear the disable switches in both env layers, and refuse a registered-name collision before spawn; Codex and wrapper launches never compose. Capacity stays in `[1m]` model tags. See `docs/claude-session-profiles.md` ("Auto-compaction window").
-- Chat credentials live in the owner-only store `~/.kawai/credentials.json` (`launch-env` or `secret-source`), written only through the write-only `/api/settings/credentials` routes and composed per variable over the process env and `AGENTBOARD_CHAT_ENV`; values never enter SQLite, logs, or client payloads, and the old Settings map migrates once at startup. See `docs/claude-session-profiles.md` ("Credential store") and `docs/architecture/chat.md`.
+- Chat credentials live in the owner-only store `~/.kawai/credentials.json` (`launch-env` or `secret-source`), written only through the write-only `/api/settings/credentials` routes and composed per variable over the process env and `KAWAI_CHAT_ENV`; values never enter SQLite, logs, or client payloads, and the old Settings map migrates once at startup. See `docs/claude-session-profiles.md` ("Credential store") and `docs/architecture/chat.md`.
 - Relay providers (`relay-setup-flow`, `fixture-relay`): the setup editor saves a user-level catalog through Kawai's own paths (typed values to the credential store, names only in the file, replace-mode confirmation), bound headers compose into the launch environment, the connection test and model availability run against the relay's real endpoints with table D9 classes on the test card and the live transcript error row, and diagnostics are redacted with the credential snapshot before any sink; the fixture-gated e2e `tests/e2e/relay-setup.spec.ts` proves the flow against a loopback relay. See `docs/claude-session-profiles.md` ("Relay setup") and `docs/architecture/chat.md`.
 - Process observability records bounded managed-tool results and streaks without raw tool text or foreign names; collection/recovery and export status stay separate. Read `docs/operations/process-observability.md` before interpreting Tools metrics, activation boundaries, quarantine, or transcript drill paging. Active export does not establish collection completeness or source continuity.
 - Apply (plan-revision-apply): only the human moves a running execution onto a newer approved plan revision — a preview, then one transaction over publication rows, task revisions, cancellations, the history row, and the `revision-applied` event, replayed by command id; landed changes are never redefined and manifests never rewritten. See `docs/architecture/plan-execution.md` ("Plan revision apply").
@@ -171,7 +173,7 @@ build info under `node_modules/`, never committed).
   - `src/shared/strategyImpact.ts` - the pure impact model: dispositions, the gate, plan groups, review states, and their labels
   - `src/shared/plans.ts`, `src/shared/planMessages.ts` - SDK-independent plan records, content, derived states, diff summary, and the plan wire messages
 
-- Data directory: `~/.agentboard/` contains `agentboard.db` (session data), `agentboard.log`, `chat-wire/` (per-chat-session raw protocol logs), `chat-workers/` (worker-outcome sidecars), `chat-tasks/` (background-task-outcome sidecars), and `backups/` (database snapshots), all beside the DB
+- Data directory: `~/.kawai/` (moved from `~/.agentboard/` on the first start; `docs/operations/database-backups.md`, "The rename to Kawai") contains `kawai.db` (session data), `kawai.log`, `chat-wire/` (per-chat-session raw protocol logs), `chat-workers/` (worker-outcome sidecars), `chat-tasks/` (background-task-outcome sidecars), and `backups/` (database snapshots), all beside the DB
 
 ## Git
 

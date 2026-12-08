@@ -115,7 +115,7 @@ export function setupTerminal(deps: TerminalSetupDeps): () => void {
   const pasteModifier = getIsMac() ? 'metaKey' : 'ctrlKey' as const
 
   terminal.attachCustomKeyEventHandler((event) => {
-    // Let Agentboard's window-level direct-navigation handler receive the
+    // Let Kawai's window-level direct-navigation handler receive the
     // configured modifier + 1..9 before xterm translates or cancels it.
     // Read the store synchronously so modifier changes take effect without
     // recreating the terminal instance.

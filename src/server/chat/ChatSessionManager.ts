@@ -41,10 +41,13 @@ import type {
   ChatUsageReport,
   ChatWorker,
   ChatBackgroundTask,
+  ChatHeldMessage,
 } from '../../shared/chat'
 import { EXHAUSTING_REASONS, turnSucceeded } from '../../shared/chat'
+import { HeldMessages, HeldRelease, publicHeld, type HeldEntry, type HeldPrepared, type HeldResult } from './heldMessages'
 import type {
   ChatNameSource,
+  ChatSendDelivery,
   ServerMessage,
   Session,
   SessionParkedState,
@@ -61,6 +64,7 @@ import { createChatDriver, type ChatDriverSharedOptions } from './provider/creat
 import type { ChatAgentDriver, ChatRuntime, ChatSendOutcome } from './provider/driver'
 import { chatAuthErrorMessage, hasClaudeAuth, hasClaudeAuthIn } from './chatAuth'
 import { historyWindow } from './historyWindow'
+import { elideToolEvent, type ToolOutputDocument } from './toolOutputElision'
 import {
   ClaudeExecutableError,
   ensureClaudeExecutable,
@@ -270,6 +274,8 @@ export interface ChatSessionManagerOptions {
    * sidecar (design D6).
    */
   onBackgroundTasks?: (sessionId: string, tasks: ChatBackgroundTask[]) => void
+  /** Every held-list change, the full list (chat-held-messages D6); the connections broadcast it. */
+  onHeldMessages?: (sessionId: string, held: ChatHeldMessage[]) => void
   /**
    * Notification sink (notification strip design D5): the session's full
    * merged list (account notice first, then agent notices, sorted by
@@ -384,6 +390,9 @@ export type ChatCreateResult =
 export type ChatActionResult =
   | { ok: true }
   | { ok: false; error: string }
+
+/** A send's outcome; `held` when the server held it until the turn ends (chat-held-messages D1). */
+export type ChatSendResult = { ok: true; held?: true } | { ok: false; error: string }
 
 /** Send-time refusal for archived sessions; restoring clears it (design D2). */
 const ARCHIVED_SESSION_ERROR =
@@ -690,17 +699,18 @@ export class ChatSessionManager {
     this.captureHistory(sessionId)
     const live = this.liveEvents.get(sessionId) ?? []
     const activity = this.getActivity(sessionId)
-    // The recent history window (chat-history-window D1/D2): memo + live
-    // cut to the last 24 hours. Only events are windowed — pending
+    // Budget the delivered events from the recent memo and live tail.
+    // Only events are windowed — pending
     // requests, activity, rosters, notices and throughSequence stay whole.
     const window = historyWindow(
       [...(this.snapshotHistory.get(sessionId) ?? []), ...live],
-      options.historyFrom !== undefined ? { fromId: options.historyFrom } : {}
+      options.historyFrom !== undefined ? { fromId: options.historyFrom } : {},
+      event => this.projectHistoryEvent(sessionId, event),
     )
     return {
       type: 'chat-snapshot', sessionId,
       profileId: this.records.get(sessionId)?.claudeProfileId ?? 'default',
-      events: this.attachWorkspaceContext(sessionId, window.events),
+      events: window.events,
       pendingRequests: this.getPendingRequests(sessionId),
       status: this.options.registry.get(sessionId)?.status ?? 'waiting',
       // The live tail, not the window: older live events outside the window
@@ -732,12 +742,14 @@ export class ChatSessionManager {
       // The notification strip's merged list (design D5): account notice
       // first, then agent notices, sorted by priority and newest.
       notifications: this.notificationsOf(sessionId),
+      // Held messages (chat-held-messages D6): additive, outside the window.
+      heldMessages: this.held.list(sessionId),
     }
   }
 
   /**
    * One history page (chat-history-window D2): the 24 hours before the
-   * unit holding `beforeId`, at least one turn, widened back to `throughId`
+   * part holding `beforeId`, at least one part, widened back to `throughId`
    * (an event id or a `tool:<callId>` search anchor). `stale` with no
    * events means beforeId is not in the memo + live list. Never starts an
    * agent — archived chats page too; the caller awaits loadHistory first,
@@ -748,9 +760,10 @@ export class ChatSessionManager {
     this.captureHistory(sessionId)
     const window = historyWindow(
       [...(this.snapshotHistory.get(sessionId) ?? []), ...(this.liveEvents.get(sessionId) ?? [])],
-      { beforeId, ...(throughId !== undefined ? { throughId } : {}) }
+      { beforeId, ...(throughId !== undefined ? { throughId } : {}) },
+      event => this.projectHistoryEvent(sessionId, event),
     )
-    return { events: this.attachWorkspaceContext(sessionId, window.events), hasOlder: window.hasOlder, stale: window.stale === true }
+    return { events: window.events, hasOlder: window.hasOlder, stale: window.stale === true }
   }
 
   /**
@@ -1205,6 +1218,7 @@ export class ChatSessionManager {
     this.teams = new SessionTeams({
       ...(options.profileCatalogHome ? { homeDir: options.profileCatalogHome } : {}),
       outbound: this.outbound,
+      recordedTeams: sessionId => this.directory.recordedTeams(sessionId),
       onResolved: (sessionId) => {
         this.dispatcher?.notify()
         // A newly known team brings its group files' workers to the quota reader (D1).
@@ -1283,6 +1297,9 @@ export class ChatSessionManager {
           : transcriptReceipt(this.receiptTranscript(id), messageId)
       },
       onChange: options.onMailboxChange,
+      // Post-commit (I6): a settled claim may open a held release (D3).
+      onMailWrite: () => { for (const id of this.held.sessionsWithEntries()) this.heldRelease.maybeRelease(id) },
+      heldInput: id => this.held.holdsInput(id),
       onReasonsChange: options.onWaitingReasonsChange,
       // The router reads the profile's provider plan report (D14: a profile
       // state's usage is its provider's), and the provider view reads its
@@ -1712,6 +1729,30 @@ export class ChatSessionManager {
     return { events: [...replay.events, ...live], readable: true }
   }
 
+  /**
+   * The full stored payload of one tool event of this chat (bounded-chat-snapshot
+   * D3), using transient replay when cold: a result's output as text, a call's
+   * input as its JSON serialization. Null for any other id or event kind.
+   */
+  async getToolOutput(sessionId: string, eventId: string): Promise<ToolOutputDocument | null> {
+    await this.whenRestored()
+    if (!this.records.has(sessionId)) return null
+    const find = (event: ChatEvent) => event.id === eventId
+    const memo = this.snapshotHistory.get(sessionId)
+    const replay = memo ? undefined : await this.searchableEvents(sessionId)
+    if (!this.records.has(sessionId)) return null
+    // An attach may have loaded the canonical memo while the GET was replaying.
+    const currentMemo = this.snapshotHistory.get(sessionId)
+    const event = currentMemo
+      ? currentMemo.find(find) ?? this.liveEvents.get(sessionId)?.find(find)
+      : replay?.events.find(find)
+    if (event?.type === 'tool_result') return { kind: 'text', body: event.output }
+    if (event?.type !== 'tool_call') return null
+    // A call replayed without its input has no document to serve; a stored null is JSON null.
+    const body = JSON.stringify(event.input) as string | undefined
+    return body === undefined ? null : { kind: 'json', body }
+  }
+
   /** Paused state last pushed per session. */
   private readonly parkedShown = new Map<string, SessionParkedState>()
 
@@ -1872,6 +1913,26 @@ export class ChatSessionManager {
   readonly impact: ImpactService
   readonly dispatcher: MailDispatcher
   private readonly teamMail: SessionMailbox
+
+  /**
+   * Messages the human sent while a turn ran (chat-held-messages D2): memory
+   * only, so a restart loses them (D4). Every change publishes the full list
+   * and re-runs mail dispatch, whose eligibility reads `holdsInput` (D5).
+   */
+  readonly held = new HeldMessages({
+    publish: (sessionId, list) => this.options.onHeldMessages?.(sessionId, list),
+    onHoldsInputChange: () => this.dispatcher?.notify(),
+  })
+  /** The release gate and loop (chat-held-messages D3). */
+  private readonly heldRelease = new HeldRelease(this.held, {
+    status: sessionId => this.records.get(sessionId)?.status,
+    pendingRequest: sessionId => this.getPendingRequests(sessionId).length > 0,
+    claimed: sessionId => this.teamMail.hasClaims(sessionId),
+    urgentAhead: (sessionId, releaseTurn) => this.teamMail.urgentAhead(sessionId, releaseTurn),
+    prepare: (sessionId, entry) => this.prepareHeld(sessionId, entry),
+    refused: (sessionId, entry, error) => this.heldRefused(sessionId, entry, error),
+    onError: error => logger.warn('chat_held_release_read_failed', { error: error instanceof Error ? error.message : String(error) }),
+  })
 
   /**
    * Worktree staffing's programmatic create (team-tasks D4): a group member
@@ -2076,7 +2137,23 @@ export class ChatSessionManager {
    * refuses the turn rather than silently starting a fresh conversation
    * (design D5): the id is kept so a restored transcript can still resume.
    */
-  async send(sessionId: string, text: string, workspaceContext?: WorkspaceMessageEnvelope, images?: ChatImageReference[]): Promise<ChatActionResult> {
+  async send(
+    sessionId: string, text: string, workspaceContext?: WorkspaceMessageEnvelope, images?: ChatImageReference[],
+    delivery?: ChatSendDelivery
+  ): Promise<ChatSendResult> {
+    // A `when-idle` send may be held (chat-held-messages D1): its decision
+    // waits for the session's earlier `when-idle` sends, so holds keep the
+    // order the frames arrived in (A11). Plan-context sends are never held.
+    if (delivery === 'when-idle' && workspaceContext === undefined) {
+      return this.held.inOrder(sessionId, () => this.sendNow(sessionId, text, undefined, images, true))
+    }
+    return this.sendNow(sessionId, text, workspaceContext, images, false)
+  }
+
+  private async sendNow(
+    sessionId: string, text: string, workspaceContext: WorkspaceMessageEnvelope | undefined, images: ChatImageReference[] | undefined,
+    mayHold: boolean
+  ): Promise<ChatSendResult> {
     // Recovery can replace the record's path: finish it before checking the
     // directory or resolving the launch configuration. Awaited, never the
     // synchronous capture: a large history must not block the server
@@ -2099,6 +2176,12 @@ export class ChatSessionManager {
         trustedImages = await Promise.all(parsed.map(image => this.options.imageStore!.read(sessionId, image.id)))
       } catch { return { ok: false, error: 'An attached image is unavailable in this chat. Paste it again.' } }
       if (!text.trim() && !trustedImages.length) return { ok: false, error: 'Write a message or paste an image.' }
+    }
+    // The hold decision (table H), after every refusal step above (H10): the
+    // server's own status and held list decide, never the client's copy.
+    if (mayHold && this.holdsNext(sessionId)) {
+      this.held.hold(sessionId, text, trustedImages ?? [])
+      return { ok: true, held: true }
     }
     // A contextual send validates whole before the driver mints anything
     // (plan-workspace §4 S1): a refusal stores no row, opens no turn, and
@@ -2136,6 +2219,74 @@ export class ChatSessionManager {
     }
     this.touch(sessionId)
     return { ok: true }
+  }
+
+  /** Table H: a `when-idle` send is held while a turn runs or entries are held. */
+  private holdsNext(sessionId: string): boolean {
+    const status = this.records.get(sessionId)?.status
+    return status === 'working' || status === 'permission' || this.held.holdsInput(sessionId)
+  }
+
+  /**
+   * Make the driver ready for one released entry (D3): the same start guard
+   * and driver path a send takes, while the entry stays listed. The returned
+   * handoff calls the driver in its first synchronous step, with the images
+   * stored when the entry was held.
+   */
+  private async prepareHeld(sessionId: string, entry: HeldEntry): Promise<HeldPrepared> {
+    const record = this.records.get(sessionId)
+    if (!record) return { ok: false, error: 'This chat was killed; nothing was sent.' }
+    const blocked = this.startBlocker(record)
+    if (blocked) return { ok: false, error: blocked }
+    let driver: ChatAgentDriver | null
+    try {
+      driver = await this.ensureDriver(sessionId)
+    } catch (error) {
+      return { ok: false, error: sdkLoadError(error) }
+    }
+    if (!driver) return { ok: false, error: 'This chat was killed; nothing was sent.' }
+    const ready = driver
+    return {
+      ok: true,
+      handOver: async () => {
+        const sent = await this.sendDriverText(ready, entry.text, undefined, entry.images.length ? entry.images : undefined)
+        if (!sent.ok) return { ok: false, error: sent.error }
+        this.touch(sessionId)
+        return { ok: true }
+      },
+    }
+  }
+
+  /** A released entry the agent did not take: the refusal and its full text stay visible (D3). */
+  private heldRefused(sessionId: string, entry: HeldEntry, error: string): void {
+    const images = entry.images.length ? ` (with ${entry.images.length} image${entry.images.length === 1 ? '' : 's'})` : ''
+    this.handleDriverEvent(sessionId, {
+      type: 'error',
+      message: `A queued message was not sent${images}: ${error}\n\n${entry.text}`,
+      id: `evt-${crypto.randomUUID()}`,
+      sequence: 0,
+      at: new Date().toISOString(),
+    } as ChatEvent)
+  }
+
+  /** The session's held list (snapshot, D6). */
+  heldMessagesOf(sessionId: string): ChatHeldMessage[] {
+    return this.held.list(sessionId)
+  }
+
+  /** Cancel one held entry (D6). */
+  cancelHeld(sessionId: string, heldId: string): HeldResult {
+    const result = this.held.cancel(sessionId, heldId)
+    if (result.ok) this.heldRelease.maybeRelease(sessionId)
+    return result
+  }
+
+  /** Take one held entry back to the requester's composer (Edit, D6). */
+  takeHeld(sessionId: string, heldId: string): { ok: true; entry: ChatHeldMessage } | { ok: false; error: string } {
+    const result = this.held.take(sessionId, heldId)
+    if (!result.ok) return result
+    this.heldRelease.maybeRelease(sessionId)
+    return { ok: true, entry: publicHeld(result.entry) }
   }
 
   /**
@@ -2181,16 +2332,12 @@ export class ChatSessionManager {
    * A row whose message never reached the transcript renders nothing, and
    * an event without a uuid (legacy) reads as absent.
    */
-  private attachWorkspaceContext(sessionId: string, events: ChatEvent[]): ChatEvent[] {
-    let attached = false
-    const joined = events.map(event => {
-      if (event.type !== 'user_message' || typeof event.messageUuid !== 'string' || event.messageUuid === '') return event
+  private projectHistoryEvent(sessionId: string, event: ChatEvent): ChatEvent {
+    if (event.type === 'user_message' && event.messageUuid) {
       const stored = this.planWorkspaceContext.contextOf(sessionId, event.messageUuid)
-      if (!stored) return event
-      attached = true
-      return { ...event, workspaceContext: stored.context }
-    })
-    return attached ? joined : events
+      if (stored) return { ...event, workspaceContext: stored.context }
+    }
+    return elideToolEvent(event)
   }
 
   /**
@@ -2232,14 +2379,20 @@ export class ChatSessionManager {
     return { ok: true }
   }
 
-  /** Stop button: abort the in-flight turn without removing the session. */
-  interrupt(sessionId: string): ChatActionResult {
+  /**
+   * Stop button: abort the in-flight turn without removing the session.
+   * With `returnHeld` (the human's Stop, chat-held-messages D4) the held
+   * entries are taken first, so the interrupt's `waiting` patch finds
+   * nothing to release, and returned to the caller in order.
+   */
+  interrupt(sessionId: string, options: { returnHeld?: boolean } = {}): ChatActionResult & { returned?: ChatHeldMessage[] } {
     if (!this.records.has(sessionId)) {
       return { ok: false, error: `Unknown chat session ${sessionId}` }
     }
+    const returned = options.returnHeld ? this.held.takeAll(sessionId).map(publicHeld) : []
     // An idle session (no driver yet) has nothing to interrupt.
     this.drivers.get(sessionId)?.interrupt()
-    return { ok: true }
+    return returned.length ? { ok: true, returned } : { ok: true }
   }
 
   /**
@@ -2254,6 +2407,10 @@ export class ChatSessionManager {
     if (!record) {
       return { ok: false, error: `Unknown chat session ${sessionId}` }
     }
+    // Held messages go first (chat-held-messages D4, A5): before the
+    // interrupt, the claim settle and the waiting patch below, none of which
+    // may release them.
+    this.held.discard(sessionId)
     const driver = this.drivers.get(sessionId)
     if (driver) {
       // Interrupt first so subscribers see request_resolved(cancelled) and
@@ -2438,6 +2595,8 @@ export class ChatSessionManager {
   kill(sessionId: string): boolean {
     const record = this.records.get(sessionId)
     if (!record) return false
+    // Held messages go first and the session's held state with them (A5).
+    this.held.drop(sessionId)
     const driver = this.drivers.get(sessionId)
     if (driver) {
       driver.kill()
@@ -3904,7 +4063,11 @@ export class ChatSessionManager {
     this.liveEvents.set(sessionId, events)
     this.options.onEvent(sessionId, event)
     this.observations.chat.event(sessionId, event)
-    if (event.type === 'request_resolved') this.dispatcher.notify()
+    if (event.type === 'request_resolved') {
+      this.dispatcher.notify()
+      // An answered card may leave the session idle with held entries (D3).
+      this.heldRelease.maybeRelease(sessionId)
+    }
     // Per-turn usage (team-process-metrics D1): pinned at turn start, written
     // at completion. Never worth a turn: a failure is logged and the
     // settlement and bookkeeping below still run.
@@ -4248,6 +4411,13 @@ export class ChatSessionManager {
       patch.contextExhausted !== undefined ||
       (patch.sdkSessionId !== undefined && patch.sdkSessionId !== record.sdkSessionId)
     ) this.dispatcher?.notify()
+    // A turn end may release held messages (chat-held-messages D3). The gate
+    // runs on a microtask: a process exit patches the status before its
+    // driver reads dead, and a release in that window would hand the entry
+    // to the exiting process instead of respawning or refusing it visibly.
+    if (patch.status !== undefined && patch.status !== record.status && (patch.status === 'waiting' || patch.status === 'unknown')) {
+      queueMicrotask(() => this.heldRelease?.maybeRelease(sessionId))
+    }
     // Fields a team view shows (team-workspace: live membership); other
     // patches (usage, activity stamps) stay silent.
     if (

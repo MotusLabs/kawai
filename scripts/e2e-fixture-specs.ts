@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-export const FIXTURE_VAR = 'AGENTBOARD_CHAT_FIXTURE'
+export const FIXTURE_VAR = 'KAWAI_CHAT_FIXTURE'
 
 export type ListerResult =
   | { kind: 'files'; files: string[] }

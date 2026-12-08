@@ -186,7 +186,7 @@ jobs:
       - name: Run chat fixture e2e tests
         run: |
           specs=$(bun scripts/e2e-fixture-specs.ts)
-          NODE_ENV=development AGENTBOARD_CHAT_FIXTURE=1 E2E_PORT=4174 bunx playwright test $specs --workers=1
+          NODE_ENV=development KAWAI_CHAT_FIXTURE=1 E2E_PORT=4174 bunx playwright test $specs --workers=1
 
       - name: Upload test results
         if: failure()

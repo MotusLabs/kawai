@@ -16,7 +16,7 @@ import { useTeamLocationStore } from '../../hooks/useTeamLocation'
 import type { ConnectionStatus } from '../../stores/sessionStore'
 import { useTeamMessageStore } from '../../stores/teamMessageStore'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
-import { useTeamWorkspaceDataStore } from '../../stores/teamWorkspaceDataStore'
+import { useTeamWorkspaceDataStore, workspaceSnapshotFor } from '../../stores/teamWorkspaceDataStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import type { TeamLocation } from '../../utils/teamLocation'
 import { openParticipantChat } from '../chat/openParticipant'
@@ -55,16 +55,20 @@ export default function TeamShell({
   useEffect(() => { useTeamWorkspaceStore.getState().setLastLocation(location) }, [location])
   // The palette closes when Team mode does, so a later visit starts closed.
   useEffect(() => () => useTeamWorkspaceStore.getState().setPaletteOpen(false), [])
-  const snapshot = useTeamWorkspaceDataStore(state => state.views[teamKey]?.snapshot ?? null)
+  const connected = connectionStatus === 'connected'
+  const workspaceActivation = useMemo(() => ({}), [teamKey, connected, connectionEpoch])
+  const workspace = useTeamWorkspaceDataStore(state => state.views[teamKey])
+  const snapshot = workspaceSnapshotFor(workspace, workspaceActivation)
+  const includeClosed = location.tab === 'tasks' && workspaceSnapshotFor(workspace, workspaceActivation, true) !== null
   const plans = useTeamPlanStore(state => state.views[teamKey]?.plans ?? null)
   const messages = useTeamMessageStore(state => state.views[teamKey]?.messages ?? EMPTY_MESSAGES)
   const entries = useMemo(() => paletteOpen ? paletteEntries({
-    teamKey, snapshot, plans, messages, navigate, openChat: openParticipantChat,
+    teamKey, snapshot, includeClosed, plans, messages, navigate, openChat: openParticipantChat,
     newTask: () => {
       useTeamWorkspaceStore.getState().setFilters(teamKey, 'tasks', { newTaskRequested: true })
       navigate({ teamKey, tab: 'tasks' })
     },
-  }) : [], [paletteOpen, teamKey, snapshot, plans, messages, navigate])
+  }) : [], [paletteOpen, teamKey, snapshot, includeClosed, plans, messages, navigate])
   const closePalette = () => {
     useTeamWorkspaceStore.getState().setPaletteOpen(false)
     trigger.current?.focus()
@@ -87,8 +91,8 @@ export default function TeamShell({
         ⌘K
       </button>} />}
     <TeamWorkspaceView teamKey={teamKey} location={location} sendMessage={sendMessage} subscribe={subscribe}
-      onOpenNewSession={onOpenNewSession} connected={connectionStatus === 'connected'} connectionEpoch={connectionEpoch}
-      onCreateWorktree={onCreateWorktree} narrow={narrow} />
+      onOpenNewSession={onOpenNewSession} connected={connected} connectionEpoch={connectionEpoch}
+      onCreateWorktree={onCreateWorktree} narrow={narrow} workspaceActivation={workspaceActivation} />
     {paletteOpen && <CommandPalette entries={entries} onClose={closePalette} />}
   </div>
 }

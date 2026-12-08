@@ -104,8 +104,9 @@ describe('ChatSurface contextual sends (§6.3)', () => {
       // Q2: a scoped send mints its correlation id; the refusal echo is
       // covered by the panel tests through the same path.
       requestId: expect.any(String),
+      delivery: 'when-idle',
     })
-    expect(chatSends()[1]).toEqual({ type: 'chat-send', sessionId: 'chat-b', text: 'plain' })
+    expect(chatSends()[1]).toEqual({ type: 'chat-send', sessionId: 'chat-b', text: 'plain', delivery: 'when-idle', requestId: expect.any(String) })
   })
 
   test('local reset commands never carry context and leave no pending contextual send', () => {

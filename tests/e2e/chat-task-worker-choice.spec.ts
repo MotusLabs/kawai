@@ -15,7 +15,7 @@ import { cleanGitEnv } from '../../src/server/git/gitCommand'
 import { createChat, openTeamView, say, spawnedSession } from './support/taskResults'
 import { clickTeamTab, ensureSessions, openSession } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 function git(args: string[], cwd?: string) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf-8', env: cleanGitEnv() })

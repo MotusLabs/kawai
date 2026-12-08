@@ -1599,7 +1599,7 @@ describe('SessionManager', () => {
       now: () => 1700000000000,
     })
 
-    // Default config (no AGENTBOARD_CLAUDE_NO_FLICKER override) -> injection on.
+    // Default config (no KAWAI_CLAUDE_NO_FLICKER override) -> injection on.
     const created = manager.createWindow(tempDir, 'fs-window', 'claude')
 
     const newSessionCall = runner.calls.find(
@@ -2107,7 +2107,7 @@ describe('SessionManager', () => {
       rememberTmuxServerPid: (pid) => rememberedPids.push(pid),
     })
 
-    expect(manager.ensureSession()).toEqual({ canPruneWsSessions: true })
+    expect(manager.ensureSession()).toEqual({ canPruneWsSessions: true, rewriteLegacyTargets: false, renamedLegacySession: false })
     expect(calls.filter((call) => call[0] === 'has-session')).toHaveLength(2)
     expect(calls.some((call) => call[0] === 'new-session')).toBe(false)
     expect(rememberedPids).toEqual([4242])
@@ -2133,7 +2133,7 @@ describe('SessionManager', () => {
       },
     })
 
-    expect(manager.ensureSession()).toEqual({ canPruneWsSessions: true })
+    expect(manager.ensureSession()).toEqual({ canPruneWsSessions: true, rewriteLegacyTargets: false, renamedLegacySession: false })
     expect(recoveryAttempts).toBe(0)
     expect(calls.some((call) => call[0] === 'new-session')).toBe(true)
   })

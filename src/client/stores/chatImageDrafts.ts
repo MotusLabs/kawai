@@ -1,10 +1,16 @@
 // Client-only image drafts and captured submission snapshots. The connection
-// recovery owner settles attempts even when no composer is mounted.
+// recovery owner settles attempts even when no composer is mounted. A stored
+// entry (chat-held-messages D8) is an image already in the chat's store,
+// returned by Edit or Stop: it previews from the scoped GET route and its
+// send reuses the reference, never uploading again.
 import { create } from 'zustand'
-import { CHAT_IMAGE_MAX_BYTES, CHAT_IMAGE_MAX_COUNT, CHAT_IMAGE_TYPES, type ChatImage } from '@shared/chatImages'
+import { CHAT_IMAGE_MAX_BYTES, CHAT_IMAGE_MAX_COUNT, CHAT_IMAGE_TYPES, chatImageUrl, type ChatImage } from '@shared/chatImages'
+import { newClientId } from '../utils/clientId'
 import type { CapturedWorkspaceScope } from './planWorkspaceScopeStore'
 
-export interface DraftImage { clientId: string; file: File; url: string; uploaded?: ChatImage }
+export type DraftImage =
+  | { clientId: string; file: File; url: string; uploaded?: ChatImage; stored?: undefined }
+  | { clientId: string; file?: undefined; url: string; uploaded: ChatImage; stored: true }
 export interface ImageSendAttempt {
   requestId: string; sessionId: string; revision: number; text: string
   images: DraftImage[]; scope: CapturedWorkspaceScope | null
@@ -18,6 +24,8 @@ interface ImageDraftState {
   errors: Record<string, string | undefined>
   touch(id: string): void
   add(id: string, files: File[]): void
+  /** Restore stored images up to the four-image limit; the rest are reported (D8). */
+  addStored(id: string, images: ChatImage[]): void
   replace(id: string, images: DraftImage[]): void
   removeImage(id: string, clientId: string): void
   removeSession(id: string): void
@@ -52,9 +60,20 @@ export const useChatImageDrafts = create<ImageDraftState>((set, get) => ({
     }
     const added = files.map(file => {
       const url = URL.createObjectURL(file); urls.add(url)
-      return { clientId: crypto.randomUUID(), file, url }
+      return { clientId: newClientId(), file, url }
     })
     get().replace(id, [...current, ...added]); get().error(id)
+  },
+  addStored: (id, images) => {
+    if (!images.length) return
+    const current = get().drafts[id] ?? EMPTY_DRAFT_IMAGES
+    const room = Math.max(0, CHAT_IMAGE_MAX_COUNT - current.length)
+    const kept = images.slice(0, room).map(image => ({
+      clientId: newClientId(), url: chatImageUrl(id, image.id), uploaded: image, stored: true as const,
+    }))
+    if (kept.length) get().replace(id, [...current, ...kept])
+    const dropped = images.length - kept.length
+    if (dropped > 0) get().error(id, `${dropped} returned image${dropped === 1 ? ' was' : 's were'} not restored: a message holds at most four images.`)
   },
   replace: (id, images) => {
     set(state => ({ drafts: { ...state.drafts, [id]: images }, revisions: { ...state.revisions, [id]: (state.revisions[id] ?? 0) + 1 } }))

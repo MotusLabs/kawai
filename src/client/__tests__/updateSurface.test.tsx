@@ -160,6 +160,9 @@ describe('update panel', () => {
       // offered: the restart verb failed server-side. The panel must not lock.
       await act(async () => { jest.advanceTimersByTime(10_000) })
       expect(textOf(renderer.root.findByProps({ role: 'alert' }))).toContain('restart may have failed')
+      // The hint names the renamed log (task 5.5), never the legacy one.
+      expect(textOf(renderer.root.findByProps({ role: 'alert' }))).toContain('Check ~/.kawai/kawai.log for update_restart_failed')
+      expect(textOf(renderer.root.findByProps({ role: 'alert' }))).not.toContain('agentboard')
       expect(textOf(renderer.root.findByProps({ 'data-testid': 'update-install' }))).toBe('Update now')
       renderer.unmount()
     } finally {

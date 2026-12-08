@@ -85,10 +85,10 @@ describe('artifact retention and runners', () => {
       String(step.uses ?? '').startsWith('actions/upload-artifact@'),
     )
     expect(uploads.map((step) => (step.with as Record<string, unknown>).name).sort()).toEqual([
-      'agentboard-darwin-arm64',
-      'agentboard-darwin-x64',
-      'agentboard-linux-arm64',
-      'agentboard-linux-x64',
+      'kawai-darwin-arm64',
+      'kawai-darwin-x64',
+      'kawai-linux-arm64',
+      'kawai-linux-x64',
     ])
     for (const step of uploads) expect((step.with as Record<string, unknown>)['retention-days']).toBe(1)
   })
@@ -131,12 +131,12 @@ describe('release build', () => {
     const compile = stepNamed(build, 'Build and package all platform binaries').run as string
     expect(compile).toContain('--compile --target "$target"')
     for (const platform of PLATFORMS) expect(compile).toContain(`bun-${platform}`)
-    expect(compile).toContain('mv "$artifact" "package/$artifact/bin/agentboard"')
+    expect(compile).toContain('mv "$artifact" "package/$artifact/bin/kawai"')
     expect(compile).toContain('cp -r dist/client "package/$artifact/dist/client"')
     for (const platform of PLATFORMS) {
-      const upload = stepNamed(build, `Upload agentboard-${platform}`).with as Record<string, unknown>
-      expect(upload.name).toBe(`agentboard-${platform}`)
-      expect(upload.path).toBe(`package/agentboard-${platform}/`)
+      const upload = stepNamed(build, `Upload kawai-${platform}`).with as Record<string, unknown>
+      expect(upload.name).toBe(`kawai-${platform}`)
+      expect(upload.path).toBe(`package/kawai-${platform}/`)
     }
   })
 

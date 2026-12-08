@@ -49,8 +49,8 @@ export interface MemberReleaseOptions {
   definition: (teamId: string, groupId: string, originPath?: string) => Promise<GroupDefinition | undefined>
   /** Same, from the per-cycle map only (evaluate runs after it is seeded). */
   cachedDefinition: (teamId: string, groupId: string) => GroupDefinition | undefined
-  /** The dispatcher's recipient view builder (D3 reads idle and pendingRequest). */
-  recipient: (id: string) => { idle: boolean; pendingRequest: boolean } | undefined
+  /** The dispatcher's recipient view builder (D3 reads idle, pendingRequest and heldInput). */
+  recipient: (id: string) => { idle: boolean; pendingRequest: boolean; heldInput?: boolean } | undefined
   /** Whether the session has a live background worker (D3). */
   hasLiveWorkers: (id: string) => boolean
   /** Whether the session has a running background task (a `run_in_background` shell or Monitor; D3). */
@@ -367,7 +367,8 @@ export class MemberRelease {
     if (recipient) {
       // A pending card holds the turn open, so it is named first: it is the actionable blocker.
       if (recipient.pendingRequest) return { ready: false, reason: 'it is awaiting an approval or answer' }
-      if (!recipient.idle) return { ready: false, reason: 'it is busy' }
+      // Held human messages make it busy too (chat-held-messages D5).
+      if (!recipient.idle || recipient.heldInput) return { ready: false, reason: 'it is busy' }
     }
     if (this.options.hasLiveWorkers(sessionId)) return { ready: false, reason: 'a background worker it started is still running' }
     if (this.options.hasRunningBackgroundTasks(sessionId)) return { ready: false, reason: 'it has a running background task' }

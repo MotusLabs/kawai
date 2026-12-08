@@ -18,7 +18,7 @@ const suffix = `${process.pid}-${Date.now()}`
 const branchName = `e2e-create-wt-${suffix}`
 // Outside the checkout: a sibling suggestion inside .claude/worktrees would
 // collide with real agentboard-managed worktrees.
-const destination = path.join(fs.realpathSync(os.tmpdir()), `agentboard-e2e-wt-${suffix}`)
+const destination = path.join(fs.realpathSync(os.tmpdir()), `kawai-e2e-wt-${suffix}`)
 
 function run(command: string, args: string[]) {
   const result = spawnSync(command, args, { encoding: 'utf8' })

@@ -77,17 +77,16 @@ export function createWebSocketHandlers(deps: WebSocketHandlerDeps) {
   return {
     idleTimeout: 40,
     sendPings: true,
-    // Off by default (design D3): per-frame deflate CPU lands on the
-    // keystroke-echo path; AGENTBOARD_WS_DEFLATE=true restores it.
-    perMessageDeflate: config.wsPerMessageDeflate,
+    backpressureLimit: hub.backpressureLimit,
+    closeOnBackpressureLimit: true,
+    perMessageDeflate: hub.wsDeflate !== 'off',
     open(ws: ServerWebSocket<WSData>) {
       sockets.add(ws)
-      // Coalesced terminal-output frames for this connection. `sockets.has(ws)`
-      // is the authoritative open predicate — the close handler removes the
-      // socket and disposes the coalescer.
+      // Stop coalescing as soon as the hub rejects this socket. The close
+      // callback removes the registration and disposes the coalescer.
       ws.data.outputCoalescer = new TerminalOutputCoalescer({
-        send: (payload) => ws.send(payload),
-        isOpen: () => sockets.has(ws),
+        send: payload => hub.sendFrame(ws, 'terminal-output', payload),
+        isOpen: () => hub.canSend(ws),
       })
       send(ws, { type: 'sessions', sessions: registry.getLive() })
       send(ws, { type: 'archive-summary', archivedCount: registry.archivedChatCount() })
@@ -113,18 +112,18 @@ export function createWebSocketHandlers(deps: WebSocketHandlerDeps) {
         if (ws.data.workspaceDigest !== digest) send(ws, { type: 'workspace-snapshot', snapshot: workspaceSnapshot, digest })
       }
       if (!workspaceSnapshot) ws.data.pendingWorkspaceDigest = ws.data.workspaceDigest ?? null
-      initializePersistentTerminal(terminal, ws)
+      if (hub.canSend(ws)) initializePersistentTerminal(terminal, ws)
     },
     message(ws: ServerWebSocket<WSData>, message: string | BufferSource) {
-      deps.handleMessage(ws, message)
+      if (hub.canSend(ws)) deps.handleMessage(ws, message)
     },
     close(ws: ServerWebSocket<WSData>) {
+      hub.closed(ws)
       const peer = deps.existingChatPeer(ws)
       if (peer) chatConnections.disconnect(peer)
       cleanupTerminals(ws)
       ws.data.outputCoalescer?.dispose()
       ws.data.outputCoalescer = null
-      sockets.delete(ws)
     },
   }
 }

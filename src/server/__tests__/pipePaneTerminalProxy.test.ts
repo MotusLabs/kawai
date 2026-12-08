@@ -177,7 +177,7 @@ describe('PipePaneTerminalProxy', () => {
       'tmux',
       'load-buffer',
       '-b',
-      'agentboard-paste-conn-paste-1',
+      'kawai-paste-conn-paste-1',
       '-',
     ])
     expect(harness.tmuxCalls).toContainEqual([
@@ -186,7 +186,7 @@ describe('PipePaneTerminalProxy', () => {
       '-d',
       '-p',
       '-b',
-      'agentboard-paste-conn-paste-1',
+      'kawai-paste-conn-paste-1',
       '-t',
       'agentboard:@1',
     ])

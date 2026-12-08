@@ -43,7 +43,7 @@ test('records the candidate variables the preload left in place', () => {
     claudeConfigDir: process.env.CLAUDE_CONFIG_DIR,
     codexHome: process.env.CODEX_HOME,
     logFile: process.env.LOG_FILE,
-    dbPath: process.env.AGENTBOARD_DB_PATH,
+    dbPath: process.env.KAWAI_DB_PATH,
     runRoot: process.env.KAWAI_TEST_RUN_ROOT ?? null,
   }
   // A test may set a removed variable itself and keeps its own value.

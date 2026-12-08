@@ -27,7 +27,7 @@ Run your desktop/server, then connect from your phone or laptop over Tailscale/L
 ```
 ┌─────────────┐    SSH     ┌─────────────┐
 │ Remote Host ├───────────►│             │   WebSocket   ┌────────────┐
-│ (tmux)      │            │  Agentboard ├──────────────►│  Browser   │
+│ (tmux)      │            │  Kawai      ├──────────────►│  Browser   │
 └─────────────┘    tmux    │  Server     │               │  (React +  │
 ┌─────────────┐    CLI     │             │               │  xterm.js) │
 │ Local tmux  ├───────────►│  - discover │               └────────────┘
@@ -75,16 +75,16 @@ Download the tarball for your platform from the [releases page](https://github.c
 
 | Platform | Tarball |
 | --- | --- |
-| macOS (Apple Silicon) | `agentboard-darwin-arm64.tar.gz` |
-| macOS (Intel) | `agentboard-darwin-x64.tar.gz` |
-| Linux (x64) | `agentboard-linux-x64.tar.gz` |
-| Linux (arm64) | `agentboard-linux-arm64.tar.gz` |
+| macOS (Apple Silicon) | `kawai-darwin-arm64.tar.gz` |
+| macOS (Intel) | `kawai-darwin-x64.tar.gz` |
+| Linux (x64) | `kawai-linux-x64.tar.gz` |
+| Linux (arm64) | `kawai-linux-arm64.tar.gz` |
 
 One-liner (macOS Apple Silicon — swap the platform for your machine):
 
 ```bash
-curl -fsSL https://github.com/MotusLabs/kawai/releases/latest/download/agentboard-darwin-arm64.tar.gz | tar -xz
-./bin/agentboard
+curl -fsSL https://github.com/MotusLabs/kawai/releases/latest/download/kawai-darwin-arm64.tar.gz | tar -xz
+./bin/kawai
 ```
 
 Every release also publishes a `SHA256SUMS` file with one SHA256 entry per
@@ -92,11 +92,11 @@ platform tarball. Verify a download by hand before extracting:
 
 ```bash
 curl -fsSL -O https://github.com/MotusLabs/kawai/releases/latest/download/SHA256SUMS
-curl -fsSL -O https://github.com/MotusLabs/kawai/releases/latest/download/agentboard-darwin-arm64.tar.gz
+curl -fsSL -O https://github.com/MotusLabs/kawai/releases/latest/download/kawai-darwin-arm64.tar.gz
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-`sha256sum -c` prints `agentboard-<platform>.tar.gz: OK` when the tarball
+`sha256sum -c` prints `kawai-<platform>.tar.gz: OK` when the tarball
 matches its published entry. The in-app updater performs this same check —
 and refuses to extract on any mismatch or missing entry — before applying an
 update.
@@ -163,12 +163,12 @@ model provider, give them a provider environment — overrides applied only to
 the SDK processes spawned for chat, never to terminal sessions:
 
 ```bash
-AGENTBOARD_CHAT_ENV="ANTHROPIC_BASE_URL=https://gateway.example/anthropic;ANTHROPIC_MODEL=my-model"
+KAWAI_CHAT_ENV="ANTHROPIC_BASE_URL=https://gateway.example/anthropic;ANTHROPIC_MODEL=my-model"
 ```
 
 Pairs are `;`-separated and only the first `=` splits. **Settings → Claude
 Chat Provider** overrides this value at runtime (persisted in the server
-database; **Reset to Default** returns to `AGENTBOARD_CHAT_ENV`). Changes apply
+database; **Reset to Default** returns to `KAWAI_CHAT_ENV`). Changes apply
 to chat turns started after saving. A gateway token can go here as
 `ANTHROPIC_AUTH_TOKEN`; it counts toward the authentication check above, and
 credential-looking values are never sent back to the browser.
@@ -181,7 +181,7 @@ the original conversation ID is preserved.
 For development without Claude authentication, enable the scripted fixture:
 
 ```bash
-NODE_ENV=development AGENTBOARD_CHAT_FIXTURE=1 bun run dev
+NODE_ENV=development KAWAI_CHAT_FIXTURE=1 bun run dev
 ```
 
 Select **Chat fixture** for a seeded approval. Send `approval`, `question`, or
@@ -191,7 +191,7 @@ development mode. Run its isolated Playwright checks with:
 ```bash
 bun run build
 bunx playwright install chromium
-NODE_ENV=development AGENTBOARD_CHAT_FIXTURE=1 bunx playwright test tests/e2e/chat.spec.ts --workers=1
+NODE_ENV=development KAWAI_CHAT_FIXTURE=1 bunx playwright test tests/e2e/chat.spec.ts --workers=1
 ```
 
 Production:
@@ -202,6 +202,106 @@ bun run start
 ```
 
 For persistent deployment, see [systemd/README.md](systemd/README.md) (Linux) or [launchd/README.md](launchd/README.md) (macOS).
+
+## Upgrading from agentboard
+
+Kawai was called agentboard. Installed builds update themselves, and the first
+start of the renamed build moves the data. What changed:
+
+| What | Before | Now |
+|---|---|---|
+| Data home | `~/.agentboard/` | `~/.kawai/` (moved on first start after a `pre-rename` backup) |
+| Database and log | `agentboard.db`, `agentboard.log` | `kawai.db`, `kawai.log` |
+| systemd unit | `agentboard.service` | `kawai.service` (re-run `systemd/install.sh` to switch) |
+| launchd agents | `com.agentboard`, `com.agentboard.logrotate` | `com.kawai`, `com.kawai.logrotate` (re-run `launchd/install.sh`) |
+| tmux session | `agentboard` | `kawai` (renamed on first start unless `TMUX_SESSION` is set) |
+| Release tarballs | `agentboard-<platform>.tar.gz` | `kawai-<platform>.tar.gz` (the old name is still published for now) |
+| Environment variables | `AGENTBOARD_*` | `KAWAI_*` (the old names still work and log a deprecation warning, without the value) |
+| Browser settings | `agentboard-*` storage keys | `kawai-*` keys (copied on first load) |
+
+A service installed before the rename keeps running through its old unit or
+agent until you re-run the installer; see the systemd and launchd READMEs.
+
+### What the first start does
+
+With no `KAWAI_DB_PATH` set, the server settles its data home before anything
+else starts:
+
+1. It skips the move, serves `~/.agentboard/`, and tries again at the next
+   start when another process has `~/.agentboard/agentboard.db` open (an old
+   instance still running) or it cannot tell, when the backup fails, or when
+   a destination under `~/.kawai/` already exists. The log says which.
+2. Otherwise it takes an exclusive lock on the database and writes an
+   integrity-checked backup, `backups/agentboard-<UTC stamp>-pre-rename.db`.
+   Backup rotation never removes it.
+3. It records the planned moves in `~/.kawai/.data-home-migration.json` and
+   renames into `~/.kawai/`: `agentboard.log*` (as `kawai.log*`),
+   `chat-wire/`, `chat-workers/`, `chat-tasks/`, `chat-images/`,
+   `tmux-server.pid`, `tls-cert.pem`, `tls-key.pem`, `backups/` (its
+   `agentboard-*` backups renamed `kawai-*`), and last the database (as
+   `kawai.db`, with its journal). `app/`, `bin/`, the launchd capture logs, and
+   any file it does not know stay in `~/.agentboard/`. Nothing is deleted; the
+   files already in `~/.kawai/` (groups, teams, profiles, credentials) are
+   kept.
+4. It removes the record and starts on `~/.kawai/`. If a rename fails, it puts
+   every moved entry back and runs on `~/.agentboard/`. If putting an entry
+   back fails too, the log names both of its paths; the server keeps running
+   on `~/.agentboard/` only when the database is back there, and otherwise
+   exits naming the `pre-rename` backup, keeping every entry where it is.
+
+A start that dies part way is settled at the next start: it completes the move
+when the database already reached `~/.kawai/kawai.db`, or puts the entries back
+and migrates again.
+
+With `KAWAI_DB_PATH` set, the server opens that path as given and moves
+nothing. The log and the tmux PID file stay in whichever home holds a
+database (`~/.kawai/` when neither does).
+
+### If the server refuses to start
+
+The server exits before opening any database when the migration record cannot
+be read, when it exists but neither database does, when `~/.kawai/kawai.db`
+exists but the record does not show the move finished, when entries already
+moved must go back while another process holds the old database (stop that
+process and start again), or when the database's journal, which moves with it,
+is not back beside `~/.agentboard/agentboard.db`. Its error names the
+record, both database paths and whether each exists, and the `pre-rename`
+backup. To repair:
+
+1. Stop the service.
+2. Inspect `~/.kawai/` and `~/.agentboard/`, and keep the side that holds the
+   database. When neither does, copy the named `pre-rename` backup to
+   `~/.agentboard/agentboard.db`.
+3. Move any stray entries to that side with that side's names, the database
+   journal (`agentboard.db-journal` or `kawai.db-journal`) always beside its
+   database.
+4. Remove `~/.kawai/.data-home-migration.json` and start again.
+
+### Rollback
+
+Before the renamed build first starts, nothing has changed. After it, the
+pre-rename build looks for `~/.agentboard/agentboard.db`:
+
+1. Stop the service.
+2. Move `~/.kawai/kawai.db` (and `kawai.db-journal` if present) to
+   `~/.agentboard/agentboard.db`, `kawai.log*` to `agentboard.log*`, and
+   `chat-wire/`, `chat-workers/`, `chat-tasks/`, `chat-images/`, `backups/`,
+   and `tmux-server.pid` back under `~/.agentboard/`. Rename the `kawai-*`
+   files in `backups/` back to `agentboard-*`.
+3. Rename the tmux session: `tmux rename-session -t kawai agentboard`.
+4. Point the stored windows back at it:
+
+   ```bash
+   sqlite3 ~/.agentboard/agentboard.db \
+     "UPDATE agent_sessions SET current_window = 'agentboard:' || substr(current_window, 7) WHERE substr(current_window, 1, 6) = 'kawai:';"
+   ```
+
+5. Start the pre-rename binary (for an installer-managed host, reinstall the
+   old unit or agents as the systemd and launchd READMEs describe).
+
+Browser settings start from their defaults on the pre-rename client. If any
+step goes wrong, the `pre-rename` backup holds the database as it was before
+the move.
 
 ## Dependency Risk Scanner
 
@@ -245,94 +345,98 @@ bun run deps:risk -- --threshold moderate
 ```
 PORT=4040
 HOSTNAME=127.0.0.1
-TMUX_SESSION=agentboard
-AGENTBOARD_PROJECT_DIR=~/work
+TMUX_SESSION=kawai
+KAWAI_PROJECT_DIR=~/work
 REFRESH_INTERVAL_MS=5000
 DISCOVER_PREFIXES=work,external
 PRUNE_WS_SESSIONS=true
-AGENTBOARD_PREFER_WINDOW_NAME=false
+KAWAI_PREFER_WINDOW_NAME=false
 TERMINAL_MODE=pty
-AGENTBOARD_CLAUDE_NO_FLICKER=true
-AGENTBOARD_TMUX_SET_CLIPBOARD=true
-AGENTBOARD_TMUX_SYNC=true
+KAWAI_CLAUDE_NO_FLICKER=true
+KAWAI_TMUX_SET_CLIPBOARD=true
+KAWAI_TMUX_SYNC=true
 TERMINAL_MONITOR_TARGETS=true
 VITE_ALLOWED_HOSTS=nuc,myserver
-AGENTBOARD_DB_PATH=~/.agentboard/agentboard.db
-AGENTBOARD_INACTIVE_MAX_AGE_HOURS=24
-AGENTBOARD_EXCLUDE_PROJECTS=<empty>,/workspace
-AGENTBOARD_HOST=blade
-AGENTBOARD_REMOTE_HOSTS=mba,carbon,worm
-AGENTBOARD_REMOTE_POLL_MS=2000
-AGENTBOARD_REMOTE_TIMEOUT_MS=4000
-AGENTBOARD_REMOTE_STALE_MS=45000
-AGENTBOARD_REMOTE_SSH_OPTS=-o BatchMode=yes -o ConnectTimeout=3
-AGENTBOARD_REMOTE_ALLOW_ATTACH=false
-AGENTBOARD_REMOTE_ALLOW_CONTROL=false
-AGENTBOARD_LOG_WATCH_MODE=watch
-AGENTBOARD_PASTE_IMAGE_MAX_BYTES=41943040
-AGENTBOARD_WS_DEFLATE=false
-AGENTBOARD_LOG_MATCH_YIELD_MS=25
+KAWAI_DB_PATH=~/.kawai/kawai.db
+KAWAI_INACTIVE_MAX_AGE_HOURS=24
+KAWAI_EXCLUDE_PROJECTS=<empty>,/workspace
+KAWAI_HOST=blade
+KAWAI_REMOTE_HOSTS=mba,carbon,worm
+KAWAI_REMOTE_POLL_MS=2000
+KAWAI_REMOTE_TIMEOUT_MS=4000
+KAWAI_REMOTE_STALE_MS=45000
+KAWAI_REMOTE_SSH_OPTS=-o BatchMode=yes -o ConnectTimeout=3
+KAWAI_REMOTE_ALLOW_ATTACH=false
+KAWAI_REMOTE_ALLOW_CONTROL=false
+KAWAI_LOG_WATCH_MODE=watch
+KAWAI_PASTE_IMAGE_MAX_BYTES=41943040
+# KAWAI_WS_DEFLATE=false # disable WebSocket compression
+KAWAI_LOG_MATCH_YIELD_MS=25
 ```
+
+Each `KAWAI_*` name still accepts its former `AGENTBOARD_*` spelling for now. The server then logs one deprecation warning per name, naming both names and never the value; when both are set, the `KAWAI_*` value wins.
 
 `HOSTNAME` controls which interfaces the server binds to (default `127.0.0.1` for localhost-only). With the default localhost binding, if Tailscale is detected the server also binds to your Tailscale IP automatically. Set to `0.0.0.0` to listen on all interfaces. A `HOSTNAME` that merely equals the machine hostname is treated as auto-exported by the environment (containers and some CI images do this) and ignored with a warning, keeping the localhost default.
 
-> **Security note:** Agentboard has no built-in authentication. Anyone who can reach the server has full access to your terminal sessions, including the ability to run commands as your user. The default localhost binding is safe. Tailscale provides network-level auth for remote access. Avoid setting `HOSTNAME=0.0.0.0` on untrusted networks (public WiFi, shared LANs) without an additional access control layer.
+> **Security note:** Kawai has no built-in authentication. Anyone who can reach the server has full access to your terminal sessions, including the ability to run commands as your user. The default localhost binding is safe. Tailscale provides network-level auth for remote access. Avoid setting `HOSTNAME=0.0.0.0` on untrusted networks (public WiFi, shared LANs) without an additional access control layer.
 
-`AGENTBOARD_PROJECT_DIR` sets the directory the UI pre-fills when you open the New Session dialog. Without it, the server's own working directory is used — which is awkward when you start Agentboard from its install directory or as a service. A leading `~` is expanded, so it works in a systemd `Environment=` line. The browser's **Settings → Default Project Directory** still takes precedence when it is non-empty; leave that field blank to follow the server.
+`KAWAI_PROJECT_DIR` sets the directory the UI pre-fills when you open the New Session dialog. Without it, the server's own working directory is used — which is awkward when you start Kawai from its install directory or as a service. A leading `~` is expanded, so it works in a systemd `Environment=` line. The browser's **Settings → Default Project Directory** still takes precedence when it is non-empty; leave that field blank to follow the server.
+
+`TMUX_SESSION` names the managed tmux session (default `kawai`). When it is unset and an agentboard build left an `agentboard` session but there is no `kawai` session, the server renames it to `kawai` at startup, keeping every window and its processes, and points the sessions it tracks at the new name. When both exist it manages `kawai` and never touches `agentboard`. Setting `TMUX_SESSION` turns the rename off. On remote hosts both names count as managed: windows of a remote `agentboard` or `kawai` session are listed, and their per-connection sessions are skipped.
 
 `DISCOVER_PREFIXES` lets you discover and control windows from other tmux sessions. If unset, all sessions except the managed one are discovered.
 
-`PRUNE_WS_SESSIONS` removes orphaned `agentboard-ws-*` tmux sessions on startup (set to `false` to disable).
+`PRUNE_WS_SESSIONS` removes orphaned `kawai-ws-*` tmux sessions, and those an agentboard build left (`agentboard-ws-*`), on startup (set to `false` to disable).
 
-`AGENTBOARD_WS_DEFLATE` enables per-message WebSocket compression (default off). Terminal output is escape-sequence-heavy and frames are coalesced per connection, so per-frame deflate CPU costs more on the keystroke-echo path than it saves on a LAN/Tailscale link. Set to `true` on slow links where bandwidth matters more than latency.
+`KAWAI_WS_DEFLATE` controls WebSocket compression. By default, clients that negotiate deflate receive non-terminal messages compressed at 16,384 encoded UTF-8 bytes or more, including the message envelope. Terminal output and control messages stay uncompressed in that mode. Set `true` to compress every outbound message for negotiating clients or `false` to disable deflate. The general legacy environment fallback applies when the current setting is absent or empty.
 
-`AGENTBOARD_LOG_MATCH_YIELD_MS` paces log matching: the pause in milliseconds inserted between consecutive tmux scrollback captures during a match pass (default 25, clamped to 0–250). Lower values finish matching faster but contend more with interactive terminal traffic.
+`KAWAI_LOG_MATCH_YIELD_MS` paces log matching: the pause in milliseconds inserted between consecutive tmux scrollback captures during a match pass (default 25, clamped to 0–250). Lower values finish matching faster but contend more with interactive terminal traffic.
 
-`AGENTBOARD_PREFER_WINDOW_NAME` (default `false`) controls how externally-discovered sessions are labeled. When `false`, the tmux session name is used (more meaningful than auto-renamed window names that follow the running process under tmux `automatic-rename on`). Set to `true` to use the tmux window name when it is non-empty and distinct from the session name — useful when you keep one shared session (e.g. `dev`) with one explicitly-named window per project (`myapp`, `infra`, ...).
+`KAWAI_PREFER_WINDOW_NAME` (default `false`) controls how externally-discovered sessions are labeled. When `false`, the tmux session name is used (more meaningful than auto-renamed window names that follow the running process under tmux `automatic-rename on`). Set to `true` to use the tmux window name when it is non-empty and distinct from the session name — useful when you keep one shared session (e.g. `dev`) with one explicitly-named window per project (`myapp`, `infra`, ...).
 
 `TERMINAL_MODE` selects terminal I/O strategy: `pty` (default, grouped session) or `pipe-pane` (PTY-less, works in daemon/systemd/docker without `-t`).
 
-`AGENTBOARD_CLAUDE_NO_FLICKER` controls how Agentboard launches new Claude Code windows. By default, Agentboard sets `CLAUDE_CODE_NO_FLICKER=1` on newly-created panes so Claude uses its fullscreen renderer with mouse scrolling, click handling, in-app selection, and flat memory usage for long conversations. Set `AGENTBOARD_CLAUDE_NO_FLICKER=0` (or `false`) before starting Agentboard to launch Claude without that env var. Fullscreen rendering requires Claude Code v2.1.89 or later; older Claude Code versions should ignore the env var and use the classic renderer.
+`KAWAI_CLAUDE_NO_FLICKER` controls how Kawai launches new Claude Code windows. By default, Kawai sets `CLAUDE_CODE_NO_FLICKER=1` on newly-created panes so Claude uses its fullscreen renderer with mouse scrolling, click handling, in-app selection, and flat memory usage for long conversations. Set `KAWAI_CLAUDE_NO_FLICKER=0` (or `false`) before starting Kawai to launch Claude without that env var. Fullscreen rendering requires Claude Code v2.1.89 or later; older Claude Code versions should ignore the env var and use the classic renderer.
 
 Reasons to opt out: fullscreen rendering keeps the conversation in the alternate screen buffer instead of native terminal scrollback, so terminal-level search/copy workflows behave differently; Claude also captures mouse events unless you disable its mouse capture. Inside Claude Code, run `/tui default` to switch a session back to the classic renderer, or launch Claude with `CLAUDE_CODE_DISABLE_MOUSE=1` if you want fullscreen rendering but native mouse selection.
 
-`AGENTBOARD_TMUX_SET_CLIPBOARD` controls whether Agentboard enables tmux's `set-clipboard on` when it attaches. By default it does, so copies made inside a session land in a tmux paste buffer that Agentboard can relay to the browser clipboard (important on iOS Safari, where the async OSC 52 path can't satisfy the user-gesture rule). Because `set-clipboard` is a server-global tmux option, this affects your whole tmux server and is not reverted on disconnect — set `AGENTBOARD_TMUX_SET_CLIPBOARD=0` (or `false`) to leave your tmux configuration untouched.
+`KAWAI_TMUX_SET_CLIPBOARD` controls whether Kawai enables tmux's `set-clipboard on` when it attaches. By default it does, so copies made inside a session land in a tmux paste buffer that Kawai can relay to the browser clipboard (important on iOS Safari, where the async OSC 52 path can't satisfy the user-gesture rule). Because `set-clipboard` is a server-global tmux option, this affects your whole tmux server and is not reverted on disconnect — set `KAWAI_TMUX_SET_CLIPBOARD=0` (or `false`) to leave your tmux configuration untouched.
 
-`AGENTBOARD_TMUX_SYNC` controls whether Agentboard's tmux client advertises synchronized-update support (`tmux -T sync`, tmux 3.2+). By default it does, so tmux wraps redraws in DEC 2026 frame markers and the browser terminal paints each frame atomically instead of tearing during fast fullscreen repaints (e.g. Claude Code's no-flicker renderer). The flag applies only to Agentboard's own client and does not change tmux server options. Set `AGENTBOARD_TMUX_SYNC=0` (or `false`) to disable.
+`KAWAI_TMUX_SYNC` controls whether Kawai's tmux client advertises synchronized-update support (`tmux -T sync`, tmux 3.2+). By default it does, so tmux wraps redraws in DEC 2026 frame markers and the browser terminal paints each frame atomically instead of tearing during fast fullscreen repaints (e.g. Claude Code's no-flicker renderer). The flag applies only to Kawai's own client and does not change tmux server options. Set `KAWAI_TMUX_SYNC=0` (or `false`) to disable.
 
-When you open an externally-discovered tmux session, Agentboard attaches through a per-connection session grouped with it (`agentboard-ws-<connection>-x-<session>-<hash>`), so focus in the browser stays independent of your own tmux clients. Two side effects: these derived sessions appear in `tmux ls` while a viewer is attached (they are removed on switch-away and disconnect, and pruned at startup), and killing the raw session keeps its windows alive until the last grouped viewer switches away (tmux keeps a group's windows while any member session exists).
+When you open an externally-discovered tmux session, Kawai attaches through a per-connection session grouped with it (`kawai-ws-<connection>-x-<session>-<hash>`), so focus in the browser stays independent of your own tmux clients. Two side effects: these derived sessions appear in `tmux ls` while a viewer is attached (they are removed on switch-away and disconnect, and pruned at startup), and killing the raw session keeps its windows alive until the last grouped viewer switches away (tmux keeps a group's windows while any member session exists).
 
 `TERMINAL_MONITOR_TARGETS` (pipe-pane only) polls tmux to detect closed targets (set to `false` to disable).
 
 `VITE_ALLOWED_HOSTS` allows access to the Vite dev server from other hostnames. Useful with Tailscale MagicDNS - add your machine name (e.g., `nuc`) to access the dev server at `http://nuc:5173` from other devices on your tailnet.
 
-All persistent data is stored in `~/.agentboard/`: session database (`agentboard.db`) and logs (`agentboard.log`). Override paths with `AGENTBOARD_DB_PATH` and `LOG_FILE`.
+All persistent data is stored in `~/.kawai/`: session database (`kawai.db`) and logs (`kawai.log`). Override paths with `KAWAI_DB_PATH` and `LOG_FILE`. An existing `~/.agentboard/` moves here on the first start; see [Upgrading from agentboard](#upgrading-from-agentboard).
 
-`AGENTBOARD_INACTIVE_MAX_AGE_HOURS` limits History sessions shown in the UI to those with recent activity (default: 24 hours). Older sessions remain in the database but are not displayed or processed for orphan rematch. The env var name is kept for compatibility.
+`KAWAI_INACTIVE_MAX_AGE_HOURS` limits History sessions shown in the UI to those with recent activity (default: 24 hours). Older sessions remain in the database but are not displayed or processed for orphan rematch. The env var name is kept for compatibility.
 
-`AGENTBOARD_EXCLUDE_PROJECTS` filters out sessions from specific project directories (comma-separated). Use `<empty>` to exclude sessions with no project path. Useful for hiding automated/spam sessions.
+`KAWAI_EXCLUDE_PROJECTS` filters out sessions from specific project directories (comma-separated). Use `<empty>` to exclude sessions with no project path. Useful for hiding automated/spam sessions.
 
-`AGENTBOARD_SKIP_MATCHING_PATTERNS` controls which orphan sessions skip expensive window matching (comma-separated). Defaults: `<codex-exec>` (headless Codex exec sessions), `/private/tmp/*`, `/private/var/folders/*`, `/var/folders/*`, `/tmp/*`. Patterns support trailing `*` for prefix matching. Set to empty string to disable skip matching entirely.
+`KAWAI_SKIP_MATCHING_PATTERNS` controls which orphan sessions skip expensive window matching (comma-separated). Defaults: `<codex-exec>` (headless Codex exec sessions), `/private/tmp/*`, `/private/var/folders/*`, `/var/folders/*`, `/tmp/*`. Patterns support trailing `*` for prefix matching. Set to empty string to disable skip matching entirely.
 
-`AGENTBOARD_HOST` sets the host label for local sessions (default: `hostname`).
+`KAWAI_HOST` sets the host label for local sessions (default: `hostname`).
 
-`AGENTBOARD_REMOTE_HOSTS` enables remote tmux polling over SSH. Provide a comma-separated list of hosts (e.g., `mba,carbon,worm`). Remote sessions show live status (working/waiting/permission) via pane content capture over SSH.
+`KAWAI_REMOTE_HOSTS` enables remote tmux polling over SSH. Provide a comma-separated list of hosts (e.g., `mba,carbon,worm`). Remote sessions show live status (working/waiting/permission) via pane content capture over SSH.
 
-`AGENTBOARD_REMOTE_POLL_MS`, `AGENTBOARD_REMOTE_TIMEOUT_MS`, and `AGENTBOARD_REMOTE_STALE_MS` control remote poll cadence, SSH timeout, and stale host cutoff.
+`KAWAI_REMOTE_POLL_MS`, `KAWAI_REMOTE_TIMEOUT_MS`, and `KAWAI_REMOTE_STALE_MS` control remote poll cadence, SSH timeout, and stale host cutoff.
 
-`AGENTBOARD_REMOTE_SSH_OPTS` appends extra SSH options (space-separated).
+`KAWAI_REMOTE_SSH_OPTS` appends extra SSH options (space-separated).
 
-`AGENTBOARD_REMOTE_ALLOW_ATTACH` enables interactive terminal attach to remote sessions (input, resize, copy-mode). When `false` (default), remote sessions are view-only.
+`KAWAI_REMOTE_ALLOW_ATTACH` enables interactive terminal attach to remote sessions (input, resize, copy-mode). When `false` (default), remote sessions are view-only.
 
-`AGENTBOARD_REMOTE_ALLOW_CONTROL` enables destructive remote session management (create, kill, rename) via the UI. Setting this to `true` implies `REMOTE_ALLOW_ATTACH=true`. Kill and rename are restricted to agentboard-managed sessions — externally-discovered remote sessions cannot be killed or renamed even with control enabled.
+`KAWAI_REMOTE_ALLOW_CONTROL` enables destructive remote session management (create, kill, rename) via the UI. Setting this to `true` implies `REMOTE_ALLOW_ATTACH=true`. Kill and rename are restricted to Kawai-managed sessions — externally-discovered remote sessions cannot be killed or renamed even with control enabled.
 
-`AGENTBOARD_LOG_WATCH_MODE` selects the log detection strategy: `watch` (default) uses `fs.watch` for instant file-change detection, `poll` falls back to periodic directory scanning. Use `poll` if you experience issues with filesystem notifications (e.g., on network-mounted home directories). On Linux, watch mode automatically includes a 15-second fallback poll since `fs.watch({ recursive: true })` has known platform bugs.
+`KAWAI_LOG_WATCH_MODE` selects the log detection strategy: `watch` (default) uses `fs.watch` for instant file-change detection, `poll` falls back to periodic directory scanning. Use `poll` if you experience issues with filesystem notifications (e.g., on network-mounted home directories). On Linux, watch mode automatically includes a 15-second fallback poll since `fs.watch({ recursive: true })` has known platform bugs.
 
-Paste text or files directly into the terminal prompt. Desktop clipboard paste and file drops upload device files and insert their paths without pressing Enter. On mobile, **Paste** opens a dialog with a field for native clipboard paste and **Choose files** for selecting one or more files. File uploads accept any extension, up to 40 MB per file. Files are stored temporarily on the Agentboard host; uploads are unavailable for SSH sessions.
+Paste text or files directly into the terminal prompt. Desktop clipboard paste and file drops upload device files and insert their paths without pressing Enter. On mobile, **Paste** opens a dialog with a field for native clipboard paste and **Choose files** for selecting one or more files. File uploads accept any extension, up to 40 MB per file. Files are stored temporarily on the Kawai host; uploads are unavailable for SSH sessions.
 
 The mobile dialog works the same over HTTP and HTTPS. Touch and hold in the field to paste, or select **Choose files**. Either action inserts directly into the existing terminal prompt without submitting it. Automatic clipboard reads elsewhere depend on browser support and permission and require HTTPS or localhost.
 
-`AGENTBOARD_PASTE_IMAGE_MAX_BYTES` caps clipboard image uploads (default 40 MB, enough for full-resolution photos pasted as PNG). Image attachments support PNG, JPEG, GIF, and WebP.
+`KAWAI_PASTE_IMAGE_MAX_BYTES` caps clipboard image uploads (default 40 MB, enough for full-resolution photos pasted as PNG). Image attachments support PNG, JPEG, GIF, and WebP.
 
 **SSH multiplexing (recommended):** Each poll cycle opens SSH connections to every remote host. Enable SSH connection multiplexing to reuse connections and reduce overhead from ~200-500ms to ~5ms per poll. Add to your `~/.ssh/config`:
 
@@ -349,7 +453,7 @@ Then create the sockets directory: `mkdir -p ~/.ssh/sockets && chmod 700 ~/.ssh/
 
 ```
 LOG_LEVEL=info                          # debug | info | warn | error (default: info)
-LOG_FILE=~/.agentboard/agentboard.log   # default; set empty to disable file logging
+LOG_FILE=~/.kawai/kawai.log             # default; set empty to disable file logging
 ```
 
 Console output is pretty-printed in development, JSON in production (`NODE_ENV=production`). File output is always JSON. Set `LOG_FILE=` (empty) to disable file logging.

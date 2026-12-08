@@ -70,10 +70,10 @@ test('E09: draft, publish and notify a busy developer, delayed acknowledgement, 
   fs.mkdirSync(path.join(repo, '.kawai/groups'), { recursive: true })
   fs.writeFileSync(path.join(repo, '.kawai/groups/devs.md'), '---\nmax: 5\n---\nBuild features')
   const priorConfig = process.env.CLAUDE_CONFIG_DIR
-  const priorHold = process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
+  const priorHold = process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
   process.env.CLAUDE_CONFIG_DIR = path.join(root, 'claude')
   // A "thinking" turn holds twice this long: busy enough to queue behind, short enough for a test.
-  process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = '1200'
+  process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = '1200'
   const events = new Map<string, ChatEvent[]>()
   const manager = fixtureManager(root, events)
   try {
@@ -162,8 +162,8 @@ test('E09: draft, publish and notify a busy developer, delayed acknowledgement, 
     manager.shutdown()
     if (priorConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = priorConfig
-    if (priorHold === undefined) delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-    else process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = priorHold
+    if (priorHold === undefined) delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+    else process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = priorHold
     fs.rmSync(root, { recursive: true, force: true })
   }
 }, 60_000)

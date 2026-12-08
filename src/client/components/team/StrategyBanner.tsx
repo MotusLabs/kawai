@@ -10,6 +10,7 @@ import type { SendClientMessage, Session } from '@shared/types'
 import type { StrategyDetail, StrategyRevision } from '@shared/productStrategy'
 import type { StrategyAction } from '../../stores/strategyStore'
 import { actorLabel } from '../chat/strategyLabels'
+import { newClientId } from '../../utils/clientId'
 
 export const DIRECTION_SECTIONS = ['purpose', 'primaryUsers', 'needsOutcomes', 'productApproach'] as const
 
@@ -46,7 +47,7 @@ export default function StrategyBanner({ teamPath, detail, revision, sessions, p
   onReview: () => void
 }) {
   // One command id per revision shown (the host keys the banner by revision), so a retried Approve replays.
-  const [commandId] = useState(() => crypto.randomUUID())
+  const [commandId] = useState(() => newClientId())
   const approved = detail.strategy.currentApprovedRevision != null
     ? detail.revisions.find(entry => entry.revision === detail.strategy.currentApprovedRevision) ?? null : null
   const sections = changedSections(approved, revision)
@@ -66,7 +67,7 @@ export default function StrategyBanner({ teamPath, detail, revision, sessions, p
       <button type="button" className="btn" data-testid="strategy-banner-review" onClick={onReview}>Review changes</button>
       <button type="button" className="btn btn-primary" data-testid="strategy-banner-approve" disabled={!connected || busy}
         onClick={() => request({
-          type: 'strategy-approve', teamPath, requestId: crypto.randomUUID(),
+          type: 'strategy-approve', teamPath, requestId: newClientId(),
           revision: revision.revision, contentHash: revision.contentHash, commandId,
           expectedCurrentRevision: detail.strategy.currentApprovedRevision,
         }, 'approve')}>Approve</button>

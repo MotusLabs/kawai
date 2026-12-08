@@ -3267,7 +3267,7 @@ describe('useTerminal', () => {
       },
     } as unknown as Navigator
 
-    const imagePath = '/tmp/agentboard-paste-abc.png'
+    const imagePath = '/tmp/kawai-paste-abc.png'
     const originalFetch = globalThis.fetch
     const fetchCalls: string[] = []
     globalThis.fetch = (async (input: RequestInfo | URL) => {

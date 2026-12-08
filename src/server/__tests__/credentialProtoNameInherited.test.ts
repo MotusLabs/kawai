@@ -40,8 +40,8 @@ const PROTO = '__proto__'
 const PROTO_VALUE = 'zq-inherited-proto-value'
 /** The inherited entries beside it: own entries a launch must keep delivering. */
 const BESIDE: Array<[string, string]> = [['constructor', 'zq-inherited-constructor'], ['prototype', 'zq-inherited-prototype'], ['Mixed_Legacy_Name', 'zq-inherited-mixed']]
-const CLAUDE_LINE = '[agentboard] Leaving __proto__ out of the launch environment: it is not a valid variable name.'
-const CODEX_LINE = '[agentboard] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.'
+const CLAUDE_LINE = '[kawai] Leaving __proto__ out of the launch environment: it is not a valid variable name.'
+const CODEX_LINE = '[kawai] Leaving __proto__ out of the Codex launch environment: it is not a valid variable name.'
 const PRINT_ENV = 'process.stdout.write(JSON.stringify({ env: process.env }) + "\\n")'
 const REPORT = 'report.json'
 

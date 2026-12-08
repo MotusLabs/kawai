@@ -109,7 +109,7 @@ export interface SeedPlanOptions {
 
 /** Seed an approved plan (and only the plan) through the stores, as the human. Returns its id. */
 export function seedPlan(root: string, options: SeedPlanOptions = {}): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   const roles = options.roles ?? [{ group: 'devs', profiles: [] }, { group: 'reviewers', profiles: [] }]
   const script = `
@@ -156,7 +156,7 @@ export interface SubmitRoundOptions {
  * path over the same database. Returns the tool's printed outcome line.
  */
 export function submitRound(root: string, mode: 'result' | 'findings', implementer: string, reviewer: string, options: SubmitRoundOptions = {}): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   const script = `
     import { join } from 'node:path';

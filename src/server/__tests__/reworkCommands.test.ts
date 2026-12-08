@@ -194,10 +194,10 @@ describe('RC8 — the real client store over the real connection', () => {
     useTeamReworkStore.getState().setThreshold(lost, '/repo', 4)
     useTeamReworkStore.getState().acknowledge(lost, '/repo', 'task-1', 3)
     useTeamReworkStore.getState().setThreshold(lost, '/other', 5)
-    useTeamWorkspaceDataStore.getState().open('/repo')
+    useTeamWorkspaceDataStore.getState().beginFullOpen('/repo', { requestId: 'rework-reconnect', closedRows: false, activation: {} })
     // The reconnect's open reply, through the real server and the client router.
     const browser = { send: (message: ServerMessage) => handleTeamMessage(message as never, {} as never) }
-    await connections.handle(browser, { type: 'team-workspace-open', teamPath: '/repo' })
+    await connections.handle(browser, { type: 'team-workspace-open', teamPath: '/repo', requestId: 'rework-reconnect' })
     const state = useTeamReworkStore.getState()
     expect(state.thresholds['/repo']).toMatchObject({ pending: false })
     expect(state.acks['/repo']!['task-1']).toMatchObject({ pending: false })
@@ -213,8 +213,8 @@ describe('RC8 — the real client store over the real connection', () => {
     const browser = { send: (message: ServerMessage) => handleTeamMessage(message as never, {} as never) }
     const wire: ClientMessage[] = []
     const sendFromClient = (message: ClientMessage) => { wire.push(message); void connections.handle(browser, message) }
-    useTeamWorkspaceDataStore.getState().open('/repo')
-    await connections.handle(browser, { type: 'team-workspace-open', teamPath: '/repo' })
+    useTeamWorkspaceDataStore.getState().beginFullOpen('/repo', { requestId: 'rework-open', closedRows: false, activation: {} })
+    await connections.handle(browser, { type: 'team-workspace-open', teamPath: '/repo', requestId: 'rework-open' })
     expect(useTeamWorkspaceDataStore.getState().views['/repo']!.snapshot!.reworkAlertRounds).toBe(3)
     useTeamReworkStore.getState().setThreshold(sendFromClient, '/repo', 11)
     await connections.flushWorkspace()

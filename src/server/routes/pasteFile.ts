@@ -44,7 +44,7 @@ export function createPasteFileRoutes() {
       const file = form.get('file')
       if (!(file instanceof File)) return c.json({ error: 'Choose a file to upload' }, 400)
       if (file.size > MAX_PASTE_FILE_BYTES) return tooLarge()
-      directory = await mkdtemp(join(tmpdir(), 'agentboard-upload-'))
+      directory = await mkdtemp(join(tmpdir(), 'kawai-upload-'))
       const path = join(directory, uploadedFilename(file.name))
       await writeFile(path, new Uint8Array(await file.arrayBuffer()), { mode: 0o600 })
       c.header('Cache-Control', 'no-store')

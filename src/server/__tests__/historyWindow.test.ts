@@ -41,6 +41,7 @@ const turn = (turnId: string, at: string, ...rest: ChatEvent[]): ChatEvent[] => 
 const undatedTurn = (turnId: string, ...rest: ChatEvent[]): ChatEvent[] => [userMessage(turnId, ''), ...rest]
 
 describe('historyWindow', () => {
+  // @covers: chat-sessions › Attaching delivers the recent history window › Long-running session opens on its last day
   test('a five-day history attaches with only its last 24 hours', () => {
     const events = [
       ...turn('turn-1', ago(120)),
@@ -62,6 +63,7 @@ describe('historyWindow', () => {
     expect(HISTORY_WINDOW_MS).toBe(24 * 60 * 60 * 1000)
   })
 
+  // @covers: chat-sessions › Attaching delivers the recent history window › Idle session still opens on its last work
   test('an idle chat anchors on its newest event, not the wall clock', () => {
     const events = [
       ...turn('turn-1', ago(95)),
@@ -101,6 +103,7 @@ describe('historyWindow', () => {
     expect(window.hasOlder).toBe(false)
   })
 
+  // @covers: chat-sessions › Attaching delivers the recent history window › Short conversation has no older history
   test('a short conversation keeps everything with hasOlder false', () => {
     const events = [...turn('turn-1', ago(3)), ...turn('turn-2', ago(1))]
     const window = historyWindow(events, { endAt: NOW })

@@ -14,7 +14,7 @@ import { createChat, createTask, openTaskId, resultsTeam, say, seedResult, spawn
 import { discardMail, seedMail } from './support/workspaceSeed'
 import { ensureSessions, openSession, openToday } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 test.describe.configure({ mode: 'serial' })
 
 const queue = (page: Page) => page.getByTestId('team-attention-queue')

@@ -316,7 +316,7 @@ async function main() {
     // some platforms). Tests that exercise matching logic from those paths
     // would otherwise be silently skipped. Tests that need specific skip
     // behavior pass patterns explicitly via the matcher API.
-    AGENTBOARD_SKIP_MATCHING_PATTERNS: '',
+    KAWAI_SKIP_MATCHING_PATTERNS: '',
     KAWAI_TEST_RUN_ROOT: runRoot,
   }
 

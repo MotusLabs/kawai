@@ -1,5 +1,5 @@
 // Registry of per-session chat wire logs under one directory (beside
-// agentboard.db): lazy log creation, live fan-out of recorded frames to debug
+// kawai.db): lazy log creation, live fan-out of recorded frames to debug
 // subscribers, deletion on kill, and startup pruning of logs whose session no
 // longer exists. Session ids become file names, so only safe ids are accepted.
 import fs from 'node:fs'

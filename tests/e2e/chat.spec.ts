@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { killChat, toggleDebug } from './support/chatHeader'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 async function openFixture(page: import('@playwright/test').Page) {
   await page.goto('/')

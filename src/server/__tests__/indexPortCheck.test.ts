@@ -14,6 +14,7 @@ mock.module('../logger', () => ({
   },
   flushLogger: () => {},
   closeLogger: () => {},
+  openLogFile: () => {},
 }))
 
 const bunAny = Bun as typeof Bun & {
@@ -29,7 +30,7 @@ const originalServe = bunAny.serve
 const originalSpawnSync = bunAny.spawnSync
 const originalProcessExit = processAny.exit
 const originalSetInterval = globalThis.setInterval
-const originalDbPath = process.env.AGENTBOARD_DB_PATH
+const originalDbPath = process.env.KAWAI_DB_PATH
 let tempDbPath: string | null = null
 let importCounter = 0
 
@@ -38,7 +39,7 @@ beforeAll(() => {
     .toString(36)
     .slice(2, 8)}`
   tempDbPath = path.join(os.tmpdir(), `agentboard-${suffix}.db`)
-  process.env.AGENTBOARD_DB_PATH = tempDbPath
+  process.env.KAWAI_DB_PATH = tempDbPath
 })
 
 beforeEach(() => {
@@ -86,9 +87,9 @@ afterEach(() => {
 
 afterAll(() => {
   if (originalDbPath === undefined) {
-    delete process.env.AGENTBOARD_DB_PATH
+    delete process.env.KAWAI_DB_PATH
   } else {
-    process.env.AGENTBOARD_DB_PATH = originalDbPath
+    process.env.KAWAI_DB_PATH = originalDbPath
   }
   if (tempDbPath) {
     fs.rm(tempDbPath, { force: true }).catch(() => {})

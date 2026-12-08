@@ -15,6 +15,47 @@ import { boardColumns, tasksLayoutOf } from '../components/team/TaskBoard'
 import { useTeamTaskStore } from '../stores/teamTaskStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 
+// @covers: team-workspace › Closed task rows are sent only to a view that lists them › The Tasks area keeps closed-task filters exact
+// @covers: team-workspace › Closed task rows are sent only to a view that lists them › The Tasks area still finds closed tasks by search
+// @covers: team-workspace › Closed task rows are sent only to a view that lists them › Row-dependent filters wait for the matching snapshot
+test('T1–T3: Board filters and search use closed rows and pending row filters preserve explicit ID lookup', () => {
+  const done = 'task-abcd0001', other = 'task-aaaa0002', cancelled = 'task-aaaa0003'
+  const tasks = [summary(done, { status: 'done' }), summary(other, { status: 'done' }),
+    summary(cancelled, { status: 'cancelled', title: 'Cancelled fixture' })]
+  const projection = [row(done, null, { status: 'done', groupId: 'G' }), row(other, null, { status: 'done', groupId: 'other' }),
+    row(cancelled, null, { status: 'cancelled', title: 'Cancelled fixture' })]
+  useTeamWorkspaceStore.getState().open('dev')
+  useTeamTaskStore.getState().open('dev')
+  const view = { ...useTeamTaskStore.getState().views.dev!, tasks, loading: false }
+  const element = (rows?: TeamTaskRow[]) => <TeamTasksView teamPath="dev" projectPath="/repo" view={view} rows={rows} sendMessage={() => {}} connected />
+  let renderer!: TestRenderer.ReactTestRenderer
+  act(() => { renderer = TestRenderer.create(element()) })
+  mounted.push(renderer)
+  const cards = () => byId(renderer, 'task-card').map(node => node.props['data-task-id'])
+  const filters = (more: Record<string, string | boolean> = {}) => act(() => {
+    useTeamWorkspaceStore.getState().setFilters('dev', 'tasks', {
+      layout: 'board', status: undefined, group: undefined, worktree: undefined, plan: undefined,
+      awaitingHuman: undefined, awaitingAcceptance: undefined, flowStage: undefined, ...more,
+    })
+  })
+  const rowFilters: Array<Record<string, string | boolean>> = [{ group: 'G' }, { worktree: '/work' }, { plan: 'plan-id' },
+    { flowStage: 'review' }, { awaitingHuman: true }, { awaitingAcceptance: true }]
+  for (const filter of rowFilters) {
+    filters({ status: 'done', ...filter })
+    expect(cards(), JSON.stringify(filter)).toEqual([])
+    expect(renderer.root.findAllByProps({ role: 'status' }).some(node => node.children.includes('Loading tasks…'))).toBe(true)
+  }
+  filters({ status: 'done', group: 'G' })
+  act(() => { useTeamWorkspaceStore.getState().setSearch('dev', 'tasks', 'abcd0001') })
+  expect(cards()).toEqual([done])
+  act(() => { useTeamWorkspaceStore.getState().setSearch('dev', 'tasks', '') })
+  act(() => renderer.update(element(projection)))
+  expect(cards()).toEqual([done])
+  filters()
+  act(() => { useTeamWorkspaceStore.getState().setSearch('dev', 'tasks', 'Cancelled fixture') })
+  expect(cards()).toEqual([cancelled])
+})
+
 const summary = (id: string, extra: Partial<TeamTaskSummary> = {}): TeamTaskSummary => ({
   id, teamId: 'team', title: `Task ${id}`, status: 'open', creator: { kind: 'human', sessionId: null }, parentId: null,
   worktree: null, openspecChange: null, revision: 1, direction: `Direction of ${id}`, acceptance: null,

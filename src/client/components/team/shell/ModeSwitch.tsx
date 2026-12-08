@@ -1,6 +1,6 @@
 // The Sessions | Team mode switch (team-workspace-redesign D1) and its
 // attention markers. Team carries the count of human-required attention
-// items of the last team shown (from that team's workspace snapshot, kept
+// items of the last team shown (from that team's attention state, kept
 // subscribed in Sessions mode); Sessions carries a dot when a chat that is
 // not a member of that team waits on the human. An item counts on one side
 // only (MK1–MK3), and each marker names itself for assistive technology
@@ -36,7 +36,7 @@ export function modeMarkers(input: {
 
 /** The markers of `teamKey` from the live stores. */
 export function useModeMarkers(teamKey: string | null, sessions: readonly Session[], repositories: readonly WorkspaceRepository[] | null | undefined) {
-  const attention = useTeamWorkspaceDataStore(state => teamKey ? state.views[teamKey]?.snapshot?.attention : undefined)
+  const attention = useTeamWorkspaceDataStore(state => teamKey ? state.views[teamKey]?.attention : undefined)
   return modeMarkers({ teamKey, attention: attention ?? [], sessions, repositories })
 }
 

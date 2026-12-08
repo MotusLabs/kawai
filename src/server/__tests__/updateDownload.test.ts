@@ -11,7 +11,7 @@ import path from 'node:path'
 import { downloadAndVerify, parseChecksumEntry } from '../updates/updateDownload'
 import type { LatestRelease } from '../updates/releaseFeed'
 
-const TARBALL_NAME = 'agentboard-linux-x64.tar.gz'
+const TARBALL_NAME = 'kawai-linux-x64.tar.gz'
 const TARBALL_URL = `https://example.com/release/${TARBALL_NAME}`
 const SUMS_URL = 'https://example.com/release/SHA256SUMS'
 
@@ -23,12 +23,12 @@ let stagingDir = ''
 let liveRoot = ''
 
 beforeEach(() => {
-  workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agentboard-update-dl-'))
+  workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-update-dl-'))
   stagingDir = path.join(workRoot, 'staging')
   liveRoot = path.join(workRoot, 'live')
   fs.mkdirSync(stagingDir)
   fs.mkdirSync(path.join(liveRoot, 'bin'), { recursive: true })
-  fs.writeFileSync(path.join(liveRoot, 'bin', 'agentboard'), 'old binary')
+  fs.writeFileSync(path.join(liveRoot, 'bin', 'kawai'), 'old binary')
 })
 
 afterEach(() => {
@@ -77,6 +77,40 @@ describe('parseChecksumEntry', () => {
 })
 
 describe('downloadAndVerify', () => {
+  // @covers: app-updates › Update install verifies the tarball before extracting › Kawai tarball is downloaded
+  test('U5: a transition release carrying both names downloads and verifies kawai-linux-x64.tar.gz', async () => {
+    const legacyUrl = 'https://example.com/release/agentboard-linux-x64.tar.gz'
+    const requested: string[] = []
+    const fetchImpl = fetchWith(`${'d'.repeat(64)}  agentboard-linux-x64.tar.gz\n${goodSums}`, tarballBytes)
+    const verified = await downloadAndVerify({
+      release: makeRelease([{ name: 'agentboard-linux-x64.tar.gz', url: legacyUrl }, ...standardAssets]),
+      platform: 'linux-x64',
+      stagingDir,
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        requested.push(String(input))
+        return fetchImpl(input)
+      }) as unknown as typeof fetch,
+    })
+    expect(verified).toEqual({ tarballPath: path.join(stagingDir, TARBALL_NAME), sha256: tarballSha })
+    expect(requested).toEqual([SUMS_URL, TARBALL_URL])
+  })
+
+  test('U5: a release with only the legacy tarball refuses as unverifiable', async () => {
+    let refusal: unknown
+    await downloadAndVerify({
+      release: makeRelease([
+        { name: 'agentboard-linux-x64.tar.gz', url: 'https://example.com/release/agentboard-linux-x64.tar.gz' },
+        { name: 'SHA256SUMS', url: SUMS_URL },
+      ]),
+      platform: 'linux-x64',
+      stagingDir,
+      fetchImpl: fetchWith(goodSums, tarballBytes),
+    }).catch((cause) => { refusal = cause })
+    expect(String((refusal as Error).message)).toMatch(/ERR_UPDATE_CHECKSUM_MISSING[\s\S]*no kawai-linux-x64\.tar\.gz asset/)
+    expect(fs.readdirSync(stagingDir)).toEqual([])
+  })
+
+  // @covers: app-updates › Update install verifies the tarball before extracting › Matching checksum proceeds
   test('a matching checksum stages the tarball and reports its hash', async () => {
     const before = snapshot(liveRoot)
     const verified = await downloadAndVerify({
@@ -93,6 +127,7 @@ describe('downloadAndVerify', () => {
     expect(snapshot(liveRoot)).toEqual(before)
   })
 
+  // @covers: app-updates › Update install verifies the tarball before extracting › Checksum mismatch refuses the update
   test('a checksum mismatch refuses before extract and writes nothing', async () => {
     const before = snapshot(liveRoot)
     const wrongSums = `${'b'.repeat(64)}  ${TARBALL_NAME}\n`
@@ -110,6 +145,7 @@ describe('downloadAndVerify', () => {
     expect(snapshot(liveRoot)).toEqual(before)
   })
 
+  // @covers: app-updates › Update install verifies the tarball before extracting › Missing checksum file refuses the update
   test('a missing checksum file refuses with no fallback', async () => {
     const before = snapshot(liveRoot)
     const release = makeRelease([{ name: TARBALL_NAME, url: TARBALL_URL }])
@@ -126,9 +162,10 @@ describe('downloadAndVerify', () => {
     expect(snapshot(liveRoot)).toEqual(before)
   })
 
+  // @covers: app-updates › Update install verifies the tarball before extracting › Missing checksum file refuses the update
   test('a missing entry for the platform tarball refuses with no fallback', async () => {
     const before = snapshot(liveRoot)
-    const otherPlatformSums = `${'c'.repeat(64)}  agentboard-darwin-arm64.tar.gz\n`
+    const otherPlatformSums = `${'c'.repeat(64)}  kawai-darwin-arm64.tar.gz\n`
     let refusal: unknown
     await downloadAndVerify({
       release: makeRelease(standardAssets),
