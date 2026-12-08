@@ -130,7 +130,7 @@ export function startServer(): void {
 
   // WebSocket connection hub: open sockets plus the broadcast/send primitives
   // every module reaches clients through (see ws/ConnectionHub).
-  const hub = new ConnectionHub()
+  const hub = new ConnectionHub({ wsDeflate: config.wsDeflate })
   const { sockets, broadcast, send } = hub
 
   // Remote session service: poller, host statuses, SSH/tmux control plane,

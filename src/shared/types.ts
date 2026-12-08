@@ -21,7 +21,7 @@ import type { RuleLoadReport, TeamRoutingState } from './routing'
 import type { HumanTaskDetail, TaskDispatchPreview, TaskHandoffKind, TaskStatus, TaskTargetOptions, TeamTask, TeamTaskAssignment, TeamTaskSummary } from './teamTasks'
 import type { ProductStrategy, StrategyDetail, StrategyDraft, StrategyRevision } from './productStrategy'
 import type { ImpactDecision, ImpactDisposition, StrategyImpactDetail } from './strategyImpact'
-import type { TeamWorkspaceSnapshot } from './teamWorkspace'
+import type { AttentionItem, TeamWorkspaceSnapshot } from './teamWorkspace'
 import type { TeamCapacityAnswer } from './teamCapacity'
 import type { PlanClientMessage, PlanServerMessage } from './planMessages'
 import type { WorkspaceMessageEnvelope } from './planWorkspace'
@@ -569,12 +569,11 @@ export type ServerMessage =
       error?: string
       conflict?: StrategyDraft | null
     }
-  // Team workspace (team-workspace 5.1): one authoritative snapshot on open
-  // and reconnect, then full-set replace pushes — unfiltered like the task
-  // snapshot, so the client applies its own filters. The read model owns no
-  // tables (design D1); every set is recomputed from the stores it reads.
-  | ({ type: 'team-workspace-snapshot'; teamPath: string; teamId: string } & TeamWorkspaceSnapshot)
+  // A full workspace open answers with a snapshot, then replace pushes of
+  // that projection. Attention subscriptions receive only their item set.
+  | ({ type: 'team-workspace-snapshot'; teamPath: string; teamId: string; requestId?: string } & TeamWorkspaceSnapshot)
   | ({ type: 'team-workspace'; teamPath: string; teamId: string } & TeamWorkspaceSnapshot)
+  | { type: 'team-workspace-attention'; teamPath: string; teamId: string; attention: AttentionItem[] }
   // The answer to a team default approval save (team-approval-default D4):
   // every outcome carries `teamPath`, a refusal names what was refused.
   | { type: 'team-workspace-approval-default-result'; teamPath: string; ok: true; policy: ChatApprovalPolicy }
@@ -941,7 +940,8 @@ export type ClientMessage =
   | { type: 'strategy-open' | 'strategy-close'; teamPath: string }
   // Team workspace (team-workspace 5.1): the repository-level read model
   // subscription, addressed like every human team view by `teamPath`.
-  | { type: 'team-workspace-open' | 'team-workspace-close'; teamPath: string }
+  | { type: 'team-workspace-open'; teamPath: string; scope?: 'full' | 'attention'; closedRows?: boolean; requestId?: string }
+  | { type: 'team-workspace-close'; teamPath: string }
   // The human sets the team's default approval policy for spawned members
   // (team-approval-default D4); no agent tool reaches it. `policy` is checked
   // on the server, so a bad wire value is refused, never stored.

@@ -18,7 +18,8 @@ import type {
   TeamTaskRow,
   TeamWorkspaceSnapshot,
 } from '../../shared/teamWorkspace'
-import { attentionItemId } from '../../shared/teamWorkspace'
+import { attentionItemId, isClosedTaskStatus } from '../../shared/teamWorkspace'
+import { sessionReferences, workspaceSessionReferenceInput } from '../../shared/sessionReferences'
 import type { OutboundViolationGroup } from '../outbound/service'
 import { requestDetail } from './attentionDetail'
 import { reworkStuckItems, type ReworkStuckFact } from './reworkStuck'
@@ -136,7 +137,7 @@ function acknowledgementBadge(
   revisionsOf: (taskId: string, sessionId: string) => { delivered: number | null; acknowledged: number | null },
 ): TaskAcknowledgementBadge | null {
   const claimant = summary.assignment?.claimedBy
-  if (!claimant || summary.status === 'done' || summary.status === 'cancelled') return null
+  if (!claimant || isClosedTaskStatus(summary.status)) return null
   const { delivered, acknowledged } = revisionsOf(summary.id, claimant)
   if ((acknowledged ?? 0) >= summary.revision) return null
   return { revision: summary.revision, deliveredRevision: delivered, acknowledgedRevision: acknowledged }
@@ -145,7 +146,7 @@ function acknowledgementBadge(
 /** D11's next action for a row, derived from the assignment and result it already read. */
 function taskNextAction(summary: TeamTaskSummary, ownedByExecution: boolean): string {
   const assignment = summary.assignment
-  if (summary.outstandingResult && !summary.outstandingResult.accepted && summary.status !== 'done' && summary.status !== 'cancelled') {
+  if (summary.outstandingResult && !summary.outstandingResult.accepted && !isClosedTaskStatus(summary.status)) {
     if (summary.outstandingResult.reviewVerdict === 'fail') return 'Wait for fixes'
     return ownedByExecution ? 'Wait for Kawai' : 'Accept result'
   }
@@ -353,6 +354,14 @@ export function revisionControlFacts(manager: Pick<ChatSessionManager, 'plans'>,
 export class WorkspaceRead {
   constructor(private readonly manager: ChatSessionManager) {}
 
+  /** Project after the shared read has resolved task names from the directory. */
+  projectFull(snapshot: TeamWorkspaceSnapshot, closedRows: boolean): TeamWorkspaceSnapshot {
+    const tasks = closedRows ? snapshot.tasks : snapshot.tasks.filter(row => !isClosedTaskStatus(row.status))
+    const projection = { ...snapshot, tasks, closedRows }
+    const references = new Set(sessionReferences(workspaceSessionReferenceInput(projection)))
+    return { ...projection, directory: snapshot.directory.filter(entry => references.has(entry.sessionId)) }
+  }
+
   snapshot(team: TeamIdentity): TeamWorkspaceSnapshot {
     const manager = this.manager
     const teamId = team.teamId
@@ -380,7 +389,7 @@ export class WorkspaceRead {
     const ownedByExecution = (taskId: string) => manager.results?.ownedByExecution(taskId) === true
     const pendingAcceptance: PendingAcceptance[] = summaries.flatMap(summary => {
       const result = summary.outstandingResult
-      if (!result || result.accepted || summary.status === 'done' || summary.status === 'cancelled') return []
+      if (!result || result.accepted || isClosedTaskStatus(summary.status)) return []
       if (result.reviewVerdict !== 'fail' && ownedByExecution(summary.id)) return []
       const submittedBy = store.results.get(result.id)?.submittedBy
       // Acceptance follows the closing right, so it awaits the owner (group-mail-task-affinity D7).

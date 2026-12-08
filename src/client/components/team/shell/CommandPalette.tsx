@@ -7,7 +7,7 @@
 // (a typed task id selects that task on Tasks, CP1); Esc closes and the
 // shell returns focus to the trigger (CP2).
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
+import { isClosedTaskStatus, type TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import type { PlanSummary } from '@shared/plans'
 import type { TeamMessage } from '@shared/team'
 import { AREA_LABELS, TEAM_AREAS, type TeamLocation } from '../../../utils/teamLocation'
@@ -25,13 +25,14 @@ export interface PaletteEntry {
 export function paletteEntries(input: {
   teamKey: string
   snapshot: TeamWorkspaceSnapshot | null
+  includeClosed: boolean
   plans: readonly PlanSummary[] | null
   messages: readonly TeamMessage[]
   navigate: (location: TeamLocation) => void
   openChat: (sessionId: string) => void
   newTask: () => void
 }): PaletteEntry[] {
-  const { teamKey, snapshot, plans, messages, navigate, openChat, newTask } = input
+  const { teamKey, snapshot, includeClosed, plans, messages, navigate, openChat, newTask } = input
   const entries: PaletteEntry[] = TEAM_AREAS.map(area => ({
     id: `area:${area}`, kind: 'Area', label: AREA_LABELS[area], keywords: area,
     run: () => navigate(area === 'conversations' ? { teamKey, tab: area, sub: 'threads' } : { teamKey, tab: area }),
@@ -42,6 +43,7 @@ export function paletteEntries(input: {
       run: () => navigate({ teamKey, tab: 'conversations', sub: 'threads' }) },
   )
   for (const row of snapshot?.tasks ?? []) {
+    if (!includeClosed && isClosedTaskStatus(row.status)) continue
     entries.push({ id: `task:${row.id}`, kind: 'Task', label: row.title, keywords: row.id,
       run: () => navigate({ teamKey, tab: 'tasks', id: row.id }) })
   }

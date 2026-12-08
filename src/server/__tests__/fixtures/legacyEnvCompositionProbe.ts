@@ -3,7 +3,7 @@
 // `config.ts` from the environment its parent gives it, then builds the two
 // production consumers bootstrap.ts builds: `RemoteSessionService` (whose
 // poller takes `config.remoteHosts`) and `createWebSocketHandlers` (whose
-// `perMessageDeflate` is `config.wsPerMessageDeflate`). The poller's `start`
+// `perMessageDeflate` is `the hub's resolved mode`). The poller's `start`
 // is replaced so no SSH command runs. It prints one JSON line on stdout.
 import { RemoteSessionPoller } from '../../remoteSessions'
 
@@ -11,6 +11,7 @@ RemoteSessionPoller.prototype.start = function start() {}
 
 const { RemoteSessionService } = await import('../../remote/RemoteSessionService')
 const { createWebSocketHandlers } = await import('../../ws/socketHandlers')
+const { ConnectionHub } = await import('../../ws/ConnectionHub')
 const { config } = await import('../../config')
 
 const remote = new RemoteSessionService({
@@ -19,7 +20,7 @@ const remote = new RemoteSessionService({
   send: () => {},
 })
 const handlers = createWebSocketHandlers({
-  hub: { sockets: new Set(), send: () => {} },
+  hub: new ConnectionHub({ wsDeflate: config.wsDeflate }),
   registry: {},
   remote,
   workspaceCoordinator: {},
@@ -33,6 +34,7 @@ const result = {
   // The local host's own status row is always present; the rest are the
   // poller's hosts.
   remoteHosts: remote.getHostStatuses().map((status) => status.host).filter((host) => host !== config.hostLabel),
+  wsDeflate: config.wsDeflate,
   perMessageDeflate: handlers.perMessageDeflate,
   chatEnvKeys: Object.keys(config.chatProviderEnv).sort(),
 }

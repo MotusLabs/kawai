@@ -1,15 +1,12 @@
-// Team mode through the real App composition (team-workspace-redesign group
-// 1): tables SH (shell mount), M (mode switch), E (entry points), MK (mode
-// switch markers), CP (command palette), RL3, and the team switcher. Every
-// row drives App with its real stores, router, and shells; only the socket,
-// the terminal, and the browser window are doubles, and the socket double
-// records what App sends.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
+// Drive Team mode through App's real router, stores and shells with a fake
+// browser socket and terminal.
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ServerMessage, Session } from '@shared/types'
 import type { TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import Header from '../components/Header'
 import SessionList from '../components/SessionList'
+import { toastManager } from '../components/Toast'
 import { useSessionStore } from '../stores/sessionStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useWorkspaceStore } from '../stores/workspaceStore'
@@ -32,14 +29,15 @@ mock.module('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }))
 
 let sent: Array<Record<string, unknown>> = []
 const subscribers = new Set<(message: ServerMessage) => void>()
+const socket = {
+  sendMessage: (message: Record<string, unknown>) => { sent.push(message) },
+  subscribe: (listener: (message: ServerMessage) => void) => { subscribers.add(listener); return () => { subscribers.delete(listener) } },
+  getConnectionEpoch: () => 0,
+}
 const actualWebSocket = await import('../hooks/useWebSocket')
 mock.module('../hooks/useWebSocket', () => ({
   ...actualWebSocket,
-  useWebSocket: () => ({
-    sendMessage: (message: Record<string, unknown>) => { sent.push(message) },
-    subscribe: (listener: (message: ServerMessage) => void) => { subscribers.add(listener); return () => { subscribers.delete(listener) } },
-    getConnectionEpoch: () => 0,
-  }),
+  useWebSocket: () => socket,
 }))
 
 const { resetTeamLocationForTests, useTeamLocationStore } = await import('../hooks/useTeamLocation')
@@ -357,7 +355,7 @@ describe('E — entry points', () => {
 
 describe('MK — mode switch markers', () => {
   const apply = (attention: TeamWorkspaceSnapshot['attention']) => act(() => {
-    useTeamWorkspaceDataStore.getState().apply({ teamPath: '/proj/main', teamId: 'team', ...teamSnapshot(attention) })
+    useTeamWorkspaceDataStore.getState().apply({ type: 'team-workspace-attention', teamPath: '/proj/main', teamId: 'team', attention })
   })
   // @covers: team-workspace › The mode switch shows where the human is needed › A team approval counts on Team only
   // @covers: team-workspace › The mode switch shows where the human is needed › A solo chat's question marks Sessions
@@ -388,7 +386,7 @@ describe('MK — mode switch markers', () => {
     const opens = sent.filter(message => message.type === 'team-workspace-open')
     const closes = sent.filter(message => message.type === 'team-workspace-close')
     expect(opens.length - closes.length).toBe(1)
-    expect(opens.at(-1)).toEqual({ type: 'team-workspace-open', teamPath: '/proj/main' })
+    expect(opens.at(-1)).toEqual({ type: 'team-workspace-open', teamPath: '/proj/main', scope: 'attention' })
     apply([approvalItem('c2')])
     expect(textOf(one('mode-team-marker'))).toContain('1 item needs you')
   })
@@ -399,7 +397,7 @@ describe('CP — command palette', () => {
     fakeLocation.hash = '#/team/%2Fproj%2Fmain/today'
     mountApp()
     act(() => {
-      useTeamWorkspaceDataStore.getState().apply({ teamPath: '/proj/main', teamId: 'team', ...teamSnapshot([], [{
+      useTeamWorkspaceDataStore.getState().apply({ type: 'team-workspace-snapshot', teamPath: '/proj/main', teamId: 'team', ...teamSnapshot([], [{
         id: 't-42', title: 'Export rows', status: 'open', stage: 'implementing', accountable: null, groupId: null, worktree: null,
         waitingReason: null, needsReevaluation: false, acknowledgement: null, nextAction: null, requiresHuman: false,
         stageSince: '2026-10-14T00:00:00.000Z', reworkRounds: 0, planId: null, reworkStuck: false,
@@ -430,7 +428,43 @@ describe('CP — command palette', () => {
     expect(byTestId('command-palette-option')[1]!.props['aria-selected']).toBe(true)
   })
 })
-
+// @covers: team-workspace › The Sessions-mode marker subscribes to attention only › Entering Team mode loads the full snapshot
+// @covers: team-workspace › The Sessions-mode marker subscribes to attention only › Cached rows wait for the returning full snapshot
+// @covers: team-workspace › The Sessions-mode marker subscribes to attention only › A new approval updates the count live
+// @covers: team-workspace › Full opens correlate their direct snapshots › The pending full open waits for its own reply
+test('OW3/M6: App changes subscription scope and waits for the current full reply', () => {
+  const teamPath = '/proj/main'
+  const wire = (message: ServerMessage) => act(() => { for (const receive of subscribers) receive(message) })
+  const open = () => sent.filter(message => message.type === 'team-workspace-open').at(-1)
+  const full = (requestId: string, attention = [approvalItem('c1')]): ServerMessage => ({
+    type: 'team-workspace-snapshot', teamPath, teamId: 'team', ...teamSnapshot(attention), requestId, closedRows: false,
+  })
+  fakeLocation.hash = '#/team/%2Fproj%2Fmain/today'
+  mountApp()
+  const prior = open()?.requestId as string
+  expect(open()).toEqual({ type: 'team-workspace-open', teamPath, requestId: expect.any(String) })
+  wire(full(prior))
+  act(() => { one('mode-sessions').props.onClick() })
+  expect(open()).toEqual({ type: 'team-workspace-open', teamPath, scope: 'attention' })
+  const attention = [approvalItem('c1'), approvalItem('c2')]
+  const toast = spyOn(toastManager, 'add').mockReturnValue('fixture')
+  try { wire({ type: 'team-workspace-attention', teamPath, teamId: 'team', attention }) } finally { toast.mockRestore() }
+  expect(textOf(one('mode-team-marker'))).toContain('2 items need you')
+  // A plain HTTP LAN page can reopen Team without a secure-context UUID API.
+  const uuid = spyOn(crypto, 'randomUUID').mockImplementation(() => { throw new Error('randomUUID requires a secure context') })
+  try {
+    act(() => { one('mode-team').props.onClick() })
+  } finally { uuid.mockRestore() }
+  const current = open()?.requestId as string
+  expect(current).not.toBe(prior)
+  wire(full(prior))
+  expect(byTestId('today-summary')).toHaveLength(0)
+  wire(full(current, attention))
+  expect(byTestId('today-summary')).toHaveLength(1)
+  act(() => { useTeamLocationStore.getState().navigate(T) })
+  expect(open()).toEqual({ type: 'team-workspace-open', teamPath, closedRows: true, requestId: expect.any(String) })
+  expect(open()?.requestId).not.toBe(current)
+})
 describe('RL3', () => {
   test('RL3: #/team/<key>/mailbox lands on Conversations › Delivery with the Mailbox sections', () => {
     fakeLocation.hash = '#/team/%2Fproj%2Fmain/mailbox'

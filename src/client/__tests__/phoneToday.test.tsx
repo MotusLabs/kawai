@@ -200,7 +200,7 @@ test('N5: another client answering the card before the deadline cancels the send
 test('N5: after the answer view is left, the card leaving the team snapshot cancels the send with a notice', () => {
   const workspace = useTeamWorkspaceDataStore.getState()
   workspace.open('/repo')
-  const frame = (attention: AttentionItem[]) => ({ teamPath: '/repo', teamId: 't', tasks: [], attention, members: [],
+  const frame = (attention: AttentionItem[]) => ({ type: 'team-workspace-snapshot' as const, teamPath: '/repo', teamId: 't', tasks: [], attention, members: [],
     approvalDefault: null, autoRequestedBy: [], directory: [], summary: null as never })
   act(() => { workspace.apply(frame(items)) })
   const renderer = mountToday()

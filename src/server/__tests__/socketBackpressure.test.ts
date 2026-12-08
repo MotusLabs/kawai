@@ -5,6 +5,7 @@ import type { ServerMessage } from '../../shared/types'
 import { SessionRegistry } from '../SessionRegistry'
 import { logger } from '../logger'
 import { ConnectionHub } from '../ws/ConnectionHub'
+import { compressFor } from '../ws/compression'
 import { createServerFetch, createWebSocketHandlers, type WebSocketHandlerDeps } from '../ws/socketHandlers'
 import type { WSData } from '../ws/wsTypes'
 import { openRawWebSocket } from './helpers/rawWebSocket'
@@ -144,7 +145,7 @@ test('B6: an accepted crossing frame leaves the socket open until the first reje
     expect(closeCount()).toBe(0)
     expect(warning.calls()).toEqual([['ws_backpressure_limit', {
       connectionId: 'fake', type: 'pong', bytes: Buffer.byteLength(JSON.stringify(pong)),
-      bufferedAmount: 16 * MiB + 8,
+      bufferedAmount: 16 * MiB + 8, compress: false,
     }]])
     hub.send(ws, { type: 'pong', seq: 43 })
     expect(closeCount()).toBe(1)
@@ -179,7 +180,7 @@ async function waitFor(condition: () => boolean, description: string, ms = 2_500
 // @covers: terminal-streaming › Outbound messages are never silently dropped › Below the limit nothing changes
 // @covers: terminal-streaming › Outbound messages are never silently dropped › Other connections are unaffected
 test('B2, B4–B5, OW5: the production hub closes a stalled Bun client with a contiguous prefix and leaves its sibling open', async () => {
-  const hub = new ConnectionHub(testLimit)
+  const hub = new ConnectionHub({ backpressureLimit: testLimit })
   const warning = captureWarnings()
   const observed: Array<{ before: number; after: number; status: number }> = []
   let burstFinished = false
@@ -283,3 +284,98 @@ test('B2, B4–B5, OW5: the production hub closes a stalled Bun client with a co
     warning.restore()
   }
 }, 12_000)
+
+function errorAtBytes(bytes: number): ServerMessage {
+  const envelope = Buffer.byteLength(JSON.stringify({ type: 'error', message: '' }))
+  const padding = bytes - envelope
+  return { type: 'error', message: 'é'.repeat(Math.floor(padding / 2)) + 'x'.repeat(padding % 2) }
+}
+
+const largeChatSnapshot: Extract<ServerMessage, { type: 'chat-snapshot' }> = {
+  type: 'chat-snapshot', sessionId: 'fixture', profileId: 'default', events: [
+    { type: 'assistant_text', text: 'x'.repeat(500 * 1024), sequence: 1, id: 'text', at: '2026-10-17T00:00:00.000Z', turnId: 'turn', messageId: 'message' },
+  ], pendingRequests: [], status: 'waiting', throughSequence: 1,
+  commands: { status: 'ready', commands: [] }, activity: null, contextUsage: null, model: null, usage: null,
+  workers: [], backgroundTasks: [], notifications: [],
+}
+
+// @covers: terminal-streaming › WebSocket compression applies to large non-terminal messages › Large chat snapshot compressed by default
+// @covers: terminal-streaming › WebSocket compression applies to large non-terminal messages › Compression off by default
+// @covers: terminal-streaming › WebSocket compression applies to large non-terminal messages › The threshold is decided in encoded bytes
+// @covers: terminal-streaming › WebSocket compression applies to large non-terminal messages › Compression enabled explicitly
+// @covers: terminal-streaming › WebSocket compression applies to large non-terminal messages › Compression disabled explicitly
+// @covers: terminal-streaming › WebSocket compression applies to large non-terminal messages › Client without compression support
+// @covers: terminal-streaming › WebSocket compression applies to large non-terminal messages › A client sends a compressed message after negotiation
+test('C1–C6 and OW2: the real Bun send routes pass explicit flags and produce the negotiated frame bits', async () => {
+  const largeOutput: ServerMessage = { ...terminalFrame, data: 'x'.repeat(64 * 1024) }
+  const exact = errorAtBytes(16_384)
+  const under = errorAtBytes(16_383)
+  const small = errorAtBytes(2_048)
+  expect(Buffer.byteLength(JSON.stringify(exact))).toBe(16_384)
+  expect(JSON.stringify(exact).length).toBeLessThan(16_384)
+  expect(Buffer.byteLength(JSON.stringify(under))).toBe(16_383)
+  const ordered = largeChatSnapshot
+  const ready: ServerMessage = { type: 'terminal-ready', sessionId: 'terminal' }
+  const terminalError: ServerMessage = { type: 'terminal-error', sessionId: 'terminal', code: 'ERR_NOT_READY', message: 'x'.repeat(64 * 1024), retryable: true }
+  const expected = [exact, under, exact, small, largeOutput, ordered, ready, terminalError, largeOutput].map(message => JSON.stringify(message))
+  const largeFlags = [true, false, true, false, false, true, false, false, false]
+  for (const [id, mode, offer, negotiated] of [
+    ['C1', 'off', true, false], ['C2', 'large', false, false], ['C2', 'all', false, false],
+    ['C3', 'all', true, true], ['C4–C6', 'large', true, true],
+  ] as const) {
+    const hub = new ConnectionHub({ wsDeflate: mode })
+    const calls: unknown[][] = []
+    const handlers = handlersFor(hub, (ws, command) => {
+      expect(command).toBe('exercise compression')
+      hub.broadcast(exact)
+      hub.broadcast(under)
+      const coalescer = ws.data.outputCoalescer
+      expect(coalescer).not.toBeNull()
+      ws.data.outputCoalescer = null
+      hub.send(ws, exact)
+      hub.send(ws, small)
+      ws.data.outputCoalescer = coalescer
+      hub.send(ws, largeOutput)
+      hub.send(ws, ordered)
+      hub.send(ws, ready)
+      hub.send(ws, terminalError)
+      hub.send(ws, largeOutput)
+    })
+    const server = Bun.serve({
+      hostname: '127.0.0.1', port: 0, fetch: createServerFetch(new Hono()),
+      websocket: { ...handlers, open(ws: Socket) {
+        ws.data.terminal = { dispose: async () => {} } as WSData['terminal']
+        const send = ws.send.bind(ws)
+        ws.send = (...args) => { calls.push(args); return send(...args) }
+        handlers.open(ws)
+      } },
+    })
+    let peer: Awaited<ReturnType<typeof openRawWebSocket>> | undefined
+    try {
+      peer = await openRawWebSocket(server.port!, offer)
+      expect(peer.negotiated, id).toBe(negotiated)
+      await waitFor(() => peer!.frames.some(frame => frame.text.includes('"type":"agent-sessions"')), `${id} initial frames`)
+      const settled = peer.frames.length
+      calls.length = 0
+      peer.send('exercise compression', negotiated)
+      await waitFor(() => peer!.frames.length >= settled + expected.length, `${id} route frames`, 4_000)
+      const policy = mode === 'large' ? largeFlags : expected.map(() => mode === 'all')
+      expect(calls, id).toEqual(expected.map((text, index) => [text, policy[index]]))
+      expect(peer.frames.slice(settled).map(({ text, compressed }) => [text, compressed]), id)
+        .toEqual(expected.map((text, index) => [text, negotiated && policy[index]]))
+    } finally {
+      peer?.destroy()
+      await server.stop(true)
+    }
+  }
+})
+
+test('C4/C6: noneligible routes avoid counting bytes and the short lengths stay plain', () => {
+  const neverMeasure = () => { throw new Error('Unneeded encoded length') }
+  for (const type of ['terminal-output', 'terminal-ready', 'terminal-error', 'terminal-attach'] as const) {
+    expect(compressFor('large', type, neverMeasure)).toBe(false)
+  }
+  for (const size of [0, 1, 2_048, 16_383]) expect(compressFor('large', 'error', () => size)).toBe(false)
+  expect(compressFor('all', 'error', neverMeasure)).toBe(true)
+  expect(compressFor('off', 'error', neverMeasure)).toBe(false)
+})
