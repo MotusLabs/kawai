@@ -85,8 +85,9 @@ and a `releasing` flag. It exports:
   disagreeing on derived state"). The hold decision (D1), the release gate
   (D3), the recipient view (D5) and member release (D5) all call it.
 - `hold`, `cancel(id)`, `take(id)`, `takeAll()`, `discard()`,
-  `beginRelease()`, `shift()`, `endRelease()`, `list()`. Each mutation
-  publishes the full list through one callback (D6).
+  `beginRelease()`, `peek()`, `removeHead(id)`, `endRelease()`, `list()`.
+  `removeHead(id)` removes the first entry only while `id` is still first.
+  Each mutation publishes the full list through one callback (D6).
 
 Ids are server-minted UUIDs. `cancel`/`take` of an id that is not listed
 (already released, already taken) refuses with "That message was already
@@ -132,8 +133,17 @@ release; that mail had already been taken, so running it first is correct.
 
 Release: `beginRelease()`, then a loop over the live list. Before each
 entry the loop stops if urgent direct mail for the session is due and
-deliverable or claimed; otherwise it `shift()`s the first entry and sends
-it through `sendDriverText` with its stored images. The first opens the
+deliverable or claimed. Otherwise it `peek()`s the first entry and
+prepares the driver for it (the start guard and `ensureDriver`) while the
+entry stays listed, so Stop, cancel, take, archive and kill still see it.
+After that await, with no await before the driver call, the loop checks
+that the entry is still first and asks table R's conditions again (before
+the first handoff the status must be `waiting` or `unknown`; no card, no
+claim, no due deliverable or claimed urgent direct mail). If any fails, the
+loop ends and every entry stays held. Otherwise `removeHead(id)` removes
+the entry and the same step calls the driver through `sendDriverText`
+with its stored images. The entry leaves the list only in the step that
+hands it to the driver. The first opens the
 next turn, and later ones take today's path because the driver is now
 active. Sends are awaited one at a time, so admission order equals list
 order, and the list is re-read after each await. A refused send, or a
@@ -163,7 +173,8 @@ today's path).
 - **A server restart** loses the list (memory only). There is no
   reconciliation and no recovery-matrix row, because nothing recovers.
 
-During a running release, Stop takes the entries not yet shifted. Entries
+During a running release, Stop takes the entries not yet handed to the
+driver, including one whose driver is being prepared. Entries
 already handed to the driver follow today's Stop rule ("queued unsent
 messages are discarded"); a send the interrupt withdraws shows the chat
 `error` event with its text, so the text is not lost.
