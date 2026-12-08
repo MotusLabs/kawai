@@ -24,7 +24,7 @@ export async function isWorktreeDirty(worktreePath: string): Promise<boolean> {
 export async function probeWorktreeDirty(worktreePath: string): Promise<boolean | null> {
   const result = await runGitAsync(
     ['--no-optional-locks', '-C', worktreePath, 'status', '--porcelain'],
-    { maxOutputBytes: DIRTY_STATE_MAX_OUTPUT_BYTES }
+    { maxOutputBytes: DIRTY_STATE_MAX_OUTPUT_BYTES, timeoutSignal: 'SIGKILL' }
   )
   if (!result.ok) return null
   return result.stdout.trim().length > 0

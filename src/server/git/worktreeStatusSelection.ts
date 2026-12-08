@@ -3,6 +3,7 @@ import { constants, type BigIntStats } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { deepestPathMatch } from '../../shared/workspace'
+import { ConcurrencyPool } from '../workspace/openspecPool'
 import type { GitWorktreeInfo } from './worktreeList'
 import { probeWorktreeDirty } from './worktreeStatus'
 
@@ -24,6 +25,7 @@ export interface WorktreeStatusRefresh {
 }
 
 const MAX_GITFILE_BYTES = 4096
+const statusPool = new ConcurrencyPool(4)
 
 function inode(stats: BigIntStats): string {
   return `${stats.dev}:${stats.ino}`
@@ -37,7 +39,9 @@ async function readGitfile(file: string): Promise<{ name: string; identity: stri
     const bytes = Buffer.alloc(MAX_GITFILE_BYTES + 1)
     const { bytesRead } = await handle.read(bytes)
     if (bytesRead !== Number(stats.size)) return null
-    const name = /^gitdir: ([^\r\n\0]+)\r?\n?$/.exec(bytes.toString('utf8', 0, bytesRead))?.[1]
+    const contents = bytes.toString('utf8', 0, bytesRead)
+    if (contents.includes('\0')) return null
+    const name = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(contents)?.[1]
     return name ? { name, identity: `${inode(stats)}:${stats.ctimeNs}` } : null
   } finally {
     await handle.close()
@@ -85,7 +89,7 @@ export async function observeWorktreeStatuses(
     if (selected && sameWorktrees && identity !== null && observed && observed.dirty !== null && !selected.has(worktree.path)) {
       return [worktree.path, observed] as const
     }
-    const dirty = await probeWorktreeDirty(worktree.path)
+    const dirty = await statusPool.run(() => probeWorktreeDirty(worktree.path))
     return [worktree.path, { identity, dirty }] as const
   })))
   if (refresh) refresh.current = { listing, worktrees: results }

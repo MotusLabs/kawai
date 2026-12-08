@@ -3,7 +3,7 @@
 // GIT_COMMON_DIR to hook scripts, so the pre-commit test gate (and any server
 // started from a hook) would otherwise resolve every command against the
 // hook's repository instead of the requested working directory.
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -79,6 +79,30 @@ describe('runGitAsync environment hygiene', () => {
       if (previousPath === undefined) delete process.env.PATH
       else process.env.PATH = previousPath
       fs.rmSync(shimDir, { recursive: true, force: true })
+    }
+  })
+
+  // @covers: workspace-navigation › Bound workspace dirty-check dispatch › Output failure before exit retains the slot
+  test('a rejected output read keeps the timeout active through child exit', async () => {
+    const spawn = Bun.spawn
+    let child: ReturnType<typeof Bun.spawn> | undefined
+    const spy = spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: Parameters<typeof Bun.spawn>[1]) => {
+      expect(args).toEqual(['git', 'rev-parse', '--git-dir'])
+      child = spawn(['sleep', '30'], options)
+      Object.defineProperty(child, 'stdout', {
+        value: new ReadableStream({ start(controller) { controller.error(new Error('pipe closed')) } }),
+      })
+      return child
+    }) as typeof Bun.spawn)
+    try {
+      const result = await runGitAsync(['rev-parse', '--git-dir'], { cwd: repoB, timeoutMs: 50 })
+      expect(result.ok).toBe(false)
+      expect(result.exitCode).toBeNull()
+      expect(child?.signalCode).toBe('SIGTERM')
+    } finally {
+      spy.mockRestore()
+      if (child?.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      await child?.exited
     }
   })
 })

@@ -43,3 +43,18 @@ Workspace discovery SHALL derive dirty flags from `git status --porcelain` and p
 - **WHEN** scoped events arrive while a pass is in flight
 - **THEN** a later pass considers the new events
 - **AND** a forced request merged into those events takes precedence and checks all listed worktrees
+
+### Requirement: Bound workspace dirty-check dispatch
+
+Discovery SHALL dispatch selected Git status commands in a shared FIFO with at most four live children across repositories. The timeout starts when the child spawns. A started child holds its slot through exit, including after output read failure or timeout.
+
+#### Scenario: Concurrent repository refresh keeps the live-child cap
+
+- **WHEN** a pass selects more than four status commands across multiple repositories
+- **THEN** no more than four children are live at once, each selected check runs, and discovery publishes the complete pass after the checks settle
+
+#### Scenario: Output failure before exit retains the slot
+
+- **WHEN** a status output read fails while its child is still live
+- **THEN** the timeout remains active and a queued command cannot take that child's slot until it exits
+- **AND** the failed status uses the clean fallback and is checked again on a later rebuild of its repository

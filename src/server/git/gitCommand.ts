@@ -50,11 +50,13 @@ export interface GitCommandResult {
  * Run git asynchronously with a timeout and output bound. Workspace
  * discovery uses this variant so subprocesses never block the event loop:
  * keystrokes, WebSocket traffic, and signal handling keep flowing while git
- * runs. A timeout kills the process; the killed exit resolves as a
- * non-success with exitCode null, matching the sync variant.
+ * runs. The deadline signals the child and the call settles after exit.
  */
-export async function runGitAsync(args: string[], options: GitCommandOptions = {}): Promise<GitCommandResult> {
-  const { cwd, timeoutMs = GIT_TIMEOUT_MS, maxOutputBytes = GIT_MAX_OUTPUT_BYTES, env } = options
+export async function runGitAsync(
+  args: string[],
+  options: GitCommandOptions & { timeoutSignal?: 'SIGTERM' | 'SIGKILL' } = {},
+): Promise<GitCommandResult> {
+  const { cwd, timeoutMs = GIT_TIMEOUT_MS, maxOutputBytes = GIT_MAX_OUTPUT_BYTES, env, timeoutSignal } = options
   let proc: ReturnType<typeof Bun.spawn>
   try {
     proc = Bun.spawn(['git', ...args], {
@@ -68,12 +70,13 @@ export async function runGitAsync(args: string[], options: GitCommandOptions = {
     // Missing cwd, git not installed, or spawn failure — treat as non-success.
     return { ok: false, exitCode: null, stdout: '', stderr: '' }
   }
-  const timer = setTimeout(() => proc.kill(), timeoutMs)
+  const exited = proc.exited
+  const timer = setTimeout(() => proc.kill(timeoutSignal), timeoutMs)
   try {
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout as ReadableStream<Uint8Array>).text(),
       new Response(proc.stderr as ReadableStream<Uint8Array>).text(),
-      proc.exited,
+      exited,
     ])
     return {
       ok: exitCode === 0,
@@ -82,6 +85,9 @@ export async function runGitAsync(args: string[], options: GitCommandOptions = {
       stderr: stderr.length > maxOutputBytes ? stderr.slice(0, maxOutputBytes) : stderr,
     }
   } catch {
+    // A broken output pipe can reject while the child still owns a slot.
+    // Keep its timeout armed until the process has exited.
+    await exited.catch(() => undefined)
     return { ok: false, exitCode: null, stdout: '', stderr: '' }
   } finally {
     clearTimeout(timer)

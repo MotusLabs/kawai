@@ -26,7 +26,9 @@ The existing 30-second callback calls `reconcile` and selects all known reposito
 
 The production witness drives the default coordinator through the real watcher and an injected host for scheduling and watch delivery. A wrapper records all Git argv at the executable boundary and delegates to genuine Git. Direct parity checks bypass the recorder. Measure elapsed time and event-loop delay p99 and maximum on the same disposable cohort, with interleaved base or bypass and candidate passes under comparable load. Exercise a small cohort and one representative of development checkouts with roughly 4–5 thousand tracked files and an ignored dependency directory. Report real status and total Git starts separately for scoped and forced triggers. The earlier owner sample counted children by command. Attribute by trigger only where the trace supports it.
 
-If the forced path still produces launch stalls, measure a bounded dispatcher or an off-thread dispatch option before expanding the slice. Consider the existing FIFO pattern for bounded launch concurrency. Preserve all timer checks and their observable results. A reduction in scoped starts establishes the scoped result. Report the forced-path results separately.
+Discovery queues each selected status call in one shared four-slot FIFO across repositories. The existing OpenSpec pool is separate. Git starts its timeout at spawn. After an output read fails the timer stays armed and the queue holds the slot through child exit. A timeout kills the child and the slot is released after exit. A spawn failure has no child to wait for. The coordinator publishes the complete pass after every selected status has settled.
+
+In the disposable 36-checkout forced comparison, the FIFO ran all 36 checks and reduced event-loop delay p99/max from 186/469 ms to 22/74 ms. Median sweep time rose from 715 to 1,072 ms. The separate scope and timer counts can be compared on the same workload.
 
 ## Acceptance oracles
 
@@ -44,6 +46,7 @@ Let `N` be the number of listed checkouts in a repository. Compare stable dirty 
 | D08 | Scoped status is forced to fail, then recovery on a peer-only scoped pass, then a second peer-only pass | Selected checkout, then peer plus failed checkout, then peer alone | Failure reports clean. Recovery publishes the real dirty flag and the next pass retains it. |
 | D09 | Hold an in-flight pass, request a force and scope in both orders, deliver another scope after the forced pass starts | Full forced sweep, followed by the additional selected scope | Changes from the force and then the later event become visible. |
 | D10 | Warm repository listing fails while a peer repository refreshes, then recover the listing | No status within failed listing and a full sweep on recovery | Prior failed repository marked stale, healthy repository current, and stale indication clears after recovery. |
+| D11 | Force two repositories with six status checks, hold live children, reject one output read and deliver a scope during force | At most four live children across both repos, six forced checks, then the scoped check and the failed check on its repository rebuild | Output failure publishes the clean fallback within the complete forced snapshot after child exit. The next pass recovers that flag and applies the scoped edit. |
 
 For D01 a no-impact watch path is outside known checkout and common-directory scopes, so only ordinary seed resolution is needed. A change under a known checkout can affect status even when its name suggests an ignored file. For D08 choose sibling worktrees so the failed checkout is distinguishable from the scope of the recovery pass.
 
