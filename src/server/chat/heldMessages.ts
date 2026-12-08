@@ -205,8 +205,12 @@ export interface HeldReleaseDeps {
   pendingRequest: (sessionId: string) => boolean
   /** Any mail in the `claimed` state for the session (R7). */
   claimed: (sessionId: string) => boolean
-  /** Urgent direct mail due and deliverable now, or claimed (R9, the loop's stop). */
-  urgentAhead: (sessionId: string) => boolean
+  /**
+   * Urgent direct mail due and deliverable now, or claimed (R9, the loop's
+   * stop). `releaseTurn`: the loop already handed an entry over, so the
+   * session is busy only with its own release's turn.
+   */
+  urgentAhead: (sessionId: string, releaseTurn: boolean) => boolean
   /** Hand one entry to the agent; a refusal resolves `ok: false`. */
   send: (sessionId: string, entry: HeldEntry) => Promise<{ ok: true } | { ok: false; error: string }>
   /** Show a refused or thrown send with the entry's full text (D3). */
@@ -235,19 +239,23 @@ export class HeldRelease {
     if (status !== 'waiting' && status !== 'unknown') return false
     if (this.held.count(sessionId) === 0 || this.held.releasing(sessionId)) return false
     // A failed mail read fails closed: the release waits for the next trigger.
-    return this.read(() => !this.deps.pendingRequest(sessionId) && !this.deps.claimed(sessionId) && !this.deps.urgentAhead(sessionId))
+    return this.read(() => !this.deps.pendingRequest(sessionId) && !this.deps.claimed(sessionId) && !this.deps.urgentAhead(sessionId, false))
   }
 
   private async run(sessionId: string): Promise<void> {
     try {
       // The live list is re-read after every await: entries held meanwhile
       // join this loop, and entries Stop or cancel removed are never sent.
-      while (!this.read(() => this.deps.urgentAhead(sessionId), true)) {
+      // Before the first accepted send the gate's own question is asked; after
+      // it, the session's busy status is this release's turn (D3's stop).
+      let handed = false
+      while (!this.read(() => this.deps.urgentAhead(sessionId, handed), true)) {
         const entry = this.held.shift(sessionId)
         if (!entry) break
         try {
           const outcome = await this.deps.send(sessionId, entry)
-          if (!outcome.ok) this.deps.refused(sessionId, entry, outcome.error)
+          if (outcome.ok) handed = true
+          else this.deps.refused(sessionId, entry, outcome.error)
         } catch (error) {
           this.deps.refused(sessionId, entry, error instanceof Error ? error.message : String(error))
         }

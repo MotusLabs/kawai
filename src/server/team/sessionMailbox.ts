@@ -18,6 +18,7 @@ import { SessionTeams } from './sessionTeams'
 import { TeamMailbox } from './TeamMailbox'
 import { MailboxStore } from './mailboxStore'
 import { MailDispatcher, type MailRecipient, type PassOutcome } from './dispatcher'
+import { urgentDirectDeliverable } from './routing/workerEligibility'
 import { reconcileMailbox, transcriptReceipt, type Receipt } from './receipt'
 import { TaskStore } from './taskStore'
 import { taskOwnerResolver } from './taskOwnerResolver'
@@ -130,6 +131,8 @@ export class SessionMailbox {
      * transaction (I6). The held-message release gate re-reads claims here.
      */
     onMailWrite?: () => void
+    /** The session holds the human's queued messages (chat-held-messages D5): `holdsInput`. */
+    heldInput?: (id: string) => boolean
     /** A team's waiting reasons structurally changed: re-publish its snapshot (D3). */
     onReasonsChange?: (team: string) => void
     /** Routing rules finished loading (start or reload). */
@@ -399,6 +402,7 @@ export class SessionMailbox {
       worktree: worktreeRootOf(record.projectPath),
       parked: this.mailbox.store.parkedBy(id).length > 0,
       contextExhausted: Boolean(record.contextExhausted),
+      heldInput: this.options.heldInput?.(id) ?? false,
       profileId: record.claudeProfileId ?? 'default',
       ...recipientCooldown(this.limits, this.options.homeDir, record.claudeProfileId ?? 'default', record),
     }
@@ -611,19 +615,24 @@ export class SessionMailbox {
 
   /**
    * Urgent direct mail goes before held entries (chat-held-messages D3, R9):
-   * true while urgent direct mail for the session is claimed, or queued, due
-   * and deliverable to it now. Mail the session cannot take now (unavailable,
-   * flagged, cooling, another team) never holds a release back.
+   * true while urgent direct mail for the session is claimed, or queued and
+   * due with the idle urgent direct pass able to deliver it now — the same
+   * `urgentDirectDeliverable` that pass claims by. Mail the pass would not
+   * deliver now (a busy or unknown status, a card, unavailable, flagged,
+   * cooling, another team) never holds a release back. `releaseTurn` is the
+   * release loop's check after it handed an entry over: the session is busy
+   * only with the turn its own release opened, so it is judged idle there,
+   * and the busy urgent path (interrupt, I5) delivers the mail next.
    */
-  urgentAhead(id: string): boolean {
+  urgentAhead(id: string, releaseTurn = false): boolean {
     const store = this.mailbox.store
     if (store.claimsFor(id).some(mail => mail.toKind === 'session' && mail.priority === 'urgent')) return true
     const due = store.urgentDirectFor(id)
     if (due.length === 0) return false
-    const recipient = this.recipient(id)
-    if (!recipient || !recipient.available || recipient.contextExhausted) return false
-    if (Date.parse(recipient.cooldownUntil ?? '') > (this.options.now?.() ?? Date.now())) return false
-    return due.some(mail => mail.teamId === recipient.teamId)
+    const live = this.recipient(id)
+    const recipient = live && releaseTurn ? { ...live, idle: true } : live
+    const now = this.options.now?.() ?? Date.now()
+    return due.some(mail => urgentDirectDeliverable(recipient, mail, now))
   }
 
   /** The session's current claims, as identities a later settle can re-check. */

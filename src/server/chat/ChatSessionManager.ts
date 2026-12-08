@@ -1295,6 +1295,7 @@ export class ChatSessionManager {
       onChange: options.onMailboxChange,
       // Post-commit (I6): a settled claim may open a held release (D3).
       onMailWrite: () => { for (const id of this.held.sessionsWithEntries()) this.heldRelease.maybeRelease(id) },
+      heldInput: id => this.held.holdsInput(id),
       onReasonsChange: options.onWaitingReasonsChange,
       // The router reads the profile's provider plan report (D14: a profile
       // state's usage is its provider's), and the provider view reads its
@@ -1899,7 +1900,7 @@ export class ChatSessionManager {
     status: sessionId => this.records.get(sessionId)?.status,
     pendingRequest: sessionId => this.getPendingRequests(sessionId).length > 0,
     claimed: sessionId => this.teamMail.hasClaims(sessionId),
-    urgentAhead: sessionId => this.teamMail.urgentAhead(sessionId),
+    urgentAhead: (sessionId, releaseTurn) => this.teamMail.urgentAhead(sessionId, releaseTurn),
     send: (sessionId, entry) => this.releaseHeld(sessionId, entry),
     refused: (sessionId, entry, error) => this.heldRefused(sessionId, entry, error),
     onError: error => logger.warn('chat_held_release_read_failed', { error: error instanceof Error ? error.message : String(error) }),

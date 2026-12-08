@@ -100,8 +100,13 @@ export interface HeldHarness {
   send(from: Peer, text: string, extra?: Partial<Extract<ClientMessage, { type: 'chat-send' }>>): Promise<void>
   /** Open a turn with `text` and wait until the session is working. */
   openTurn(from: Peer, text: string): Promise<void>
-  /** End the CLI's current turn, naming every prompt read so far and not yet finished. */
+  /** End the CLI's current turn, naming every prompt read so far and not yet finished; resolves on its completed or interrupted event. */
   endTurn(): Promise<void>
+  /**
+   * The CLI's side of an interrupt: the owed result of the interrupted turn
+   * (its oldest unfinished prompt), then the init that opens the next turn.
+   */
+  settleInterrupted(): Promise<void>
   status(): string | undefined
   /** Apply a status patch through the manager's own patch path (table R's input). */
   patchStatus(status: 'working' | 'waiting' | 'permission' | 'unknown'): void
@@ -113,8 +118,13 @@ export interface HeldHarness {
   close(): Promise<void>
 }
 
-export async function heldHarness(options: { db?: SessionDatabase; dir?: string; imageStore?: ChatImageStore } = {}): Promise<HeldHarness> {
+export async function heldHarness(options: { db?: SessionDatabase; dir?: string; imageStore?: ChatImageStore; groupId?: string } = {}): Promise<HeldHarness> {
   const dir = options.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-held-'))
+  // A plain-directory team; `groupId` adds that group so group mail can route to the session.
+  if (options.groupId) {
+    fs.mkdirSync(path.join(dir, '.kawai/groups'), { recursive: true })
+    fs.writeFileSync(path.join(dir, `.kawai/groups/${options.groupId}.md`), '---\ndescription: Developers\n---\nBuild features')
+  }
   const db = options.db ?? freshTestDatabase(path.join(dir, 'db.sqlite'))
   const clis: ScriptedCli[] = []
   const events: ChatEvent[] = []
@@ -130,9 +140,10 @@ export async function heldHarness(options: { db?: SessionDatabase; dir?: string;
   })
   await manager.whenRestored()
   connections = new ChatConnections(manager)
-  const created = manager.createSession({ projectPath: dir })
+  const created = manager.createSession({ projectPath: dir, ...(options.groupId ? { groupId: options.groupId } : {}) })
   if (!created.ok) throw Error(created.error)
   const sessionId = created.session.id
+  await until(() => manager.teams.teamOf(sessionId) !== undefined)
   let finished = 0
   const conns = connections
   const h: HeldHarness = {
@@ -153,9 +164,19 @@ export async function heldHarness(options: { db?: SessionDatabase; dir?: string;
       const cli = clis.at(-1)!
       const uuids = cli.prompts.slice(finished).map(prompt => String(prompt.uuid))
       finished = cli.prompts.length
-      const completed = events.filter(event => event.type === 'turn_completed').length
+      // An interrupted turn ends as turn_interrupted; any other as turn_completed.
+      const ended = () => events.filter(event => event.type === 'turn_completed' || event.type === 'turn_interrupted').length
+      const before = ended()
       cli.push(resultFor(uuids))
-      await until(() => events.filter(event => event.type === 'turn_completed').length > completed)
+      await until(() => ended() > before)
+      await settle()
+    },
+    settleInterrupted: async () => {
+      const cli = clis.at(-1)!
+      const uuid = String(cli.prompts[finished]!.uuid)
+      finished += 1
+      cli.push(resultFor([uuid]))
+      cli.push(INIT)
       await settle()
     },
     status: () => manager.getSnapshot(sessionId)?.status,

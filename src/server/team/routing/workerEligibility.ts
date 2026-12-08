@@ -70,10 +70,19 @@ export interface MemberFacts {
   worktree?: string
   parked?: boolean
   contextExhausted?: boolean
+  /** Holds the human's queued messages (chat-held-messages D5): busy, with `HELD_INPUT_BUSY` as the detail. */
+  heldInput?: boolean
   profileId?: string
   cooldownUntil?: string | null
   cooldownProvider?: string | null
 }
+
+/**
+ * The busy detail of a member that is idle by status but holds the human's
+ * queued messages (chat-held-messages D5). Only the idle urgent direct pass
+ * looks past it (decision 7); every other path treats the member as busy.
+ */
+export const HELD_INPUT_BUSY = "holds the human's queued messages"
 
 /** The message facts the member causes read. */
 export interface MailFacts {
@@ -106,6 +115,7 @@ export function memberStateCauses(
   } else {
     if (member.pendingRequest) add('pending-card')
     if (!member.idle) add('busy')
+    else if (member.heldInput) add('busy', HELD_INPUT_BUSY)
   }
   if (member.parked) add('parked')
   // A context-exhausted session (chat-context-exhaustion D7) takes no mail.
@@ -119,6 +129,26 @@ export function memberStateCauses(
   if (outsideRole !== null) causes.push(outsideRole)
   if (Date.parse(member.cooldownUntil ?? '') > options.now) add('profile-cooling', member.cooldownProvider ?? undefined)
   return causes
+}
+
+/**
+ * Urgent direct mail can be claimed for `member` and delivered as its next
+ * turn now, without an interrupt (chat-held-messages D3, D5): the one
+ * predicate the idle urgent direct pass claims by and the held-message
+ * release gate defers on, so the gate never waits on mail that pass would not
+ * deliver. It rejects what the direct claim rejects (unavailable, a card, a
+ * flag, an excluded profile, cooling, another team, busy by status) and looks
+ * past one cause only: held input (decision 7). A status other than idle is
+ * never deliverable here.
+ */
+export function urgentDirectDeliverable(
+  member: (MemberFacts & { teamId: string }) | undefined,
+  mail: MailFacts & { teamId: string; priority: string },
+  now: number
+): boolean {
+  if (!member || member.teamId !== mail.teamId || mail.toKind !== 'session' || mail.priority !== 'urgent') return false
+  return memberStateCauses(member, mail, { targetWorktree: null, now, startupFailed: false }).every(cause =>
+    (cause.kind === 'busy' && cause.detail === HELD_INPUT_BUSY) || cause.kind === 'parked' || cause.kind === 'outside-role')
 }
 
 /**

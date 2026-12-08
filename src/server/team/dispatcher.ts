@@ -34,7 +34,7 @@ import type { TeamMessage } from './mailboxStore'
 import { MailboxStore } from './mailboxStore'
 import { messageEnvelope } from './envelope'
 import { memberExclusions, messageExclusions, messageMemberCauses, type MemberExclusion, type MemberExclusionKind } from './memberCauses'
-import { groupPathEligible } from './routing/workerEligibility'
+import { groupPathEligible, urgentDirectDeliverable } from './routing/workerEligibility'
 
 export interface MailRecipient {
   sessionId: string
@@ -51,6 +51,12 @@ export interface MailRecipient {
   parked?: boolean
   /** Flagged context-exhausted (chat-context-exhaustion D7): takes no mail, still counts toward caps. */
   contextExhausted?: boolean
+  /**
+   * Holds the human's queued messages (chat-held-messages D5): busy for normal
+   * and group mail and outside the idle order; urgent direct mail still
+   * reaches it through `urgentDirectDeliverable`.
+   */
+  heldInput?: boolean
   profileId?: string
   /** Direct mail waits for provider recovery; custom group rules may override cooling. */
   cooldownUntil?: string | null
@@ -119,6 +125,8 @@ const longestIdle: GroupRouter = {
 export class MailDispatcher {
   /** Idle order and the time each recipient became idle. */
   private idleSince = new Map<string, { ordinal: number; at: number }>()
+  /** This pass's sessions idle by status but holding the human's queued messages (D5). */
+  private heldIdle: string[] = []
   private ordinal = 0
   /** Held group messages and when to route them again. */
   private holds = new Map<string, number | null>()
@@ -233,8 +241,11 @@ export class MailDispatcher {
     const recipients = this.options.recipients()
     const ids = new Set(recipients.map(row => row.sessionId))
     for (const id of this.idleSince.keys()) if (!ids.has(id)) this.idleSince.delete(id)
+    this.heldIdle = recipients.filter(row => row.idle && row.available && !row.pendingRequest && row.heldInput).map(row => row.sessionId)
     for (const row of recipients) {
-      if (row.idle && row.available && !row.pendingRequest) {
+      // Held input (chat-held-messages D5) keeps a session out of the idle
+      // order, so normal direct and group mail never pick it (I3).
+      if (row.idle && row.available && !row.pendingRequest && !row.heldInput) {
         if (!this.idleSince.has(row.sessionId)) this.idleSince.set(row.sessionId, { ordinal: ++this.ordinal, at: this.now() })
       } else this.idleSince.delete(row.sessionId)
     }
@@ -314,7 +325,7 @@ export class MailDispatcher {
           if (cause.kind === 'unavailable') {
             constraints.push({ kind: 'recipient-unavailable', ...(row.blockedBy ? { detail: row.blockedBy } : {}) })
           } else if (cause.kind === 'pending-card') constraints.push({ kind: 'recipient-pending-request' })
-          else if (cause.kind === 'busy') constraints.push({ kind: 'recipient-busy' })
+          else if (cause.kind === 'busy') constraints.push({ kind: 'recipient-busy', ...(cause.detail ? { detail: cause.detail } : {}) })
           else if (cause.kind === 'context-exhausted') {
             constraints.push({ kind: 'recipient-unavailable', sessionIds: [row.sessionId], detail: 'the recipient\'s context is exhausted' })
           }
@@ -348,8 +359,18 @@ export class MailDispatcher {
     return Date.parse(recipient?.cooldownUntil ?? '') > this.now()
   }
 
+  /**
+   * The idle urgent direct pass's recipients: the idle order, then the rows
+   * idle by status but holding the human's queued messages (D5), which only
+   * urgent direct mail may claim.
+   */
+  private urgentRecipients(): MailRecipient[] {
+    const held = this.heldIdle.flatMap(id => { const row = this.current(id); return row ? [row] : [] })
+    return [...this.idleRecipients(), ...held]
+  }
+
   private async directPass(priority: 'urgent' | 'normal') {
-    for (const row of this.idleRecipients()) {
+    for (const row of priority === 'urgent' ? this.urgentRecipients() : this.idleRecipients()) {
       if (this.cooling(row)) continue
       const message = this.store.nextEligible({ teamId: row.teamId, sessionId: row.sessionId, groupId: null },
         undefined, candidate => candidate.toKind === 'session' && candidate.priority === priority)
@@ -479,7 +500,8 @@ export class MailDispatcher {
         const causes = memberExclusions(current, message, { targetWorktree: this.targetOf(message), now: this.now(), startupFailed: false })
         const has = (kind: MemberExclusionKind) => causes.some(cause => cause.kind === kind)
         if (has('unavailable') || has('pending-card') || has('other-worktree') || has('context-exhausted')) return false
-        if (!interrupt && has('busy')) return false
+        // Busy only from held input still takes urgent direct mail (D5).
+        if (!interrupt && has('busy') && !urgentDirectDeliverable(current, message, this.now())) return false
         if (message.excludedProfile && has('excluded-profile')) return false
         if (message.toKind === 'session' && has('profile-cooling')) return false
         if (message.toKind === 'group' && (current.groupId !== message.toId || (!reserved && has('parked')))) return false
