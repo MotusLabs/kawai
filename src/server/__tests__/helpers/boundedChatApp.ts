@@ -9,7 +9,7 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ChatQueryFactory } from '../../chat/provider/claudeDriverTypes'
 import type { TerminalProxyOptions } from '../../terminal'
 import {
-  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_SIZE, BURST_TEXT, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, INPUT_CHAT,
+  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_SIZE, BURST_TEXT, burstInput, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, INPUT_CHAT,
   LIVE_CHAT, LONG_INPUT, MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, WORKSPACE_CHAT,
 } from './boundedChatFixtures'
 
@@ -134,7 +134,7 @@ const query: ChatQueryFactory = ({ prompt, options, wire }) => {
       for (let i = 0; i < (burst ? BURST_SIZE : 1); i++) {
         const toolCallId = burst ? `live-read-${i}` : 'search-read'
         yield emit({ type: 'assistant', message: {
-          id: `assistant-${i}`, content: [{ type: 'tool_use', id: toolCallId, name: 'Read', input: { item: i } }],
+          id: `assistant-${i}`, content: [{ type: 'tool_use', id: toolCallId, name: 'Read', input: burst ? burstInput(i) : { item: i } }],
         } })
         yield emit({ type: 'user', message: {
           role: 'user', content: [{

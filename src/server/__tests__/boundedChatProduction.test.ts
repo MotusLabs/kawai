@@ -7,12 +7,13 @@ import type { ChatEvent } from '../../shared/chat'
 import type { ClientMessage, ServerMessage } from '../../shared/types'
 import type { SessionSearchResponse } from '../../shared/sessionSearch'
 import {
-  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_SIZE, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, ESCAPED_PREVIEW,
+  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_SIZE, burstInput, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, ESCAPED_PREVIEW,
   INPUT_CHAT, LIVE_CHAT, LONG_INPUT, MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, WORKSPACE_CHAT,
 } from './helpers/boundedChatFixtures'
 
 type Message<K extends ServerMessage['type']> = Extract<ServerMessage, { type: K }>
 type ToolResult = Extract<ChatEvent, { type: 'tool_result' }>
+type ToolCall = Extract<ChatEvent, { type: 'tool_call' }>
 type Frame = { raw: string; message: ServerMessage }
 
 let child: ReturnType<typeof Bun.spawn> | undefined
@@ -67,6 +68,7 @@ const url = (pathname: string) => `http://127.0.0.1:${port}${pathname}`
 const outputUrl = (sessionId: string, eventId: string) =>
   url(`/api/chat/sessions/${encodeURIComponent(sessionId)}/tool-output/${encodeURIComponent(eventId)}`)
 const toolResults = (events: ChatEvent[]) => events.filter((event): event is ToolResult => event.type === 'tool_result')
+const toolCalls = (events: ChatEvent[]) => events.filter((event): event is ToolCall => event.type === 'tool_call')
 
 async function openPeer() {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`)
@@ -112,7 +114,8 @@ async function expectOutput(sessionId: string, eventId: string, original: string
 // @covers: chat-sessions › The full tool output is served byte for byte › Expanding keeps the WebSocket free
 // @covers: chat-sessions › The full tool output is served byte for byte › Another chat's result is not served
 // @covers: chat-sessions › Live chat event batches are bounded in size › A burst of large results is split
-test('OW4, E6, E9: real bootstrap delivers the same preview on overflow, flush, attach and history page, with full output only on HTTP', async () => {
+// @covers: chat-sessions › Large tool call inputs are elided from delivered events › A large input keeps its header
+test('OW4, E6, E9: real bootstrap delivers the same output and input previews on overflow, flush, attach and history page, with full payloads only on HTTP', async () => {
   const watcher = await openPeer()
   watcher.send({ type: 'chat-attach', sessionId: LIVE_CHAT })
   await watcher.wait('chat-snapshot', message => message.sessionId === LIVE_CHAT)
@@ -132,12 +135,28 @@ test('OW4, E6, E9: real bootstrap delivers the same preview on overflow, flush, 
     expect(event.outputElided).toEqual({ totalBytes: 2_000_000 })
   }
   expect(liveFrames.every(frame => Buffer.byteLength(frame.raw) <= 262_144)).toBe(true)
+  // Long call inputs are cut on both live send sites: the overflow send
+  // (first message) and the scheduled flush (last message).
+  const liveCalls = toolCalls(batches.flat())
+  expect(liveCalls.map(event => event.toolCallId)).toEqual(delivered.map(event => event.toolCallId))
+  for (const batch of [batches[0]!, batches.at(-1)!]) expect(toolCalls(batch).length).toBeGreaterThan(0)
+  for (const [i, event] of liveCalls.entries()) {
+    expect(event.input).toEqual({ item: i, content: 'q'.repeat(254) })
+    expect(event.inputElided).toEqual({ totalBytes: Buffer.byteLength(JSON.stringify(burstInput(i))) })
+  }
+  // The raw call inputs alone exceed the window budget; their previews fit.
+  expect(liveCalls.reduce((sum, event) => sum + event.inputElided!.totalBytes, 0)).toBeGreaterThan(512 * 1024)
 
   const fresh = await openPeer()
   fresh.send({ type: 'chat-attach', sessionId: LIVE_CHAT })
   const snapshot = await fresh.wait('chat-snapshot', message => message.sessionId === LIVE_CHAT)
   const seen = toolResults(snapshot.events)
-  expect(seen.length).toBeGreaterThan(0)
+  // Ordinary attach prices the delivered projection, so the whole burst
+  // turn (raw: 800 KB of inputs, 16 MB of escaped outputs) is selected.
+  expect(seen.map(event => event.id)).toEqual(delivered.map(event => event.id))
+  expect(toolCalls(snapshot.events)).toEqual(liveCalls)
+  expect(snapshot.events.some(event => event.type === 'assistant_text' && event.text.length === 250_000)).toBe(true)
+  expect(Buffer.byteLength(JSON.stringify(snapshot.events))).toBeLessThanOrEqual(512 * 1024)
   for (const batch of [batches[0]!, batches.at(-1)!]) {
     expect(toolResults(batch).some(event => seen.some(item => item.id === event.id))).toBe(true)
   }
@@ -176,6 +195,8 @@ test('OW4, E6, E9: real bootstrap delivers the same preview on overflow, flush, 
   const page = await fresh.wait('chat-history-page', message => message.beforeId === boundary.id)
   expect(page.stale).toBeUndefined()
   expect(toolResults(page.events)).toEqual(seen)
+  expect(toolCalls(page.events)).toEqual(liveCalls)
+  expect(page.events.map(event => event.id)).toEqual(snapshot.events.map(event => event.id))
 }, 10_000)
 
 // @covers: chat-sessions › The full tool output is served byte for byte › Reading an archived chat changes nothing
