@@ -3,9 +3,10 @@
 // only, with the unit suite once and no coverage pass; a push to master runs
 // only the coverage job, whose upload survives a failed pass and expires after
 // 7 days. The release build's platform artifacts expire after 1 day, and the
-// runner probe targets local-k8s. Reads the workflow files as YAML; spawns
-// nothing.
-// @reads: .github/workflows/ci.yml, .github/workflows/release.yml, .github/workflows/local-runner-test.yml
+// runner probe targets local-k8s. The release and tag jobs run on hosted
+// runners, and one release job builds the frontend once and cross-compiles
+// all four platforms. Reads the workflow files as YAML; spawns nothing.
+// @reads: .github/workflows/ci.yml, .github/workflows/release.yml, .github/workflows/local-runner-test.yml, .github/workflows/create-release-tag.yml
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -102,5 +103,53 @@ describe('artifact retention and runners', () => {
   // @covers: github-workflows › All jobs run on GitHub-hosted runners › Runner probe targets the local pool
   test('the runner probe requests local-k8s', () => {
     expect(workflowJobs('.github/workflows/local-runner-test.yml').test['runs-on']).toBe('local-k8s')
+  })
+
+  // @covers: github-workflows › All jobs run on GitHub-hosted runners › Release runs on hosted runners
+  test('the release build and publish jobs run on ubuntu-latest', () => {
+    const jobs = workflowJobs('.github/workflows/release.yml')
+    expect(Object.keys(jobs).sort()).toEqual(['build', 'release'])
+    for (const [name, job] of Object.entries(jobs)) expect(job['runs-on'], name).toBe('ubuntu-latest')
+  })
+
+  // @covers: github-workflows › All jobs run on GitHub-hosted runners › Tag creation runs on hosted runners
+  test('the tag job runs on ubuntu-latest', () => {
+    const jobs = workflowJobs('.github/workflows/create-release-tag.yml')
+    expect(Object.keys(jobs)).toEqual(['create-tag'])
+    expect(jobs['create-tag']['runs-on']).toBe('ubuntu-latest')
+  })
+})
+
+describe('release build', () => {
+  const PLATFORMS = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64']
+
+  // @covers: github-workflows › Release binaries cross-compile from a single Linux job › All four platforms build on one runner
+  test('one Linux job cross-compiles and packages all four platforms', () => {
+    const build = workflowJobs('.github/workflows/release.yml').build as Job & { strategy?: unknown }
+    expect(build['runs-on']).toBe('ubuntu-latest')
+    expect(build.strategy).toBeUndefined()
+    const compile = stepNamed(build, 'Build and package all platform binaries').run as string
+    expect(compile).toContain('--compile --target "$target"')
+    for (const platform of PLATFORMS) expect(compile).toContain(`bun-${platform}`)
+    expect(compile).toContain('mv "$artifact" "package/$artifact/bin/kawai"')
+    expect(compile).toContain('cp -r dist/client "package/$artifact/dist/client"')
+    for (const platform of PLATFORMS) {
+      const upload = stepNamed(build, `Upload kawai-${platform}`).with as Record<string, unknown>
+      expect(upload.name).toBe(`kawai-${platform}`)
+      expect(upload.path).toBe(`package/kawai-${platform}/`)
+    }
+  })
+
+  // @covers: github-workflows › Release binaries cross-compile from a single Linux job › Frontend is built once
+  test('the frontend is built once, before the platform loop reuses it', () => {
+    const build = workflowJobs('.github/workflows/release.yml').build
+    const frontendSteps = stepsRunning({ build }, 'bun run build')
+    expect(frontendSteps).toHaveLength(1)
+    const names = build.steps.map((step) => step.name)
+    expect(names.indexOf('Build frontend')).toBeGreaterThanOrEqual(0)
+    expect(names.indexOf('Build frontend')).toBeLessThan(names.indexOf('Build and package all platform binaries'))
+    const compile = stepNamed(build, 'Build and package all platform binaries').run as string
+    expect(compile).not.toContain('vite build')
+    expect(compile).not.toContain('bun run build')
   })
 })
