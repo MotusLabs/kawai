@@ -255,3 +255,71 @@ describe('a refused Queue send keeps its text (D1, H10)', () => {
     expect(h.sent.filter(m => m.type === 'chat-send')).toEqual([{ type: 'chat-send', sessionId: 'chat-1', text: 'now text', delivery: 'now' }])
   })
 })
+
+// F6: the remote plain-HTTP UI is not a secure context, so `crypto.randomUUID`
+// is absent there. Correlated sends must still emit their frame.
+describe('without crypto.randomUUID (non-secure context)', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  const own = Object.getOwnPropertyDescriptor(crypto, 'randomUUID')
+  beforeEach(() => { Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true, writable: true }) })
+  afterEach(() => {
+    if (own) Object.defineProperty(crypto, 'randomUUID', own)
+    else delete (crypto as { randomUUID?: unknown }).randomUUID
+  })
+  const frames = (sent: ClientMessage[]) => sent.filter((m): m is Extract<ClientMessage, { type: 'chat-send' }> => m.type === 'chat-send')
+
+  test('the stub hides randomUUID for the duration of each test', () => {
+    expect(typeof crypto.randomUUID).toBe('undefined')
+  })
+
+  test('idle Send, idle Enter, working Enter and working Queue each emit one correlated when-idle frame', () => {
+    const idle = render('waiting')
+    // The primary button is the form's submit button: its click submits the form.
+    expect(buttons(idle.root)).toContain('Send')
+    idle.type('idle send'); idle.submit()
+    idle.type('idle enter'); idle.key('Enter')
+    const idleFrames = frames(idle.sent)
+    act(() => renderer!.unmount()); renderer = undefined
+    const working = render('working')
+    working.type('working enter'); working.key('Enter')
+    expect(buttons(working.root)).toContain('Queue')
+    working.type('working queue'); working.submit()
+    const all = [...idleFrames, ...frames(working.sent)]
+    expect(all.map(m => ({ text: m.text, delivery: m.delivery }))).toEqual([
+      { text: 'idle send', delivery: 'when-idle' },
+      { text: 'idle enter', delivery: 'when-idle' },
+      { text: 'working enter', delivery: 'when-idle' },
+      { text: 'working queue', delivery: 'when-idle' },
+    ])
+    for (const m of all) expect(m.requestId).toMatch(UUID)
+    expect(new Set(all.map(m => m.requestId)).size).toBe(4)
+  })
+
+  test('a correlated refusal still returns the text to the draft', () => {
+    const h = render('working')
+    h.type('queued'); h.submit()
+    h.type('typed since')
+    routeError({ type: 'error', message: 'refused', sessionId: 'chat-1', requestId: frames(h.sent)[0]!.requestId })
+    expect(useChatStore.getState().drafts['chat-1']).toBe('typed since\n\nqueued')
+  })
+
+  test('Ctrl+Enter still sends an uncorrelated now frame', () => {
+    const h = render('working')
+    h.type('now text'); h.key('Enter', { ctrlKey: true })
+    expect(frames(h.sent)).toEqual([{ type: 'chat-send', sessionId: 'chat-1', text: 'now text', delivery: 'now' }])
+  })
+
+  test('a returned image comes back to the draft and sends without an upload', async () => {
+    route({ type: 'chat-held-returned', sessionId: 'chat-1', entries: [entry('h1', 'one', [imageRef(1)])] })
+    expect(useChatImageDrafts.getState().drafts['chat-1']!.map(image => image.clientId)).toEqual([expect.stringMatching(UUID)])
+    const sent: ClientMessage[] = [], fetched: string[] = []
+    await submitImageDraft({
+      sessionId: 'chat-1', text: 'one', scope: null, send: m => sent.push(m), connected: () => true,
+      fetch: (async (url: string) => { fetched.push(url); return Response.json({}) }) as unknown as typeof fetch,
+      delivery: 'when-idle',
+    })
+    expect(fetched).toEqual([])
+    expect(frames(sent)).toHaveLength(1)
+    expect(frames(sent)[0]!.requestId).toMatch(UUID)
+  })
+})

@@ -7,6 +7,21 @@ import { create } from 'zustand'
 import { CHAT_IMAGE_MAX_BYTES, CHAT_IMAGE_MAX_COUNT, CHAT_IMAGE_TYPES, chatImageUrl, type ChatImage } from '@shared/chatImages'
 import type { CapturedWorkspaceScope } from './planWorkspaceScopeStore'
 
+/**
+ * A client correlation or draft id. `crypto.randomUUID` exists only in a
+ * secure context, so the remote plain-HTTP UI (README, "Remote access")
+ * lacks it; `getRandomValues` exists in every context and yields the same
+ * version-4 shape.
+ */
+export function newClientId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 export type DraftImage =
   | { clientId: string; file: File; url: string; uploaded?: ChatImage; stored?: undefined }
   | { clientId: string; file?: undefined; url: string; uploaded: ChatImage; stored: true }
@@ -59,7 +74,7 @@ export const useChatImageDrafts = create<ImageDraftState>((set, get) => ({
     }
     const added = files.map(file => {
       const url = URL.createObjectURL(file); urls.add(url)
-      return { clientId: crypto.randomUUID(), file, url }
+      return { clientId: newClientId(), file, url }
     })
     get().replace(id, [...current, ...added]); get().error(id)
   },
@@ -68,7 +83,7 @@ export const useChatImageDrafts = create<ImageDraftState>((set, get) => ({
     const current = get().drafts[id] ?? EMPTY_DRAFT_IMAGES
     const room = Math.max(0, CHAT_IMAGE_MAX_COUNT - current.length)
     const kept = images.slice(0, room).map(image => ({
-      clientId: crypto.randomUUID(), url: chatImageUrl(id, image.id), uploaded: image, stored: true as const,
+      clientId: newClientId(), url: chatImageUrl(id, image.id), uploaded: image, stored: true as const,
     }))
     if (kept.length) get().replace(id, [...current, ...kept])
     const dropped = images.length - kept.length

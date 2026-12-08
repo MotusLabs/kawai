@@ -64,7 +64,7 @@ import { AsideRow } from './ChatRow'
 import { agentLabelOf } from './transcriptLayout'
 import { useHistoryAnchor } from './useHistoryAnchor'
 import { useRevealRow } from './useRevealRow'
-import { useChatImageDrafts } from '../../stores/chatImageDrafts'
+import { newClientId, useChatImageDrafts } from '../../stores/chatImageDrafts'
 import { submitImageDraft, trackQueuedTextSend } from '../../stores/chatImageSends'
 
 const EMPTY = emptyTranscript()
@@ -234,7 +234,7 @@ export default function ChatSurface({
     // A text `when-idle` send is correlated too (chat-held-messages D1): its
     // refusal returns the text to the draft (chatImageSends). Delivery-less
     // and `now` sends keep today's frame.
-    const requestId = scope ? crypto.randomUUID() : delivery === 'when-idle' ? trackQueuedTextSend(session.id, trimmed) : undefined
+    const requestId = scope ? newClientId() : delivery === 'when-idle' ? trackQueuedTextSend(session.id, trimmed) : undefined
     // The entry starts LIVE (ineligible): recovery (pendingSendRecovery)
     // cannot pull it back through the composer's post-submit clear — only a
     // connection drop makes an outstanding entry recoverable.

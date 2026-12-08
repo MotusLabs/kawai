@@ -5,7 +5,7 @@
 import type { ChatSendDelivery, SendClientMessage, ServerMessage } from '@shared/types'
 import { isChatImageId, type ChatImage } from '@shared/chatImages'
 import { useChatStore } from './chatStore'
-import { useChatImageDrafts, type ImageSendAttempt } from './chatImageDrafts'
+import { newClientId, useChatImageDrafts, type ImageSendAttempt } from './chatImageDrafts'
 import { usePlanWorkspaceScopeStore, type CapturedWorkspaceScope } from './planWorkspaceScopeStore'
 
 export async function submitImageDraft(input: {
@@ -19,7 +19,7 @@ export async function submitImageDraft(input: {
   const revision = state.revisions[input.sessionId] ?? 0
   if (!images.length || Object.values(state.attempts).some(p => p.sessionId === input.sessionId && p.revision === revision && ['uploading', 'awaiting-result'].includes(p.state))) return
   const attempt: ImageSendAttempt = {
-    requestId: crypto.randomUUID(), sessionId: input.sessionId, revision,
+    requestId: newClientId(), sessionId: input.sessionId, revision,
     text: input.text, images: [...images], scope: input.scope, state: 'uploading',
   }
   state.attempt(attempt); state.error(input.sessionId)
@@ -76,7 +76,7 @@ const queuedTextSends = new Map<string, { sessionId: string; text: string }>()
 
 /** Correlate one text `when-idle` send; returns the requestId to send with it. */
 export function trackQueuedTextSend(sessionId: string, text: string): string {
-  const requestId = crypto.randomUUID()
+  const requestId = newClientId()
   queuedTextSends.set(requestId, { sessionId, text })
   return requestId
 }
