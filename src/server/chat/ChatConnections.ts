@@ -58,7 +58,7 @@ import { MetricsConnections } from '../metrics/metricsConnections'
 import { isWorkflowCommand } from '../metrics/workflow/workflowCommands'
 import type { TeamMessage } from '../../shared/team'
 import { chatImageSendError } from '../../shared/chatImages'
-import { elideToolOutput } from './toolOutputElision'
+import { elideToolEvent } from './toolOutputElision'
 
 /** Frames per debug page reply. */
 export const CHAT_DEBUG_PAGE_SIZE = 200
@@ -320,7 +320,7 @@ export class ChatConnections {
 
   publish(sessionId: string, event: ChatEvent): void {
     if (!this.subscriptions.size) return
-    const delivered = elideToolOutput(event)
+    const delivered = elideToolEvent(event)
     const eventBytes = Buffer.byteLength(JSON.stringify(delivered))
     const envelopeBytes = Buffer.byteLength(JSON.stringify({ type: 'chat-events', sessionId, events: [] }))
     for (const [connection, sessions] of this.subscriptions) {

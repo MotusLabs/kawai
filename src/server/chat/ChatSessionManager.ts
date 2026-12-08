@@ -61,7 +61,7 @@ import { createChatDriver, type ChatDriverSharedOptions } from './provider/creat
 import type { ChatAgentDriver, ChatRuntime, ChatSendOutcome } from './provider/driver'
 import { chatAuthErrorMessage, hasClaudeAuth, hasClaudeAuthIn } from './chatAuth'
 import { historyWindow } from './historyWindow'
-import { elideToolOutput } from './toolOutputElision'
+import { elideToolEvent, type ToolOutputDocument } from './toolOutputElision'
 import {
   ClaudeExecutableError,
   ensureClaudeExecutable,
@@ -1716,8 +1716,12 @@ export class ChatSessionManager {
     return { events: [...replay.events, ...live], readable: true }
   }
 
-  /** Read an exact result ID in this chat, using transient replay when cold. */
-  async getToolOutput(sessionId: string, eventId: string): Promise<string | null> {
+  /**
+   * The full stored payload of one tool event of this chat (bounded-chat-snapshot
+   * D3), using transient replay when cold: a result's output as text, a call's
+   * input as its JSON serialization. Null for any other id or event kind.
+   */
+  async getToolOutput(sessionId: string, eventId: string): Promise<ToolOutputDocument | null> {
     await this.whenRestored()
     if (!this.records.has(sessionId)) return null
     const find = (event: ChatEvent) => event.id === eventId
@@ -1729,7 +1733,11 @@ export class ChatSessionManager {
     const event = currentMemo
       ? currentMemo.find(find) ?? this.liveEvents.get(sessionId)?.find(find)
       : replay?.events.find(find)
-    return event?.type === 'tool_result' ? event.output : null
+    if (event?.type === 'tool_result') return { kind: 'text', body: event.output }
+    if (event?.type !== 'tool_call') return null
+    // A call replayed without its input has no document to serve; a stored null is JSON null.
+    const body = JSON.stringify(event.input) as string | undefined
+    return body === undefined ? null : { kind: 'json', body }
   }
 
   /** Paused state last pushed per session. */
@@ -2206,7 +2214,7 @@ export class ChatSessionManager {
       const stored = this.planWorkspaceContext.contextOf(sessionId, event.messageUuid)
       if (stored) return { ...event, workspaceContext: stored.context }
     }
-    return elideToolOutput(event)
+    return elideToolEvent(event)
   }
 
   /**

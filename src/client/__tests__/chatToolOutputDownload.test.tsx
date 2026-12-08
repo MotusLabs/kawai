@@ -289,3 +289,53 @@ test('E20, W18: a standalone result marks its missing call until older history p
   expect(output()).toBe(preview)
   expect(useChatStore.getState().sessions[sessionA]!.events.map(event => event.id)).toEqual([call.id, late.id])
 })
+
+// @covers: chat-sessions › Large tool call inputs are elided from delivered events › The full input on request
+test('E27: expanding an elided call adopts only its whole JSON input and keeps the header; short or invalid bodies keep the cut input with Retry', async () => {
+  const fullInput = { command: 'ls -la /tmp/x', content: 'a'.repeat(10_000) }
+  const body = encoder.encode(JSON.stringify(fullInput))
+  const cutInput = { command: 'ls -la /tmp/x', content: 'a'.repeat(254) }
+  const call: ChatEvent = {
+    turnId: 'turn', at: '2026-10-17T00:00:00Z', sequence: 0, toolCallId: 'call',
+    type: 'tool_call', id: 'call:/input', tool: 'Bash', input: cutInput,
+    inputElided: { totalBytes: body.byteLength },
+  }
+  const requests: Array<{ url: unknown; signal: AbortSignal; resolve: (response: Response) => void }> = []
+  const spy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(
+    (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal)
+      const response = Promise.withResolvers<Response>()
+      requests.push({ url: input, signal: init!.signal!, resolve: response.resolve })
+      return response.promise
+    },
+    { preconnect: () => { throw new Error('Unexpected preconnect') } },
+  ))
+  restoreFetch = () => spy.mockRestore()
+  const shown = () => details().findAllByType('pre').at(-1)?.children.join('')
+  const header = () => textOf(details().findByType('summary'))
+  const replies = [
+    { id: 'whole body', reply: () => new Response(body), expected: JSON.stringify(fullInput, null, 2) },
+    { id: 'one byte short', reply: () => new Response(body.slice(0, -1)), expected: JSON.stringify(cutInput, null, 2), retry: true },
+    { id: 'not JSON at the full length', reply: () => new Response('x'.repeat(body.byteLength)),
+      expected: JSON.stringify(cutInput, null, 2), retry: true },
+  ]
+  for (const row of replies) {
+    const index = requests.length
+    act(() => { renderer = TestRenderer.create(<ChatMessages events={[call]} sessionId={sessionA} />) })
+    const before = header()
+    expect(before, row.id).toContain('ls -la /tmp/x')
+    expect(before, row.id).toContain(`Input shortened — ${Math.ceil(body.byteLength / 1024)} KB total`)
+    expect(shown(), row.id).toBe(JSON.stringify(cutInput, null, 2))
+    expect(requests, row.id).toHaveLength(index)
+    toggle(true)
+    expect(requests, row.id).toHaveLength(index + 1)
+    expect(requests[index]!.url).toBe(`/api/chat/sessions/${encodeURIComponent(sessionA)}/tool-output/${encodeURIComponent('call:/input')}`)
+    await act(async () => { requests[index]!.resolve(row.reply()) })
+    expect(shown(), row.id).toBe(row.expected)
+    expect(header(), row.id).toBe(before)
+    const retry = details().findAllByType('button').filter(button => textOf(button) === 'Retry')
+    expect(retry, row.id).toHaveLength(row.retry ? 1 : 0)
+    act(() => renderer!.unmount())
+    renderer = undefined
+  }
+})

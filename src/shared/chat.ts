@@ -223,7 +223,13 @@ export type ChatEvent =
     })
   | (ChatAssistantEventBase & { type: 'assistant_text'; text: string })
   | (ChatAssistantEventBase & { type: 'assistant_delta'; delta: string })
-  | (ChatToolEventBase & { type: 'tool_call'; tool: string; input: unknown })
+  | (ChatToolEventBase & {
+      type: 'tool_call'
+      tool: string
+      input: unknown
+      /** Delivery preview metadata: long string values were cut. Stored and replayed events keep the original input. */
+      inputElided?: { totalBytes: number }
+    })
   | (ChatToolEventBase & {
       type: 'tool_result'
       output: string

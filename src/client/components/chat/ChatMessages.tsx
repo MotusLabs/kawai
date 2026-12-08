@@ -38,8 +38,9 @@ type ToolResult = Extract<ChatEvent, { type: 'tool_result' }>
  * The chevron and label share one line (see `.chat-summary`); only the detail
  * ellipsizes, with the full value on hover.
  */
-function SummaryLabel({ label, detail, failed = false, shortenedBytes, missingCall }: {
-  label: string; detail: string | null; failed?: boolean; shortenedBytes?: number; missingCall?: boolean
+function SummaryLabel({ label, detail, failed = false, shortenedBytes, inputShortenedBytes, missingCall }: {
+  label: string; detail: string | null; failed?: boolean; shortenedBytes?: number
+  inputShortenedBytes?: number; missingCall?: boolean
 }) {
   return <summary className="chat-summary">
     <span className="shrink-0">{label}</span>
@@ -50,6 +51,9 @@ function SummaryLabel({ label, detail, failed = false, shortenedBytes, missingCa
     </>}
     {failed && <span className="shrink-0 text-chat-danger" aria-label="Tool failed">✗</span>}
     {missingCall && <span className="ml-2 text-muted">Call not loaded</span>}
+    {inputShortenedBytes !== undefined && <span className="ml-2 text-muted">
+      Input shortened — {Math.ceil(inputShortenedBytes / 1024)} KB total
+    </span>}
     {shortenedBytes !== undefined && <span className="ml-2 text-muted">
       Output shortened — {Math.ceil(shortenedBytes / 1024)} KB total
     </span>}
@@ -183,12 +187,11 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
       case 'tool_call': {
         const detail = toolCallDetail(event.tool, event.input, projectPath)
         const card = <ToolResultCard key={JSON.stringify([sessionId, event.id])}
-          anchor={`tool:${event.toolCallId}`} sessionId={sessionId} result={result}
+          anchor={`tool:${event.toolCallId}`} sessionId={sessionId} call={event} result={result}
           className="border-l-2 border-border px-3 text-chat-meta text-secondary"
           summary={<SummaryLabel label={event.tool} detail={detail} failed={result?.isError}
-            shortenedBytes={result?.outputElided?.totalBytes} />}>
-          <pre className="mt-2 overflow-auto whitespace-pre-wrap">{JSON.stringify(event.input, null, 2)}</pre>
-        </ToolResultCard>
+            inputShortenedBytes={event.inputElided?.totalBytes}
+            shortenedBytes={result?.outputElided?.totalBytes} />} />
         if (sessionId === undefined || (event.tool !== 'Agent' && event.tool !== 'Task')) {
           // A backgrounded Bash or Monitor joins the task roster by its call
           // id (background tasks D2); everything else stays the plain card.

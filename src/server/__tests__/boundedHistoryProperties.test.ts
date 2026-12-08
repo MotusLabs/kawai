@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import type { ChatEvent } from '../../shared/chat'
 import type { WorkspaceMessageContext } from '../../shared/planWorkspace'
 import { historyWindow, type HistoryWindowOptions } from '../chat/historyWindow'
-import { elideToolOutput } from '../chat/toolOutputElision'
+import { elideToolEvent } from '../chat/toolOutputElision'
 import { propertyCases } from './helpers/propertyCases'
 
 const SEED = 0x5eed
@@ -62,15 +62,20 @@ function generate(draw: ReturnType<typeof seeded>, caseIndex: number) {
         ? { ...base(), type: 'assistant_text', messageId, text: content }
         : { ...base(), type: 'assistant_delta', messageId, delta: content }))
     }
-    const pair = (input: string, scalar: string, count: number, scalarBytes: number, jsonBytes: number) => {
+    const pair = (input: unknown, scalar: string, count: number, scalarBytes: number, jsonBytes: number) => {
       const toolCallId = `tool-${turn}-${id}`
       const call: ChatEvent = { ...base(), type: 'tool_call', toolCallId, tool: 'Read', input }
       const output: ChatEvent = { ...base(), type: 'tool_result', toolCallId, output: scalar.repeat(count) }
-      const keep = Math.floor(65_534 / jsonBytes)
+      const keep = Math.floor(2_046 / jsonBytes)
       const preview = count <= keep ? output : {
         ...output, output: scalar.repeat(keep), outputElided: { totalBytes: count * scalarBytes },
       }
-      append([call, output], [call, preview])
+      // A long ASCII string input is cut to 254 characters (256 serialized bytes).
+      const inputBytes = Buffer.byteLength(JSON.stringify(input))
+      const shownCall = typeof input === 'string' && inputBytes > 2_048
+        ? { ...call, input: input.slice(0, 254), inputElided: { totalBytes: inputBytes } }
+        : call
+      append([call, output], [shownCall, preview])
     }
     if (includeCrossTurnPair && turn === 0) {
       // At the end of this unit the call has no result yet. The later
@@ -80,7 +85,8 @@ function generate(draw: ReturnType<typeof seeded>, caseIndex: number) {
       append([{ ...base(), type: 'tool_result', toolCallId: 'cross-turn', output: 'late result' }])
       if (remaining > 0) text(remaining, 'recent')
     } else if (forcePairCut) {
-      pair('c'.repeat(40 * KiB), 'a', 20 * KiB, 1, 1)
+      // 60 KiB of short input values: no value needs a cut, so the call is priced whole.
+      pair(Object.fromEntries(Array.from({ length: 3_000 }, (_, key) => [`k${key}`, 'c'.repeat(12)])), 'a', 20 * KiB, 1, 1)
       text(1, 't'.repeat(460 * KiB))
     } else if (forceDecoratedCut) {
       message('t'.repeat(300 * KiB), true)
@@ -96,7 +102,7 @@ function generate(draw: ReturnType<typeof seeded>, caseIndex: number) {
         if (kind <= 2 && remaining >= 2) {
           const [scalar, canonicalBytes, jsonBytes] = [['a', 1, 1], ['€', 3, 3], ['\u0001', 1, 6], ['😀', 4, 4]][draw(4)]! as [string, number, number]
           const length = draw(9) < 2 ? Math.floor(draw(700 * KiB + 1) / canonicalBytes) : draw(800)
-          pair('', scalar, length, canonicalBytes, jsonBytes)
+          pair(draw(4) === 0 ? 'i'.repeat(2_000 + draw(4_000)) : '', scalar, length, canonicalBytes, jsonBytes)
         } else if (kind === 3) {
           // An unmatched call holds the rest of the turn in this one part.
           const toolCallId = `cancelled-${turn}`
@@ -120,7 +126,7 @@ function generate(draw: ReturnType<typeof seeded>, caseIndex: number) {
 
 function project(event: ChatEvent): ChatEvent {
   if (event.type === 'user_message' && event.messageUuid) return { ...event, workspaceContext: context }
-  return elideToolOutput(event)
+  return elideToolEvent(event)
 }
 
 function fits(events: ChatEvent[]): boolean {
@@ -169,7 +175,7 @@ function checkWindow(raw: ChatEvent[], window: ReturnType<typeof historyWindow>,
     if (event.type === 'tool_result') {
       const stored = canonical.get(event.id)!
       if (stored.type !== 'tool_result') throw new Error('Invalid property fixture')
-      expect(Buffer.byteLength(JSON.stringify(event.output)), label).toBeLessThanOrEqual(65_536)
+      expect(Buffer.byteLength(JSON.stringify(event.output)), label).toBeLessThanOrEqual(2_048)
       expect(event.outputElided, label).toEqual(event.output === stored.output
         ? undefined : { totalBytes: Buffer.byteLength(stored.output) })
     }

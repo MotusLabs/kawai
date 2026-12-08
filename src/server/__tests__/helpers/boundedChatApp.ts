@@ -9,8 +9,8 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ChatQueryFactory } from '../../chat/provider/claudeDriverTypes'
 import type { TerminalProxyOptions } from '../../terminal'
 import {
-  ARCHIVED_CHAT, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, LIVE_CHAT, MISSING_CHAT,
-  PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, WORKSPACE_CHAT,
+  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_SIZE, BURST_TEXT, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, INPUT_CHAT,
+  LIVE_CHAT, LONG_INPUT, MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, WORKSPACE_CHAT,
 } from './boundedChatFixtures'
 
 const root = process.argv[2]
@@ -41,6 +41,7 @@ seed(WORKSPACE_CHAT, 'Workspace fixture', 'workspace-fixture', true)
 seed(BUSY_CHAT, 'Busy fixture', 'busy-fixture', true)
 seed(COLD_CWD_CHAT, 'Cold cwd fixture', 'cold-cwd-fixture', true)
 seed(PAIRED_CHAT, 'Cross-turn pair fixture', 'paired-fixture', true)
+seed(INPUT_CHAT, 'Tool input fixture', 'input-fixture', true)
 writeFileSync(path.join(transcripts, 'archive-fixture.jsonl'), REPLAY_OUTPUTS.flatMap((output, index) => [
   { type: 'user', uuid: `prompt-${index}`, timestamp: now, message: { role: 'user', content: 'fixture prompt' } },
   { type: 'assistant', uuid: `call-${index}`, timestamp: now, message: {
@@ -88,6 +89,28 @@ writeFileSync(path.join(transcripts, 'paired-fixture.jsonl'), [
   } },
   { type: 'user', uuid: 'paired-held', timestamp: now, message: { role: 'user', content: 'held boundary' } },
 ].map(event => JSON.stringify(event)).join('\n') + '\n')
+// Turn a: an elided call and a call with no stored input, both answered.
+// Turn b: an unmatched 2 MB Write whose replay raises an approval card.
+// Turn c: a small newest turn, so turn b is reached by a page.
+const assistantCall = (uuid: string, id: string, name: string, input?: unknown) => ({
+  type: 'assistant', uuid, timestamp: now, message: {
+    id: `${uuid}-message`, role: 'assistant',
+    content: [{ type: 'tool_use', id, name, ...(input === undefined ? {} : { input }) }],
+  },
+})
+const toolAnswer = (uuid: string, id: string) => ({
+  type: 'user', uuid, timestamp: now, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'done' }] },
+})
+writeFileSync(path.join(transcripts, 'input-fixture.jsonl'), [
+  { type: 'user', uuid: 'prompt-a', timestamp: now, message: { role: 'user', content: 'turn a' } },
+  assistantCall('long-call', 'long-bash', 'Bash', LONG_INPUT),
+  toolAnswer('long-answer', 'long-bash'),
+  assistantCall('bare-call', 'bare-read', 'Read'),
+  toolAnswer('bare-answer', 'bare-read'),
+  { type: 'user', uuid: 'prompt-b', timestamp: now, message: { role: 'user', content: 'turn b' } },
+  assistantCall('approval-call', 'approval-write', 'Write', APPROVAL_INPUT),
+  { type: 'user', uuid: 'prompt-c', timestamp: now, message: { role: 'user', content: 'turn c' } },
+].map(event => JSON.stringify(event)).join('\n') + '\n')
 db.close()
 
 const query: ChatQueryFactory = ({ prompt, options, wire }) => {
@@ -108,7 +131,7 @@ const query: ChatQueryFactory = ({ prompt, options, wire }) => {
       const text = Array.isArray(sent) ? sent.map(block => 'text' in block ? block.text : '').join('') : sent
       assert(text === 'large fixture burst' || text === 'search fixture tail')
       const burst = text === 'large fixture burst'
-      for (let i = 0; i < (burst ? 8 : 1); i++) {
+      for (let i = 0; i < (burst ? BURST_SIZE : 1); i++) {
         const toolCallId = burst ? `live-read-${i}` : 'search-read'
         yield emit({ type: 'assistant', message: {
           id: `assistant-${i}`, content: [{ type: 'tool_use', id: toolCallId, name: 'Read', input: { item: i } }],
@@ -119,6 +142,9 @@ const query: ChatQueryFactory = ({ prompt, options, wire }) => {
             content: burst ? ESCAPED_OUTPUT : 'x'.repeat(70_000) + SEARCH_TAIL,
           }],
         } })
+        if (burst && i === BURST_SIZE / 2 - 1) {
+          yield emit({ type: 'assistant', message: { id: 'assistant-text', content: [{ type: 'text', text: BURST_TEXT }] } })
+        }
       }
       yield emit({
         type: 'result', subtype: 'success', result: '', total_cost_usd: 0, num_turns: 1,

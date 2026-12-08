@@ -75,17 +75,16 @@ function envelopeCase(arrayBytes: number) {
 const scenarios = [
   { id: 'E16', build: () => envelopeCase(262_062), sizes: [1, 1] },
   { id: 'E16a', build: () => envelopeCase(262_061), sizes: [2] },
-  { id: 'E16b same tick', build: () => Array.from({ length: 8 }, (_, i) => result(i + 1)), sizes: [3, 3, 2] },
+  // Each elided result is 2,212 bytes as sent, so 118 fill a message: the byte cap binds before 128.
+  { id: 'E16b same tick', build: () => Array.from({ length: 200 }, (_, i) => result(i + 1)), sizes: [118, 82] },
   {
     id: 'E16b after 125',
-    build: () => [...Array.from({ length: 125 }, (_, i) => text(i + 1)), ...Array.from({ length: 8 }, (_, i) => result(i + 126))],
-    sizes: [128, 3, 2],
+    build: () => [...Array.from({ length: 125 }, (_, i) => text(i + 1)), ...Array.from({ length: 200 }, (_, i) => result(i + 126))],
+    sizes: [128, 118, 79],
   },
   {
     id: 'E17',
-    build: () => [text(1), {
-      ...eventBase(2), type: 'tool_call', toolCallId: 'large', tool: 'Edit', input: 'x'.repeat(2_000_000),
-    } satisfies ChatEvent, text(3)],
+    build: () => [text(1), text(2, 'turn', 'x'.repeat(2_000_000)), text(3)],
     sizes: [1, 1, 1], oversizeIndex: 1,
   },
   {

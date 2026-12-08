@@ -7,8 +7,8 @@ import type { ChatEvent } from '../../shared/chat'
 import type { ClientMessage, ServerMessage } from '../../shared/types'
 import type { SessionSearchResponse } from '../../shared/sessionSearch'
 import {
-  ARCHIVED_CHAT, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, ESCAPED_PREVIEW, LIVE_CHAT,
-  MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, WORKSPACE_CHAT,
+  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_SIZE, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, ESCAPED_PREVIEW,
+  INPUT_CHAT, LIVE_CHAT, LONG_INPUT, MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, WORKSPACE_CHAT,
 } from './helpers/boundedChatFixtures'
 
 type Message<K extends ServerMessage['type']> = Extract<ServerMessage, { type: K }>
@@ -126,9 +126,8 @@ test('OW4, E6, E9: real bootstrap delivers the same preview on overflow, flush, 
   expect(toolResults(batches[0]!).length).toBeGreaterThan(0)
   expect(toolResults(batches.at(-1)!).length).toBeGreaterThan(0)
   const delivered = toolResults(batches.flat())
-  expect(delivered.map(event => event.toolCallId)).toEqual(Array.from({ length: 8 }, (_, i) => `live-read-${i}`))
+  expect(delivered.map(event => event.toolCallId)).toEqual(Array.from({ length: BURST_SIZE }, (_, i) => `live-read-${i}`))
   for (const event of delivered) {
-    expect(event.output.length).toBe(ESCAPED_PREVIEW.length)
     expect(event.output).toBe(ESCAPED_PREVIEW)
     expect(event.outputElided).toEqual({ totalBytes: 2_000_000 })
   }
@@ -156,7 +155,7 @@ test('OW4, E6, E9: real bootstrap delivers the same preview on overflow, flush, 
     peer.send({ type: 'ping', seq: 40 + i })
     await peer.wait('pong', message => message.seq === 40 + i, fromHttp[i])
     expect(peer.frames.slice(fromHttp[i]).filter(({ message }) => message.type !== 'pong')).toEqual([])
-    expect(peer.frames.every(frame => !frame.raw.includes('\\u0001'.repeat(10_923)))).toBe(true)
+    expect(peer.frames.every(frame => !frame.raw.includes('\\u0001'.repeat(ESCAPED_PREVIEW.length + 1)))).toBe(true)
   }
 
   const searchStart = watcher.frames.length
@@ -232,7 +231,7 @@ test('an explicit Debug subscription still receives the unprojected protocol fra
   const delivery = await peer.wait('chat-events', message =>
     message.sessionId === DEBUG_CHAT && toolResults(message.events).length > 0, since)
   const [result] = toolResults(delivery.events)
-  expect(result?.output).toBe('x'.repeat(65_534))
+  expect(result?.output).toBe('x'.repeat(2_046))
 })
 
 test('W18 and W22 wiring: a replayed cross-turn result stays bounded and paging or reveal can recover its call', async () => {
@@ -265,7 +264,7 @@ test('E10–E12: real HTTP serves canonical bytes after cold archived replay and
   }
   const misses = [
     ['unknown-session', 'hist-result-0-1'], [ARCHIVED_CHAT, 'missing-event'],
-    [ARCHIVED_CHAT, 'hist-call-0-1'], [MISSING_CHAT, 'hist-result-0-1'],
+    [ARCHIVED_CHAT, 'hist-prompt-0'], [MISSING_CHAT, 'hist-result-0-1'],
   ] as const
   for (const [sessionId, eventId] of misses) {
     const response = await fetch(outputUrl(sessionId, eventId))
@@ -310,4 +309,68 @@ test('W2 and W17 wiring: real attach and page cap the delivered array with its p
   }
   expect(Buffer.byteLength(JSON.stringify(snapshot.events))).toBeLessThanOrEqual(512 * 1024)
   expect(Buffer.byteLength(JSON.stringify(page.events))).toBeLessThanOrEqual(512 * 1024)
+}, 10_000)
+
+// @covers: chat-sessions › Large tool call inputs are elided from delivered events › A large input keeps its header
+// @covers: chat-sessions › Large tool call inputs are elided from delivered events › An approval shows its whole input
+// @covers: chat-sessions › The full tool output is served byte for byte › Another chat's result is not served
+test('E22, E25, E26 wiring: cold replay serves a call input as JSON, attach and pages elide it, and the approval keeps its whole input', async () => {
+  const longCall = 'hist-long-call-1'
+  const approval = 'hist-ask-approval-write'
+  const fullInput = Buffer.from(JSON.stringify(LONG_INPUT))
+  const expectInput = async (sessionId: string) => {
+    const response = await fetch(outputUrl(sessionId, longCall))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('content-length')).toBe(String(fullInput.byteLength))
+    expect(Buffer.from(await response.arrayBuffer()).equals(fullInput)).toBe(true)
+  }
+  // Cold: no attach has replayed this chat into a memo yet.
+  await expectInput(INPUT_CHAT)
+  for (const [sessionId, eventId] of [
+    [BUSY_CHAT, longCall], [INPUT_CHAT, approval], [INPUT_CHAT, 'hist-bare-call-1'], [INPUT_CHAT, 'hist-prompt-a'],
+  ] as const) {
+    const response = await fetch(outputUrl(sessionId, eventId))
+    expect(response.status, `${sessionId}/${eventId}`).toBe(404)
+    expect(response.headers.get('cache-control'), eventId).toBe('no-store')
+  }
+  const cutCall = {
+    type: 'tool_call', id: longCall, tool: 'Bash', toolCallId: 'long-bash',
+    input: { command: LONG_INPUT.command, content: 'a'.repeat(254) },
+    inputElided: { totalBytes: fullInput.byteLength },
+  }
+  const cutWrite = {
+    type: 'tool_call', toolCallId: 'approval-write',
+    input: { file_path: APPROVAL_INPUT.file_path, content: 'x'.repeat(254) },
+    inputElided: { totalBytes: Buffer.byteLength(JSON.stringify(APPROVAL_INPUT)) },
+  }
+  const wholeApproval = { type: 'approval_request', id: approval, tool: 'Write', input: APPROVAL_INPUT }
+
+  const peer = await openPeer()
+  peer.send({ type: 'chat-attach', sessionId: INPUT_CHAT })
+  const snapshot = await peer.wait('chat-snapshot', message => message.sessionId === INPUT_CHAT)
+  expect(snapshot.events.map(event => event.id)).toEqual(['hist-prompt-c'])
+  expect(snapshot.historyHasOlder).toBe(true)
+  // Turn b alone exceeds the budget, so the page is its one oversized quiet part.
+  peer.send({ type: 'chat-history-page', sessionId: INPUT_CHAT, beforeId: 'hist-prompt-c' })
+  const turnB = await peer.wait('chat-history-page', message => message.beforeId === 'hist-prompt-c')
+  expect(turnB.events.map(event => event.type)).toEqual(['tool_call', 'approval_request', 'request_resolved'])
+  expect(turnB.events[0]).toMatchObject(cutWrite)
+  expect(turnB.events[1]).toMatchObject(wholeApproval)
+  const firstId = turnB.events[0]!.id
+  peer.send({ type: 'chat-history-page', sessionId: INPUT_CHAT, beforeId: firstId })
+  const turnA = await peer.wait('chat-history-page', message => message.beforeId === firstId)
+  expect(turnA.hasOlder).toBe(false)
+  expect(turnA.events.find(event => event.id === longCall)).toMatchObject(cutCall)
+  const bare = turnA.events.find(event => event.id === 'hist-bare-call-1')
+  expect(bare?.type === 'tool_call' && bare.input).toBeUndefined()
+
+  // A reconnect snapshot widened to the first event carries both projections too.
+  const fresh = await openPeer()
+  fresh.send({ type: 'chat-attach', sessionId: INPUT_CHAT, historyFrom: turnA.events[0]!.id })
+  const widened = await fresh.wait('chat-snapshot', message => message.sessionId === INPUT_CHAT)
+  expect(widened.events.find(event => event.id === longCall)).toMatchObject(cutCall)
+  expect(widened.events.find(event => event.id === approval)).toMatchObject(wholeApproval)
+  await expectInput(INPUT_CHAT)
 }, 10_000)

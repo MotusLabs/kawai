@@ -6,10 +6,18 @@ export const WORKSPACE_CHAT = 'chat-bounded-workspace'
 export const BUSY_CHAT = 'chat-bounded-busy'
 export const COLD_CWD_CHAT = 'chat-bounded-cold-cwd'
 export const PAIRED_CHAT = 'chat-bounded-cross-turn-pair'
+export const INPUT_CHAT = 'chat-bounded-tool-input'
 export const ESCAPED_OUTPUT = '\u0001'.repeat(2_000_000)
-export const ESCAPED_PREVIEW = '\u0001'.repeat(10_922)
+export const ESCAPED_PREVIEW = '\u0001'.repeat(341)
+/** The live burst: eight call/result pairs with a large text after the fourth, so the byte cap fires the overflow send. */
+export const BURST_SIZE = 8
+export const BURST_TEXT = 'w'.repeat(250_000)
 export const SEARCH_TAIL = 'needle beyond the fixture preview'
 export const REPLAY_OUTPUTS = [
   'a'.repeat(2_000_000), '\uFEFF' + 'b'.repeat(100_000), '\uD800' + 'c'.repeat(70_000),
   '\uFEFF😀€\r\n\u0000\t', ESCAPED_OUTPUT,
 ]
+/** E22's call input: a short header field and one long value. */
+export const LONG_INPUT = { command: 'ls -la /tmp/x', content: 'a'.repeat(10_000) }
+/** An unmatched call whose replay raises an approval card with this whole input (E25). */
+export const APPROVAL_INPUT = { file_path: '/tmp/x', content: 'x'.repeat(2_000_000) }

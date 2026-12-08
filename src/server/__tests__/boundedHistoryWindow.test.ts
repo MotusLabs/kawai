@@ -70,7 +70,7 @@ const table: Array<[id: string, fixture: string, build: () => Row[]]> = [
       project: elideToolOutput,
       check(delivered) {
         expect(delivered.at(-1)).toMatchObject({
-          output: 'x'.repeat(65_534), outputElided: { totalBytes: 600 * KiB },
+          output: 'x'.repeat(2_046), outputElided: { totalBytes: 600 * KiB },
         })
         expect(bytesOf(delivered)).toBeLessThanOrEqual(BYTE_CAP)
       },
