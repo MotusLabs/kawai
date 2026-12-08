@@ -540,6 +540,22 @@ export interface ChatWorker {
 /** What started the task: a backgrounded shell command or a Monitor. */
 export type ChatBackgroundTaskKind = 'shell' | 'monitor'
 
+/**
+ * One message the human sent while a turn ran, held by the server until the
+ * turn ends (chat-held-messages D6). Rides the full-set `chat-held-messages`
+ * message, `chat-snapshot.heldMessages`, and `chat-held-returned`; never the
+ * sequenced event stream. Images are the stored public descriptors, so a
+ * returned entry restores them to a draft without a new upload (D8).
+ */
+export interface ChatHeldMessage {
+  /** Server-minted id; the handle for cancel and take. */
+  id: string
+  text: string
+  images: ChatImage[]
+  /** ISO time the message was held. */
+  createdAt: string
+}
+
 /** Lifecycle outcome of a background task (background tasks D1). */
 export type ChatBackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'stopped'
 

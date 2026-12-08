@@ -49,6 +49,7 @@ import type {
   ChatWireFrame,
   ChatWorker,
   ChatBackgroundTask,
+  ChatHeldMessage,
 } from './chat'
 
 export type {
@@ -80,6 +81,7 @@ export type {
   ChatWorker,
   ChatWorkerStatus,
   ChatBackgroundTask,
+  ChatHeldMessage,
 } from './chat'
 
 export type {
@@ -382,6 +384,11 @@ export type ServerMessage =
        */
       historyHasOlder?: boolean
       historyStartId?: string | null
+      /**
+       * The session's held human messages, in order (chat-held-messages D6).
+       * Absent from older servers and read as empty.
+       */
+      heldMessages?: ChatHeldMessage[]
     }
   // One history page (chat-history-window D2): the 24 hours before the unit
   // holding beforeId, at least one turn, sent to the asking connection only.
@@ -593,6 +600,12 @@ export type ServerMessage =
   // level signal like chat-workers — the whole set on every change, additive
   // and ephemeral on the wire, while settled outcomes persist in the sidecar.
   | { type: 'chat-background-tasks'; sessionId: string; tasks: ChatBackgroundTask[] }
+  // Held human messages (chat-held-messages D6): `chat-held-messages` is the
+  // full ordered list broadcast to every attached client on each change, a
+  // level signal like chat-background-tasks. `chat-held-returned` goes to the
+  // requesting connection only: every entry for Stop, one for Edit (take).
+  | { type: 'chat-held-messages'; sessionId: string; held: ChatHeldMessage[] }
+  | { type: 'chat-held-returned'; sessionId: string; entries: ChatHeldMessage[] }
   // A background task's output tail (background tasks D3): the reply to
   // chat-task-output. 'ok' carries at most the last 8 KiB as plain text
   // (truncated notes that earlier output was cut); 'unavailable' covers a
@@ -645,8 +658,13 @@ export type ServerMessage =
   // Never a ChatEvent: not sequenced, persisted, replayed, or broadcast; a
   // send carries either this or its correlated refusal, never both, and a
   // send without a readable requestId carries neither.
-  | { type: 'chat-send-result'; sessionId: string; requestId: string; accepted: true }
+  // `held` (chat-held-messages D1, additive): the server held the message
+  // until the running turn ends instead of sending it now.
+  | { type: 'chat-send-result'; sessionId: string; requestId: string; accepted: true; held?: true }
   | { type: 'kill-failed'; sessionId: string; message: string }
+
+/** How a chat-send reaches the agent (chat-held-messages D1). */
+export type ChatSendDelivery = 'when-idle' | 'now'
 
 export interface WakeError {
   code: 'NOT_FOUND' | 'ALREADY_ACTIVE' | 'WAKE_FAILED' | 'WAKE_IN_PROGRESS'
@@ -720,8 +738,12 @@ export type ClientMessage =
   // oldest held event, widened back to throughId when a search reveal needs
   // an older entry (an event id or a tool:<callId> anchor).
   | { type: 'chat-history-page'; sessionId: string; beforeId: string; throughId?: string }
-  | { type: 'chat-send'; sessionId: string; text: string; images?: ChatImageReference[]; /** Plan-workspace context (§4): validated server-side before anything is stored. */ workspaceContext?: WorkspaceMessageEnvelope; /** Client-minted send correlation, echoed on acceptance and refusal. */ requestId?: string }
+  | { type: 'chat-send'; sessionId: string; text: string; images?: ChatImageReference[]; /** Plan-workspace context (§4): validated server-side before anything is stored. */ workspaceContext?: WorkspaceMessageEnvelope; /** Client-minted send correlation, echoed on acceptance and refusal. */ requestId?: string; /** chat-held-messages D1: `when-idle` lets the server hold it while a turn runs; absent means `now`. */ delivery?: ChatSendDelivery }
   | { type: 'chat-interrupt'; sessionId: string }
+  // Cancel or take back (Edit) one held message by its server id
+  // (chat-held-messages D6); an unknown id is refused to the sender.
+  | { type: 'chat-held-cancel'; sessionId: string; heldId: string }
+  | { type: 'chat-held-take'; sessionId: string; heldId: string }
   // Archive stops the agent process but keeps the record, conversation, and
   // protocol log; restore clears the archived state (chat-archive design D2).
   // Both idempotent; confirmation for in-flight turns is a client concern (D3).

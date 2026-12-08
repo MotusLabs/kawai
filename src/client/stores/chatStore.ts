@@ -32,6 +32,7 @@ import type {
   ChatUsageReport,
   ChatWorker,
   ChatBackgroundTask,
+  ChatHeldMessage,
 } from '@shared/chat'
 import type { ClientMessage, SendClientMessage, ServerMessage } from '@shared/types'
 import {
@@ -80,6 +81,17 @@ interface ChatStore {
    * reload.
    */
   closedAccountNotices: Record<string, Set<string>>
+  /**
+   * Held human messages per session (chat-held-messages D6): the snapshot and
+   * the chat-held-messages push replace the whole list; empty lists have no key.
+   */
+  held: Record<string, ChatHeldMessage[]>
+  setHeld: (sessionId: string, held: ChatHeldMessage[]) => void
+  /**
+   * Returned held entries (Stop, Edit; D8): each text is appended below the
+   * draft after a blank line, and the images return as stored draft entries.
+   */
+  restoreHeld: (sessionId: string, entries: ChatHeldMessage[]) => void
   /** Transcript row a search result asked to reveal; one at a time, consumed by ChatView. */
   pendingReveal: { sessionId: string; anchorId: string } | null
   requestReveal: (sessionId: string, anchorId: string) => void
@@ -161,6 +173,15 @@ export const useChatStore = create<ChatStore>((set) => ({
   workerBodies: {},
   taskOutputs: {},
   closedAccountNotices: {},
+  held: {},
+  setHeld: (sessionId, held) => set(state => ({ held: withHeld(state.held, sessionId, held) })),
+  restoreHeld: (sessionId, entries) => {
+    if (!entries.length) return
+    const draft = useChatStore.getState().drafts[sessionId] ?? ''
+    const texts = entries.map(entry => entry.text).filter(text => text !== '')
+    if (texts.length) useChatStore.getState().setDraft(sessionId, [draft, ...texts].filter(text => text !== '').join('\n\n'))
+    useChatImageDrafts.getState().addStored(sessionId, entries.flatMap(entry => entry.images))
+  },
   pendingReveal: null,
   requestReveal: (sessionId, anchorId) => set({ pendingReveal: { sessionId, anchorId } }),
   clearReveal: () => set({ pendingReveal: null }),
@@ -202,6 +223,8 @@ export const useChatStore = create<ChatStore>((set) => ({
     },
     // The snapshot's usage is authoritative for the profile at attach time.
     usage: { ...state.usage, [message.profileId]: message.usage },
+    // The held list is authoritative at attach (reconnect restores it, D6).
+    held: withHeld(state.held, message.sessionId, message.heldMessages ?? []),
   })),
   requestOlder: (sessionId, throughId) => {
     let request: Extract<ClientMessage, { type: 'chat-history-page' }> | null = null
@@ -396,6 +419,18 @@ export const useChatStore = create<ChatStore>((set) => ({
     const closedAccountNotices = { ...state.closedAccountNotices }
     delete closedAccountNotices[sessionId]
     const pendingReveal = state.pendingReveal?.sessionId === sessionId ? null : state.pendingReveal
-    return { sessions, drafts, workerBodies, taskOutputs, closedAccountNotices, pendingReveal }
+    return { sessions, drafts, workerBodies, taskOutputs, closedAccountNotices, pendingReveal, held: withHeld(state.held, sessionId, []) }
   }),
 }))
+
+/** Replace one session's held list; an empty list drops the key. */
+function withHeld(all: Record<string, ChatHeldMessage[]>, sessionId: string, held: ChatHeldMessage[]): Record<string, ChatHeldMessage[]> {
+  if (!held.length && !(sessionId in all)) return all
+  const next = { ...all }
+  if (held.length) next[sessionId] = held
+  else delete next[sessionId]
+  return next
+}
+
+/** A stable empty list for selectors (no re-render on every store change). */
+export const EMPTY_HELD: ChatHeldMessage[] = []

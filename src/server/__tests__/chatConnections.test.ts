@@ -120,7 +120,7 @@ describe('chat WebSocket subscriptions', () => {
     await h.connections.handle(h.connection, { type: 'chat-answer', sessionId: 'chat-1', requestId: 'question-1', answers: {} })
     await h.connections.handle(h.connection, { type: 'chat-approval', sessionId: 'chat-1', requestId: 'approval-1', decision: 'allow' })
     expect(h.calls).toEqual([
-      ['send', 'chat-1', 'hello'], ['interrupt', 'chat-1'], ['answer', 'chat-1', 'question-1', {}], ['approval', 'chat-1', 'approval-1', 'allow'],
+      ['send', 'chat-1', 'hello'], ['interrupt', 'chat-1', { returnHeld: true }], ['answer', 'chat-1', 'question-1', {}], ['approval', 'chat-1', 'approval-1', 'allow'],
     ])
   })
 

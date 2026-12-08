@@ -163,7 +163,7 @@ describe('ChatSurface embedded hosts', () => {
     const input = renderer!.root.findByProps({ 'aria-label': 'Message Claude' })
     act(() => { input.props.onChange({ target: { value: '  hello surface  ', selectionStart: 16, selectionEnd: 16 } }) })
     act(() => { renderer!.root.findByType('form').props.onSubmit({ preventDefault: () => {} }) })
-    expect(sent).toContainEqual({ type: 'chat-send', sessionId: 'chat-a', text: 'hello surface' })
+    expect(sent).toContainEqual({ type: 'chat-send', sessionId: 'chat-a', text: 'hello surface', delivery: 'when-idle', requestId: expect.any(String) })
     const stop = renderer!.root.findAll(node => node.type === 'button' && node.props.children === 'Stop')[0]!
     act(() => { stop.props.onClick() })
     expect(sent).toContainEqual({ type: 'chat-interrupt', sessionId: 'chat-a' })

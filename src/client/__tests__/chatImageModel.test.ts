@@ -125,7 +125,7 @@ test('Q1/Q3: seeded draft and submission model preserves isolation and never rep
       expect(sent.length).toBe(sendCount)
       expect(actual.drafts.b).toBe(other)
       expect(useChatStore.getState().drafts.a ?? '').toBe(text)
-      expect((actual.drafts.a ?? []).map(i => i.file.name)).toEqual(images)
+      expect((actual.drafts.a ?? []).map(i => i.file?.name)).toEqual(images)
       expect(actual.revisions.a ?? 0).toBe(revision)
       expect(Object.keys(actual.attempts)).toHaveLength(model.size)
       for (const [id, p] of model) expect(actual.attempts[id]).toMatchObject({ state: p.state, revision: p.revision, text: p.text })
