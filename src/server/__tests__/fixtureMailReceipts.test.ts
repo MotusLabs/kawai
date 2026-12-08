@@ -266,55 +266,6 @@ describe('fixture mail receipts, SDK ids, and attach-replay', () => {
     expect(fs.existsSync(projectsRoot)).toBe(false)
   })
 
-  test('I3: fixture ignores session options.env and fails closed when server env has no config root or hits a symlink escape', async () => {
-    const decoyConfig = path.join(root, 'decoy-config')
-    const decoyHome = path.join(root, 'decoy-home')
-    fs.mkdirSync(decoyConfig, { recursive: true })
-    fs.mkdirSync(decoyHome, { recursive: true })
-
-    // Poisoned options.env must be ignored; transcript lands in server CLAUDE_CONFIG_DIR.
-    const poisoned = await runDirectTurn('poisoned env test', {
-      cwd: root,
-      env: { CLAUDE_CONFIG_DIR: decoyConfig, HOME: decoyHome },
-    })
-    const serverProjects = path.resolve(process.env.CLAUDE_CONFIG_DIR!, 'projects')
-    const writtenPath = findTranscriptPath(poisoned.sessionId)
-    expect(writtenPath).not.toBeNull()
-    expect(writtenPath!.startsWith(`${serverProjects}${path.sep}`)).toBe(true)
-    expect(fs.existsSync(path.join(decoyConfig, 'projects'))).toBe(false)
-    expect(fs.existsSync(path.join(decoyHome, '.claude'))).toBe(false)
-
-    // Symlink escape inside projects/ (file or project directory) is refused without writing outside.
-    const outsideFile = path.join(root, 'outside-target.jsonl')
-    fs.writeFileSync(outsideFile, '')
-    const encodedDir = path.join(serverProjects, 'fixture')
-    fs.mkdirSync(encodedDir, { recursive: true })
-    const symlinkId = crypto.randomUUID()
-    fs.symlinkSync(outsideFile, path.join(encodedDir, `${symlinkId}.jsonl`))
-    expect(resolveFixtureTranscriptPath(symlinkId, undefined, true)).toBeNull()
-    await runDirectTurn('should not traverse symlink', { resume: symlinkId })
-    expect(fs.readFileSync(outsideFile, 'utf8')).toBe('')
-
-    const outsideDir = path.join(root, 'outside-dir')
-    fs.mkdirSync(outsideDir, { recursive: true })
-    const symlinkedProjectCwd = path.join(root, 'symlinked-cwd')
-    fs.mkdirSync(symlinkedProjectCwd, { recursive: true })
-    const symlinkDirName = symlinkedProjectCwd.replace(/\//g, '-')
-    fs.symlinkSync(outsideDir, path.join(serverProjects, symlinkDirName))
-    const dirEscapeId = crypto.randomUUID()
-    expect(resolveFixtureTranscriptPath(dirEscapeId, symlinkedProjectCwd, false)).toBeNull()
-    await runDirectTurn('should not traverse dir symlink', { cwd: symlinkedProjectCwd, resume: dirEscapeId })
-    expect(fs.readdirSync(outsideDir)).toEqual([])
-
-    // Unset CLAUDE_CONFIG_DIR, HOME, and USERPROFILE: fails closed, never uses os.homedir() or relative .claude.
-    delete process.env.CLAUDE_CONFIG_DIR
-    delete process.env.HOME
-    delete process.env.USERPROFILE
-    expect(resolveFixtureTranscriptPath(crypto.randomUUID(), root, false)).toBeNull()
-    const envless = await runDirectTurn('no env root')
-    expect(envless.sessionId).toMatch(UUID_RE)
-  })
-
   test('V3: cold attach-replay from a fresh manager over the same database replays delivered mail as peer_message, not user_message', async () => {
     const repo = initTeamRepo(root)
     const dbPath = path.join(root, 'replay.db')

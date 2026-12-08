@@ -31,47 +31,161 @@ function isStrictlyInside(root: string, candidate: string): boolean {
   return Boolean(rel && rel !== '.' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
 }
 
+interface FixtureBoundary {
+  /** Base configured directory (`HOME`/`USERPROFILE` when `CLAUDE_CONFIG_DIR` is unset, else `CLAUDE_CONFIG_DIR`). */
+  anchorDir: string
+  /** Directory segments from `anchorDir` down to `<configDir>/projects`. */
+  rootSegments: string[]
+  /** `<configDir>/projects`. */
+  projectsRoot: string
+}
+
 /**
  * Resolve `<getClaudeConfigDir()>/projects` strictly from the server's
  * `process.env` (CLAUDE_CONFIG_DIR when non-empty, else HOME/.claude — never a
  * session's `options.env` or `os.homedir()`). Returns null when `process.env`
  * supplies no rooted config directory.
  */
-function fixtureProjectsRoot(): string | null {
+function fixtureBoundary(): FixtureBoundary | null {
   const configured = (process.env.CLAUDE_CONFIG_DIR ?? '').trim()
   const home = (process.env.HOME || process.env.USERPROFILE || '').trim()
   if (!configured && !home) return null
   const configDir = getClaudeConfigDir()
   if (!configDir || !path.isAbsolute(configDir)) return null
-  return path.resolve(configDir, 'projects')
-}
-
-/** Verify an existing path resolves strictly inside `projectsRoot` after symlinks. */
-function isRealPathContained(projectsRoot: string, targetPath: string): boolean {
-  try {
-    return isStrictlyInside(fs.realpathSync(projectsRoot), fs.realpathSync(targetPath))
-  } catch {
-    return false
+  const resolvedConfig = path.resolve(configDir)
+  const projectsRoot = path.resolve(resolvedConfig, 'projects')
+  if (!configured) {
+    if (!path.isAbsolute(home)) return null
+    const resolvedHome = path.resolve(home)
+    if (path.resolve(resolvedHome, '.claude') !== resolvedConfig) return null
+    return {
+      anchorDir: resolvedHome,
+      rootSegments: ['.claude', 'projects'],
+      projectsRoot,
+    }
+  }
+  return {
+    anchorDir: resolvedConfig,
+    rootSegments: ['projects'],
+    projectsRoot,
   }
 }
 
-/** True when `target` does not exist yet, or exists as a non-symlink inside `projectsRoot`. */
-function isSafeExistingTarget(projectsRoot: string, target: string, kind: 'file' | 'dir'): boolean {
-  let stat: fs.Stats
+/** Split `dir` relative to `projectsRoot` into safe path segments (empty when `dir === projectsRoot`). */
+function relativeDirSegments(projectsRoot: string, dir: string): string[] | null {
+  const rel = path.relative(path.resolve(projectsRoot), path.resolve(dir))
+  if (!rel || rel === '.') return []
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null
+  const segments = rel.split(path.sep)
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..' || hasPathSeparatorOrNul(seg)) return null
+  }
+  return segments
+}
+
+/**
+ * Walk every directory segment from the configured anchor through `projects`
+ * and `relDirSegments`, rejecting symlinks or redirected directories before
+ * creating anything. When `create` is true, missing segments are created one
+ * segment at a time (never recursive `mkdirSync` across an unverified root).
+ */
+function validateDirectoryChain(
+  boundary: FixtureBoundary,
+  relDirSegments: string[],
+  create: boolean,
+): { ok: true; realDir: string | null } | { ok: false } {
+  const allSegments = [...boundary.rootSegments, ...relDirSegments]
+
+  let currentLogical = boundary.anchorDir
+  const missingAnchorSegments: string[] = []
+  let anchorStat: fs.Stats | null = null
+  while (true) {
+    try {
+      anchorStat = fs.lstatSync(currentLogical)
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return { ok: false }
+      const parent = path.dirname(currentLogical)
+      if (parent === currentLogical) return { ok: false }
+      missingAnchorSegments.unshift(path.basename(currentLogical))
+      currentLogical = parent
+    }
+  }
+
+  if (!anchorStat || anchorStat.isSymbolicLink() || !anchorStat.isDirectory()) return { ok: false }
+
+  let currentReal: string
   try {
-    stat = fs.lstatSync(target)
+    currentReal = fs.realpathSync(currentLogical)
+  } catch {
+    return { ok: false }
+  }
+
+  for (const seg of [...missingAnchorSegments, ...allSegments]) {
+    const nextLogical = path.join(currentLogical, seg)
+    const expectedReal = path.join(currentReal, seg)
+    let stat: fs.Stats | null = null
+    try {
+      stat = fs.lstatSync(nextLogical)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return { ok: false }
+    }
+
+    if (stat === null) {
+      if (!create) return { ok: true, realDir: null }
+      try {
+        fs.mkdirSync(nextLogical)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return { ok: false }
+      }
+      try {
+        stat = fs.lstatSync(nextLogical)
+      } catch {
+        return { ok: false }
+      }
+    }
+
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return { ok: false }
+    let nextReal: string
+    try {
+      nextReal = fs.realpathSync(nextLogical)
+    } catch {
+      return { ok: false }
+    }
+    if (nextReal !== expectedReal) return { ok: false }
+    currentLogical = nextLogical
+    currentReal = nextReal
+  }
+
+  return { ok: true, realDir: currentReal }
+}
+
+/**
+ * True when `filePath` does not exist yet, or exists as a regular non-symlink
+ * file with exactly one link (`nlink === 1`) directly inside `expectedRealDir`.
+ */
+function isSafeExistingFile(filePath: string, expectedRealDir: string | null): boolean {
+  let stat: fs.BigIntStats
+  try {
+    stat = fs.lstatSync(filePath, { bigint: true })
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'
   }
-  if (stat.isSymbolicLink()) return false
-  if (kind === 'dir' ? !stat.isDirectory() : !stat.isFile()) return false
-  return isRealPathContained(projectsRoot, target)
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1n) return false
+  if (!expectedRealDir) return false
+  try {
+    return fs.realpathSync(filePath) === path.join(expectedRealDir, path.basename(filePath))
+  } catch {
+    return false
+  }
 }
 
 /**
  * Resolve the transcript JSONL path for a fixture session inside the server's
  * `<getClaudeConfigDir()>/projects/`.
  * - Unsafe or traversal `sessionId` returns null without touching the filesystem.
+ * - Redirected config/projects/project directories or unsafe/multiply-linked
+ *   target files return null without creating anything.
  * - When resuming, an existing safe transcript for `sessionId` inside
  *   `projectsRoot` is reused.
  * - Otherwise `<projectsRoot>/<encodedCwd || 'fixture'>/<sessionId>.jsonl`.
@@ -82,14 +196,21 @@ export function resolveFixtureTranscriptPath(
   resuming = false,
 ): string | null {
   if (!isSafeFixtureSessionId(sessionId)) return null
-  const projectsRoot = fixtureProjectsRoot()
-  if (!projectsRoot) return null
+  const boundary = fixtureBoundary()
+  if (!boundary) return null
+
+  const rootCheck = validateDirectoryChain(boundary, [], false)
+  if (!rootCheck.ok) return null
 
   if (resuming) {
     const existing = findTranscriptPath(sessionId)
     if (existing) {
-      if (!isStrictlyInside(projectsRoot, existing)) return null
-      if (!isSafeExistingTarget(projectsRoot, existing, 'file')) return null
+      if (!isStrictlyInside(boundary.projectsRoot, existing)) return null
+      const relSegs = relativeDirSegments(boundary.projectsRoot, path.dirname(existing))
+      if (!relSegs) return null
+      const dirCheck = validateDirectoryChain(boundary, relSegs, false)
+      if (!dirCheck.ok) return null
+      if (!isSafeExistingFile(existing, dirCheck.realDir)) return null
       return existing
     }
   }
@@ -99,10 +220,11 @@ export function resolveFixtureTranscriptPath(
     encoded && encoded !== '.' && encoded !== '..' && !hasPathSeparatorOrNul(encoded) && path.basename(encoded) === encoded
       ? encoded
       : 'fixture'
-  const candidate = path.resolve(projectsRoot, projectDir, `${sessionId}.jsonl`)
-  if (!isStrictlyInside(projectsRoot, candidate)) return null
-  if (!isSafeExistingTarget(projectsRoot, path.dirname(candidate), 'dir')) return null
-  if (!isSafeExistingTarget(projectsRoot, candidate, 'file')) return null
+  const candidate = path.resolve(boundary.projectsRoot, projectDir, `${sessionId}.jsonl`)
+  if (!isStrictlyInside(boundary.projectsRoot, candidate)) return null
+  const dirCheck = validateDirectoryChain(boundary, [projectDir], false)
+  if (!dirCheck.ok) return null
+  if (!isSafeExistingFile(candidate, dirCheck.realDir)) return null
   return candidate
 }
 
@@ -130,24 +252,39 @@ export function createFixtureTranscriptWriter(
   const append = (record: Record<string, unknown>): boolean => {
     const filePath = resolveOnce()
     if (!filePath) return false
-    const projectsRoot = fixtureProjectsRoot()
-    if (!projectsRoot || !isStrictlyInside(projectsRoot, filePath)) return false
+    const boundary = fixtureBoundary()
+    if (!boundary || !isStrictlyInside(boundary.projectsRoot, filePath)) return false
     const dir = path.dirname(filePath)
-    if (!isStrictlyInside(projectsRoot, dir)) return false
-    if (!isSafeExistingTarget(projectsRoot, dir, 'dir')) return false
-    if (!isSafeExistingTarget(projectsRoot, filePath, 'file')) return false
+    const relSegs = relativeDirSegments(boundary.projectsRoot, dir)
+    if (!relSegs) return false
+    const dirCheck = validateDirectoryChain(boundary, relSegs, true)
+    if (!dirCheck.ok || !dirCheck.realDir) return false
+    if (!isSafeExistingFile(filePath, dirCheck.realDir)) return false
     try {
-      fs.mkdirSync(dir, { recursive: true })
-      if (!isRealPathContained(projectsRoot, dir)) return false
       const flags =
         fs.constants.O_RDWR |
         fs.constants.O_APPEND |
         fs.constants.O_CREAT |
-        (fs.constants.O_NOFOLLOW ?? 0)
+        (fs.constants.O_NOFOLLOW ?? 0) |
+        (fs.constants.O_NONBLOCK ?? 0)
       const fd = fs.openSync(filePath, flags, 0o600)
       try {
+        const fdStat = fs.fstatSync(fd, { bigint: true })
+        if (!fdStat.isFile() || fdStat.nlink !== 1n) return false
+        const recheckedDir = validateDirectoryChain(boundary, relSegs, false)
+        if (!recheckedDir.ok || recheckedDir.realDir !== dirCheck.realDir) return false
+        const pathStat = fs.lstatSync(filePath, { bigint: true })
+        if (
+          pathStat.isSymbolicLink() ||
+          !pathStat.isFile() ||
+          pathStat.nlink !== 1n ||
+          pathStat.dev !== fdStat.dev ||
+          pathStat.ino !== fdStat.ino
+        ) {
+          return false
+        }
         let prefix = ''
-        const size = fs.fstatSync(fd).size
+        const size = Number(fdStat.size)
         if (size > 0) {
           const tail = Buffer.alloc(1)
           if (fs.readSync(fd, tail, 0, 1, size - 1) === 1 && tail[0] !== 0x0a) prefix = '\n'
