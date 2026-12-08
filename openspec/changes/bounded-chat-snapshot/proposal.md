@@ -87,7 +87,8 @@ exactly as they are. The overlap, by name:
 - Its tasks 2.1–2.3, 6.1–6.6 and the backpressure half of 1.1, reworded here
   as sections 1–4.
 
-Only "A late tool result never widens the window" has no counterpart there.
+Only "A late tool result never widens the window" and "Large tool call
+inputs are elided from delivered events" have no counterpart there.
 Compression, held-transcript resume, idle memo release and its third
 MODIFIED requirement stay with it. Any later reconciliation (which change
 drops the duplicated requirements, how the MODIFIED text is rebased onto the

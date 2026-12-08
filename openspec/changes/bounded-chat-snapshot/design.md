@@ -201,7 +201,10 @@ would exceed `CHAT_EVENTS_MAX_BYTES = 262_144`; `flush` sends only batches
 built under that rule. The 128-event cap and turn-boundary split keep their
 meaning; the byte cap only adds split points. Every event is sent exactly
 once, in order. A single event over the cap is sent alone; after D2 that can
-only be a non-`tool_result` event with a large field, which is never elided.
+only be an event D2 leaves whole: one that is neither a `tool_result` nor a
+`tool_call` (an `assistant_text` or an `approval_request`), or a `tool_call`
+whose large input holds no string value over 256 bytes. The cap applies to
+the projected event, after D2.
 
 ### D5 — A full buffer closes the connection
 
@@ -209,13 +212,16 @@ only be a non-`tool_result` event with a large field, which is never elided.
 16 MiB `backpressureLimit` as a named constant the tests can lower.
 `ConnectionHub.send`, `broadcast` and the coalescer's sends read the
 `ws.send` status. *Observed on the repository's pinned Bun (1.4.5,
-`.bun-version`), 1 MiB limit, 65,536-byte frames:* frame 54 was accepted
-with status `-1` while the buffer went from 1,032,722 to 1,098,268 bytes
-(over the limit); frame 55 returned `0`. With the option off, the receiver
-got frames 0–54, frame 55 was dropped and the socket stayed open. With it
-on, the receiver got 0–37, the socket closed (1006), the buffer read 0 in
-the close callback, and a later send returned `0`: frames 38–54 were
-*accepted but never delivered*. So accepted is not delivered, the frame that
+`.bun-version`), 1 MiB limit, 65,536-byte frames, task 1.1's record, three
+identical runs per mode:* frames 0–40 returned their byte counts; frames
+41–57 returned `-1` (the buffer read 390 bytes after frame 41); frame 57 was
+accepted with status `-1` while the buffer went from 983,580 to 1,049,126
+bytes (over the limit); frame 58 returned `0`. With the option off, the
+receiver got frames 0–57, frame 58 was dropped and the socket stayed open.
+With it on, the receiver got 0–40, the socket closed (1006), the buffer read
+0 in the close callback, and a send there returned `0`: frames 41–57 were
+*accepted but never delivered*. (An earlier probe recorded the same shape
+with other frame numbers; the figures depend on the kernel socket buffer.) So accepted is not delivered, the frame that
 crosses the limit is accepted, and the close follows the first rejected
 send; the probe did not show that a crossing send alone closes.
 The product therefore closes and resyncs on the first rejected send. The
@@ -272,8 +278,9 @@ D1, D2 and D4 are what keep each message small enough to arrive on its own.
 - **A backpressure close drops in-flight terminal state.** A terminal
   re-attaches through the normal reconnect path; before this it lost
   messages silently.
-- **A lone large non-result event is sent whole.** Only `tool_result` is
-  elided; the largest tool call input seen was 27 KB.
+- **A lone large unelided event is sent whole.** An `assistant_text`, an
+  `approval_request`, or a `tool_call` whose large input has no string value
+  over 256 bytes is delivered as stored (D4 sends it alone).
 - **Overlap with `fast-chat-switching`.** Both changes carry the same
   requirement names (proposal.md lists them exactly), so whichever is
   archived second needs reconciliation. That is not done here: the other
@@ -472,19 +479,19 @@ canonical UTF-8 length of the whole original output.
 ### Acceptance
 
 - A1: Attaching to a chat whose last 24 hours hold 2,300 events delivers at most 500 events and 512 KiB of serialized events (W2, W3), unless a single oversized newest part stands alone (W8), and offers load-earlier.
-- A2: A `tool_result` whose serialized output exceeds 2,048 UTF-8 bytes, and a `tool_call` whose serialized input exceeds 2,048 bytes with a string value over 256 bytes, reach the client elided on snapshot, history page and live `chat-events`, with `outputElided.totalBytes` equal to the stored output's UTF-8 length (E1–E8, E6, OW4).
-- A3: `GET /api/chat/sessions/:sessionId/tool-output/:eventId` returns the stored output byte for byte as `text/plain; charset=utf-8` with `no-store` and an exact `Content-Length`, and `404` for an unknown session, an unknown id or a non-`tool_result` id (E10–E12).
-- A4: Expanding an elided result shows the full text only when the whole body has arrived with length `totalBytes`; a stale, collapsed or aborted request is never adopted and a WebSocket reconnect does not restart it (E13–E15). The route changes no chat state and answers `404` for another session's event (E11, E12, E19).
+- A2: A `tool_result` whose serialized output exceeds 2,048 UTF-8 bytes, and a `tool_call` whose serialized input exceeds 2,048 bytes with a string value over 256 bytes, reach the client elided on snapshot, history page and live `chat-events`, with `outputElided.totalBytes` equal to the stored output's UTF-8 length and `inputElided.totalBytes` equal to the UTF-8 length of the stored input's `JSON.stringify`; input keys, short values and non-string values are kept, no marker is set when nothing was cut, and `approval_request` inputs are never elided (E1–E8, E6, E21–E25, OW4).
+- A3: `GET /api/chat/sessions/:sessionId/tool-output/:eventId` returns a `tool_result`'s stored output byte for byte as `text/plain; charset=utf-8`, and a `tool_call`'s stored input as the UTF-8 of `JSON.stringify(input)` with `application/json; charset=utf-8`, each with `no-store` and an exact `Content-Length`; it answers `404` for an unknown session, an unknown id, an id of another session, an id that is neither a `tool_result` nor a `tool_call`, or a call with no stored input (E10–E12, E26).
+- A4: Expanding an elided result or call shows the full text or input only when the whole body has arrived with length `totalBytes` (and, for a call, parses as JSON), keeping the call's header unchanged; a stale, collapsed or aborted request is never adopted, a failed one keeps the preview with Retry, and a WebSocket reconnect does not restart it (E13–E15, E27). The route changes no chat state and answers `404` for another session's event (E11, E12, E19).
 - A5: No `chat-events` message exceeds 262,144 bytes as sent unless it carries one event that alone is larger, and every event is delivered once, in order (E16–E18).
 - A6: On the first rejected send at the backpressure limit the connection is closed and logged with the buffered amount sampled at the last `-1` send; the rejected frame and later sends are never delivered, earlier accepted frames may arrive as one contiguous prefix, and a `ws.send` status of `0` closes it too (B1–B6, OW5).
 - A7: After a ping, any inbound message on the current socket keeps the connection; silence for the deadline still reconnects (H1–H8).
 
 ### Invariants
 
-- I1: Stored history, `liveEvents`, search and the agent never see an elided output; elision is a delivery projection only.
+- I1: Stored history, `liveEvents`, search and the agent never see an elided output or input, and approval inputs are never elided; elision is a delivery projection only.
 - I2: A window cut never separates a `tool_call` from its `tool_result` within a turn or splits a continuing assistant message. A result whose call is in an earlier turn never widens the window; it is shown with a "call not loaded" marker until the call is loaded, then paired once (D1 item 5).
 - I3: The budget is measured on the projection actually returned (decorated and elided), never a raw-only estimate.
-- I4: No ordinary transcript delivery (snapshot, page, `chat-events`) and no result expansion carries more of an elided output than its preview over the WebSocket. The Debug protocol-frame view keeps raw frames as the chat-debug capability requires and is outside this invariant.
+- I4: No ordinary transcript delivery (snapshot, page, `chat-events`) and no expansion carries more of an elided output or input than its preview over the WebSocket. The Debug protocol-frame view keeps raw frames as the chat-debug capability requires and is outside this invariant.
 - I5: A message from a replaced socket never settles the current socket's heartbeat or verification timers.
 - I6: `fromId` and `throughId` widened windows are never trimmed by the budget.
 

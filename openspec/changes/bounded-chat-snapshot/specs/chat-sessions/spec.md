@@ -199,5 +199,5 @@ Each live chat events message SHALL be at most 262,144 UTF-8 bytes as sent, enve
 - **THEN** it is sent as two messages each within 262,144 bytes, and a batch whose complete message is exactly 262,144 bytes is sent whole
 
 #### Scenario: A single oversized event is sent alone
-- **WHEN** a tool call event with a 2 MB input arrives between two small events
+- **WHEN** an assistant message event of 2 MB, which elision leaves whole, arrives between two small events of the same turn
 - **THEN** it is sent as a message of its own, and the small events are delivered in order around it
