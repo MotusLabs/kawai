@@ -7,6 +7,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import type { ChatHeldMessage } from '../../shared/chat'
 import type { WorkspaceMessageEnvelope } from '../../shared/planWorkspace'
 import type { ServerMessage } from '../../shared/types'
+import { resolveTeam } from '../team/teamIdentity'
 import { heldHarness, peer, settle, until, type HeldHarness, type Peer } from './helpers/heldHarness'
 
 let h: HeldHarness | undefined
@@ -66,22 +67,41 @@ async function holdCase(row: HoldRow): Promise<void> {
   if (row.status === 'permission') expect(h!.manager.getSnapshot(h!.sessionId)?.pendingRequests).toHaveLength(1)
 }
 
-const envelope: WorkspaceMessageEnvelope = {
-  teamId: '/repo/example/main', planId: 'plan-1', version: { kind: 'revision', revision: 2, contentHash: 'a'.repeat(64) },
+/** A valid plan context for the harness session's own team: a fresh plan's draft. */
+async function planEnvelope(): Promise<WorkspaceMessageEnvelope> {
+  const team = await resolveTeam(h!.dir)
+  const created = await h!.manager.plans.create({ kind: 'human', team }, { title: 'Roadmap' })
+  return { teamId: team.teamId, planId: created.plan.id, version: { kind: 'draft', draftId: created.draft.draftId, contentHash: created.draft.contentHash } }
 }
-/** H7: a when-idle send with a plan context takes today's delivery-less path. */
+const contextRows = () => (h!.db.db.prepare('SELECT COUNT(*) AS n FROM chat_workspace_turn_context WHERE session_id = ?').get(h!.sessionId) as { n: number }).n
+
+/**
+ * H7: a when-idle send with a valid plan context takes today's delivery-less
+ * path: the context is recorded and the text reaches the agent at once, and
+ * the held list is unchanged; a delivery-less send with the same context is
+ * answered the same way.
+ */
 async function contextCase(status: Status, holdsInput: boolean): Promise<void> {
   const tab = await sessionIn(status, holdsInput)
-  await h!.send(tab, 'with context', { workspaceContext: envelope, delivery: 'when-idle', requestId: 'q1' })
-  await h!.send(tab, 'with context', { workspaceContext: envelope, requestId: 'q2' })
-  await settle(60)
-  // Today's path validates the context and refuses an unknown plan; both
-  // sends get that same answer, and neither is held.
-  const answers = tab.sent.filter(message => message.type === 'error' || message.type === 'chat-send-result')
-    .map(message => ({ ...message, requestId: undefined }))
-  expect(answers).toHaveLength(2)
-  expect(answers[0]).toEqual(answers[1]!)
+  const envelope = await planEnvelope()
+  const before = heldTexts()
+  await h!.send(tab, 'CTX-idle', { workspaceContext: envelope, delivery: 'when-idle', requestId: 'q1' })
+  await until(() => h!.admitted().includes('CTX-idle'))
+  expect(heldTexts()).toEqual(before)
+  expect(contextRows()).toBe(1)
+  await h!.send(tab, 'CTX-legacy', { workspaceContext: envelope, requestId: 'q2' })
+  await until(() => h!.admitted().includes('CTX-legacy'))
+  expect(contextRows()).toBe(2)
+  expect(h!.admitted()).toEqual(['first', 'CTX-idle', 'CTX-legacy'])
   expect(heldTexts()).toEqual(holdsInput ? ['planted'] : [])
+  expect(errors(tab)).toEqual([])
+  expect(sendResults(tab)).toEqual([
+    { type: 'chat-send-result', sessionId: h!.sessionId, requestId: 'q1', accepted: true },
+    { type: 'chat-send-result', sessionId: h!.sessionId, requestId: 'q2', accepted: true },
+  ])
+  // The context reached the agent with the text: the live user events carry it.
+  const attached = h!.events.filter(event => event.type === 'user_message' && 'workspaceContext' in event && event.workspaceContext)
+  expect(attached).toHaveLength(2)
 }
 
 /** H10: a refused when-idle send holds nothing and sends nothing. */
@@ -190,6 +210,7 @@ describe('table R: the release gate', () => {
   test('R1: status waiting, pending false, list non-empty, releasing false, claimed false, urgent false gives release', () => releaseCase('waiting', 'release'))
   test('R2: status working, pending false, list non-empty, releasing false, claimed false, urgent false gives defer', () => releaseCase('working', 'defer'))
   test('R3: status permission, pending true, list non-empty, releasing false, claimed false, urgent false gives defer', () => releaseCase('permission', 'defer', { pending: true }))
+  test('R3: status permission, pending false, list non-empty, releasing false, claimed false, urgent false gives defer', () => releaseCase('permission', 'defer'))
   test('R4: status waiting, pending true, list non-empty, releasing false, claimed false, urgent false gives defer', () => releaseCase('waiting', 'defer', { pending: true }))
   test('R5: status waiting, pending false, list empty, releasing false, claimed false, urgent false gives defer', () => releaseCase('waiting', 'defer', { list: 'empty' }))
   test('R6: status waiting, pending false, list non-empty, releasing true, claimed false, urgent false gives defer', () => releaseCase('waiting', 'defer', { releasing: true }))
