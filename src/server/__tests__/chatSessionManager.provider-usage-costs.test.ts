@@ -1,5 +1,5 @@
 // chatSessionManager split: provider-usage-costs tests.
-import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -399,6 +399,30 @@ describe('ChatSessionManager provider usage pull', () => {
       manager.shutdown()
     })
 
+    // @covers: chat-sessions › Attaching delivers the recent history window › Old pending request is still shown
+    test('a pending approval 30 hours before the last event is still in the snapshot', async () => {
+      process.env.ANTHROPIC_API_KEY = 'sk-test-key'
+      const { manager, sessionId, handles } = await restartedManager()
+      const request = {
+        kind: 'approval' as const, requestId: 'still-pending', tool: 'Read', input: {},
+        at: '2026-10-17T03:00:00.000Z',
+      }
+      const pending = spyOn(manager, 'getPendingRequests').mockImplementation(id => {
+        expect(id).toBe(sessionId)
+        return [request]
+      })
+      try {
+        const snapshot = manager.getSnapshot(sessionId)!
+        expect(snapshot.events.map(event => event.id)).toEqual(['hist-u-3', 'hist-a-3-1'])
+        expect(snapshot.historyHasOlder).toBe(true)
+        expect(snapshot.pendingRequests).toEqual([request])
+        expect(handles).toHaveLength(0)
+      } finally {
+        pending.mockRestore()
+        manager.shutdown()
+      }
+    })
+
     test('an archived chat windows and pages without starting an agent', async () => {
       process.env.ANTHROPIC_API_KEY = 'sk-test-key'
       const { manager, handles, sessionId } = await restartedManager()
@@ -425,10 +449,15 @@ describe('ChatSessionManager provider usage pull', () => {
       const second = manager.getHistoryPage(sessionId, first.events[0]!.id)!
       expect(userTexts(second)).toEqual(['oldest question'])
       expect(second.hasOlder).toBe(false)
-      // A search anchor inside the oldest turn pulls the whole page back.
+      // Search widens to the part holding the call and result. Its earlier
+      // prompt is still reachable as the next page.
       const anchored = manager.getHistoryPage(sessionId, snapshot.historyStartId!, 'tool:toolu-old')!
-      expect(userTexts(anchored)).toEqual(['oldest question', 'middle question'])
-      expect(anchored.hasOlder).toBe(false)
+      expect(userTexts(anchored)).toEqual(['middle question'])
+      expect(anchored.events.slice(0, 2).map(event => event.type)).toEqual(['tool_call', 'tool_result'])
+      expect(anchored.hasOlder).toBe(true)
+      const earlier = manager.getHistoryPage(sessionId, anchored.events[0]!.id)!
+      expect(userTexts(earlier)).toEqual(['oldest question'])
+      expect(earlier.hasOlder).toBe(false)
       // An unknown beforeId is stale with no events; unknown sessions none.
       expect(manager.getHistoryPage(sessionId, 'hist-drifted')).toEqual({ events: [], hasOlder: false, stale: true })
       expect(manager.getHistoryPage('chat-missing', 'hist-u-3')).toBeNull()

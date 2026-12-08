@@ -29,6 +29,7 @@ import { timeoutAnswerLabels } from './autoAnswerLabels'
 import { isVisibleEntry, layoutRows, toolEntries } from './transcriptLayout'
 import { chatDayKey } from '../../utils/chatTimeFormat'
 import ChatMessageImages from './ChatMessageImages'
+import { ToolResultCard } from './ToolResultCard'
 
 type ToolResult = Extract<ChatEvent, { type: 'tool_result' }>
 
@@ -37,7 +38,9 @@ type ToolResult = Extract<ChatEvent, { type: 'tool_result' }>
  * The chevron and label share one line (see `.chat-summary`); only the detail
  * ellipsizes, with the full value on hover.
  */
-function SummaryLabel({ label, detail, failed = false }: { label: string; detail: string | null; failed?: boolean }) {
+function SummaryLabel({ label, detail, failed = false, shortenedBytes, missingCall }: {
+  label: string; detail: string | null; failed?: boolean; shortenedBytes?: number; missingCall?: boolean
+}) {
   return <summary className="chat-summary">
     <span className="shrink-0">{label}</span>
     {detail !== null && <>
@@ -46,6 +49,10 @@ function SummaryLabel({ label, detail, failed = false }: { label: string; detail
       <span className="shrink-0">)</span>
     </>}
     {failed && <span className="shrink-0 text-chat-danger" aria-label="Tool failed">✗</span>}
+    {missingCall && <span className="ml-2 text-muted">Call not loaded</span>}
+    {shortenedBytes !== undefined && <span className="ml-2 text-muted">
+      Output shortened — {Math.ceil(shortenedBytes / 1024)} KB total
+    </span>}
   </summary>
 }
 
@@ -175,11 +182,13 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
     switch (event.type) {
       case 'tool_call': {
         const detail = toolCallDetail(event.tool, event.input, projectPath)
-        const card = <details key={`tool:${event.toolCallId}`} data-anchor-id={`tool:${event.toolCallId}`} className="border-l-2 border-border px-3 text-chat-meta text-secondary">
-          <SummaryLabel label={event.tool} detail={detail} failed={result?.isError} />
+        const card = <ToolResultCard key={JSON.stringify([sessionId, event.id])}
+          anchor={`tool:${event.toolCallId}`} sessionId={sessionId} result={result}
+          className="border-l-2 border-border px-3 text-chat-meta text-secondary"
+          summary={<SummaryLabel label={event.tool} detail={detail} failed={result?.isError}
+            shortenedBytes={result?.outputElided?.totalBytes} />}>
           <pre className="mt-2 overflow-auto whitespace-pre-wrap">{JSON.stringify(event.input, null, 2)}</pre>
-          {result && <pre className="mt-2 overflow-auto whitespace-pre-wrap">{result.output}</pre>}
-        </details>
+        </ToolResultCard>
         if (sessionId === undefined || (event.tool !== 'Agent' && event.tool !== 'Task')) {
           // A backgrounded Bash or Monitor joins the task roster by its call
           // id (background tasks D2); everything else stays the plain card.
@@ -197,10 +206,11 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
           sendMessage={sendMessage} connected={connected} />
       }
       case 'tool_result': {
-        return <details key={event.id} data-anchor-id={`tool:${event.toolCallId}`} className="px-3 text-chat-meta text-secondary">
-          <SummaryLabel label="Tool result" detail={null} failed={event.isError} />
-          <pre className="mt-2 overflow-auto whitespace-pre-wrap">{event.output}</pre>
-        </details>
+        return <ToolResultCard key={JSON.stringify([sessionId, event.id])}
+          anchor={`tool:${event.toolCallId}`} sessionId={sessionId} result={event}
+          className="px-3 text-chat-meta text-secondary"
+          summary={<SummaryLabel label="Tool result" detail={null} failed={event.isError}
+            missingCall={sessionId !== undefined} shortenedBytes={event.outputElided?.totalBytes} />} />
       }
       case 'approval_request':
         // The searchable approval entry (tool plus input, chat-session-search

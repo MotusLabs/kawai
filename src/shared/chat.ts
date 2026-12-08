@@ -227,6 +227,8 @@ export type ChatEvent =
   | (ChatToolEventBase & {
       type: 'tool_result'
       output: string
+      /** Delivery preview metadata. Stored and replayed events keep the original output. */
+      outputElided?: { totalBytes: number }
       isError?: boolean
     })
   | (ChatTurnEventBase & {

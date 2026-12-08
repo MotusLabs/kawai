@@ -72,7 +72,7 @@ const WAKE_CHECK_INTERVAL_MS = 5_000
 /** How often to send an application-level ping to detect dead sockets. */
 const HEARTBEAT_INTERVAL_MS = 20_000
 
-/** How long to wait for a pong before declaring the socket dead. */
+/** How long to wait for inbound activity before declaring the socket dead. */
 const PONG_TIMEOUT_MS = 10_000
 
 /**
@@ -242,6 +242,7 @@ export class WebSocketManager {
 
     ws.onmessage = (event) => {
       if (this.ws !== ws) return
+      const heartbeatSentAt = this.noteInbound()
       try {
         const raw = event.data as string
         const t0 = performance.now()
@@ -251,24 +252,13 @@ export class WebSocketManager {
         const withDiag = parsed as ServerMessageWithDiagnostics
         withDiag._parseMs = Math.round(parseMs)
         withDiag._rawLength = raw.length
-        // Intercept pong — clear timeout only for the current seq.
+        // Only the pong answering the armed ping measures the round trip.
         if (parsed.type === 'pong') {
-          if (parsed.seq === this.pingSeq) {
-            if (this.pongTimer !== null && this.heartbeatSentAt !== null && !this.isHidden()) {
-              const sample = this.now() - this.heartbeatSentAt
-              // A frozen page can dispatch a queued pong before its overdue timer.
-              if (sample >= 0 && sample <= PONG_TIMEOUT_MS) {
-                this.srtt = this.srtt === null ? sample : this.srtt + (sample - this.srtt) / 8
-              }
-            }
-            this.clearPongTimer()
-            // If we were waiting for a verification pong, the socket is
-            // confirmed alive — cancel the verify timeout and resume normal
-            // operation with an early heartbeat to catch post-resume flakiness.
-            if (this.verifyTimer !== null) {
-              this.cancelVerify()
-              clientLog('ws_verify_ok', this.wsSnap(), 'info')
-              this.startHeartbeat(EARLY_HEARTBEAT_MS)
+          if (parsed.seq === this.pingSeq && heartbeatSentAt !== null && !this.isHidden()) {
+            const sample = this.now() - heartbeatSentAt
+            // A frozen page can dispatch a queued pong before its overdue timer.
+            if (sample >= 0 && sample <= PONG_TIMEOUT_MS) {
+              this.srtt = this.srtt === null ? sample : this.srtt + (sample - this.srtt) / 8
             }
           }
           return
@@ -488,6 +478,18 @@ export class WebSocketManager {
     }, this.srtt === null ? VERIFY_PONG_TIMEOUT_MS : Math.max(1_500, Math.min(8_000, 3 * this.srtt)))
   }
 
+  /** Any frame proves life. Save the armed ping timestamp for RTT sampling. */
+  private noteInbound(): number | null {
+    const heartbeatSentAt = this.pongTimer === null ? null : this.heartbeatSentAt
+    this.clearPongTimer()
+    if (this.verifyTimer !== null) {
+      this.cancelVerify()
+      clientLog('ws_verify_ok', this.wsSnap(), 'info')
+      this.startHeartbeat(EARLY_HEARTBEAT_MS)
+    }
+    return heartbeatSentAt
+  }
+
   private cancelVerify() {
     if (this.verifyTimer !== null) {
       window.clearTimeout(this.verifyTimer)
@@ -583,7 +585,7 @@ export class WebSocketManager {
       if (this.ws?.readyState !== WebSocket.OPEN) return
       this.pingSeq += 1
       if (!this.send({ type: 'ping', seq: this.pingSeq })) return
-      // If no pong within timeout, the socket is dead
+      // Silence for the whole deadline means the socket is dead.
       this.clearPongTimer()
       this.heartbeatSentAt = this.now()
       this.pongTimer = window.setTimeout(() => {

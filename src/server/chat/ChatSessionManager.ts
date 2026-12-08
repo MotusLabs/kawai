@@ -61,6 +61,7 @@ import { createChatDriver, type ChatDriverSharedOptions } from './provider/creat
 import type { ChatAgentDriver, ChatRuntime, ChatSendOutcome } from './provider/driver'
 import { chatAuthErrorMessage, hasClaudeAuth, hasClaudeAuthIn } from './chatAuth'
 import { historyWindow } from './historyWindow'
+import { elideToolOutput } from './toolOutputElision'
 import {
   ClaudeExecutableError,
   ensureClaudeExecutable,
@@ -690,17 +691,18 @@ export class ChatSessionManager {
     this.captureHistory(sessionId)
     const live = this.liveEvents.get(sessionId) ?? []
     const activity = this.getActivity(sessionId)
-    // The recent history window (chat-history-window D1/D2): memo + live
-    // cut to the last 24 hours. Only events are windowed — pending
+    // Budget the delivered events from the recent memo and live tail.
+    // Only events are windowed — pending
     // requests, activity, rosters, notices and throughSequence stay whole.
     const window = historyWindow(
       [...(this.snapshotHistory.get(sessionId) ?? []), ...live],
-      options.historyFrom !== undefined ? { fromId: options.historyFrom } : {}
+      options.historyFrom !== undefined ? { fromId: options.historyFrom } : {},
+      event => this.projectHistoryEvent(sessionId, event),
     )
     return {
       type: 'chat-snapshot', sessionId,
       profileId: this.records.get(sessionId)?.claudeProfileId ?? 'default',
-      events: this.attachWorkspaceContext(sessionId, window.events),
+      events: window.events,
       pendingRequests: this.getPendingRequests(sessionId),
       status: this.options.registry.get(sessionId)?.status ?? 'waiting',
       // The live tail, not the window: older live events outside the window
@@ -737,7 +739,7 @@ export class ChatSessionManager {
 
   /**
    * One history page (chat-history-window D2): the 24 hours before the
-   * unit holding `beforeId`, at least one turn, widened back to `throughId`
+   * part holding `beforeId`, at least one part, widened back to `throughId`
    * (an event id or a `tool:<callId>` search anchor). `stale` with no
    * events means beforeId is not in the memo + live list. Never starts an
    * agent — archived chats page too; the caller awaits loadHistory first,
@@ -748,9 +750,10 @@ export class ChatSessionManager {
     this.captureHistory(sessionId)
     const window = historyWindow(
       [...(this.snapshotHistory.get(sessionId) ?? []), ...(this.liveEvents.get(sessionId) ?? [])],
-      { beforeId, ...(throughId !== undefined ? { throughId } : {}) }
+      { beforeId, ...(throughId !== undefined ? { throughId } : {}) },
+      event => this.projectHistoryEvent(sessionId, event),
     )
-    return { events: this.attachWorkspaceContext(sessionId, window.events), hasOlder: window.hasOlder, stale: window.stale === true }
+    return { events: window.events, hasOlder: window.hasOlder, stale: window.stale === true }
   }
 
   /**
@@ -1713,6 +1716,22 @@ export class ChatSessionManager {
     return { events: [...replay.events, ...live], readable: true }
   }
 
+  /** Read an exact result ID in this chat, using transient replay when cold. */
+  async getToolOutput(sessionId: string, eventId: string): Promise<string | null> {
+    await this.whenRestored()
+    if (!this.records.has(sessionId)) return null
+    const find = (event: ChatEvent) => event.id === eventId
+    const memo = this.snapshotHistory.get(sessionId)
+    const replay = memo ? undefined : await this.searchableEvents(sessionId)
+    if (!this.records.has(sessionId)) return null
+    // An attach may have loaded the canonical memo while the GET was replaying.
+    const currentMemo = this.snapshotHistory.get(sessionId)
+    const event = currentMemo
+      ? currentMemo.find(find) ?? this.liveEvents.get(sessionId)?.find(find)
+      : replay?.events.find(find)
+    return event?.type === 'tool_result' ? event.output : null
+  }
+
   /** Paused state last pushed per session. */
   private readonly parkedShown = new Map<string, SessionParkedState>()
 
@@ -2182,16 +2201,12 @@ export class ChatSessionManager {
    * A row whose message never reached the transcript renders nothing, and
    * an event without a uuid (legacy) reads as absent.
    */
-  private attachWorkspaceContext(sessionId: string, events: ChatEvent[]): ChatEvent[] {
-    let attached = false
-    const joined = events.map(event => {
-      if (event.type !== 'user_message' || typeof event.messageUuid !== 'string' || event.messageUuid === '') return event
+  private projectHistoryEvent(sessionId: string, event: ChatEvent): ChatEvent {
+    if (event.type === 'user_message' && event.messageUuid) {
       const stored = this.planWorkspaceContext.contextOf(sessionId, event.messageUuid)
-      if (!stored) return event
-      attached = true
-      return { ...event, workspaceContext: stored.context }
-    })
-    return attached ? joined : events
+      if (stored) return { ...event, workspaceContext: stored.context }
+    }
+    return elideToolOutput(event)
   }
 
   /**

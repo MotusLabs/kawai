@@ -222,6 +222,8 @@ describe('ChatView history window', () => {
     expect(stickCount()).toBe(initial + 2)
   })
 
+  // @covers: chat-sessions › Users load earlier history on request › Load one more day
+  // @covers: chat-sessions › Users load earlier history on request › Reaching the beginning
   test('a real prepend restores the anchor and skips one stick', () => {
     act(() => {
       useChatStore.getState().snapshot(snapshotMessage({
@@ -238,6 +240,8 @@ describe('ChatView history window', () => {
         type: 'chat-history-page', sessionId: 'chat-a', beforeId: 'u1', events: [olderEvent], hasOlder: false,
       })
     })
+    expect(renderer!.root.findByProps({ 'data-testid': 'chat-history-start' }).children).toEqual(['Beginning of conversation'])
+    expect(renderer!.root.findAllByProps({ 'data-testid': 'chat-load-earlier' })).toHaveLength(0)
     // The row is put back to its on-screen offset: 620 - 0 + 1230 - 100.
     expect(scroller.scrollTop).toBe(1750)
     // The prepend itself added no bottom stick: the one skip was spent on it.

@@ -1,0 +1,181 @@
+// Child process for the production bootstrap oracle. Replace the SDK and
+// unrelated host I/O, then use the real manager, routes and Bun listener.
+import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { mock } from 'bun:test'
+import type { Server, Serve } from 'bun'
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { ChatQueryFactory } from '../../chat/provider/claudeDriverTypes'
+import type { TerminalProxyOptions } from '../../terminal'
+import {
+  ARCHIVED_CHAT, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, LIVE_CHAT, MISSING_CHAT,
+  PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, WORKSPACE_CHAT,
+} from './boundedChatFixtures'
+
+const root = process.argv[2]
+assert(root && path.basename(root).startsWith('kawai-bounded-chat-'))
+assert.equal(process.env.KAWAI_DB_PATH, path.join(root, 'chat.db'))
+assert.equal(process.env.CLAUDE_CONFIG_DIR, path.join(root, 'claude'))
+assert.equal(process.env.HOME, root)
+const project = path.join(root, 'project')
+const transcripts = path.join(root, 'claude', 'projects', 'fixture')
+mkdirSync(project, { recursive: true })
+mkdirSync(transcripts, { recursive: true })
+const now = '2026-10-17T00:00:00.000Z'
+const { freshTestDatabase } = await import('./testDatabase')
+const { PlanWorkspaceContext } = await import('../../plans/workspace/workspaceContext')
+const db = freshTestDatabase(path.join(root, 'chat.db'))
+function seed(sessionId: string, name: string, sdkSessionId: string | null, archived: boolean) {
+  db.insertChatSession({
+    sessionId, name, sdkSessionId, projectPath: project, status: 'waiting',
+    createdAt: now, lastActivityAt: now,
+  })
+  if (archived) db.updateChatSession(sessionId, { archivedAt: now })
+}
+seed(LIVE_CHAT, 'Chat fixture', null, false)
+seed(DEBUG_CHAT, 'Debug fixture', null, false)
+seed(ARCHIVED_CHAT, 'Archived fixture', 'archive-fixture', true)
+seed(MISSING_CHAT, 'Missing fixture', 'missing-fixture', true)
+seed(WORKSPACE_CHAT, 'Workspace fixture', 'workspace-fixture', true)
+seed(BUSY_CHAT, 'Busy fixture', 'busy-fixture', true)
+seed(COLD_CWD_CHAT, 'Cold cwd fixture', 'cold-cwd-fixture', true)
+seed(PAIRED_CHAT, 'Cross-turn pair fixture', 'paired-fixture', true)
+writeFileSync(path.join(transcripts, 'archive-fixture.jsonl'), REPLAY_OUTPUTS.flatMap((output, index) => [
+  { type: 'user', uuid: `prompt-${index}`, timestamp: now, message: { role: 'user', content: 'fixture prompt' } },
+  { type: 'assistant', uuid: `call-${index}`, timestamp: now, message: {
+    id: `assistant-${index}`, content: [{ type: 'tool_use', id: `read-${index}`, name: 'Read', input: {} }],
+  } },
+  { type: 'user', uuid: `result-${index}`, timestamp: now, message: {
+    role: 'user', content: [{ type: 'tool_result', tool_use_id: `read-${index}`, content: output }],
+  } },
+]).map(event => JSON.stringify(event)).join('\n') + '\n')
+const workspace = new PlanWorkspaceContext(db.db)
+const workspaceEvents = ['a', 'b', 'c', 'held'].map(uuid => ({
+  type: 'user', uuid, timestamp: now, message: {
+    role: 'user', content: uuid === 'held' ? 'held boundary' : 'x'.repeat(170 * 1024 - 200),
+  },
+}))
+for (const { uuid } of workspaceEvents.slice(0, -1)) {
+  assert.deepEqual(workspace.record({
+    sessionId: WORKSPACE_CHAT, messageUuid: uuid, turnId: null,
+    context: {
+      teamId: 'fixture-team', planId: 'fixture-plan', planTitle: uuid.repeat(64 * 1024),
+      version: { kind: 'revision', revision: 1, contentHash: 'hash' },
+      executionId: null, changeName: null, documentRefId: null,
+    },
+  }), { ok: true, recorded: true })
+}
+writeFileSync(path.join(transcripts, 'workspace-fixture.jsonl'), workspaceEvents.map(event => JSON.stringify(event)).join('\n') + '\n')
+writeFileSync(path.join(transcripts, 'busy-fixture.jsonl'), [364, 364, 364, 364, 364, 120, 120, 120, 120].flatMap((size, index) => [
+  { type: 'user', uuid: `busy-${index}`, timestamp: now, message: { role: 'user', content: `turn ${index}` } },
+  { type: 'assistant', uuid: `busy-answer-${index}`, timestamp: now, message: {
+    id: `busy-message-${index}`, role: 'assistant',
+    content: Array.from({ length: size - 1 }, () => ({ type: 'text', text: 'small block' })),
+  } },
+]).map(event => JSON.stringify(event)).join('\n') + '\n')
+const earlier = '2026-10-15T22:00:00.000Z'
+writeFileSync(path.join(transcripts, 'paired-fixture.jsonl'), [
+  { type: 'user', uuid: 'early-turn', timestamp: earlier, message: { role: 'user', content: 'old prompt' } },
+  { type: 'assistant', uuid: 'cross-call', timestamp: earlier, message: {
+    id: 'cross-assistant', role: 'assistant',
+    content: [{ type: 'tool_use', id: 'cross', name: 'Read', input: {} }],
+  } },
+  { type: 'user', uuid: 'filler-turn', timestamp: '2026-10-16T19:00:00.000Z', message: { role: 'user', content: 'filler' } },
+  { type: 'user', uuid: 'later-turn', timestamp: now, message: { role: 'user', content: 'new prompt' } },
+  { type: 'user', uuid: 'cross-result', timestamp: now, message: {
+    role: 'user', content: [{ type: 'tool_result', tool_use_id: 'cross', content: 'finished after a new user turn' }],
+  } },
+  { type: 'user', uuid: 'paired-held', timestamp: now, message: { role: 'user', content: 'held boundary' } },
+].map(event => JSON.stringify(event)).join('\n') + '\n')
+db.close()
+
+const query: ChatQueryFactory = ({ prompt, options, wire }) => {
+  assert.equal(options.cwd, project)
+  assert.equal(options.resume, undefined)
+  const sessionId = `live-fixture-${crypto.randomUUID()}`
+  let stopped = false
+  const emit = (frame: Record<string, unknown>) => {
+    const message = { ...frame, uuid: crypto.randomUUID(), session_id: sessionId }
+    wire?.record('in', JSON.stringify(message))
+    return message as unknown as SDKMessage
+  }
+  const stream = (async function* () {
+    yield emit({ type: 'system', subtype: 'init', model: 'claude-sonnet-4-5' })
+    for await (const request of prompt) {
+      if (stopped) return
+      const sent = request.message.content
+      const text = Array.isArray(sent) ? sent.map(block => 'text' in block ? block.text : '').join('') : sent
+      assert(text === 'large fixture burst' || text === 'search fixture tail')
+      const burst = text === 'large fixture burst'
+      for (let i = 0; i < (burst ? 8 : 1); i++) {
+        const toolCallId = burst ? `live-read-${i}` : 'search-read'
+        yield emit({ type: 'assistant', message: {
+          id: `assistant-${i}`, content: [{ type: 'tool_use', id: toolCallId, name: 'Read', input: { item: i } }],
+        } })
+        yield emit({ type: 'user', message: {
+          role: 'user', content: [{
+            type: 'tool_result', tool_use_id: toolCallId,
+            content: burst ? ESCAPED_OUTPUT : 'x'.repeat(70_000) + SEARCH_TAIL,
+          }],
+        } })
+      }
+      yield emit({
+        type: 'result', subtype: 'success', result: '', total_cost_usd: 0, num_turns: 1,
+        user_message_uuid: request.uuid,
+        usage: { input_tokens: 5, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      })
+    }
+  })()
+  return Object.assign(stream, { close: () => { stopped = true } }) as unknown as ReturnType<ChatQueryFactory>
+}
+
+const { config } = await import('../../config')
+assert.equal(config.hostname, '127.0.0.1')
+assert.equal(config.tmuxSession, 'bounded-chat-fixture')
+assert.deepEqual(config.remoteHosts, [])
+const developmentFixture = { ...await import('../../chat/developmentFixture') }
+mock.module('../../chat/developmentFixture', () => ({ ...developmentFixture, chatFixtureEnabled: true, fixtureQueryFactory: query }))
+mock.module('../../prerequisites', () => ({ ensureTmux() {} }))
+const { SessionManager } = await import('../../SessionManager')
+SessionManager.prototype.ensureSession = () => ({ canPruneWsSessions: false, rewriteLegacyTargets: false, renamedLegacySession: false })
+SessionManager.prototype.scrubLeakedGlobalEnvironment = () => []
+const { SessionRefreshLoop } = await import('../../refresh/SessionRefreshLoop')
+SessionRefreshLoop.prototype.start = () => {}
+SessionRefreshLoop.prototype.completeStartupVerification = async () => {}
+const terminal = { ...await import('../../terminal') }
+mock.module('../../terminal', () => ({
+  ...terminal,
+  resolveTerminalMode: () => 'pty',
+  createTerminalProxy(options: TerminalProxyOptions) {
+    assert.equal(options.baseSession, config.tmuxSession)
+    assert.equal(typeof options.onData, 'function')
+    return { start: async () => {}, dispose: async () => {} }
+  },
+}))
+const serverInfo = { ...await import('../../routes/serverInfo') }
+mock.module('../../routes/serverInfo', () => ({ ...serverInfo, getTailscaleIp: () => null }))
+mock.module('../../updates/updateChecker', () => ({
+  startUpdateChecker(options: { onChange: unknown }) {
+    assert.equal(typeof options.onChange, 'function')
+    return { getState: () => null }
+  },
+}))
+const preflight = { ...await import('../../startupPreflight') }
+mock.module('../../startupPreflight', () => ({
+  ...preflight,
+  checkPortAvailable(port: number) { assert.equal(port, config.port) },
+}))
+const serve = Bun.serve.bind(Bun)
+Bun.serve = function <Data = undefined, Routes extends string = never>(options: Serve.Options<Data, Routes>): Server<Data> {
+  assert.equal(options.port, config.port)
+  assert.equal(options.hostname, '127.0.0.1')
+  // The OS picks an unused loopback port; the fetch and websocket callbacks
+  // are exactly those supplied by bootstrap.
+  const server = serve<Data, Routes>({ ...options, port: 0 })
+  if (process.send) process.send({ port: server.port })
+  else console.log('BOUNDED_CHAT_READY ' + JSON.stringify({ port: server.port }))
+  return server
+}
+const { startServer } = await import('../../bootstrap')
+startServer()
