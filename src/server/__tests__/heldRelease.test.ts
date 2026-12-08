@@ -1,8 +1,9 @@
 // The held-message release through the production composition
 // (chat-held-messages D3; tasks 2.1): entries held during a release join it,
-// a release needs no attached client, a refused entry stays visible with its
-// text, and a held image reaches the agent with its text. The agent's side is
-// the Claude runtime on a scripted CLI whose read prompts are what it got.
+// a release needs no attached client, a refused or thrown entry stays visible
+// with its text and the loop goes on, and a held image reaches the agent with
+// its text. The agent's side is the Claude runtime on a scripted CLI whose
+// read prompts are what it got.
 import { afterEach, expect, test } from 'bun:test'
 import type { ChatImageStore } from '../chat/images/ChatImageStore'
 import { chatAuthErrorMessage } from '../chat/chatAuth'
@@ -78,6 +79,31 @@ test('an entry whose chat can no longer start an agent leaves the list and its r
   expect(refusal?.type === 'error' && refusal.message.endsWith('\n\nkeep this text')).toBe(true)
   expect(heldTexts()).toEqual([])
   expect(h.admitted()).toEqual(['first'])
+})
+
+// F7 (tasks 2.1): a thrown driver error counts as a refusal; the loop goes on.
+test('a release whose first driver send throws shows that entry\'s full text and still admits the second', async () => {
+  h = await heldHarness()
+  const tab = peer()
+  await h.attach(tab)
+  await h.openTurn(tab, 'first')
+  const driver = (h.manager as unknown as { drivers: Map<string, { send: (text: string, ...rest: unknown[]) => Promise<unknown> }> }).drivers.get(h.sessionId)!
+  const send = driver.send.bind(driver)
+  const attempted: string[] = []
+  driver.send = async (text, ...rest) => {
+    attempted.push(text)
+    if (text === 'one\nline two') throw new Error('driver exploded')
+    return send(text, ...rest)
+  }
+  await h.send(tab, 'one\nline two', { delivery: 'when-idle' })
+  await h.send(tab, 'two', { delivery: 'when-idle' })
+  await h.endTurn()
+  await until(() => h!.admitted().includes('two'))
+  const refusal = h.events.find(event => event.type === 'error' && event.message.includes('A queued message was not sent'))
+  expect(refusal?.type === 'error' && refusal.message).toBe('A queued message was not sent: driver exploded\n\none\nline two')
+  expect(attempted).toEqual(['one\nline two', 'two'])
+  expect(h.admitted()).toEqual(['first', 'two'])
+  expect(heldTexts()).toEqual([])
 })
 
 // @covers: chat-sessions › Held messages carry their images › A held message with an image
