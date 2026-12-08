@@ -13,7 +13,6 @@ let h: HeldHarness | undefined
 afterEach(async () => { await h?.close(); h = undefined })
 
 type Status = 'working' | 'permission' | 'waiting' | 'unknown'
-const STATUSES: Status[] = ['working', 'permission', 'waiting', 'unknown']
 const texts = (list: ChatHeldMessage[] | undefined) => (list ?? []).map(entry => entry.text)
 const heldTexts = () => texts(h!.manager.getSnapshot(h!.sessionId)?.heldMessages)
 
@@ -54,73 +53,93 @@ async function expectSent(tab: Peer, holdsInput: boolean): Promise<void> {
   expect(sendResults(tab)).toEqual([{ type: 'chat-send-result', sessionId: h!.sessionId, requestId: 'q', accepted: true }])
 }
 
-interface HoldRow { id: string; delivery: 'when-idle' | 'now' | 'absent'; status: Status; holdsInput: boolean; result: 'held' | 'sent' }
-const expand = (id: string, delivery: HoldRow['delivery'], statuses: Status[], inputs: boolean[], result: HoldRow['result']): HoldRow[] =>
-  statuses.flatMap(status => inputs.map(holdsInput => ({ id, delivery, status, holdsInput, result })))
-const BOTH = [false, true]
-// test.each rows as printf cells, the row itself last: coverage maps cite a
-// `%s` template title; a `$field` one and its expanded rows are uncitable.
-const holdCells = (rows: HoldRow[]) => rows.map(row => [row.id, row.delivery, row.status, row.holdsInput, row.result, row] as const)
-const contextCells = (rows: HoldRow[]) => rows.map(row => [row.id, row.status, row.holdsInput, row] as const)
+interface HoldRow { delivery: 'when-idle' | 'now' | 'absent'; status: Status; holdsInput: boolean; result: 'held' | 'sent' }
 
-// Table H, plan context "no".
-const HOLD_ROWS: HoldRow[] = [
-  ...expand('H1', 'when-idle', ['working'], BOTH, 'held'),
-  ...expand('H2', 'when-idle', ['permission'], BOTH, 'held'),
-  ...expand('H3', 'when-idle', ['waiting'], [false], 'sent'),
-  ...expand('H4', 'when-idle', ['waiting'], [true], 'held'),
-  ...expand('H5', 'when-idle', ['unknown'], [false], 'sent'),
-  ...expand('H6', 'when-idle', ['unknown'], [true], 'held'),
-  ...expand('H8', 'now', STATUSES, BOTH, 'sent'),
-  ...expand('H9', 'absent', STATUSES, BOTH, 'sent'),
-]
-const HOLD_CELLS = holdCells(HOLD_ROWS)
+// One literal test per table row: coverage maps cite literal titles only
+// (a test.each template never matches the recorded row names).
+async function holdCase(row: HoldRow): Promise<void> {
+  const tab = await sessionIn(row.status, row.holdsInput)
+  await h!.send(tab, 'm', { requestId: 'q', ...(row.delivery === 'absent' ? {} : { delivery: row.delivery }) })
+  if (row.result === 'held') await expectHeld(tab, row.holdsInput)
+  else await expectSent(tab, row.holdsInput)
+  // H2: the approval card stays open beside the held entry.
+  if (row.status === 'permission') expect(h!.manager.getSnapshot(h!.sessionId)?.pendingRequests).toHaveLength(1)
+}
+
+const envelope: WorkspaceMessageEnvelope = {
+  teamId: '/repo/example/main', planId: 'plan-1', version: { kind: 'revision', revision: 2, contentHash: 'a'.repeat(64) },
+}
+/** H7: a when-idle send with a plan context takes today's delivery-less path. */
+async function contextCase(status: Status, holdsInput: boolean): Promise<void> {
+  const tab = await sessionIn(status, holdsInput)
+  await h!.send(tab, 'with context', { workspaceContext: envelope, delivery: 'when-idle', requestId: 'q1' })
+  await h!.send(tab, 'with context', { workspaceContext: envelope, requestId: 'q2' })
+  await settle(60)
+  // Today's path validates the context and refuses an unknown plan; both
+  // sends get that same answer, and neither is held.
+  const answers = tab.sent.filter(message => message.type === 'error' || message.type === 'chat-send-result')
+    .map(message => ({ ...message, requestId: undefined }))
+  expect(answers).toHaveLength(2)
+  expect(answers[0]).toEqual(answers[1]!)
+  expect(heldTexts()).toEqual(holdsInput ? ['planted'] : [])
+}
+
+/** H10: a refused when-idle send holds nothing and sends nothing. */
+async function refusedCase(status: Status, holdsInput: boolean): Promise<void> {
+  const tab = await sessionIn(status, holdsInput)
+  await h!.send(tab, 'see this', { delivery: 'when-idle', requestId: 'q', images: [{ id: `${'b'.repeat(64)}.png` }] })
+  await settle(60)
+  expect(errors(tab).map(error => error.message)).toEqual(['An attached image is unavailable in this chat. Paste it again.'])
+  expect(sendResults(tab)).toEqual([])
+  expect(h!.admitted()).toEqual(['first'])
+  expect(heldTexts()).toEqual(holdsInput ? ['planted'] : [])
+}
 
 describe('table H: the hold decision', () => {
   // @covers: chat-sessions › Messages sent during a turn are held until it ends › Enter while an approval card is pending holds the message
-  test.each(HOLD_CELLS)('%s: delivery %s, status %s, holdsInput %s gives %s', async (_id, _delivery, _status, _holdsInput, _result, row) => {
-    const tab = await sessionIn(row.status, row.holdsInput)
-    await h!.send(tab, 'm', { requestId: 'q', ...(row.delivery === 'absent' ? {} : { delivery: row.delivery }) })
-    if (row.result === 'held') await expectHeld(tab, row.holdsInput)
-    else await expectSent(tab, row.holdsInput)
-    // H2: the approval card stays open beside the held entry.
-    if (row.status === 'permission') expect(h!.manager.getSnapshot(h!.sessionId)?.pendingRequests).toHaveLength(1)
-  })
+  test('H1: delivery when-idle, status working, holdsInput false gives held', () => holdCase({ delivery: 'when-idle', status: 'working', holdsInput: false, result: 'held' }))
+  test('H1: delivery when-idle, status working, holdsInput true gives held', () => holdCase({ delivery: 'when-idle', status: 'working', holdsInput: true, result: 'held' }))
+  test('H2: delivery when-idle, status permission, holdsInput false gives held', () => holdCase({ delivery: 'when-idle', status: 'permission', holdsInput: false, result: 'held' }))
+  test('H2: delivery when-idle, status permission, holdsInput true gives held', () => holdCase({ delivery: 'when-idle', status: 'permission', holdsInput: true, result: 'held' }))
+  test('H3: delivery when-idle, status waiting, holdsInput false gives sent', () => holdCase({ delivery: 'when-idle', status: 'waiting', holdsInput: false, result: 'sent' }))
+  test('H4: delivery when-idle, status waiting, holdsInput true gives held', () => holdCase({ delivery: 'when-idle', status: 'waiting', holdsInput: true, result: 'held' }))
+  test('H5: delivery when-idle, status unknown, holdsInput false gives sent', () => holdCase({ delivery: 'when-idle', status: 'unknown', holdsInput: false, result: 'sent' }))
+  test('H6: delivery when-idle, status unknown, holdsInput true gives held', () => holdCase({ delivery: 'when-idle', status: 'unknown', holdsInput: true, result: 'held' }))
+  test('H8: delivery now, status working, holdsInput false gives sent', () => holdCase({ delivery: 'now', status: 'working', holdsInput: false, result: 'sent' }))
+  test('H8: delivery now, status working, holdsInput true gives sent', () => holdCase({ delivery: 'now', status: 'working', holdsInput: true, result: 'sent' }))
+  test('H8: delivery now, status permission, holdsInput false gives sent', () => holdCase({ delivery: 'now', status: 'permission', holdsInput: false, result: 'sent' }))
+  test('H8: delivery now, status permission, holdsInput true gives sent', () => holdCase({ delivery: 'now', status: 'permission', holdsInput: true, result: 'sent' }))
+  test('H8: delivery now, status waiting, holdsInput false gives sent', () => holdCase({ delivery: 'now', status: 'waiting', holdsInput: false, result: 'sent' }))
+  test('H8: delivery now, status waiting, holdsInput true gives sent', () => holdCase({ delivery: 'now', status: 'waiting', holdsInput: true, result: 'sent' }))
+  test('H8: delivery now, status unknown, holdsInput false gives sent', () => holdCase({ delivery: 'now', status: 'unknown', holdsInput: false, result: 'sent' }))
+  test('H8: delivery now, status unknown, holdsInput true gives sent', () => holdCase({ delivery: 'now', status: 'unknown', holdsInput: true, result: 'sent' }))
+  test('H9: delivery absent, status working, holdsInput false gives sent', () => holdCase({ delivery: 'absent', status: 'working', holdsInput: false, result: 'sent' }))
+  test('H9: delivery absent, status working, holdsInput true gives sent', () => holdCase({ delivery: 'absent', status: 'working', holdsInput: true, result: 'sent' }))
+  test('H9: delivery absent, status permission, holdsInput false gives sent', () => holdCase({ delivery: 'absent', status: 'permission', holdsInput: false, result: 'sent' }))
+  test('H9: delivery absent, status permission, holdsInput true gives sent', () => holdCase({ delivery: 'absent', status: 'permission', holdsInput: true, result: 'sent' }))
+  test('H9: delivery absent, status waiting, holdsInput false gives sent', () => holdCase({ delivery: 'absent', status: 'waiting', holdsInput: false, result: 'sent' }))
+  test('H9: delivery absent, status waiting, holdsInput true gives sent', () => holdCase({ delivery: 'absent', status: 'waiting', holdsInput: true, result: 'sent' }))
+  test('H9: delivery absent, status unknown, holdsInput false gives sent', () => holdCase({ delivery: 'absent', status: 'unknown', holdsInput: false, result: 'sent' }))
+  test('H9: delivery absent, status unknown, holdsInput true gives sent', () => holdCase({ delivery: 'absent', status: 'unknown', holdsInput: true, result: 'sent' }))
 
-  const envelope: WorkspaceMessageEnvelope = {
-    teamId: '/repo/example/main', planId: 'plan-1', version: { kind: 'revision', revision: 2, contentHash: 'a'.repeat(64) },
-  }
-  const H7_CELLS = contextCells(expand('H7', 'when-idle', STATUSES, BOTH, 'sent'))
-  const H10_CELLS = contextCells(expand('H10', 'when-idle', ['working', 'waiting'], BOTH, 'held'))
   // @covers: chat-sessions › Some messages are never held › A message with a plan attachment is sent at once
-  test.each(H7_CELLS)('%s: a when-idle send with a plan context, status %s, holdsInput %s, takes the delivery-less path', async (_id, _status, _holdsInput, row) => {
-    const tab = await sessionIn(row.status, row.holdsInput)
-    await h!.send(tab, 'with context', { workspaceContext: envelope, delivery: 'when-idle', requestId: 'q1' })
-    await h!.send(tab, 'with context', { workspaceContext: envelope, requestId: 'q2' })
-    await settle(60)
-    // Today's path validates the context and refuses an unknown plan; both
-    // sends get that same answer, and neither is held.
-    const answers = tab.sent.filter(message => message.type === 'error' || message.type === 'chat-send-result')
-      .map(message => ({ ...message, requestId: undefined }))
-    expect(answers).toHaveLength(2)
-    expect(answers[0]).toEqual(answers[1]!)
-    expect(heldTexts()).toEqual(row.holdsInput ? ['planted'] : [])
-  })
+  test('H7: a when-idle send with a plan context, status working, holdsInput false, takes the delivery-less path', () => contextCase('working', false))
+  test('H7: a when-idle send with a plan context, status working, holdsInput true, takes the delivery-less path', () => contextCase('working', true))
+  test('H7: a when-idle send with a plan context, status permission, holdsInput false, takes the delivery-less path', () => contextCase('permission', false))
+  test('H7: a when-idle send with a plan context, status permission, holdsInput true, takes the delivery-less path', () => contextCase('permission', true))
+  test('H7: a when-idle send with a plan context, status waiting, holdsInput false, takes the delivery-less path', () => contextCase('waiting', false))
+  test('H7: a when-idle send with a plan context, status waiting, holdsInput true, takes the delivery-less path', () => contextCase('waiting', true))
+  test('H7: a when-idle send with a plan context, status unknown, holdsInput false, takes the delivery-less path', () => contextCase('unknown', false))
+  test('H7: a when-idle send with a plan context, status unknown, holdsInput true, takes the delivery-less path', () => contextCase('unknown', true))
 
   // @covers: chat-sessions › Held messages carry their images › A refused hold keeps the draft
-  test.each(H10_CELLS)('%s: a refused when-idle send, status %s, holdsInput %s, holds and sends nothing', async (_id, _status, _holdsInput, row) => {
-    const tab = await sessionIn(row.status, row.holdsInput)
-    await h!.send(tab, 'see this', { delivery: 'when-idle', requestId: 'q', images: [{ id: `${'b'.repeat(64)}.png` }] })
-    await settle(60)
-    expect(errors(tab).map(error => error.message)).toEqual(['An attached image is unavailable in this chat. Paste it again.'])
-    expect(sendResults(tab)).toEqual([])
-    expect(h!.admitted()).toEqual(['first'])
-    expect(heldTexts()).toEqual(row.holdsInput ? ['planted'] : [])
-  })
+  test('H10: a refused when-idle send, status working, holdsInput false, holds and sends nothing', () => refusedCase('working', false))
+  test('H10: a refused when-idle send, status working, holdsInput true, holds and sends nothing', () => refusedCase('working', true))
+  test('H10: a refused when-idle send, status waiting, holdsInput false, holds and sends nothing', () => refusedCase('waiting', false))
+  test('H10: a refused when-idle send, status waiting, holdsInput true, holds and sends nothing', () => refusedCase('waiting', true))
 })
 
 interface ReleaseRow {
-  id: string
   status: Status
   pending: boolean
   list: 'empty' | 'non-empty'
@@ -129,55 +148,52 @@ interface ReleaseRow {
   urgent: boolean
   result: 'release' | 'defer'
 }
-const row = (id: string, status: Status, result: ReleaseRow['result'], extra: Partial<ReleaseRow> = {}): ReleaseRow => ({
-  id, status, pending: false, list: 'non-empty', releasing: false, claimed: false, urgent: false, result, ...extra,
-})
 
-// Table R; R2 and R3 take their `*` cells at the values a release would
-// need (no card, a list, not releasing, no mail) so only the status defers.
-const RELEASE_ROWS: ReleaseRow[] = [
-  row('R1', 'waiting', 'release'),
-  row('R2', 'working', 'defer'),
-  row('R3', 'permission', 'defer', { pending: true }),
-  row('R4', 'waiting', 'defer', { pending: true }),
-  row('R5', 'waiting', 'defer', { list: 'empty' }),
-  row('R6', 'waiting', 'defer', { releasing: true }),
-  row('R7', 'waiting', 'defer', { claimed: true }),
-  row('R8', 'unknown', 'release'),
-  row('R9', 'waiting', 'defer', { urgent: true }),
-]
-const RELEASE_CELLS = RELEASE_ROWS.map(r => [r.id, r.status, r.pending, r.list, r.releasing, r.claimed, r.urgent, r.result, r] as const)
+/**
+ * One table R row: R2 and R3 take their `*` cells at the values a release
+ * would need (no card, a list, not releasing, no mail) so only the status defers.
+ */
+async function releaseCase(status: Status, result: ReleaseRow['result'], extra: Partial<ReleaseRow> = {}): Promise<void> {
+  const r: ReleaseRow = { status, pending: false, list: 'non-empty', releasing: false, claimed: false, urgent: false, result, ...extra }
+  h = await heldHarness()
+  const tab = peer()
+  await h.attach(tab)
+  await h.openTurn(tab, 'first')
+  if (r.list === 'non-empty') {
+    for (const text of ['a', 'b', 'z']) await h.send(tab, text, { delivery: 'when-idle' })
+  }
+  if (r.pending) await h.requestPermission()
+  if (r.claimed) spyOn(h.teamMail(), 'hasClaims').mockImplementation(id => id === h!.sessionId)
+  if (r.urgent) spyOn(h.teamMail(), 'urgentAhead').mockImplementation(id => id === h!.sessionId)
+  if (r.releasing) expect(h.manager.held.beginRelease(h.sessionId)).toBe(true)
+  h.patchStatus(r.status)
+  // Every row also runs the gate once more with its inputs in place: a
+  // cancel re-checks it (D3) even when the patch did not change the status.
+  const sentinel = h.manager.held.list(h.sessionId).find(entry => entry.text === 'z')
+  if (sentinel) expect(h.manager.cancelHeld(h.sessionId, sentinel.id).ok).toBe(true)
+  if (r.result === 'release') {
+    await until(() => h!.admitted().length === 3)
+    await settle(60)
+    expect(h.admitted()).toEqual(['first', 'a', 'b'])
+    expect(heldTexts()).toEqual([])
+    expect(h.manager.held.holdsInput(h.sessionId)).toBe(false)
+  } else {
+    await settle(80)
+    expect(h.admitted()).toEqual(['first'])
+    expect(heldTexts()).toEqual(r.list === 'empty' ? [] : ['a', 'b'])
+  }
+  if (r.releasing) h.manager.held.endRelease(h.sessionId)
+}
 
 describe('table R: the release gate', () => {
   // @covers: chat-sessions › Held messages are released in order when the turn ends › Two held messages release after the turn
-  test.each(RELEASE_CELLS)('%s: status %s, pending %s, list %s, releasing %s, claimed %s, urgent %s gives %s', async (_id, _status, _pending, _list, _releasing, _claimed, _urgent, _result, r) => {
-    h = await heldHarness()
-    const tab = peer()
-    await h.attach(tab)
-    await h.openTurn(tab, 'first')
-    if (r.list === 'non-empty') {
-      for (const text of ['a', 'b', 'z']) await h.send(tab, text, { delivery: 'when-idle' })
-    }
-    if (r.pending) await h.requestPermission()
-    if (r.claimed) spyOn(h.teamMail(), 'hasClaims').mockImplementation(id => id === h!.sessionId)
-    if (r.urgent) spyOn(h.teamMail(), 'urgentAhead').mockImplementation(id => id === h!.sessionId)
-    if (r.releasing) expect(h.manager.held.beginRelease(h.sessionId)).toBe(true)
-    h.patchStatus(r.status)
-    // Every row also runs the gate once more with its inputs in place: a
-    // cancel re-checks it (D3) even when the patch did not change the status.
-    const sentinel = h.manager.held.list(h.sessionId).find(entry => entry.text === 'z')
-    if (sentinel) expect(h.manager.cancelHeld(h.sessionId, sentinel.id).ok).toBe(true)
-    if (r.result === 'release') {
-      await until(() => h!.admitted().length === 3)
-      await settle(60)
-      expect(h.admitted()).toEqual(['first', 'a', 'b'])
-      expect(heldTexts()).toEqual([])
-      expect(h.manager.held.holdsInput(h.sessionId)).toBe(false)
-    } else {
-      await settle(80)
-      expect(h.admitted()).toEqual(['first'])
-      expect(heldTexts()).toEqual(r.list === 'empty' ? [] : ['a', 'b'])
-    }
-    if (r.releasing) h.manager.held.endRelease(h.sessionId)
-  })
+  test('R1: status waiting, pending false, list non-empty, releasing false, claimed false, urgent false gives release', () => releaseCase('waiting', 'release'))
+  test('R2: status working, pending false, list non-empty, releasing false, claimed false, urgent false gives defer', () => releaseCase('working', 'defer'))
+  test('R3: status permission, pending true, list non-empty, releasing false, claimed false, urgent false gives defer', () => releaseCase('permission', 'defer', { pending: true }))
+  test('R4: status waiting, pending true, list non-empty, releasing false, claimed false, urgent false gives defer', () => releaseCase('waiting', 'defer', { pending: true }))
+  test('R5: status waiting, pending false, list empty, releasing false, claimed false, urgent false gives defer', () => releaseCase('waiting', 'defer', { list: 'empty' }))
+  test('R6: status waiting, pending false, list non-empty, releasing true, claimed false, urgent false gives defer', () => releaseCase('waiting', 'defer', { releasing: true }))
+  test('R7: status waiting, pending false, list non-empty, releasing false, claimed true, urgent false gives defer', () => releaseCase('waiting', 'defer', { claimed: true }))
+  test('R8: status unknown, pending false, list non-empty, releasing false, claimed false, urgent false gives release', () => releaseCase('unknown', 'release'))
+  test('R9: status waiting, pending false, list non-empty, releasing false, claimed false, urgent true gives defer', () => releaseCase('waiting', 'defer', { urgent: true }))
 })

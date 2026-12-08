@@ -50,6 +50,23 @@ async function idleSession(options: { held?: string[]; groupId?: string; deferre
   return tab
 }
 
+/** M4: group mail waits while the only member holds messages (literal titles stay citable). */
+async function groupWaits(priority: 'normal' | 'urgent') {
+  await idleSession({ held: ['HELD-ONE'], groupId: 'devs', deferred: true })
+  const row = await mail(`M4 ${priority} group`, { priority, group: 'devs' })
+  await settle(60)
+  expect([h!.status(), heldTexts()]).toEqual(['waiting', ['HELD-ONE']])
+  expect(handed(`M4 ${priority} group`)).toBe(false)
+  expect(stateOf(row.id)).toBe('queued')
+}
+
+/** M5: group mail takes an idle member holding nothing. */
+async function groupTakes(priority: 'normal' | 'urgent') {
+  await idleSession({ groupId: 'devs' })
+  await mail(`M5 ${priority} group`, { priority, group: 'devs' })
+  await until(() => handed(`M5 ${priority} group`))
+}
+
 describe('table M: mail against held input', () => {
   test('M1: normal direct mail to an idle session holding nothing is claimed and delivered', async () => {
     await idleSession()
@@ -81,20 +98,11 @@ describe('table M: mail against held input', () => {
   })
 
   // @covers: agent-mailbox › Held human messages go before waiting mail › Group mail does not take a member with held messages
-  test.each(['normal', 'urgent'] as const)('M4: %s group mail does not take a member holding messages', async priority => {
-    await idleSession({ held: ['HELD-ONE'], groupId: 'devs', deferred: true })
-    const row = await mail(`M4 ${priority} group`, { priority, group: 'devs' })
-    await settle(60)
-    expect([h!.status(), heldTexts()]).toEqual(['waiting', ['HELD-ONE']])
-    expect(handed(`M4 ${priority} group`)).toBe(false)
-    expect(stateOf(row.id)).toBe('queued')
-  })
+  test('M4: normal group mail does not take a member holding messages', () => groupWaits('normal'))
+  test('M4: urgent group mail does not take a member holding messages', () => groupWaits('urgent'))
 
-  test.each(['normal', 'urgent'] as const)('M5: %s group mail takes an idle member holding nothing', async priority => {
-    await idleSession({ groupId: 'devs' })
-    await mail(`M5 ${priority} group`, { priority, group: 'devs' })
-    await until(() => handed(`M5 ${priority} group`))
-  })
+  test('M5: normal group mail takes an idle member holding nothing', () => groupTakes('normal'))
+  test('M5: urgent group mail takes an idle member holding nothing', () => groupTakes('urgent'))
 
   test('M7: urgent direct mail to an idle session holding nothing is claimed and delivered', async () => {
     await idleSession()

@@ -223,18 +223,22 @@ describe('cancel and take (A6)', () => {
     expect(h.heldOf(other).at(-1)?.map(entry => entry.text)).toEqual(['one'])
   })
 
-  test.each(['chat-held-cancel', 'chat-held-take'] as const)('%s with an unknown id is refused and changes nothing', async type => {
-    h = await heldHarness()
-    const tab = peer()
-    await h.attach(tab)
-    await h.openTurn(tab, 'first')
-    await h.send(tab, 'one', { delivery: 'when-idle' })
-    const before = tab.sent.length
-    await h.handle(tab, { type, sessionId: h.sessionId, heldId: 'no-such-entry' })
-    expect(tab.sent.slice(before)).toEqual([{ type: 'error', message: 'That message was already sent or removed.', sessionId: h.sessionId }])
-    expect(h.manager.held.list(h.sessionId).map(entry => entry.text)).toEqual(['one'])
-  })
+  test('chat-held-cancel with an unknown id is refused and changes nothing', () => unknownIdRefused('chat-held-cancel'))
+  test('chat-held-take with an unknown id is refused and changes nothing', () => unknownIdRefused('chat-held-take'))
 })
+
+/** A6: a cancel or take of an id the list does not hold (literal titles stay citable). */
+async function unknownIdRefused(type: 'chat-held-cancel' | 'chat-held-take') {
+  h = await heldHarness()
+  const tab = peer()
+  await h.attach(tab)
+  await h.openTurn(tab, 'first')
+  await h.send(tab, 'one', { delivery: 'when-idle' })
+  const before = tab.sent.length
+  await h.handle(tab, { type, sessionId: h.sessionId, heldId: 'no-such-entry' })
+  expect(tab.sent.slice(before)).toEqual([{ type: 'error', message: 'That message was already sent or removed.', sessionId: h.sessionId }])
+  expect(h.manager.held.list(h.sessionId).map(entry => entry.text)).toEqual(['one'])
+}
 
 describe('arrival order (A11)', () => {
   // @covers: chat-sessions › Messages sent during a turn are held until it ends › Held entries keep their order
