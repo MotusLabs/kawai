@@ -1,0 +1,36 @@
+# Tasks
+
+One change, four ordered groups, one writer. Every Verify bullet cites oracle ids from design.md "Acceptance oracles" and names the mutant it must kill. Tables P and F are committed verbatim as table-driven tests with the code they cover, through the real execution composition and the real router (hazard M1: no hand-built dispatch). A test covering a spec scenario names it with `// @covers`. The result maps each oracle id to a test title and a killed mutant.
+
+## 1. Preferred session on group mail
+
+- [ ] 1.1 Pin the two facts design "Context" lists as unverified, as tests against current behavior before any change: a restored session counts against the group's `max` and its profile cap like any live member, and a group handoff for a task's worktree reaches an eligible live member already in that worktree without a spawn. Verify: both tests pass on the unchanged code; if either fails, stop and journal the finding to the Lead before group 2, since D4 depends on them.
+- [ ] 1.2 Add the nullable `team_messages.preferred_session` column in its own additive migration, read it into the message row, and accept it on enqueue from a system caller only. Verify (A6): a mailbox test stores and reads it for Kawai's dispatch, and "Senders cannot set a preference" holds through `send_message`, `task_handoff`, and the human dispatch path; kills the mutant "an agent's send keeps a supplied preferred session".
+- [ ] 1.3 Make the owner resolver return the message's preferred session when set and in the message's team and target group, else the affinity task's owner, and run the affinity derivation for such a message in a group without `affinity`. Verify (A6, PA2, PA3): router tests for "The preferred session is picked first", "A busy preferred session holds the message for the wait", and "A preferred session of another group is ignored"; PA2 and PA3 with seeds `0x46525342` and `0x46525343`, 200 cases; kills the mutants "preferred session of another group accepted", "affinity skipped when the group sets none", and "preferred session bypasses the allowed-profiles filter".
+- [ ] 1.4 Add clearing a queued message's preferred session, effective on the next pass. Verify (A6): "Clearing ends the hold"; kills the mutant "the hold persists after the preference is cleared".
+- [ ] 1.5 Document the column and the resolver order in `docs/architecture/routing.md` (task-owner affinity bullet) and `docs/architecture/mailbox.md`. Verify: the `@reads` tests declaring those files pass.
+
+## 2. Preference at dispatch
+
+- [ ] 2.1 Add the pure Table P decision (kind, D3 outcome, session state → restore, preferred, journal reason) and commit Table P verbatim as a table-driven test. Verify (P1–P13, completeness claim): one test case per row, plus a seeded sweep asserting every combination matches exactly one row; kills the mutants "row order of P7 and P12 swapped (a context-exhausted archived session restored)", "P5 dropped (an author preferred for review)", and "P10 dropped (a cooling session restored)".
+- [ ] 2.2 Derive the D3 session inside the dispatching transaction for fix, update, and review handoffs, reading the context-exhausted flag, the profile cooldown, the role's allowed profiles, and the group through the router's own predicates; pass the preferred session to the group dispatch. Leave implement, restart, and adapt-restart dispatches without one. Verify (A1–A3, I4): through the real execution composition, "The writer of the failed result gets the fix", "A CI failure returns to its writer", "An update attempt returns to its writer", "The reviewer of round 1 reviews round 2", "The first review has no preference", "An author is never the preferred reviewer", "Reassigned fixes do not return to the earlier writer", and "A restart is fresh work"; manifests, hashes, and request keys compared byte for byte with the same dispatch without a preference; kills the mutants "review prefers the result's author", "preference derived before the transaction's reads", and "Reassign keeps the earlier writer".
+- [ ] 2.3 Restore the archived preferred session on row P12 only, after the release before a review, and treat a refused restore as P13. Write the D6 journal lines. Verify (A4, A7, I5): "A context-exhausted writer is not preferred" and "A cooling writer is not restored" leave the session archived; P12 and P13 through the real session manager seam; a human-created session is never restored by this path; kills the mutants "restore before the release step", "restore on P7", and "restore error swallowed with the preference kept".
+- [ ] 2.4 Checkpoint: journal base and head, the checks run, and one production path (a fixture execution whose round 1 fails review and whose round 2 is fixed by the same writer and reviewed by the same reviewer) with one failure path (P7). Verify: the journal entry names both paths and their test titles.
+
+## 3. Fallback after dispatch
+
+- [ ] 3.1 On each tick, for an unclaimed execution handoff that carries a preferred session, apply Table F: clear on router affinity `none`, release a session Kawai restored for this handoff once ready, journal the cause. Read "restored by Kawai for this handoff" from the D6 journal row by request key. Commit Table F verbatim as a table-driven test. Verify (F1–F5, A5, A7): one case per row through the real executor tick, including "A restored session that cannot take the work gives the worktree back"; kills the mutants "a live session Kawai did not restore is released (F3)", "preference kept on `none`", and "release before the session is ready (F5)".
+- [ ] 3.2 Add property PA1 over ticks, restarts, and replays with a crash after restore and before dispatch, after dispatch, and after a clear. Verify (PA1, I1): seed `0x46525341`, 200 cases through `propertyCases`; kills the mutants "a replayed step dispatches a second message" and "a crash after restore leaves the handoff undispatched".
+- [ ] 3.3 Add the recovery-matrix row for the restore-then-dispatch window and the cleared-preference replay in `docs/recovery-matrix.md`, citing the PA1 test by file and exact title. Verify: `src/server/__tests__/recoveryMatrix.test.ts` passes.
+
+## 4. Docs and integration
+
+- [ ] 4.1 Update the plan-execution bullet in `docs/architecture/plan-execution.md`, the "Review protocol" section of `docs/agent-collaboration.md`, and the one-line pointer in `AGENTS.md` if the summary there mentions a fresh reviewer; add a hazard entry to `docs/oracle-hazards.md` only if implementation found a new class. Verify: the `@reads` tests declaring those files pass, and `grep -rn -i "fresh reviewer" docs/ AGENTS.md` lists no line that contradicts the change.
+- [ ] 4.2 Confirm every scenario of both delta specs has a `// @covers` test. Verify (V3): `scripts/__tests__/specCoverageGuard.test.ts` passes.
+- [ ] 4.3 Run `bun run check --full-properties` on the clean committed head. Verify (V5): the recorded pass names that tree and its `full` profile.
+
+## Workflow follow-up
+
+- Owner: align the user-level reviewer and dev group files under `~/.kawai/groups/` that describe a fresh reviewer per round.
+- After at least 10 plan-change tasks have closed under the change, compare `fix_iterations`, `acceptance_time_p50`, `tokens_per_task`, and the reopen rate with the preceding window.
+- Archive the change after its review.
