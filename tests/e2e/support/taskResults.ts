@@ -59,7 +59,7 @@ export async function createChat(page: Page, root: string, name: string, group: 
 export async function say(page: Page, session: string, text: string) {
   await openSession(page, session)
   await page.getByLabel('Message Claude').fill(text)
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.getByRole('button', { name: /^Send( now)?$/ }).click()
 }
 
 /** Open the Team page on a tab (team-workspace-pages 4.1): the chat header's Team button when a chat shows, else the navigator's Team entry; in Team mode on that team, only the area changes. */
