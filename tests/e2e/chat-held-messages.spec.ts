@@ -7,7 +7,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { killChat } from './support/chatHeader'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 /** A fresh chat (the fixture's seeded one carries other specs' state). */
 async function newChat(page: Page, name: string) {
