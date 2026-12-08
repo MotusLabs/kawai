@@ -105,7 +105,7 @@ async function loadConfig(tag: string) {
     pasteImageMaxBytes: number
     defaultProjectDir: string
     chatProviderEnv: Record<string, string>
-    wsPerMessageDeflate: boolean
+    wsDeflate: 'large' | 'all' | 'off'
     logMatchYieldMs: number
   }
 }
@@ -245,16 +245,16 @@ describe('config', () => {
     expect(config.hostname).toBe('127.0.0.1')
   })
 
-  test('wsPerMessageDeflate defaults to false and only literal true enables it', async () => {
-    delete process.env.KAWAI_WS_DEFLATE
-    expect((await loadConfig('deflate-default')).wsPerMessageDeflate).toBe(false)
-
-    process.env.KAWAI_WS_DEFLATE = 'true'
-    expect((await loadConfig('deflate-true')).wsPerMessageDeflate).toBe(true)
-
-    for (const junk of ['TRUE', '1', 'yes', 'on', ' false', '']) {
-      process.env.KAWAI_WS_DEFLATE = junk
-      expect((await loadConfig(`deflate-junk-${junk || 'empty'}`)).wsPerMessageDeflate).toBe(false)
+  test('C7–C10: the effective WS_DEFLATE value selects off, all, or the large default', async () => {
+    delete process.env.AGENTBOARD_WS_DEFLATE
+    for (const [id, value, expected] of [
+      ['C7', 'false', 'off'], ['C8', 'true', 'all'],
+      ['C9', '', 'large'], ['C9', 'TRUE', 'large'], ['C9', '1', 'large'],
+      ['C9', ' false', 'large'], ['C10', undefined, 'large'],
+    ] as const) {
+      if (value === undefined) delete process.env.KAWAI_WS_DEFLATE
+      else process.env.KAWAI_WS_DEFLATE = value
+      expect((await loadConfig(`deflate-${id}-${value}`)).wsDeflate, id).toBe(expected)
     }
   })
 
@@ -428,7 +428,7 @@ describe('config legacy AGENTBOARD_ names', () => {
     process.env.AGENTBOARD_WS_DEFLATE = 'false'
     const { warnings, restore } = captureWarnings()
     try {
-      expect((await loadConfig('ws-deflate-precedence')).wsPerMessageDeflate).toBe(true)
+      expect((await loadConfig('ws-deflate-precedence')).wsDeflate).toBe('all')
     } finally {
       restore()
     }

@@ -4,12 +4,9 @@
 // whole read, so an unknown path is refused with no data and a second
 // repository's workspace never sees this team's facts — every id in the
 // snapshot comes from the addressed team's own stores, and Phase 1 has no
-// action that could name a foreign one (links resolve through the task,
-// message, and chat views, which keep their own refusals). Open answers with
-// one authoritative snapshot; later pushes are full-set replaces the client
-// applies, diffed before sending so an unchanged read stays quiet. Publishes
-// coalesce per team on a microtask and share one read, so a dispatch pass's
-// burst of mailbox changes costs a single projection.
+// action that could name a foreign one. Open always answers with its
+// projection. Changes coalesce into one read per identity, with a separate
+// last-sent key per subscriber and shared work for equivalent projections.
 import type { ClientMessage } from '../../shared/types'
 import { unknownTeamError } from '../../shared/team'
 import type { TeamWorkspaceSnapshot } from '../../shared/teamWorkspace'
@@ -23,13 +20,24 @@ import { acknowledgeRework, setReworkThreshold, type ReworkCommandHost } from '.
 
 type WorkspaceClientMessage = Extract<ClientMessage, { type: `team-workspace-${string}` }>
 
+type WorkspaceVariant = 'attention' | 'open-rows' | 'all-rows'
+
+interface Subscription {
+  team: TeamIdentity
+  variant: WorkspaceVariant
+  lastKey: string | null
+}
+
+interface Projection {
+  key: string
+  message: { type: 'team-workspace-attention'; attention: TeamWorkspaceSnapshot['attention'] }
+    | ({ type: 'team-workspace' } & TeamWorkspaceSnapshot)
+}
+
 export class WorkspaceConnections {
-  /** Per connection: each open view's `teamPath` and the team it resolved to. */
-  private readonly subscriptions = new Map<ChatConnection, Map<string, TeamIdentity>>()
+  private readonly subscriptions = new Map<ChatConnection, Map<string, Subscription>>()
   /** Latest open per connection and teamPath, so a close beats a slow open. */
   private readonly pendingOpen = new Map<ChatConnection, Map<string, object>>()
-  /** Last diff key sent per connection and teamPath; an equal read is not re-sent. */
-  private readonly lastSent = new Map<ChatConnection, Map<string, string>>()
   /** Teams with a publish waiting for the coalescing microtask. */
   private pendingTeams: Set<string> = new Set()
   private publishScheduled = false
@@ -45,7 +53,6 @@ export class WorkspaceConnections {
   disconnect(connection: ChatConnection) {
     this.subscriptions.delete(connection)
     this.pendingOpen.delete(connection)
-    this.lastSent.delete(connection)
   }
 
   /**
@@ -88,10 +95,10 @@ export class WorkspaceConnections {
   }
 
   private publishNow(teamId: string) {
-    const targets: Array<[ChatConnection, string, TeamIdentity]> = []
+    const targets: Array<[ChatConnection, string, Subscription]> = []
     for (const [connection, views] of this.subscriptions) {
-      for (const [teamPath, team] of views) {
-        if (team.teamId === teamId) targets.push([connection, teamPath, team])
+      for (const [teamPath, subscription] of views) {
+        if (subscription.team.teamId === teamId) targets.push([connection, teamPath, subscription])
       }
     }
     if (targets.length === 0) return
@@ -99,22 +106,24 @@ export class WorkspaceConnections {
     // ordinary team's paths all resolve to one identity (teamIdentity pins
     // the shared groupsRoot); a bare repository's worktrees share a teamId
     // while carrying different groups roots, so they project separately.
-    const byIdentity = new Map<string, { team: TeamIdentity; targets: Array<[ChatConnection, string]> }>()
-    for (const [connection, teamPath, team] of targets) {
+    const byIdentity = new Map<string, { team: TeamIdentity; targets: typeof targets }>()
+    for (const [connection, teamPath, subscription] of targets) {
+      const { team } = subscription
       const identity = `${team.teamId}\0${team.groupsRoot}`
       const group = byIdentity.get(identity) ?? { team, targets: [] }
-      group.targets.push([connection, teamPath])
+      group.targets.push([connection, teamPath, subscription])
       byIdentity.set(identity, group)
     }
     for (const { team, targets } of byIdentity.values()) {
-      const payload = this.read.snapshot(team)
-      const key = this.diffKey(payload)
-      for (const [connection, teamPath] of targets) {
-        const sent = this.lastSent.get(connection)
-        if (sent?.get(teamPath) === key) continue
-        if (sent) sent.set(teamPath, key)
-        else this.lastSent.set(connection, new Map([[teamPath, key]]))
-        connection.send({ type: 'team-workspace', teamPath, teamId, ...payload })
+      const snapshot = this.read.snapshot(team)
+      const projections = new Map<WorkspaceVariant, Projection>()
+      for (const [connection, teamPath, subscription] of targets) {
+        const { variant } = subscription
+        const projection = projections.get(variant) ?? this.project(snapshot, variant)
+        projections.set(variant, projection)
+        if (subscription.lastKey === projection.key) continue
+        subscription.lastKey = projection.key
+        connection.send({ ...projection.message, teamPath, teamId })
       }
     }
   }
@@ -146,14 +155,15 @@ export class WorkspaceConnections {
     this.publish(team.teamId)
   }
 
-  /**
-   * The diff key: the payload with read-time-derived fields blanked. The
-   * summary's window edge (`since`) moves with every read at millisecond
-   * precision; comparing it would push a full snapshot on every trigger, so
-   * it is exactly what the diff must ignore.
-   */
-  private diffKey(payload: TeamWorkspaceSnapshot): string {
-    return JSON.stringify({ ...payload, summary: { ...payload.summary, since: '' } })
+  private project(snapshot: TeamWorkspaceSnapshot, variant: WorkspaceVariant): Projection {
+    if (variant === 'attention') {
+      const { attention } = snapshot
+      return { key: JSON.stringify(attention), message: { type: 'team-workspace-attention', attention } }
+    }
+    const full = this.read.projectFull(snapshot, variant === 'all-rows')
+    // The summary's moving window edge alone does not change the projection.
+    const key = JSON.stringify({ ...full, summary: { ...full.summary, since: '' } })
+    return { key, message: { type: 'team-workspace', ...full } }
   }
 
   /**
@@ -195,7 +205,8 @@ export class WorkspaceConnections {
     return {
       manager: this.manager,
       publish: (team, refresh) => {
-        if (refresh) this.lastSent.get(refresh.connection)?.delete(refresh.teamPath)
+        const subscription = refresh && this.subscriptions.get(refresh.connection)?.get(refresh.teamPath)
+        if (subscription && subscription.variant !== 'attention') subscription.lastKey = null
         this.publish(team.teamId)
       },
     }
@@ -211,9 +222,11 @@ export class WorkspaceConnections {
     if (message.type === 'team-workspace-close') {
       this.pendingOpen.get(connection)?.delete(teamPath)
       this.subscriptions.get(connection)?.delete(teamPath)
-      this.lastSent.get(connection)?.delete(teamPath)
       return
     }
+    if (message.type !== 'team-workspace-open') return
+    // A replacement open retires the old projection while resolution waits.
+    this.subscriptions.get(connection)?.delete(teamPath)
     const token = {}
     const pending = this.pendingOpen.get(connection) ?? new Map<string, object>()
     pending.set(teamPath, token)
@@ -225,14 +238,15 @@ export class WorkspaceConnections {
       connection.send({ type: 'error', message: unknownTeamError(teamPath) })
       return
     }
-    const views = this.subscriptions.get(connection) ?? new Map<string, TeamIdentity>()
-    views.set(teamPath, team)
+    const variant = message.scope === 'attention' ? 'attention' : message.closedRows === true ? 'all-rows' : 'open-rows'
+    const projection = this.project(this.read.snapshot(team), variant)
+    const views = this.subscriptions.get(connection) ?? new Map<string, Subscription>()
+    views.set(teamPath, { team, variant, lastKey: projection.key })
     this.subscriptions.set(connection, views)
-    // An open always sends: the snapshot is authoritative, never assumed.
-    const payload = this.read.snapshot(team)
-    const sent = this.lastSent.get(connection) ?? new Map<string, string>()
-    sent.set(teamPath, this.diffKey(payload))
-    this.lastSent.set(connection, sent)
-    connection.send({ type: 'team-workspace-snapshot', teamPath, teamId: team.teamId, ...payload })
+    const reply = projection.message.type === 'team-workspace'
+      ? { ...projection.message, type: 'team-workspace-snapshot' as const,
+          ...(typeof message.requestId === 'string' ? { requestId: message.requestId } : {}) }
+      : projection.message
+    connection.send({ ...reply, teamPath, teamId: team.teamId })
   }
 }

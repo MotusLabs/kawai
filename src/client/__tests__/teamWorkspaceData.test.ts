@@ -7,7 +7,7 @@ import type { ServerMessage } from '@shared/types'
 import type { AttentionItem, TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import { toastManager } from '../components/Toast'
 import { createMessageRouter, type MessageRouterDeps } from '../protocol/messageRouter'
-import { attentionCounts, useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
+import { attentionCounts, useTeamWorkspaceDataStore, workspaceSnapshotFor } from '../stores/teamWorkspaceDataStore'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
 
@@ -133,4 +133,57 @@ test('discovery moving a team key carries the read model with it', () => {
   // A push still in flight for the old key follows the view (teamKeyAliases).
   route(snapshotMessage([], 'team-workspace', '/wt'))
   expect(useTeamWorkspaceDataStore.getState().views['/repo']?.snapshot?.attention).toHaveLength(0)
+})
+
+// @covers: team-workspace › The Sessions-mode marker subscribes to attention only › Reconnect reconciles without duplicate toasts
+test('M1–M5: attention shares the baseline with full snapshots, stays out of the full cache and only toasts new items', () => {
+  const store = useTeamWorkspaceDataStore.getState()
+  const teamPath = '/repo'
+  const baseline = [item('approval:a'), item('approval:b')]
+  const attention = (items: AttentionItem[]) => route({ type: 'team-workspace-attention', teamPath, teamId: 'team', attention: items })
+  const view = () => useTeamWorkspaceDataStore.getState().views[teamPath]!
+  store.open(teamPath)
+  attention(baseline)
+  expect(attentionCounts(view().attention!)).toEqual({ human: 2, agent: 0 })
+  expect(view().snapshot).toBeNull()
+  expect(toasts).toEqual([])
+  const next = [...baseline, item('approval:c')]
+  attention(next)
+  expect(toasts).toHaveLength(1)
+  expect(view().snapshot).toBeNull()
+  route(snapshotMessage(next))
+  const cached = view().snapshot
+  store.open(teamPath)
+  attention(next)
+  expect(view().snapshot).toBe(cached)
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatchObject({ description: 'cause of approval:c' })
+})
+
+// @covers: team-workspace › Full opens correlate their direct snapshots › A legacy full snapshot still opens Team
+test('M6 matrix: stale and untagged modern replies, wrong projections and pushes cannot settle a pending open', () => {
+  const state = useTeamWorkspaceDataStore.getState()
+  const teamPath = '/repo'
+  const open = { teamPath, teamId: 'team', type: 'team-workspace-snapshot' as const, ...snapshot([]), closedRows: false }
+  const previous = {}
+  const current = {}
+  state.beginFullOpen(teamPath, { activation: previous, requestId: 'old', closedRows: false })
+  route({ ...open, requestId: 'old' })
+  state.endFullOpen(teamPath, 'old')
+  state.beginFullOpen(teamPath, { activation: current, requestId: 'new', closedRows: false })
+  const view = () => useTeamWorkspaceDataStore.getState().views[teamPath]
+  for (const frame of [
+    { ...open, requestId: 'old' }, open, { ...open, requestId: 'new', closedRows: true },
+    { ...open, type: 'team-workspace' },
+    { type: 'team-workspace-attention', teamPath, teamId: 'team', attention: [] },
+  ] satisfies ServerMessage[]) {
+    route(frame)
+    expect(workspaceSnapshotFor(view(), current), frame.type).toBeNull()
+  }
+  route({ ...open, requestId: 'new' })
+  expect(workspaceSnapshotFor(view(), current)).toMatchObject({ closedRows: false })
+  const legacy = {}
+  state.beginFullOpen(teamPath, { activation: legacy, requestId: 'legacy', closedRows: true })
+  route(snapshotMessage([]))
+  expect(workspaceSnapshotFor(view(), legacy, true)).toEqual(snapshot([]))
 })

@@ -6,7 +6,8 @@ import { buildWorkspaceView } from '../utils/workspaceView'
 import { FALLBACK_ARCHIVE_SECTION_KEY } from '@shared/workspace'
 import { useSessionStore } from '../stores/sessionStore'
 import { useArchiveRowsStore, beginArchiveConnection } from '../stores/archivedChatRows'
-import { sessionReferences, useReferencedSessions } from '../hooks/useReferencedSessions'
+import { useReferencedSessions } from '../hooks/useReferencedSessions'
+import { sessionReferences } from '@shared/sessionReferences'
 import type { Session } from '@shared/types'
 const initial = useSessionStore.getState(), initialArchive = useArchiveRowsStore.getState()
 const original = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch }
@@ -83,10 +84,11 @@ test('rendered archived assignees resolve in one batch while Archive stays colla
   expect(renderer!.root.findByType('p').children.join('')).toBe(ids.join(','))
 })
 
-test('reference inventory includes session targets and participants while excluding group targets', () => {
+test('reference inventory includes session targets and participants while excluding groups and directory entries', () => {
   expect(sessionReferences({ assignments: [{ targetKind: 'session', targetId: 'target' },
     { targetKind: 'group', targetId: 'group' }], participants: ['participant'],
     mail: { fromSession: 'sender', toKind: 'session', toId: 'recipient' },
-    ownerSession: 'owner', sessionIds: ['listed'], autoRequestedBy: ['requester'] }).sort())
-    .toEqual(['listed', 'owner', 'participant', 'recipient', 'requester', 'sender', 'target'])
+    ownerSession: 'owner', sessionIds: ['listed'], autoRequestedBy: ['requesting-group'],
+    nested: { directory: [{ sessionId: 'directory-only' }] } }).sort())
+    .toEqual(['listed', 'owner', 'participant', 'recipient', 'sender', 'target'])
 })
