@@ -170,7 +170,6 @@ function createOwner() {
     if (!cancelled) expect(check()).toBe(true)
   })())
   /** Direct human mail to the chat: delivery runs the mailbox's prepare. */
-  /** Pushed into the driver: receipt needs a transcript row the fixture never writes. */
   const pushed = (id: string) => manager!.mailbox.store.get(id)?.pushedAt != null
   const mail = (sessionId: string, body: string) => track((async () => {
     const team = await resolveTeam(project)
@@ -376,26 +375,37 @@ describe('agent starts await the async history load', () => {
       expect([context, reads.counts]).toEqual([context, { opens: 1, syncReads: 0 }])
       expect([context, texts(manager.getSnapshot(sessionId)!.events).filter(t => t === 'earlier question').length]).toEqual([context, 1])
 
-      // Receipt: turns complete, and each pushed mail settles once against
-      // the transcript (which never gains its row), joined before counting.
+      // Receipt: turns complete, and each pushed mail confirms its receipt
+      // against the fixture-written transcript, joined before counting.
       completion.release()
       const mails = [...sent]
       expect([context, mails.length]).toEqual([context, order.filter(name => name === 'prepare').length])
       const row = (id: string) => manager.mailbox.store.get(id)!
-      const unsettled = () => mails.some(id => row(id).state === 'claimed')
-      await eventually(() => !unsettled())
+      // The tail watcher can confirm delivery before the turn's result frame
+      // arrives, so wait until the turn settles (or pauses on send's question)
+      // and no mail remains claimed or runnable.
+      const settledAll = () => {
+        const snapshot = manager.getSnapshot(sessionId)!
+        if (mails.some(id => row(id).state === 'claimed')) return false
+        if (snapshot.pendingRequests.length > 0) return true
+        if (snapshot.status === 'working') return false
+        return !mails.some(id => row(id).state === 'queued')
+      }
+      await eventually(settledAll)
       await manager.dispatcher.settled()
-      await eventually(() => !unsettled())
+      await eventually(settledAll)
       const delivered = mails.filter(id => row(id).pushedAt != null)
       const waiting = mails.filter(id => row(id).pushedAt == null)
       expect([context, delivered.map(id => [row(id).state, row(id).reason, row(id).claimedBy])])
-        .toEqual([context, delivered.map(() => ['uncertain', 'receipt-unconfirmed-after-delivery', sessionId])])
+        .toEqual([context, delivered.map(() => ['delivered', null, sessionId])])
       expect([context, waiting.map(id => [row(id).state, row(id).claimedBy ?? null])]).toEqual([context, waiting.map(() => ['queued', null])])
       // Only the send's open question holds the chat, so only it leaves mail waiting.
       if (waiting.length > 0) expect([context, order.includes('send'), manager.getSnapshot(sessionId)!.pendingRequests.length > 0]).toEqual([context, true, true])
       const pushedOrder = [...delivered].sort((a, b) => row(a).pushedAt!.localeCompare(row(b).pushedAt!))
       expect([context, pushedOrder]).toEqual([context, delivered])
-      expect([context, reads.counts]).toEqual([context, { opens: 1, syncReads: delivered.length }])
+      // History stays opened once asynchronously; at most one receipt-phase
+      // sync read runs per delivered mail (0 when the tail watcher confirms first).
+      expect([context, reads.counts.opens, reads.counts.syncReads <= delivered.length]).toEqual([context, 1, true])
       settled.receipts += delivered.length
       settled.waiting += waiting.length
       completed += 1

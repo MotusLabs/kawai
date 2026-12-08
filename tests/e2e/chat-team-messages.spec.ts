@@ -156,26 +156,24 @@ async function expandThread(page: Page, threadId: string) {
 }
 
 /**
- * The retried message's history is two real holds, not one hold recorded twice.
+ * The retried message's history shows the seeded hold followed by retry and
+ * confirmed delivery.
  *
  * Retry requeues the row to the same recipient; the live dispatcher re-claims
- * and re-pushes it, and the receipt is still unconfirmable (the fixture
- * transcript carries no envelope row with the id), so it is held again. Each
- * hold follows a claim — both rows therefore say "was claimed · claimed by …"
- * — and the reasons name what happened: the seed's torn transcript first, then
- * the unconfirmed receipt of the re-delivery (or, if the recipient went
- * unavailable in the push, that hold instead).
+ * and re-pushes it, and the fixture transcript confirms its receipt, so the row
+ * settles `delivered` after the single seeded `transcript-unavailable-or-torn`
+ * hold.
  */
 async function expectHeldHistory(thread: Locator) {
   const held = thread.locator('[data-kind="held-uncertain"]')
-  await expect(held).toHaveCount(2)
+  await expect(held).toHaveCount(1)
   await expect(held.nth(0)).toContainText('transcript-unavailable-or-torn')
-  await expect(held.nth(1)).toContainText(/receipt-unconfirmed-after-delivery|recipient-unavailable-after-push/)
   await expect(thread.locator('[data-kind="retried"]')).toHaveCount(1)
+  await expect(thread.locator('[data-kind="delivered"]')).toHaveCount(1, { timeout: 15_000 })
   expect(await thread.locator('[data-kind]').evaluateAll(
     nodes => nodes.map(node => node.getAttribute('data-kind')))).toEqual([
     'sent', 'claimed', 'pushed', 'held-uncertain',
-    'retried', 'claimed', 'pushed', 'held-uncertain',
+    'retried', 'claimed', 'pushed', 'delivered',
   ])
 }
 
@@ -380,11 +378,10 @@ test('E11 slice: uncertain retry keeps its recipient, history, and survives a re
     await expect(held).toContainText(`Retry to ${dev} with a possible-duplicate notice, or discard.`)
     await page.screenshot({ path: info.outputPath('uncertain-mailbox.png') })
 
-    // Retry goes back to the same recipient and explains itself on the row.
-    // The row itself stays in the Mailbox — queued again, or back in review if
-    // dispatch re-holds an unconfirmed receipt — so disappearance is not the
-    // signal; the possible-duplicate flag and the unchanged recipient are.
+    // Retry goes back to the same recipient, confirms its receipt against the
+    // fixture transcript, and clears the row from the Mailbox.
     await held.getByRole('button', { name: 'Retry' }).click()
+    await expect(held).toHaveCount(0, { timeout: 15_000 })
     await openTeamMessages(page, root)
     const retried = row(page, ids.held!)
     await expect(retried).toBeVisible()
