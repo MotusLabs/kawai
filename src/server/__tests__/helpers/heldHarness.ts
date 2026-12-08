@@ -119,7 +119,7 @@ export interface HeldHarness {
   close(): Promise<void>
 }
 
-export async function heldHarness(options: { db?: SessionDatabase; dir?: string; imageStore?: ChatImageStore; groupId?: string } = {}): Promise<HeldHarness> {
+export async function heldHarness(options: { db?: SessionDatabase; dir?: string; imageStore?: ChatImageStore; groupId?: string; authCheck?: () => boolean } = {}): Promise<HeldHarness> {
   const dir = options.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-held-'))
   // A plain-directory team; `groupId` adds that group so group mail can route to the session.
   if (options.groupId) {
@@ -131,7 +131,7 @@ export async function heldHarness(options: { db?: SessionDatabase; dir?: string;
   const events: ChatEvent[] = []
   let connections: ChatConnections | undefined
   const manager = new ChatSessionManager({
-    db, registry: new SessionRegistry(), authCheck: () => true, isDirectory: () => true, profileCatalogHome: dir,
+    db, registry: new SessionRegistry(), authCheck: options.authCheck ?? (() => true), isDirectory: () => true, profileCatalogHome: dir,
     onEvent: (_id, event) => { events.push(event); connections?.publish(_id, event) },
     // The bootstrap wiring of the held-list broadcast (D6).
     onHeldMessages: (sessionId, held) => connections?.publishHeld(sessionId, held),

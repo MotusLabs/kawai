@@ -4379,11 +4379,12 @@ export class ChatSessionManager {
       patch.contextExhausted !== undefined ||
       (patch.sdkSessionId !== undefined && patch.sdkSessionId !== record.sdkSessionId)
     ) this.dispatcher?.notify()
-    // A turn end may release held messages (chat-held-messages D3): the gate
-    // and its beginRelease run now, before the pass notify scheduled reads
-    // the recipient view.
+    // A turn end may release held messages (chat-held-messages D3). The gate
+    // runs on a microtask: a process exit patches the status before its
+    // driver reads dead, and a release in that window would hand the entry
+    // to the exiting process instead of respawning or refusing it visibly.
     if (patch.status !== undefined && patch.status !== record.status && (patch.status === 'waiting' || patch.status === 'unknown')) {
-      this.heldRelease?.maybeRelease(sessionId)
+      queueMicrotask(() => this.heldRelease?.maybeRelease(sessionId))
     }
     // Fields a team view shows (team-workspace: live membership); other
     // patches (usage, activity stamps) stay silent.

@@ -27,6 +27,8 @@ async function sessionIn(status: Status, holdsInput: boolean): Promise<Peer> {
   if (status === 'waiting' || status === 'unknown') await h.endTurn()
   if (status === 'unknown') h.patchStatus('unknown')
   expect(h.status()).toBe(status)
+  // The patch's release gate runs on a microtask; let it pass first.
+  await settle(5)
   // Planted straight into the list: no release trigger runs, so the entry
   // stays held whatever the status (the row's holdsInput input).
   if (holdsInput) h.manager.held.hold(h.sessionId, 'planted')
