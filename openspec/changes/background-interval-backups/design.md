@@ -166,17 +166,25 @@ The child reads one request (D6) and works in this order:
    closed with stage `copy`.
 4. Raw path. `BEGIN`, then `SELECT count(*) FROM sqlite_schema`, which takes
    the shared lock. A read-only connection cannot roll back a hot journal,
-   so a hot journal fails this step instead of changing the live file.
+   so a hot journal fails this step instead of changing the live file. (A
+   probe confirmed this: with a journal left by a killed writer, `BEGIN`
+   plus a read on a read-only connection fails with
+   `SQLITE_READONLY_ROLLBACK`, and both files stay byte-identical.)
    `fstat(fd).size` gives the image length. If it is over
    `INTERVAL_IMAGE_MAX_BYTES` (4 GiB), fail with stage `copy` before
-   reading. Otherwise read the file into one buffer in 8 MiB `pread`
-   chunks. (A probe confirmed the hot-journal case: with a journal left by
-   a killed writer, `BEGIN` plus a read on a read-only connection fails
-   with `SQLITE_READONLY_ROLLBACK`, and both files stay byte-identical.)
-   Before each chunk, compare the time since the lock was taken
-   with `lockBudgetMs` (default 2,000). Past the budget, `ROLLBACK` and fail
-   with stage `copy` ("read lock budget exceeded"). After the last chunk,
-   `COMMIT` releases the lock.
+   reading. Otherwise read the file into one buffer in 8 MiB chunks with
+   asynchronous `fs.promises` reads on `fd`, and arm a `lockBudgetMs` timer
+   (default 2,000) when the lock is taken. The lock window ends with
+   whichever comes first:
+   - every read has completed: `COMMIT`, and continue;
+   - the timer fires: `ROLLBACK` at once, mark the attempt abandoned, and
+     fail with stage `copy` ("read lock budget exceeded"). A read still in
+     flight finishes into a buffer that is never written. It reads the raw
+     descriptor, not SQLite, and nothing waits for it.
+
+   The reads run on Bun's I/O threads, so the child's main thread is idle
+   during the window. No synchronous read can delay the timer or the
+   `ROLLBACK`, which only drops the lock.
    - WAL path: `BEGIN`, the same `SELECT`, `db.serialize()` (with the same
      three tries on "Out of memory"), `COMMIT`. A WAL reader does not block
      writers, so no budget applies, and the image includes every committed
@@ -195,10 +203,23 @@ Under the shared lock in rollback mode, the main file holds exactly the last
 committed state. A writer changes the file only under the exclusive lock, so
 neither a commit nor a cache spill can happen while the child holds the
 shared lock. The copy is therefore one SQLite-consistent state, the same one
-`serialize()` would return. The server's own commits during the window wait
-in its busy handler for at most the budget plus one 8 MiB read plus one
-busy-handler sleep step (at most 100 ms). That is 2.1–2.2 s, below the 5 s
-`busy_timeout`, so no commit fails. Outside writers keep the same bound.
+`serialize()` would return.
+
+The lock bound. A server commit that meets the window waits in its busy
+handler. It waits at most `lockBudgetMs`, plus the child's timer latency,
+plus one busy-handler sleep step (SQLite's steps top out at 100 ms). With
+the default that is about 2.1 s, below the 5 s `busy_timeout`, so the
+commit succeeds. Outside writers get the same bound. The child's timer
+latency is small because its main thread does nothing synchronous during
+the window. A host that stops scheduling the child (cgroup CPU throttling,
+for example) delays the timer by the same amount it delays everything else
+in the cgroup. Oracle C6 measures the bound with reads that never complete.
+A prototype of C6 on the synthetic database used a 500 ms budget and a
+pending read that never resolved. It released the lock at 501 ms, and an
+outside commit under `busy_timeout = 5000` succeeded after waiting 586 ms.
+An earlier draft checked the budget between synchronous reads, which one
+slow read could overshoot (Lead disposition, note-48fcfe2d). The
+asynchronous reads and the timer replace that check.
 
 The child never writes to the live file or its journal. A read-only
 connection does not checkpoint and does not delete a WAL file when it
@@ -325,18 +346,25 @@ callers stay as they are: synchronous, checked before `migrateSchema`
 proceeds. `snapshot(reason)` remains for the interval only. The `serialize`
 option keeps its role in `snapshotSync` tests.
 
-### D9 — An interval override for the packaged witness (choice for the Lead)
+### D9 — Timer-driven tests use `start(intervalMs)`; the compiled server gets a fixture-only override
 
-The packaged demonstration (V1, V2) needs a compiled server to reach an
-interval tick in minutes, not an hour. Recommended:
-`KAWAI_DB_BACKUP_INTERVAL_MS`, read by a pure `backupIntervalMs(env)` in
-`backups.ts` and passed by `bootstrap.ts` to `db.backups?.start(…)`. It is
-an integer from 10,000 to 86,400,000. Any other value logs
-`db_backup_interval_invalid` and uses the hourly default, and it is
-documented in `docs/operations/database-backups.md`. The alternative is no
-override. The packaged evidence would then be the compiled child dispatch
-(table B) plus the scheduled path from source, which does not show the
-compiled server's own timer reaching the child.
+This is the Lead's decision (note-48fcfe2d). There is no operator interval
+setting.
+
+- Tests from source drive the real timer through the existing
+  `start(intervalMs)` seam with a short interval (the production witness,
+  F and L rows).
+- The compiled child dispatch keeps its own proof (B1, B2).
+- The compiled full-server witness (B3) needs a cadence of seconds, so it
+  uses one fixture-only variable, `KAWAI_DB_BACKUP_FIXTURE_INTERVAL_MS`.
+  It follows the repository's `*_FIXTURE_*` convention
+  (`KAWAI_CHAT_RELAY_FIXTURE_ORIGIN`). A pure
+  `fixtureBackupIntervalMs(env)` in `backups.ts` returns an integer from
+  1,000 to 600,000, or null for anything else. `bootstrap.ts` passes it to
+  `db.backups?.start(…)` when it is not null, and logs
+  `db_backup_fixture_interval` once. The variable is documented as a test
+  fixture in `docs/operations/database-backups.md`, not as a setting. It is
+  added only if B3 cannot be shown without it.
 
 ### D10 — D15 restated
 
@@ -349,11 +377,17 @@ matrix gains an "Interval backup child hung or orphaned" row (D5).
 
 ## Risks / Trade-offs
 
-- **A residual server stall when a commit meets the lock window.** It is
-  bounded by D2, and was measured at 179–190 ms with a commit every 25 ms
-  and 23–77 ms with a commit every 250 ms, against 733–842 ms today with
-  none. It reaches the goal of about 100 ms only when commits are sparse.
-  The full fix is WAL mode (follow-up).
+- **A residual server stall when a commit meets the lock window.** D2
+  bounds it. Two separate prototype series were taken with synchronous
+  reads under the lock: 23–77 ms with a server commit every 250 ms, and
+  179–190 ms with one every 25 ms. Today's path stalls 733–842 ms with no
+  commits. Contract r1 keeps its target of about 100 ms peak lag under
+  comparable load, and its concurrent-commit invariant. V2 measures both
+  cadences again with the asynchronous-read implementation, against the
+  base under the same conditions, and reports both series. If the dense
+  series misses the target, the result says so and does not claim it.
+  Changing the default journal mode to WAL is a separate follow-up decision.
+  Existing WAL databases stay supported (D2's WAL path).
 - **The lock budget can defer a backup** on a cold, slow disk where the
   prefetch did not stay cached. The failure is visible, and the next tick
   retries, because the marker did not advance. Startup backups are
@@ -370,8 +404,10 @@ matrix gains an "Interval backup child hung or orphaned" row (D5).
 
 ## Migration Plan
 
-One implementation pull request, with this change's archive. No data
-migration. An older build's leftover `.partial` and `.corrupt` files are
+One implementation pull request carries the code and this active change,
+delta included. The main-spec sync and the dated archive move are a later,
+mechanical task with its own scope (Lead disposition, note-48fcfe2d). No
+data migration. An older build's leftover `.partial` and `.corrupt` files are
 handled by the existing rotation. A good-named interval file from an older
 build is still re-checked by `newestGood` before being named. Rollback is a
 revert: the synchronous paths never changed.
@@ -416,6 +452,7 @@ logs.
 | C3 | `lockBudgetMs: 0` (option seam) | Failure stage `copy`, "read lock budget exceeded". A server insert right after succeeds without waiting. No good file. |
 | C4 | A hot journal left beside the live file (generated by killing a writer mid-commit in a child) | Failure stage `copy`. The live file and the journal are byte-identical before and after. |
 | C5 | Journal mode `memory` or `off` on a generated file | Failure stage `copy`, no good file. |
+| C6 | The child's copy function runs in the test process with an injected chunk reader that never resolves, `lockBudgetMs: 500`. A separate process starts a commit under `busy_timeout = 5000` just after the lock is taken. | The outside commit succeeds within 500 + 250 ms of its start. The copy fails with stage `copy`, "read lock budget exceeded". No `.partial` content is ever checked or reported `ok`. |
 
 ### L — lifecycle
 
@@ -461,10 +498,11 @@ target into `<tmp>/bin/kawai`, and runs it:
   `.partial` passes `integrityCheck` with the rows. The temporary `HOME`
   stays empty, so no server module ran.
 - B2. The same against a corrupted database gives a `check` failure.
-- B3. `backupChildCommand` for `compiled: true` returns `[execPath]`. Once D9
-  is decided, the compiled server on a disposable data home with
-  `KAWAI_DB_BACKUP_INTERVAL_MS=10000` logs `db_backup_written` with a pid
-  other than the server's.
+- B3. `backupChildCommand` for `compiled: true` returns `[execPath]`. The
+  compiled server runs on a disposable data home and a generated database,
+  on a spare port, with `KAWAI_DB_BACKUP_FIXTURE_INTERVAL_MS=2000` (D9). It
+  logs `db_backup_written` with a pid other than the server's, and the
+  backup passes `integrityCheck` with the rows.
 
 ### Controls (mutants each oracle must kill)
 
@@ -477,7 +515,7 @@ target into `<tmp>/bin/kawai`, and runs it:
 | M5: the marker is set at spawn instead of at publication | F4 |
 | M6: the marker is read after the copy instead of before | F3 |
 | M7: the in-flight slot clears before the child exits | L1, F2 |
-| M8: no lock budget check | C3 |
+| M8: no lock budget, or a budget checked only between synchronous reads | C3, C6 |
 | M9: the raw path used for a WAL database | P5 |
 | M10: the dispatch in `index.ts` removed | B1 |
 
@@ -510,26 +548,66 @@ Out-of-repository harness in `~/.cache/kawai-bgbackup-probe`:
 - Record host CPU count, cgroup limits, load average before and after,
   Bun version, database size, child hold, check time, and failed commits.
 
-With D9, the packaged server's existing `event_loop_lag` debug monitor
-(`bootstrap.ts`, at `logLevel=debug`) gives a second, production-path
-reading during a forced interval. Public artifacts carry aggregate timings
-and synthetic paths only.
+Both commit cadences are reported as separate series. With the D9 fixture
+variable, the packaged server's existing `event_loop_lag` debug monitor
+(`bootstrap.ts`, at `logLevel=debug`) gives a second reading on the
+production path during a forced interval. Public artifacts carry aggregate
+timings and synthetic paths only.
 
 ## Implementation contract
 
-Task contract r1#ae2c733be1a7, mapped:
+### Acceptance
 
-- A1: D1, D2, D7. Oracles P1, P5, C1, C2, B1, B3, M1, M2.
-- A2: D2 step 7, D3. Oracles P1–P4, L2, L3, M3, M4.
-- A3: D3 step 0, D4. Oracles F1–F6, C1, C2, M5, M6.
-- A4: D7, D8. Oracles S1–S3, B1–B3.
-- I1: D2. Oracles C1–C5, P5.
-- I2: D3, D5. Oracles F2, L1–L4, S3, M7.
-- V1: P, F, C, L, S, B. V2: the method above. V3: strict validation, the
-  pinned check, and review.
-- X1: no schema, restore, upload, or deployment change.
+- A1: A real hourly interval tick produces a consistent SQLite backup, including committed WAL data, through off-thread or out-of-process copy and integrity work. The server thread performs neither synchronous serialization nor integrity checking for that tick and receives no whole backup image.
+- A2: The interval path writes and flushes a private .partial, checks the copy, and uses atomic rename for the good backup. An unfinished or invalid copy cannot count as good, including across an interruption. Preserve failure reporting, corrupt and partial handling, retention, and previous good backups.
+- A3: The interval respects unchanged skips and one in-flight backup. Concurrent commits succeed. A change not covered by the verified snapshot remains eligible for the next tick. A failure cannot advance the last-good marker.
+- A4: Startup and pre-migration backups still finish their integrity check before callers proceed. The compiled server runs the interval worker or child through its normal installed entry point.
 
-Scope note. Archiving needs `openspec/specs/database-safety/spec.md` and
-`openspec/changes/archive/**`, which are outside contract r1's scope.
-Choosing D9 stays within `src/server/dbSafety/**`, `bootstrap.ts`, and
-`docs/operations/database-backups.md`, which are in scope.
+### Invariants
+
+- I1: Only SQLite-consistent snapshots are published. Backup work never modifies the live database or causes a live commit to fail. Keep files host-local with existing access protections and restore behavior.
+- I2: Interval work has a bounded lifecycle with safe cleanup or recovery of in-progress files. The scheduler, status and rotation agree on which backup is in flight and which is good. In-memory databases still produce no backups.
+
+### Scope
+
+- `openspec/changes/background-interval-backups/**`
+- `src/server/dbSafety/**`
+- `src/server/bootstrap.ts`
+- `src/server/index.ts`
+- `src/server/__tests__/**`
+- `docs/architecture/database.md`
+- `docs/operations/database-backups.md`
+- `docs/recovery-matrix.md`
+
+### Verification
+
+- V1: Exercise the scheduled production path with generated WAL databases and concurrent commits. Verify valid restore contents, unchanged skip, single flight, writes during capture, failure and restart visibility, rotation and startup/pre-migration guards. Check boot or dispatch through the packaged build.
+- V2: Compare base and candidate event-loop gaps during interval snapshots of a disposable database of at least 400 MB. Record host/load, timing and lag with a comparable baseline, aiming for about 100 ms peak lag under comparable conditions. Include production-path controls that detect a return to main-thread copy or verification and publication of an unchecked copy.
+- V3: Strictly validate the change, cite the oracle tests and clean exact pinned Bun check, and require one counted independent cross-model review and green required PR checks at the reviewed head.
+
+### Excluded
+
+- X1: Schema migration changes, restore workflow redesign, backup uploads, deployment or verification on live data.
+
+## Oracle crosswalk
+
+The contract above is task contract r1#ae2c733be1a7, verbatim. This section
+maps each of its clauses to the decisions and oracles that carry it.
+
+| Clause | Decisions | Oracles and controls |
+| --- | --- | --- |
+| A1 | D1, D2, D7 | P1, P5, C1, C2, B1, B3; M1, M2 |
+| A2 | D2 steps 0 and 7, D3 | P1–P4, L2, L3; M3, M4 |
+| A3 | D3 step 0, D4 | F1–F6, C1, C2, C6; M5, M6 |
+| A4 | D7, D8, D9 | S1–S3, B1–B3; M10 |
+| I1 | D2 | C1–C6, P5; M8, M9 |
+| I2 | D3, D5 | F2, L1–L4, S3; M7 |
+| V1 | all | P, F, C, L, S, B, and the production witness |
+| V2 | — | Large-database lag method; M1 and M3 as production-path controls |
+| V3 | — | Strict validation, the pinned check, review, PR checks |
+| X1 | — | No schema, restore, upload, or deployment change |
+
+The main-spec sync and the archive move are outside this scope and belong to
+a later scoped task (Lead disposition, note-48fcfe2d). D9's fixture variable
+stays within `src/server/dbSafety/**`, `src/server/bootstrap.ts`, and
+`docs/operations/database-backups.md`.
