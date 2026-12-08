@@ -20,15 +20,19 @@ Every job in `ci.yml`, `create-release-tag.yml`, `release.yml`, and `local-runne
 - **THEN** the tag job runs on `ubuntu-latest`
 
 ### Requirement: Release binaries cross-compile from a single Linux job
-The release build job SHALL produce all four platform binaries (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`) by cross-compiling on one Linux runner, and each artifact SHALL contain the platform binary plus the frontend bundle, packaged exactly as the current matrix packages them.
+The release build job SHALL produce all four platform binaries (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`) by cross-compiling on one Linux runner, and each artifact SHALL contain the platform binary plus the frontend bundle, packaged exactly as the current matrix packages them. Each platform artifact SHALL expire one day after upload, since the publish job of the same run is its only reader.
 
 #### Scenario: All four platforms build on one runner
 - **WHEN** the release build job runs
-- **THEN** it uploads four artifacts named `agentboard-<platform>`, each containing `bin/agentboard` for that platform and `dist/client`
+- **THEN** it uploads four artifacts named `kawai-<platform>`, each containing `bin/kawai` for that platform and `dist/client`
 
 #### Scenario: Frontend is built once
 - **WHEN** the release build job runs
 - **THEN** the frontend bundle is built a single time and reused across all four platform artifacts
+
+#### Scenario: Platform artifacts expire after a day
+- **WHEN** the release build job uploads a platform artifact
+- **THEN** the upload sets a retention of one day
 
 ### Requirement: Every job is time-bounded
 Each job in every workflow SHALL declare a `timeout-minutes` value so a hung job cannot occupy a local runner indefinitely.
@@ -129,6 +133,10 @@ The release publish job SHALL upload a SHA256 checksum file on the GitHub Releas
 - **WHEN** a checksum cannot be computed for one of the platform tarballs
 - **THEN** the publish job fails and no release is created
 
+#### Scenario: Legacy tarballs are covered
+- **WHEN** a release publishes both `kawai-<platform>.tar.gz` and `agentboard-<platform>.tar.gz`
+- **THEN** the checksum file has an entry for each of the eight tarballs
+
 ### Requirement: Workflows run one pinned Bun version
 Every workflow SHALL install the Bun version named in the repository's single version file through the shared setup action, and no workflow or step MAY name a Bun version of its own. Release binaries SHALL embed exactly that version as their runtime.
 
@@ -208,3 +216,14 @@ The unit suite SHALL fail, naming the step, job, or file at fault, when:
 #### Scenario: Spec the configuration stops collecting
 - **WHEN** the Playwright configuration stops collecting a spec that refers to the fixture variable
 - **THEN** the unit suite fails, naming the spec
+
+### Requirement: Releases publish legacy-named tarballs during the transition
+During the transition window, each release SHALL also publish `agentboard-<platform>.tar.gz` for the four platforms. Each one SHALL contain the same build as its `kawai-<platform>.tar.gz`, packaged as `bin/agentboard` plus `dist/client`, so already-installed updaters that fetch only the legacy name still update.
+
+#### Scenario: Legacy updater finds its tarball
+- **WHEN** an installed legacy build checks a release cut during the transition window
+- **THEN** that release carries `agentboard-<platform>.tar.gz` for its platform, with `bin/agentboard` and `dist/client`
+
+#### Scenario: Legacy and Kawai tarballs carry the same build
+- **WHEN** both tarballs for a platform are extracted
+- **THEN** `bin/agentboard` and `bin/kawai` are byte-identical and their `dist/client` trees match

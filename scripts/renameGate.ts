@@ -2,6 +2,8 @@
 // (tasks 6.1, 6.4, 6.8): `git grep -n -i agentboard` over non-test `src/`
 // and the current docs may list only the named legacy-compat sites and the
 // upgrade and deprecation notes. Every other hit is a residual old name.
+// No main spec Purpose names it either, except the one legacy reference the
+// runtime-naming spec keeps (`PURPOSE_COMPAT`).
 // Historical documents stay out of scope (`docs/refactor-analysis/`, and the
 // archive, `notes/`, and `.pl4n/` are never searched); a dated verification
 // record counts as one only when it carries the rename note.
@@ -98,6 +100,21 @@ export function renameGateResiduals(root: string, env: NodeJS.ProcessEnv): GateH
   return [...grepGate(root, GATE_PATHSPECS.src, env), ...grepGate(root, GATE_PATHSPECS.docs, env)].flatMap((hit) => residualHits([hit], read))
 }
 
+/** The one main-spec Purpose that keeps a legacy reference: the runtime-naming
+ * spec says which names still work, and its delta worded that reference before
+ * this gate existed. The phrase is matched as whole words, once, in that
+ * capability only. */
+const PURPOSE_COMPAT: Readonly<{ capability: string; phrase: RegExp }> = {
+  capability: 'runtime-naming',
+  phrase: /(?<!\w)the legacy `agentboard` names(?!\w)/,
+}
+
+/** A main-spec Purpose as the check reads it: without its one compatibility reference. */
+function purposeUnderTest(capability: string, purpose: string): string {
+  if (capability !== PURPOSE_COMPAT.capability) return purpose
+  return purpose.replace(PURPOSE_COMPAT.phrase, '')
+}
+
 /** Main specs whose `## Purpose` section still names the old product (A8, task 6.5). */
 export function purposeResiduals(root: string): string[] {
   const specs = path.join(root, 'openspec', 'specs')
@@ -105,6 +122,6 @@ export function purposeResiduals(root: string): string[] {
     const file = path.join(specs, name, 'spec.md')
     if (!fs.existsSync(file)) return false
     const purpose = /^## Purpose\n([\s\S]*?)(?=^## )/m.exec(fs.readFileSync(file, 'utf8'))?.[1] ?? ''
-    return /agentboard/i.test(purpose)
+    return /agentboard/i.test(purposeUnderTest(name, purpose))
   }).map((name) => `openspec/specs/${name}/spec.md`)
 }
