@@ -24,19 +24,26 @@ function adoptInput(body: string): string | null {
   }
 }
 
-export function ToolResultCard({ anchor, className, summary, call, result, sessionId }: {
+/** The first line of a policy-granted call's expanded body (quiet-tool-rows D5). */
+export function AutoApprovedMark() {
+  return <p className="mt-2 text-chat-meta text-secondary" data-testid="tool-auto-approved">Auto-approved</p>
+}
+
+export function ToolResultCard({ anchor, className, summary, call, result, sessionId, autoApproved = false }: {
   anchor: string
   className: string
   summary: ReactNode
   call?: ToolCall
   result?: ToolResult
   sessionId?: string
+  autoApproved?: boolean
 }) {
   const details = useRef<HTMLDetailsElement>(null)
   const [expanded, setExpanded] = useState(false)
   return <details ref={details} data-anchor-id={anchor} className={className}
     onToggle={event => setExpanded(event.currentTarget.open)}>
     {summary}
+    {autoApproved && <AutoApprovedMark />}
     {call && (sessionId && call.inputElided
       ? <FullToolPayload key={JSON.stringify([sessionId, call.id, call.inputElided.totalBytes])}
         sessionId={sessionId} eventId={call.id} preview={inputText(call.input)} adopt={adoptInput}

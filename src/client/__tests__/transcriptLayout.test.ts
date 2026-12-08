@@ -24,6 +24,19 @@ describe('transcript layout (chat-transcript-layout D1)', () => {
     ])
   })
 
+  test('an absorbed policy grant leaves its neighbours\' turn and author spacing unchanged (quiet-tool-rows D5)', () => {
+    const grant: ChatEvent = { id: 'g1', sequence: 0, at: '', type: 'request_resolved', requestId: 'r1', outcome: 'allowed', decidedBy: 'policy', tool: 'Read', toolCallId: 'c1' }
+    const base = [user('u1', 't1'), agent('a1', 't1'), tool('c1', 't1'), agent('a2', 't1'), user('u2', 't2'), agent('a3', 't2')]
+    const withoutGrant = layout(base)
+    for (const at of [1, 2, 3, 4, 5]) {
+      const events = [...base.slice(0, at), grant, ...base.slice(at)]
+      const entries = toolEntries(events)
+      expect(entries.map(entry => entry.event.id)).toEqual(base.map(event => event.id))
+      expect(entries.find(entry => entry.event.id === 'c1')?.autoApproved).toBe(true)
+      expect(layoutRows(entries, { timeZone: 'UTC' })).toEqual(withoutGrant)
+    }
+  })
+
   test('replayed turns with no turn_completed still separate by their start rows', () => {
     const rows = layout([user('u1', 'hist-turn-1'), agent('a1', 'hist-turn-1'), user('u2', 'hist-turn-2')])
     expect(rows.map(row => row.turnStart)).toEqual([false, false, true])

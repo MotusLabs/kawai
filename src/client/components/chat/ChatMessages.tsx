@@ -163,7 +163,7 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
           : <p className="py-1 text-chat-meta text-muted" data-testid="chat-history-start">Beginning of conversation</p>}
       </div>
     )}
-    {entries.map(({ event, result }, index) => {
+    {entries.map(({ event, result, autoApproved }, index) => {
       if (!isVisibleEntry({ event })) return null
       const layout = layouts[index]!
       const spacing = rowSpacing(index === firstVisibleIndex, layout.turnStart, layout.authorStart)
@@ -176,19 +176,19 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
             role={row.role} anchorId={event.id} bodyClassName={row.bodyClassName} copyText={row.copyText}>{row.body}</MessageRow>
         </Fragment>
       }
-      const node = aside(event, result)
+      const node = aside(event, result, autoApproved === true)
       return node === null ? null : <AsideRow key={key} spacing={spacing}>{node}</AsideRow>
     })}
   </div>
 
   /** An aside row's content (tools, notices, turn lines); null draws nothing. */
-  function aside(event: ChatEvent, result: ToolResult | undefined): ReactNode {
+  function aside(event: ChatEvent, result: ToolResult | undefined, autoApproved: boolean): ReactNode {
     switch (event.type) {
       case 'tool_call': {
         const detail = toolCallDetail(event.tool, event.input, projectPath)
         const card = <ToolResultCard key={JSON.stringify([sessionId, event.id])}
           anchor={`tool:${event.toolCallId}`} sessionId={sessionId} call={event} result={result}
-          className="border-l-2 border-border px-3 text-chat-meta text-secondary"
+          autoApproved={autoApproved} className="border-l-2 border-border px-3 text-chat-meta text-secondary"
           summary={<SummaryLabel label={event.tool} detail={detail} failed={result?.isError}
             inputShortenedBytes={event.inputElided?.totalBytes}
             shortenedBytes={result?.outputElided?.totalBytes} />} />
@@ -197,13 +197,13 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
           // id (background tasks D2); everything else stays the plain card.
           if (sessionId !== undefined && (event.tool === 'Bash' || event.tool === 'Monitor')) {
             return <ChatTaskRow key={`tool:${event.toolCallId}`} sessionId={sessionId}
-              toolCallId={event.toolCallId} tool={event.tool} fallback={card}
+              toolCallId={event.toolCallId} tool={event.tool} fallback={card} autoApproved={autoApproved}
               sendMessage={sendMessage} connected={connected} archived={archived} />
           }
           return card
         }
         return <ChatWorkerRow key={`tool:${event.toolCallId}`} sessionId={sessionId}
-          workerId={event.toolCallId} tool={event.tool} fallback={card}
+          workerId={event.toolCallId} tool={event.tool} fallback={card} autoApproved={autoApproved}
           renderBody={body => <ChatMessages events={body} projectPath={projectPath} agentLabel={agentLabel}
             sessions={sessions} directory={directory} onOpenParticipant={onOpenParticipant} />}
           sendMessage={sendMessage} connected={connected} />
@@ -251,7 +251,9 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
       case 'turn_interrupted': return <p key={event.id} className="text-chat-meta text-secondary">Turn stopped</p>
       case 'request_resolved': {
         // Who decided: policy grants, the auto-answer deadline, and the
-        // user's own calls each render apart (question-auto-answer D6).
+        // user's own calls each render apart (question-auto-answer D6). A
+        // policy grant that names its call never reaches here: toolEntries
+        // folds it into that call's mark (quiet-tool-rows D5).
         if (event.decidedBy === 'policy') {
           return <p key={event.id} className="text-chat-meta text-secondary" data-testid="auto-approved">
             Auto-approved {event.tool ?? 'tool'}
