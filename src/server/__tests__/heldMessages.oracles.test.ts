@@ -85,8 +85,11 @@ describe('table H: the hold decision', () => {
   const envelope: WorkspaceMessageEnvelope = {
     teamId: '/repo/example/main', planId: 'plan-1', version: { kind: 'revision', revision: 2, contentHash: 'a'.repeat(64) },
   }
+  // Named tables: a call inside test.each's parentheses makes its title uncitable in coverage maps.
+  const H7_ROWS = expand('H7', 'when-idle', STATUSES, BOTH, 'sent')
+  const H10_ROWS = expand('H10', 'when-idle', ['working', 'waiting'], BOTH, 'held')
   // @covers: chat-sessions › Some messages are never held › A message with a plan attachment is sent at once
-  test.each(expand('H7', 'when-idle', STATUSES, BOTH, 'sent'))('$id: a when-idle send with a plan context, status $status, holdsInput $holdsInput, takes the delivery-less path', async row => {
+  test.each(H7_ROWS)('$id: a when-idle send with a plan context, status $status, holdsInput $holdsInput, takes the delivery-less path', async row => {
     const tab = await sessionIn(row.status, row.holdsInput)
     await h!.send(tab, 'with context', { workspaceContext: envelope, delivery: 'when-idle', requestId: 'q1' })
     await h!.send(tab, 'with context', { workspaceContext: envelope, requestId: 'q2' })
@@ -101,7 +104,7 @@ describe('table H: the hold decision', () => {
   })
 
   // @covers: chat-sessions › Held messages carry their images › A refused hold keeps the draft
-  test.each(expand('H10', 'when-idle', ['working', 'waiting'], BOTH, 'held'))('$id: a refused when-idle send, status $status, holdsInput $holdsInput, holds and sends nothing', async row => {
+  test.each(H10_ROWS)('$id: a refused when-idle send, status $status, holdsInput $holdsInput, holds and sends nothing', async row => {
     const tab = await sessionIn(row.status, row.holdsInput)
     await h!.send(tab, 'see this', { delivery: 'when-idle', requestId: 'q', images: [{ id: `${'b'.repeat(64)}.png` }] })
     await settle(60)
