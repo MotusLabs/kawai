@@ -2,44 +2,44 @@
 
 ## ADDED Requirements
 
-### Requirement: Reuse validated worktree dirty results
+### Requirement: Check worktree dirty state by refresh scope
 
-Workspace discovery SHALL report dirty state according to `git status --porcelain` and SHALL run status with `--no-optional-locks`. A repository rebuild SHALL reuse a successful answer only for the same worktree with current evidence for its status inputs. Watches continue to trigger scoped refreshes and full reconciliation SHALL continue every 30 seconds, including when watches are silent. Discovery SHALL bound the work and state it spends on reuse.
+Workspace discovery SHALL derive dirty flags from `git status --porcelain` and pass `--no-optional-locks`. It SHALL reuse successful flags only for current, unchanged worktree identities outside the scope of a warm refresh. It SHALL run fresh checks on the 30-second forced reconciliation, with or without filesystem watch events, and retain only bounded state for current worktrees.
 
-#### Scenario: An unchanged repository rebuild starts no status checks
+#### Scenario: A warm scope has no worktree status inputs
 
-- **GIVEN** each worktree in a repository with ordinary linked worktrees has a successful dirty answer and its status inputs can be validated
-- **WHEN** a scoped refresh or a forced reconciliation rebuilds the unchanged repository
-- **THEN** the snapshot retains the clean and dirty answers without starting any `git status` process for those worktrees
+- **WHEN** a warm refresh scope has no status inputs in the known repositories and worktree listings and seeds are unchanged
+- **THEN** the snapshot keeps the previous dirty flags without starting a status command
 
-#### Scenario: One worktree changes during normal editing
+#### Scenario: A warm scope affects one worktree
 
-- **GIVEN** comparable worktrees with validated dirty answers
-- **WHEN** a scoped refresh observes an edit confined to one worktree, or a forced reconciliation discovers it without a watch event
-- **THEN** status runs for the edited worktree alone and discovery publishes its current Git dirty answer
+- **WHEN** a scoped refresh identifies one relevant worktree and the repository listing and worktree identities are unchanged
+- **THEN** status runs for that worktree and discovery publishes its Git dirty answer while keeping other successful dirty flags
 
 #### Scenario: Reconciliation recovers missed nested changes
 
-- **WHEN** a tracked file is edited in place or an untracked file is added or removed below the worktree root and no watch event is delivered
-- **THEN** the next 30-second reconciliation observes the change and updates the dirty flag to match Git
+- **WHEN** a nested tracked file is edited or an untracked file is added or removed and no watch event is delivered
+- **THEN** the next forced reconciliation runs genuine status for every listed worktree and reports the current Git dirty flags
 
-#### Scenario: Git status inputs change or cannot be validated
+#### Scenario: A refresh needs a full repository check
 
-- **WHEN** a rebuild finds a new index, checkout identity or shared Git input, or an input it cannot validate
-- **THEN** affected worktrees receive a fresh read-only status check, and an uncertain probe cannot supply a reusable answer
+- **WHEN** a repository is discovered cold, its seeds or listed worktrees change, shared Git metadata is in scope, or the worktree scope is ambiguous
+- **THEN** discovery runs fresh status checks for the affected repository before publishing the new snapshot
 
 #### Scenario: A status probe fails
 
 - **WHEN** a worktree's status command fails
-- **THEN** the navigator reports it as clean for that pass and the next rebuild checks it again even if its inputs still look unchanged
+- **THEN** the navigator reports the clean fallback for that pass
+- **AND** the failed answer cannot supply a reusable flag on a later repository rebuild
 
 #### Scenario: A worktree disappears or returns at the same path
 
-- **WHEN** Git lists a missing or prunable worktree or retires a worktree registration
-- **THEN** discovery continues to show entries listed by Git and reports missing directories as clean, as before
-- **AND** a replacement at the same path gets its own status check
+- **WHEN** Git lists a missing or prunable worktree
+- **THEN** the navigator still lists it and reports the existing clean fallback for a missing directory
+- **AND** a retired or replaced registration cannot supply the new worktree's dirty flag
 
-#### Scenario: An input changes while status is running
+#### Scenario: A refresh arrives during a pass
 
-- **WHEN** a status check succeeds but its input evidence changes or a relevant invalidation arrives while it is in flight
-- **THEN** the successful answer cannot be reused on the next rebuild, which checks the affected worktree again even if no further watch event arrives
+- **WHEN** scoped events arrive while a pass is in flight
+- **THEN** a later pass considers the new events
+- **AND** a forced request merged into those events takes precedence and checks all listed worktrees
