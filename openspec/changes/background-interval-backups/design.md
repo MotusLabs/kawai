@@ -206,12 +206,14 @@ Alternatives:
 
 Request (D6) fields used here: `src`, `partial`, `expect` (`{ dev, ino }`
 from the server, D5), `mode` (the serving connection's journal mode, D5),
-`lockBudgetMs` (default 2,000), `acquireBusyMs` (default 1,000), and
+`lockBudgetMs` (default 2,000), `acquireBusyMs` (default 500), and
 `stagingMaxBytes` (D8).
 
-1. Create `partial` with `O_CREAT | O_EXCL | O_WRONLY`, mode 0600. Report
-   `{ ev: 'created', dev, ino }` from `fstat`. `EEXIST` fails with stage
-   `write`, and the copier never touches a file it did not create.
+1. Create `partial` with `O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY`, mode
+   0600. `O_CREAT | O_EXCL` already refuses an existing name, a symbolic
+   link included. Report `{ ev: 'created', dev, ino }` from `fstat`.
+   `EEXIST` fails with stage `write`, and the copier never touches a file it
+   did not create.
 2. `stat(src)` must equal `expect`, and its size must be at most
    `stagingMaxBytes`; otherwise fail before any read. Then prefetch: read
    `src` once sequentially into an 8 MiB buffer and discard the bytes. No
@@ -220,14 +222,20 @@ from the server, D5), `mode` (the serving connection's journal mode, D5),
    1. Open the raw descriptor `fd` on `src`. It stays open until after the
       SQLite connection closes, because closing any descriptor on a file
       releases this process's POSIX locks on it.
-   2. Open `new Database(src, { readonly: true })` and set
-      `busy_timeout = acquireBusyMs`.
-   3. Acquire: `BEGIN`, then `PRAGMA schema_version`, which reads page 1
-      only. If this fails (busy, or a hot journal refused), fail with stage
-      `acquire`. Nothing is held while SQLite waits: a blocked acquisition
-      holds no lock (probe: holder committed, copier failed at 1,006 ms).
-   4. Report `{ ev: 'locked' }`. From here until `released`, the copy holds
-      the shared lock.
+   2. Arm the supervisor. Report `{ ev: 'acquiring' }`, then wait for the
+      supervisor to write `armed` on the copier's stdin; give up after 5 s
+      with stage `supervisor`. The supervisor arms its kill bound (D3)
+      before it writes `armed`. So the bound is running before the copier's
+      first SQLite operation, including opening the connection.
+   3. Open `new Database(src, { readonly: true })`, set
+      `busy_timeout = acquireBusyMs`, then acquire: `BEGIN`, then
+      `PRAGMA schema_version`, which reads page 1 only. If this fails (busy,
+      or a hot journal refused), fail with stage `acquire`. Nothing is held
+      while SQLite waits: a blocked acquisition holds no lock (probe: holder
+      committed, copier failed at 1,006 ms). From the successful
+      acquisition until `released`, the copy holds the shared lock.
+   4. Report `{ ev: 'locked' }`. It starts the copier's own read timer
+      (step 3.7). The supervisor's bound does not depend on it.
    5. Identity, under the lock: `stat(src)`, then `HAS_MOVED` on the
       copier's connection, then `stat(src)` again. Both stats must equal
       `fstat(fd)` and `expect`, and `HAS_MOVED` must be 0. Then the
@@ -244,7 +252,8 @@ from the server, D5), `mode` (the serving connection's journal mode, D5),
         ("read lock budget exceeded"). Pending reads finish into a buffer
         that is never used.
    8. Report `{ ev: 'released' }`. Close the connection, then `fd`.
-4. WAL mode: open read-only, acquire as in step 3.3, and report `locked`.
+4. WAL mode: arm the supervisor as in step 3.2, open read-only, acquire as
+   in step 3.3, and report `locked`.
    Check identity as in step 3.5, with no raw descriptor: both stats must
    equal `expect`, and `HAS_MOVED` must be 0. Then `serialize()` (the same
    three tries on "Out of memory"), `COMMIT`, report `released`, close, and
@@ -260,7 +269,11 @@ from the server, D5), `mode` (the serving connection's journal mode, D5),
    each, then `fsync` and close. This keeps dirty data small, given the
    commit-fsync interaction (Context). V2 measures whether it helps.
 7. `integrityCheck(partial)` (`snapshotWrite.ts`). It runs on a read-only
-   connection over the normalized file, which creates no sidecars.
+   connection over the normalized file, which creates no sidecars. Take an
+   `lstat` of `partial` (no link following) just before and just after the
+   check. Both must be a regular file with the `created` device and inode
+   and one link, so the file checked is the file the copier wrote.
+   Otherwise fail with stage `check`.
 8. Report `{ ev: 'report', ok, bytes, holdMs, checkMs, retries, mode }`,
    or `{ ev: 'fail', stage, error }`, and exit 0.
 
@@ -275,12 +288,14 @@ it closes.
 
 ### D3 — Lock release: what releases, what only rejects
 
-The lock lifetime is from `locked` to `released`, or to the copier's
-death. Phases that can hold it:
+The shared lock can be held from the successful acquisition in step 3.3
+until `released`, or until the copier dies. The supervisor's bound starts
+earlier, at `armed`, before any SQLite operation. Phases:
 
 | Phase | Synchronous in the copier? | Released by |
 | --- | --- | --- |
-| Step 3.3, page 1 read just after acquisition | yes | supervisor `SIGKILL` |
+| Step 3.3, waiting to acquire (holds nothing) | yes | nothing to release. Ends at `acquireBusyMs`, or by supervisor `SIGKILL` |
+| Step 3.3, page 1 read after acquisition, before `locked` is written | yes | supervisor `SIGKILL` (bound armed at `armed`) |
 | Steps 3.5–3.6, identity stats and the header read | yes (small syscalls) | supervisor `SIGKILL` |
 | Step 3.7, parallel asynchronous reads (last read included) | no | copier timer `ROLLBACK` at `lockBudgetMs`; supervisor `SIGKILL` as backstop |
 | Step 3.7, `COMMIT` or `ROLLBACK` | yes (an unlock) | supervisor `SIGKILL` |
@@ -290,10 +305,15 @@ death. Phases that can hold it:
 
 - The copier's timer issues `ROLLBACK`, which drops the lock. Probe: the
   never-completing last read was released at 2,005 ms.
-- The supervisor kills the copier with `SIGKILL` `lockBudgetMs + 500` ms
-  after `locked`, if `released` has not arrived. The kernel drops the
-  copier's POSIX locks when the process exits. Probe: after `SIGSTOP`, the
-  lock was released at 2,516 ms.
+- The supervisor kills the copier with `SIGKILL` when
+  `acquireBusyMs + lockBudgetMs + 500` ms (3,000 ms by default) have passed
+  since it armed, if `released` has not arrived. It armed before writing
+  `armed`, and the copier makes no SQLite call before reading `armed`. So
+  the kill time bounds every lock the copier can hold, acquisition and
+  page 1 included. The kernel drops the copier's POSIX locks when the
+  process exits. Probe (revision 2, bound armed at `locked`): after
+  `SIGSTOP`, the lock was released at 2,516 ms. Revision 3 adds a control
+  for a stall between acquisition and `locked` (L8).
 
 **Rejecting timeouts** end the attempt without being a lock bound:
 
@@ -301,25 +321,29 @@ death. Phases that can hold it:
 - Identity, mode, header, and size failures.
 - The server deadline (D5).
 
-The bound, and the operating model. A serving commit that meets the lock
-waits at most `lockBudgetMs + 500` ms plus the copier's exit time plus
-one busy step (≤ 100 ms). With the defaults that is about 2.6 s, below the
-5 s busy timeout, so the commit succeeds. The bound holds when:
+The supported operating model (Lead decision, note-22df3d62). A serving
+commit that meets the lock waits at most the supervisor's kill time
+(3,000 ms from `armed`, so at most 3,000 ms of held lock), plus the
+copier's exit time, plus one busy step (≤ 100 ms). That keeps the commit
+inside its 5 s busy timeout, and the tests show such commits succeeding,
+when:
 
 1. the supervisor is scheduled;
-2. a `SIGKILL`ed copier finishes exiting within about 2.3 s.
+2. a `SIGKILL`ed copier finishes exiting within about 1.9 s.
 
 Both hold on a local filesystem whose reads complete. Outside the model:
 
-- the copier is in uninterruptible kernel I/O for more than about 2.3 s
-  while it holds the lock (a hung disk or network mount);
+- the copier is in uninterruptible kernel I/O while it holds the lock,
+  for long enough to pass the busy timeout (a hung disk or network mount);
 - the cgroup is frozen.
 
-There, `SIGKILL` cannot complete, and a serving commit can wait out its
-5 s busy timeout and fail. The same hung disk would also stall the
-server's own commits. No in-scope mechanism removes this case. Only
-Option W does. Accepting this operating model is the decision this
-revision asks for (Remaining trade-offs).
+That is a limit of the proof, not a release deadline and not an
+unconditional latency guarantee. There, `SIGKILL` cannot complete, and a
+serving commit can wait out its 5 s busy timeout and fail. The same hung
+disk would also stall the server's own commits. No in-scope mechanism
+removes this case. Option W (WAL as the default) is the separate scope
+decision that would. The spec delta and the operations page state this
+model.
 
 Outside writers keep D15's position: they wait within their own busy
 timeout. A writer with a zero or short timeout can see `SQLITE_BUSY`
@@ -331,16 +355,17 @@ The server holds per attempt: `final`, `partial`, `created` (from the
 `created` line), `changes`, the supervisor and copier pids, and a
 `cancelled` flag that `stop()` and the deadline set.
 
-1. Wait for the supervisor to exit. It exits only after the copier has
-   been reaped (D5).
+1. Wait for the supervisor to exit, and require its `copier-exit` line (D5)
+   as evidence that the copier has been reaped.
 2. Accept only exit code 0 with exactly one final `report` line that has
    `ok: true` (D6).
 3. Publication block, synchronous and in one event-loop turn:
    1. if `cancelled`, go to failure;
    2. `HAS_MOVED` on the serving connection must be 0, and `stat(src)`
       must still equal `expect`;
-   3. `statSync(partial)` must equal `created` (dev, ino) and the reported
-      `bytes`;
+   3. `lstatSync(partial)` (no link following) must be a regular file,
+      not a symbolic link, with the `created` device and inode, one link,
+      mode 0600, and the reported `bytes`;
    4. `renameSync(partial, final)`: **publication**, the point of no
       return;
    5. set the marker to `changes`, rotate, and log `db_backup_written`
@@ -352,6 +377,10 @@ The server holds per attempt: `final`, `partial`, `created` (from the
 
 No await separates the cancellation check from the rename, so `stop()`
 cannot interleave. A `stop()` after the rename finds a published backup.
+The marker advances only in step 3.5, after the checked artifact has been
+renamed into place. `backups/` is 0700 and owned by the server's user, so
+only that user could swap the entry between the `lstat` and the rename,
+and they are both in one synchronous turn.
 
 Failure paths. The marker is never advanced.
 
@@ -396,20 +425,27 @@ Cancellation and reaping:
 
 - **Deadline.** The server sends `SIGTERM` to the supervisor 15 minutes
   after the spawn and sets `cancelled`. The supervisor kills the copier
-  with `SIGKILL`, waits for it to exit, and exits. If the supervisor has
-  not exited 5 s later, the server kills it with `SIGKILL`.
+  with `SIGKILL`, awaits the copier's exit (it is the copier's parent, so
+  this reaps it), writes `copier-exit { code, signal }`, and exits. If the
+  supervisor has not exited 5 s later, the server kills it with `SIGKILL`.
 - **`stop()`**, which `SessionDatabase.close()` calls, does the same
   without waiting. Its pending promise resolves to a failure, `stopped`,
   once the supervisor has exited.
 - **Parent death.** The supervisor polls `process.ppid` every 500 ms. When
   the parent changes, it kills the copier and exits. The copier also polls
   its own ppid, because the supervisor itself might be killed.
-- **Single flight** clears only after the supervisor has been reaped (`await
-  proc.exited`) and the copier pid from the supervisor's `spawned` line is
-  no longer alive. A probe with `kill(pid, 0)` counts a zombie as dead. The
-  check polls every 100 ms for at most 5 s. If the copier is still alive
-  after that, the server keeps the slot, logs `db_backup_copier_lingering`,
-  and checks again at the next tick.
+- **Single flight** clears only on exit evidence. The server must have
+  awaited the supervisor's exit (`await proc.exited`), and the supervisor
+  must either have written `copier-exit` or have exited without ever
+  writing `spawned`. A stage timeout or a pid liveness query is not
+  evidence. When the evidence is missing (for example, the supervisor had
+  to be killed with `SIGKILL` before it reaped the copier), cleanup is
+  unresolved. The server keeps the slot, so every later tick skips. It
+  records the failure `cleanup unresolved` in the status, logs
+  `db_backup_cleanup_unresolved` with both pids, and takes no interval
+  backup until the next server start. The copier's own ppid poll still
+  ends an orphaned copier, and its lock remains bounded only by the
+  copier's own timer.
 
 Freshness:
 
@@ -425,8 +461,9 @@ Each process gets one JSON request on stdin, with a strict field set and
 `v: 1`. Each writes JSON lines on stdout. The server caps the total at
 64 KiB and kills the attempt beyond it. Lines:
 
-- `spawned { copierPid }` (supervisor);
-- `created { dev, ino }`, `locked`, `released`;
+- `spawned { copierPid }`, `copier-exit { code, signal }` (supervisor);
+- `created { dev, ino }`, `acquiring`, `locked`, `released` (copier);
+- `armed` (supervisor to copier, on the copier's stdin);
 - exactly one of `report { ok: true, bytes, holdMs, checkMs, retries, mode }`
   or `fail { stage, error }`;
 - `supervisor-killed { phase }`.
@@ -484,27 +521,24 @@ matrix follow. The matrix's "Torn backup" row moves to the new tests, and
 two rows are added: "Interval copier stalled while holding the read lock"
 (D3) and "Database file replaced at its path" (D2, D5).
 
-## Remaining trade-offs and decisions for the Lead
+## Decisions taken and remaining trade-offs
 
-1. **The operating model for I1 (decision).** Under D3 a serving commit
-   cannot fail because of a backup while the supervisor is scheduled and
-   a killed copier can exit. Uninterruptible kernel I/O longer than about
-   2.3 s while the lock is held, or a frozen cgroup, is outside the model.
-   Choices:
-   - (a) accept the model and record it in the spec and the operations
-     page (recommended);
-   - (b) Option W (WAL default), which is strict but a separate scope;
-   - (c) Option S (short-step backup with a shipped library), a packaging
-     change that still holds the lock across synchronous I/O within a step
-     and can starve under dense commits.
-2. **The disk-flush interaction.** The backup's write and fsync delay the
-   server's commit fsyncs (Context). Today's path does the same. D2 step 6
-   flushes in chunks, and V2 reports commit latency next to loop lag. If
-   the target is missed for this reason, the result says so. A paced write
-   rate is the next lever.
-3. **The dense-commit lag** stays within the lock window, measured at 57 ms
-   warm here. The ~100 ms target is judged on the observed representative
-   profile, and every other profile is labelled.
+1. **The operating model (decided: option A, note-22df3d62).** The design
+   uses the supervised copier under the model in D3. The residual case,
+   prolonged uninterruptible I/O or a frozen cgroup, is a limit of the
+   proof. Option W (WAL default) and Option S (a shipped short-step
+   library) are separate scope decisions and are not part of this change.
+2. **The disk-flush interaction (open).** The backup's write and fsync
+   delay the server's commit fsyncs on a shared volume (Context: 314–1,981
+   ms observed). Isolation alone does not resolve this. D2 step 6 flushes
+   in chunks, and V2 measures commit latency in the same window. If
+   comparable results miss the latency goal or show a failed serving
+   commit, the production checkpoint reports the narrow mitigation (for
+   example, a paced write rate) or the scope choice before any expansion.
+3. **The dense-commit lag** stays within the lock window (57 ms warm in
+   the revision 2 probe). The ~100 ms target is judged on the observed
+   representative profile, and every other profile is labelled met or
+   unmet.
 
 ## Migration Plan
 
@@ -538,6 +572,7 @@ disarmed.
 | P6 | WAL database with rows only in the WAL (`wal_autocheckpoint = 0`) | The copy holds those rows, restores alone in an empty directory, and checking it creates no sidecars. The live database and `-wal` are byte-identical before and after. |
 | P7 | A 25th interval backup | The oldest interval is deleted. Startup and pre-migration backups are untouched. |
 | P8 | `stop()` delivered in the same turn as an `ok` report, before the publication block | No rename, and the failure is `stopped`. A `stop()` after the rename leaves the backup published and the marker advanced. |
+| P9 | After the `ok` report, `partial` is replaced by a symbolic link to a valid copy with the same size (test hook before publication) | Failure at publication (not a regular file). No rename. The link and its target are untouched. Marker unchanged. |
 
 ### F — freshness and single flight
 
@@ -571,13 +606,16 @@ that.
 
 | Id | Setup | Expected |
 | --- | --- | --- |
-| L1 | The last chunk read never resolves; `lockBudgetMs: 500`; the serving connection commits on `locked` | Released by the copier timer: `released` comes before `supervisor-killed`, and there is no kill. The serving commit succeeds within 500 + 250 ms. Failure stage `copy`. |
-| L2 | The copier stops itself after `locked`; `lockBudgetMs: 500`; the serving connection commits on `locked` | `supervisor-killed`. The serving commit succeeds within 500 + 500 + 400 ms. The copier exits with `SIGKILL`. Failure stage `report`, no rename. |
+| L1 | The last chunk read never resolves; `acquireBusyMs: 200`, `lockBudgetMs: 500`; the serving connection commits on `locked` | Released by the copier timer: `released` comes before any `supervisor-killed`, and there is no kill. The serving commit succeeds within 500 + 250 ms. Failure stage `copy`. |
+| L2 | The copier stops itself (`SIGSTOP`) after `locked`; `acquireBusyMs: 200`, `lockBudgetMs: 500`; the serving connection commits on `locked` | `supervisor-killed` within 200 + 500 + 500 ms of `armed`. The serving commit succeeds within that plus 400 ms. `copier-exit` reports `SIGKILL`. Failure stage `report`, no rename. |
 | L3 | A writer holds EXCLUSIVE for 3 s; `acquireBusyMs: 300` | Failure, stage `acquire`, at about 300 ms. The holder's commit succeeds, and a second writer is never blocked by the copier. |
-| L4 | Deadline of 300 ms (option seam), copier paused as in F2 | Failure: the deadline was exceeded. Both pids are gone before the slot clears. The next tick spawns. |
-| L5 | `stop()` with an attempt in flight | Failure `stopped`. Both pids are gone. No rename ever happens. |
-| L6 | The server process (a parent script) is killed with `SIGKILL` mid-flight | The copier and supervisor are gone within 2 s. Only a `.partial` remains. A new `DatabaseBackups` lists it as a leftover, and rotation keeps the newest 3. |
+| L4 | Deadline of 300 ms (option seam), copier paused as in F2 | Failure: the deadline was exceeded. The slot clears only after `copier-exit` and the supervisor's exit. The next tick spawns. |
+| L5 | `stop()` with an attempt in flight | Failure `stopped`, settled only after `copier-exit` and the supervisor's exit. No rename ever happens. |
+| L6 | The server process (a parent script) is killed with `SIGKILL` mid-flight | The supervisor reports and exits on its ppid poll, and the copier exits. Both are confirmed gone within 2 s by the test's process-tree probe; this probe is test evidence only, never production reaping. Only a `.partial` remains. A new `DatabaseBackups` lists it as a leftover, and rotation keeps the newest 3. |
 | L7 | A spawn of a missing executable (command seam) | Failure stage `spawn`, marker unchanged. |
+| L8 | The copier stalls after acquiring the shared lock and before writing `locked` (test-only `stall: 'after-acquire'`, a synchronous sleep). Small test budgets: `acquireBusyMs: 200`, `lockBudgetMs: 500`. The test polls with a `busy_timeout = 0` connection until it sees `SQLITE_BUSY`, then commits through the serving connection. | No `locked` line. `supervisor-killed` arrives within 200 + 500 + 500 ms of `armed` plus 100 ms. The serving commit succeeds. `copier-exit` reports `SIGKILL`. No rename. |
+| L9 | The supervisor is killed with `SIGKILL` (test hook) before it writes `copier-exit` | Single flight is kept: later ticks return null, and the status shows `cleanup unresolved`. A new `DatabaseBackups` (a restart) runs ticks again. |
+| L10 | The copier never receives `armed` (supervisor test hook withholds it) | Failure stage `supervisor` after 5 s. The copier opened no SQLite connection (no `locked`, and a `busy_timeout = 0` writer is never refused). |
 
 ### K — protocol parser (pure, table-driven)
 
@@ -625,10 +663,11 @@ The test compiles with the entrypoint list read from `release.yml`
 | M1: interval routed back through `take()` / `serialize()` on the server | the production witness, P1, B3 |
 | M2: the server runs `integrityCheck` on the copy | the production witness, P1 |
 | M3: the copier skips the check | P2 |
-| M4: publication ignores `created` (size-only check) | P4 |
+| M4: publication ignores `created` (size-only check), or follows links | P4, P9 |
 | M5: cleanup unlinks a `.partial` it did not create | P5 |
 | M6: the marker set at spawn, or read after the copy | F4, F3 |
-| M7: single flight clears before the copier is reaped | L4, L5 |
+| M7: single flight clears before the copier is reaped, or on a liveness probe | L4, L5, L9 |
+| M15: the supervisor's bound armed at `locked` instead of before the first SQLite call | L8 |
 | M8: no copier timer (the budget is checked between reads only) | L1 (the kill would arrive first) |
 | M9: no supervisor kill | L2 |
 | M10: no identity bracket | C4 |
@@ -673,20 +712,25 @@ Out-of-repository harness:
 - Profiles: serving commits never, every 250 ms, and every 25 ms.
 - Five alternating runs per profile and side, warm, and a cold variant
   using `posix_fadvise(DONTNEED)` on the database file.
-- A common sample window from the tick to 500 ms after it settles. Per
-  run:
+- A common sample window from the tick to 500 ms after the attempt
+  settles. It covers the copy, the `.partial` write and its flushes, the
+  integrity check, the publication rename, and the directory fsync, for
+  both base and candidate. Per run:
   - peak and p99 of a 5 ms server-thread sampler;
-  - commits attempted and failed, and commit latency p99 and max;
+  - serving commits attempted and failed, and commit latency p99 and max,
+    with the sparse (250 ms) and dense (25 ms) series reported separately;
   - the copier's lock duration (`holdMs`), check time, and whether the
     copy completed;
   - copier peak RSS;
   - host CPUs, cgroup limits, and load before and after.
 - Controls in the same harness:
-  - the L1 and L2 stall hooks: the writer succeeds, and release comes by
-    timer or by kill respectively;
+  - the L1, L2, and L8 stall hooks: the writer succeeds, and release comes
+    by timer, by kill, and by kill respectively;
   - M1 and M2 applied: loop lag returns to the base level.
 - The ~100 ms claim uses the observed representative profile. Any other
-  profile is labelled met or unmet.
+  profile is labelled met or unmet. A missed goal or any failed serving
+  commit is reported at the production checkpoint with the narrow
+  mitigation or scope choice, before expansion.
 - The compiled server's debug `event_loop_lag` monitor during a B3 tick
   gives a production-path reading.
 - Public artifacts carry aggregates and synthetic paths only.
@@ -735,13 +779,13 @@ oracles that carry it.
 | Clause | Decisions | Oracles and controls |
 | --- | --- | --- |
 | A1 | D1, D2, D7 | the production witness, P1, P6, C1, C2, B1, B3; M1, M2, M14 |
-| A2 | D2 steps 1, 6–7; D4 | P1–P5, P8, L5, L6; M3, M4, M5, M13 |
+| A2 | D2 steps 1, 6–7; D4 | P1–P5, P8, P9, L5, L6; M3, M4, M5, M13 |
 | A3 | D4, D5 | F1–F7, C1, C2; M6, M7 |
 | A4 | D7, D8, D9 | S1–S3, B1–B3; M14 |
-| I1 | D2, D3, D5 | C1–C7, P6, L1–L3; M8–M12 (the operating model in D3) |
-| I2 | D4, D5 | F2, L4–L7, S3; M7 |
+| I1 | D2, D3, D5 | C1–C7, P6, L1–L3, L8, L10; M8–M12, M15 (under the operating model in D3) |
+| I2 | D4, D5 | F2, L4–L7, L9, S3; M7 |
 | V1 | all | P, F, C, L, S, B, and the production witness |
-| V2 | — | Large-database lag method, with the M1, M2, L1, and L2 controls |
+| V2 | — | Large-database lag method, with the M1, M2, L1, L2, and L8 controls |
 | V3 | — | Strict validation, the pinned check, review, PR checks |
 | X1 | — | No schema, restore, upload, or deployment change |
 

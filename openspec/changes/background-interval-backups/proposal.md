@@ -34,8 +34,9 @@ re-checks before naming a file.
   takes SQLite's shared lock and proves that the locked file, its raw
   descriptor, and the server's own connection are one file (`stat` and
   `SQLITE_FCNTL_HAS_MOVED`). It then reads the file with asynchronous
-  reads under a 2-second release timer. The supervisor kills it at 2.5 s
-  as a backstop. In WAL mode the copier uses `serialize()` in one read
+  reads under a 2-second release timer. The supervisor arms its own bound
+  before the copier's first SQLite call, and kills the copier 3 s after
+  arming as a backstop. In WAL mode the copier uses `serialize()` in one read
   transaction, then normalizes the image to the rollback-journal format,
   so the copy restores alone.
 - The copier writes and flushes `<name>.partial` and runs
@@ -43,14 +44,17 @@ re-checks before naming a file.
   only in one synchronous step that re-checks cancellation, the server
   file's identity, and the artifact's identity (the device and inode the
   copier created). Cleanup never touches a file the copier did not create.
-- The single-flight slot clears only after both processes are reaped. The
+- The single-flight slot clears only on the supervisor's evidence that it
+  reaped the copier. Unresolved cleanup keeps the slot until restart. The
   marker is read before the spawn and stored only at publication. A
   failure leaves the next tick eligible.
 - Startup, pre-migration, and pre-rename backups keep their synchronous,
   checked path on the server thread.
-- The no-failed-commit guarantee holds under a stated operating model:
-  processes are scheduled, and a killed process can exit. Uninterruptible
-  kernel I/O while the lock is held is outside the model. WAL as the
+- The no-failed-commit guarantee holds under a documented operating model
+  (Lead decision, option A): the supervisor is scheduled, and a killed
+  copier can exit. Prolonged uninterruptible kernel I/O while the lock is
+  held, or a frozen cgroup, is a limit of the proof, not a release
+  deadline. WAL as the
   default journal and a short-step backup through a shipped SQLite library
   are named as separate owner options.
 - database-safety's backup requirement is restated for the two paths. The

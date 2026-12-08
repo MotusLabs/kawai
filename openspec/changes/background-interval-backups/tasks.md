@@ -11,7 +11,7 @@ after the Lead releases sections 2–6. Oracle ids refer to design.md,
 
 - [ ] 1.1 Add `src/server/dbSafety/backupProtocol.ts`: the request builders (no stall parameter), the strict request and line parsers, and the 64 KiB cap.
   - Verify: tables K and R.
-- [ ] 1.2 Add `src/server/dbSafety/backupCopier.ts` (D2, rollback path) and `backupSupervisor.ts` (D3). Dispatch both roles in `src/server/index.ts` with literal top-level `await import()`.
+- [ ] 1.2 Add `src/server/dbSafety/backupCopier.ts` (D2, rollback path) and `backupSupervisor.ts` (D3). Include the `acquiring` / `armed` handshake, so the supervisor's bound runs before the copier's first SQLite call. Dispatch both roles in `src/server/index.ts` with literal top-level `await import()`.
   - Verify: P1 with the real processes from source.
 - [ ] 1.3 Route `snapshot('interval')` and `tick()` through D5's pre-spawn guards and D4's publication block. `snapshotSync` keeps `take()` and `finish()`.
   - Verify: the production witness passes. M1 and M2, applied through the same witness, fail it as targeted. The P2 control on the scheduled path names no good file. Record all runs in the task journal.
@@ -19,7 +19,7 @@ after the Lead releases sections 2–6. Oracle ids refer to design.md,
 ## 2. Publication and ownership (D4)
 
 - [ ] 2.1 The `created` identity, the synchronous publication block, ownership-checked cleanup and `setAside`, and the asynchronous directory fsync.
-  - Verify: P2–P5 and P8. Mutants M3, M4, M5, and M13 are killed by P2, P4, P5, and P8.
+  - Verify: P2–P5, P8, and P9, with no-follow `lstat` identity at publication and around the check. Mutants M3, M4, M5, and M13 are killed by P2, P4/P9, P5, and P8.
 
 ## 3. Identity, modes, and memory (D2, D5, D8)
 
@@ -32,10 +32,10 @@ after the Lead releases sections 2–6. Oracle ids refer to design.md,
 
 ## 4. Lock release, lifecycle, and freshness (D3, D5)
 
-- [ ] 4.1 The copier timer with asynchronous reads, the supervisor kill at budget + 500 ms, and the acquisition busy bound.
-  - Verify: L1–L3 and C1–C2. Mutants M8 and M9 are killed by L1 and L2.
-- [ ] 4.2 The deadline, `stop()`, parent-death polls, and reap-before-clear with the copier-liveness probe.
-  - Verify: L4–L7. Mutant M7 is killed by L4 and L5.
+- [ ] 4.1 The copier timer with asynchronous reads, the supervisor kill at `acquireBusyMs + lockBudgetMs + 500` ms from `armed`, and the acquisition busy bound.
+  - Verify: L1–L3, L8, L10, and C1–C2. Mutants M8, M9, and M15 are killed by L1, L2, and L8.
+- [ ] 4.2 The deadline, `stop()`, parent-death polls, and reap-before-clear on the supervisor's `copier-exit` evidence. Unresolved cleanup keeps the slot.
+  - Verify: L4–L7 and L9. Mutant M7 is killed by L4, L5, and L9.
 - [ ] 4.3 The marker read before the spawn and stored at publication.
   - Verify: F1–F7. Mutant M6 is killed by F3 and F4.
 

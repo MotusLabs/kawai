@@ -21,7 +21,17 @@ Kawai SHALL take startup and pre-migration backups from its own connection outsi
 
 #### Scenario: Committed WAL data is in the copy
 - **WHEN** an interval backup is taken of a database in WAL mode whose last commits are only in the WAL
-- **THEN** the backup holds those commits, and the live database files are unchanged
+- **THEN** the backup holds those commits, restores on its own, and the live database files are unchanged
+
+
+#### Scenario: The database file is replaced at its path
+- **WHEN** the file at the database's path is not the file the server writes, before or during an interval copy
+- **THEN** no file gets a backup name, and the failure is logged and shown
+
+## ADDED Requirements
+
+### Requirement: Interval backup locks are released under the supported operating model
+While its supervising process is scheduled and a stopped copier can exit, an interval backup SHALL release any read lock it holds soon enough that a commit waiting on it succeeds within its busy timeout. The supervisor's bound SHALL start before the copier's first database operation. Prolonged uninterruptible I/O or a frozen cgroup is a limit of this guarantee, not a release deadline. The model SHALL be documented.
 
 #### Scenario: A lock held too long is released
 - **WHEN** an interval copy of a rollback-journal database would hold the read lock past its budget
@@ -31,11 +41,10 @@ Kawai SHALL take startup and pre-migration backups from its own connection outsi
 - **WHEN** the process copying an interval backup stops making progress while it holds the read lock
 - **THEN** a separate supervising process ends it within its bound, a commit waiting on the lock succeeds, and no file gets a backup name
 
-#### Scenario: The database file is replaced at its path
-- **WHEN** the file at the database's path is not the file the server writes, before or during an interval copy
-- **THEN** no file gets a backup name, and the failure is logged and shown
+#### Scenario: A stall right after the lock is taken
+- **WHEN** the copier stalls after acquiring the read lock and before reporting that it holds it
+- **THEN** the supervisor still ends it within its bound, and a commit waiting on the lock succeeds
 
-## ADDED Requirements
 
 ### Requirement: Interval backups run one at a time, stay fresh, and end
 Kawai SHALL run at most one interval backup at a time and skip a tick while one runs. The change count an interval backup stores SHALL be read before its copy starts and SHALL be stored only when the checked copy gets its backup name, so a change the copy may lack keeps the next tick eligible and a failure stores nothing. An interval backup SHALL end within a deadline, when the database closes, or when the server exits, without naming its copy.
@@ -47,6 +56,10 @@ Kawai SHALL run at most one interval backup at a time and skip a tick while one 
 #### Scenario: A change during the copy
 - **WHEN** a commit lands after an interval backup has read the change count
 - **THEN** the next tick takes a backup even if nothing else changes
+
+#### Scenario: Cleanup that cannot be confirmed keeps the slot
+- **WHEN** an interval backup's processes end without evidence that the copier was reaped
+- **THEN** no further interval backup starts until the server restarts, and the status shows the unresolved cleanup
 
 #### Scenario: A failure keeps the next tick eligible
 - **WHEN** an interval backup fails
