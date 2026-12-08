@@ -8,7 +8,7 @@
 bun run dev        # frontend + backend
 bun run build      # production build
 bun run lint       # oxlint
-bun run typecheck  # tsc --noEmit (incremental), then the agent-runtime package project
+bun run typecheck  # tsc --noEmit (incremental), a clean rerun on heap failure, then the agent-runtime package project
 bun run test       # unit tests
 bun run check      # lint + typecheck + tests, cached by content
 ```
@@ -130,7 +130,12 @@ push. A test that reads a repository file at runtime (`AGENTS.md`, `docs/`,
 `.kawai/`, …) declares it with a `// @reads: <globs>` header in its first 20
 lines; `scripts/__tests__/readsGuard.test.ts` fails on an undeclared literal
 path. `bun run test` stays the raw, uncached runner (typecheck keeps its
-build info under `node_modules/`, never committed).
+build info under `node_modules/`, never committed). The root `tsc --noEmit`
+runs through `scripts/typecheck.ts` at Node's default heap (a caller's
+`NODE_OPTIONS` still reaches tsc): when tsc dies of a heap failure (exit
+134, as after a large merge against stale build info) while that build info
+exists, the build info is removed and the same command runs once more clean;
+every other exit passes through unchanged.
 
 ## How It Works
 
