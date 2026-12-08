@@ -66,8 +66,9 @@ None.
   honest test can cover (design, Migration Plan).
 - **Peer change `fast-chat-switching`.** Its delta requires a 65,536-byte
   output prefix that the expanded entry keeps until the whole body arrives.
-  The owner's decision (no trimmed payloads) supersedes that requirement;
-  its owner is asked to amend its delta to match (design, D6).
+  The owner's decision (no trimmed payloads) supersedes that requirement.
+  This change states the precedence on its own and depends on no edit to
+  that change, which is under an owner hold (design, D8).
 - Server: `src/server/chat/toolOutputElision.ts`, the policy resolution in
   `src/server/chat/provider/claudeRuntimeViews.ts` and `codexRuntime.ts`.
 - Shared: `src/shared/chat.ts` (event fields), a new

@@ -245,17 +245,19 @@ expansion until the whole body arrives. The owner's decision for this
 change (no trimmed payloads) supersedes both clauses. Resolution, as
 decided by the Team Lead:
 
-- The prefix and the kept preview are dropped. Its owner amends the
-  `fast-chat-switching` delta to restate both requirements with this
-  change's wording (an empty output and a whole-or-nothing expansion) at
-  whatever limit it sets.
+- This change takes precedence on its own: the prefix and the kept preview
+  are superseded by an empty output and a whole-or-nothing expansion.
+  Nothing in this change depends on an edit to `fast-chat-switching`'s
+  delta, which is under an owner hold; editing it needs the owner's
+  explicit docs-only release.
 - This change does not change the limit. Its oracles are written for the
   2,048-byte limit in force on master. If a different limit is on master
   when the implementation starts, the implementation rescales the sizes of
   T1–T3, T5 and B1 to that limit and says so in its result.
-- `fast-chat-switching` must not archive with the prefix text, since its
-  MODIFIED requirement would then replace this change's text in the main
-  spec.
+- When this change lands, its result and its archive record state that it
+  supersedes the 65,536-byte prefix behaviour of `fast-chat-switching`, so
+  whoever later resumes or archives that change reconciles its delta with
+  the main spec this change leaves.
 
 ## Risks / Trade-offs
 
@@ -287,8 +289,11 @@ Order (finding F4, decided by the Team Lead):
 1. This proposal lands as a docs pull request. No code changes.
 2. `bounded-chat-snapshot` archives, with its code, tests and `@covers`
    annotations as they are on master. Its scenarios enter the main spec and
-   stay covered. Its owner runs that archive.
-3. The implementation starts from master after step 2. In one pull request
+   stay covered. Its owner runs that archive, which waits on that change's
+   owner-only task 6.2 (the phone-link measurement).
+3. The implementation may start from master once step 1 lands, but its
+   pull request merges only after step 2 and is brought up to date with it
+   (the archived main spec) before its checks. In one pull request
    it changes the code, rewrites or replaces the tests that pinned the
    replaced oracles, moves the `@covers` annotations to this change's
    scenarios, and archives this change (syncing its delta into the main
@@ -298,9 +303,9 @@ Order (finding F4, decided by the Team Lead):
    archive would leave them in the main spec with no honest test, and the
    coverage guard would fail. Landing the archive without the code would
    specify behaviour that master does not have.
-4. Before step 3's archive, `fast-chat-switching`'s delta no longer
-   requires the prefix (D8). If it does, the implementation stops and asks
-   the Team Lead.
+4. Step 3's result and archive record note that this change supersedes
+   `fast-chat-switching`'s prefix behaviour (D8). No step waits on an edit
+   to that change.
 
 Rollback is a revert of the implementation pull request, which restores the
 code, the tests and the main spec together.

@@ -1,8 +1,9 @@
 # Tasks
 
-Start only after `bounded-chat-snapshot` has archived on master (design,
-Migration Plan, step 2). Every task below lands in one implementation pull
-request together with this change's archive (step 3).
+Every task below lands in one implementation pull request together with
+this change's archive. That pull request merges only after
+`bounded-chat-snapshot` has archived on master and the branch contains that
+archive (design, Migration Plan, steps 2–3).
 
 ## 1. Shared handle rules (D2)
 
@@ -42,7 +43,7 @@ request together with this change's archive (step 3).
   - Verify: the bullet no longer says "tool previews" or "cut to 256 bytes", and names the handle.
 - [ ] 5.2 Move the `// @covers:` annotations to this change's scenarios: remove those naming "A large result opens as a preview" and "Non-ASCII output is cut on a character boundary", and add covering tests for each scenario this delta adds.
   - Verify: `scripts/__tests__/specCoverageGuard.test.ts` passes before and after 5.3 (V5).
-- [ ] 5.3 Archive this change in the same pull request, syncing its delta into `openspec/specs/chat-sessions/spec.md`. Before archiving, confirm that `fast-chat-switching`'s delta no longer requires a prefix preview (D8); if it does, stop and ask the Team Lead.
+- [ ] 5.3 Archive this change in the same pull request, syncing its delta into `openspec/specs/chat-sessions/spec.md`. The result and the archive record state that this change supersedes `fast-chat-switching`'s 65,536-byte prefix behaviour (D8); nothing waits on an edit to that change.
   - Verify: `openspec validate --specs --strict` passes, and the guard passes with this change archived.
 
 ## 6. Integration check
