@@ -43,6 +43,23 @@ describe('hold and release', () => {
     expect(h.manager.held.holdsInput(h.sessionId)).toBe(false)
   })
 
+  test('a tab attaching while messages are held gets them in its bounded chat-snapshot, and later changes by push', async () => {
+    h = await heldHarness()
+    const tab = peer()
+    await h.attach(tab)
+    await h.openTurn(tab, 'first')
+    await h.send(tab, 'one', { delivery: 'when-idle' })
+    await h.send(tab, 'two', { delivery: 'when-idle' })
+    const late = peer()
+    await h.handle(late, { type: 'chat-attach', sessionId: h.sessionId })
+    const snapshots = late.sent.filter(message => message.type === 'chat-snapshot')
+    expect(snapshots).toHaveLength(1)
+    expect(texts((snapshots[0] as { heldMessages?: ChatHeldMessage[] }).heldMessages)).toEqual(['one', 'two'])
+    await h.endTurn()
+    await until(() => h!.admitted().length === 3)
+    expect(h.heldOf(late).at(-1)).toEqual([])
+  })
+
   // @covers: chat-sessions › Messages sent during a turn are held until it ends › Enter in an idle chat sends at once
   test('a when-idle send to an idle chat that holds nothing is sent at once and not held', async () => {
     h = await heldHarness()
