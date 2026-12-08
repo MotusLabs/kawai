@@ -2,8 +2,10 @@
 // A8, tasks 6.1, 6.4, 6.5, 6.8; scripts/renameGate.ts) on the working tree:
 // non-test `src/` and the current docs name the old product only at the
 // legacy-compat sites and in the upgrade and deprecation notes, and no main
-// spec's Purpose names it. The negative controls inject a residual name into
-// a scratch repository and into synthetic hits, and the gate must report it.
+// spec's Purpose names it, apart from the one legacy reference the
+// runtime-naming Purpose keeps. The negative controls inject a residual name
+// into a scratch repository, into scratch spec Purposes and into synthetic
+// hits, and the gate must report it.
 // @reads: src/**, README.md, SECURITY.md, AGENTS.md, docs/**, systemd/README.md, launchd/README.md, openspec/specs/**
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
@@ -16,6 +18,25 @@ import { grepGate, GATE_PATHSPECS, purposeResiduals, renameGateResiduals, residu
 const ROOT = path.join(import.meta.dir, '..', '..')
 const scratch: string[] = []
 
+/** The one reference a Purpose may keep, as the runtime-naming delta words it. */
+const LEGACY_REFERENCE = 'the legacy `agentboard` names'
+/** The runtime-naming Purpose of the landed delta. */
+const RUNTIME_NAMING_PURPOSE =
+  'Names every runtime identifier an operator, script, or browser depends on after the product, Kawai. ' +
+  `It also defines how installs, configurations, and browsers that still use ${LEGACY_REFERENCE} keep working or are migrated.`
+
+/** A scratch specs tree holding one main spec per capability, with that `## Purpose`. */
+function scratchSpecs(purposes: Record<string, string>): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-rename-purpose-'))
+  scratch.push(root)
+  for (const [capability, purpose] of Object.entries(purposes)) {
+    const file = path.join(root, 'openspec', 'specs', capability, 'spec.md')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, `# ${capability} Specification\n\n## Purpose\n${purpose}\n\n## Requirements\n\n### Requirement: R\n\nKawai works.\n`)
+  }
+  return root
+}
+
 afterEach(() => {
   for (const dir of scratch.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
@@ -27,6 +48,40 @@ describe('rename grep gate', () => {
 
   test('no main spec Purpose names the old product', () => {
     expect(purposeResiduals(ROOT)).toEqual([])
+  })
+
+  test('the runtime-naming Purpose keeps its one legacy compatibility reference', () => {
+    // The landed Purpose, and the reference alone at either edge of the Purpose.
+    for (const purpose of [RUNTIME_NAMING_PURPOSE, LEGACY_REFERENCE, `Kawai migrates ${LEGACY_REFERENCE}.`]) {
+      expect(purposeResiduals(scratchSpecs({ 'runtime-naming': purpose }))).toEqual([])
+    }
+  })
+
+  test('negative control: the Purpose check still reports the old product beside the compatibility reference, without its code span, and in any other capability', () => {
+    const residual = (capability: string, purpose: string) => purposeResiduals(scratchSpecs({ [capability]: purpose }))
+    // Any other old name in that Purpose: before or after the reference, a second
+    // reference, or another spelling, case, wording or word boundary of it.
+    for (const purpose of [
+      `Kawai was called Agentboard. ${LEGACY_REFERENCE}`,
+      `${LEGACY_REFERENCE} keep working, and so does ~/.agentboard.`,
+      `${LEGACY_REFERENCE} and once more ${LEGACY_REFERENCE}`,
+      'the legacy agentboard names',
+      'the legacy `Agentboard` names',
+      'The legacy `agentboard` names keep working.',
+      'the legacy `agentboard` configuration names',
+      `${LEGACY_REFERENCE}s keep working`,
+      `uses${LEGACY_REFERENCE}`,
+    ]) {
+      expect(residual('runtime-naming', purpose)).toEqual(['openspec/specs/runtime-naming/spec.md'])
+    }
+    // The reference itself is a residual name in every other capability.
+    for (const capability of ['app-updates', 'chat-debug', 'runtime-naming-extra']) {
+      for (const purpose of [LEGACY_REFERENCE, 'the legacy agentboard names', 'Agentboard installs update in place.']) {
+        expect(residual(capability, purpose)).toEqual([`openspec/specs/${capability}/spec.md`])
+      }
+    }
+    expect(purposeResiduals(scratchSpecs({ 'runtime-naming': RUNTIME_NAMING_PURPOSE, 'app-updates': 'Installs Kawai.' }))).toEqual([])
+    expect(purposeResiduals(scratchSpecs({ 'chat-debug': LEGACY_REFERENCE, 'runtime-naming': RUNTIME_NAMING_PURPOSE }))).toEqual(['openspec/specs/chat-debug/spec.md'])
   })
 
   test('negative control: a residual name injected outside the allowlist in a scratch repository is reported, and the compat sites are not', () => {

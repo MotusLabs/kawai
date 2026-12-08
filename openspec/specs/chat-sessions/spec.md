@@ -343,7 +343,7 @@ the provider overrides.
 - **THEN** chat session creation is allowed
 
 ### Requirement: Operators configure the chat provider from Settings
-The system SHALL seed the provider environment from the `AGENTBOARD_CHAT_ENV`
+The system SHALL seed the provider environment from the `KAWAI_CHAT_ENV`
 server variable and SHALL let the user override it from the Settings modal.
 A Settings override SHALL persist across server restarts and SHALL apply to
 the next SDK process spawned, without a server restart. Clearing the override
@@ -355,7 +355,7 @@ SHALL restore the server-variable default.
 
 #### Scenario: Clearing the override restores the default
 - **WHEN** the user clears the provider overrides in Settings
-- **THEN** the persisted override is removed and the provider environment falls back to `AGENTBOARD_CHAT_ENV`
+- **THEN** the persisted override is removed and the provider environment falls back to `KAWAI_CHAT_ENV`
 
 ### Requirement: Invalid provider entries are refused
 The system SHALL refuse a Settings save containing an invalid entry with an

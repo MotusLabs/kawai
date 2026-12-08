@@ -47,6 +47,7 @@ import { mountProviderSetupRoutes } from './routes/claudeProfiles'
 import { createTeamGroupRoutes } from './routes/teamGroups'
 import { createArchivedChatRoutes } from './routes/archivedChats'
 import { createChatSearchRoutes } from './routes/chatSearch'
+import { createChatToolOutputRoutes } from './routes/chatToolOutput'
 import { createPlanWorkspaceAssetRoutes } from './routes/planWorkspaceAsset'
 import { createPasteFileRoutes } from './routes/pasteFile'
 import { migrateLegacyProviderEnv, migrationStatus } from './chat/credentialMigration'
@@ -461,6 +462,7 @@ export function startServer(): void {
     approvalDefault: teamId => chatSessionManager.teamApprovalDefault(teamId),
   }))
   app.route('/api/chat/search', createChatSearchRoutes({ source: chatSessionManager }))
+  app.route('/api/chat/sessions', createChatToolOutputRoutes(chatSessionManager))
   app.route('/api/chat', createChatImageRoutes(chatImageStore, chatSessionManager))
   app.route('/api/chat/sessions', createArchivedChatRoutes({ registry, whenRestored: () => chatSessionManager.whenRestored() }))
   // The plan workspace's scoped asset route (plan-workspace 2.3): membership

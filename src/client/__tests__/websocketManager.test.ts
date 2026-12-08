@@ -897,7 +897,7 @@ describe('heartbeat ping/pong', () => {
     expect(FakeWebSocket.instances).toHaveLength(1)
   })
 
-  test('pong with wrong seq does not clear timeout', () => {
+  test('pong with wrong seq proves liveness', () => {
     const manager = new WebSocketManager()
     manager.connect()
     const ws = FakeWebSocket.instances[0]!
@@ -913,11 +913,10 @@ describe('heartbeat ping/pong', () => {
     // Send pong with stale seq (0 instead of 1)
     ws.triggerMessage(JSON.stringify({ type: 'pong', seq: 0 }))
 
-    // Timeout should NOT have been cleared — stale pong
-    expect(timers.find((t) => t.id === pongTimeout!.id)).toBeDefined()
+    expect(timers.find((t) => t.id === pongTimeout!.id)).toBeUndefined()
   })
 
-  test('pong without seq does not clear timeout', () => {
+  test('pong without seq proves liveness', () => {
     const manager = new WebSocketManager()
     manager.connect()
     const ws = FakeWebSocket.instances[0]!
@@ -932,7 +931,7 @@ describe('heartbeat ping/pong', () => {
 
     ws.triggerMessage(JSON.stringify({ type: 'pong' }))
 
-    expect(timers.find((t) => t.id === pongTimeout!.id)).toBeDefined()
+    expect(timers.find((t) => t.id === pongTimeout!.id)).toBeUndefined()
   })
 
   test('ping seq increments', () => {
