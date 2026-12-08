@@ -6,7 +6,8 @@
 // Coalescing caps passes; the OpenSpec process count is capped by the
 // server-wide pool and the per-worktree reuse cache it owns
 // (bounded-openspec-discovery D2-D4), and each pass logs one
-// `workspace_openspec_pass` debug line.
+// `workspace_openspec_pass` debug line. Scoped Git status observations live
+// with the repository snapshot, and a forced pass checks all worktrees.
 
 import { createHash } from 'node:crypto'
 import {
@@ -14,13 +15,13 @@ import {
   type WorkspaceSnapshot,
 } from '../../shared/workspace'
 import {
-  canonicalizePath,
   resolveSeedRepositories,
   type ResolvedGitDirs,
   type ResolvedSeed,
 } from '../git/repositoryResolution'
 import { buildRepositorySnapshot } from '../git/workspaceSnapshot'
 import { deepestWorktreeMatch } from '../git/worktreeStatus'
+import type { WorktreeStatusRefresh, WorktreeStatusState } from '../git/worktreeStatusSelection'
 import { logger } from '../logger'
 import {
   refreshRepositoryOpenSpec,
@@ -28,6 +29,7 @@ import {
 } from './openspecDiscovery'
 import { OpenSpecDiscoveryCache } from './openspecDiscoveryCache'
 import { openspecListPool, pooledOpenspecRunner, type ConcurrencyPool } from './openspecPool'
+import { worktreeRefreshScopes } from './worktreeRefreshScopes'
 
 /** What a pass hands to the OpenSpec refresh: the reuse cache and the clock. */
 export interface OpenSpecRefreshContext {
@@ -42,7 +44,8 @@ export interface WorkspaceDiscoveryApi {
   buildRepository(
     commonDir: string,
     dirs: ResolvedGitDirs | null,
-    previous?: WorkspaceSnapshot | null
+    previous?: WorkspaceSnapshot | null,
+    statusRefresh?: WorktreeStatusRefresh,
   ): Promise<WorkspaceRepository>
   /** Refresh OpenSpec state for one repository entry. */
   refreshOpenSpec(
@@ -54,8 +57,8 @@ export interface WorkspaceDiscoveryApi {
 
 export const defaultDiscoveryApi: WorkspaceDiscoveryApi = {
   resolveSeeds: (seeds) => resolveSeedRepositories(seeds),
-  buildRepository: (commonDir, dirs, previous) =>
-    buildRepositorySnapshot(commonDir, dirs, previous),
+  buildRepository: (commonDir, dirs, previous, statusRefresh) =>
+    buildRepositorySnapshot(commonDir, dirs, previous, statusRefresh),
   refreshOpenSpec: (repository, previous, context) =>
     refreshRepositoryOpenSpec(repository, previous, {
       runner: pooledOpenspecRunner,
@@ -88,6 +91,7 @@ export interface WorkspaceCoordinatorOptions {
 
 interface RepositoryCacheEntry {
   repository: WorkspaceRepository
+  status?: WorktreeStatusState
   /** Canonical seed paths that resolved into this repository at last build. */
   seedPaths: string[]
 }
@@ -237,7 +241,7 @@ export class WorkspaceCoordinator {
 
     // Repositories to rebuild this pass: forced (reconciliation), all (no
     // snapshot yet / full refresh), or those affected by scoped paths.
-    const affectedCommonDirs = this.resolveScopedOwners(scopedPaths, previousWorktreeOwners)
+    const scopes = worktreeRefreshScopes(scopedPaths, this.snapshot?.repositories ?? [])
     const nextRepositories = new Map<string, WorkspaceRepository>()
     const nextCache = new Map<string, RepositoryCacheEntry>()
 
@@ -249,7 +253,7 @@ export class WorkspaceCoordinator {
         const seedsChanged =
           !cached || !sameSeedSet(cached.seedPaths, seedPaths)
         const mustRebuild =
-          this.snapshot === null || forceFull || affectedCommonDirs.has(commonDir) || seedsChanged
+          this.snapshot === null || forceFull || scopes.has(commonDir) || seedsChanged
         if (!mustRebuild && cached) {
           nextCache.set(commonDir, cached)
           nextRepositories.set(commonDir, cached.repository)
@@ -257,9 +261,13 @@ export class WorkspaceCoordinator {
         }
         try {
           const dirs = resolved.repositories.get(commonDir) ?? null
-          let entry = await this.discovery.buildRepository(commonDir, dirs, this.snapshot)
+          const statusRefresh: WorktreeStatusRefresh = {
+            selected: forceFull || seedsChanged ? null : scopes.get(commonDir) ?? null,
+            previous: cached?.status,
+          }
+          let entry = await this.discovery.buildRepository(commonDir, dirs, this.snapshot, statusRefresh)
           entry = await this.discovery.refreshOpenSpec(entry, this.snapshot?.repositories, openspecContext)
-          nextCache.set(commonDir, { repository: entry, seedPaths })
+          nextCache.set(commonDir, { repository: entry, seedPaths, status: entry.stale ? undefined : statusRefresh.current })
           nextRepositories.set(commonDir, entry)
         } catch (error) {
           // Error isolation: one failing repository never blocks the others.
@@ -271,7 +279,7 @@ export class WorkspaceCoordinator {
               stale: true,
               error: message,
             }
-            nextCache.set(commonDir, { ...cached, repository: staleEntry })
+            nextCache.set(commonDir, { repository: staleEntry, seedPaths: cached.seedPaths })
             nextRepositories.set(commonDir, staleEntry)
           }
           // No cached entry: the repository stays absent until discovery works.
@@ -307,31 +315,6 @@ export class WorkspaceCoordinator {
     }
     if (this.options.logOpenSpecPass) this.options.logOpenSpecPass(fields)
     else logger.debug('workspace_openspec_pass', { ...fields })
-  }
-
-  private resolveScopedOwners(
-    scopedPaths: string[],
-    previousWorktreeOwners: Map<string, string>
-  ): Set<string> {
-    const owners = new Set<string>()
-    const worktreePaths = [...previousWorktreeOwners.keys()]
-    for (const scopedPath of scopedPaths) {
-      const canonical = canonicalizePath(scopedPath)
-      // Scoped paths are usually inside a known worktree; fall back to the
-      // repository whose common dir contains the path segment.
-      const ownerPath = deepestWorktreeMatch(canonical, worktreePaths)
-      if (ownerPath) {
-        const ownerId = previousWorktreeOwners.get(ownerPath)
-        if (ownerId) owners.add(ownerId)
-        continue
-      }
-      for (const [commonDir] of this.cache) {
-        if (canonical.startsWith(commonDir)) owners.add(commonDir)
-      }
-      // New repository under a watched ancestor: full seed resolution in
-      // runPass picks it up; nothing more to do here.
-    }
-    return owners
   }
 }
 

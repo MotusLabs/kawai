@@ -17,7 +17,8 @@ import {
   type ResolvedGitDirs,
 } from './repositoryResolution'
 import { discoverRepository } from './worktreeList'
-import { deepestWorktreeMatch, isWorktreeDirty } from './worktreeStatus'
+import { deepestWorktreeMatch } from './worktreeStatus'
+import { observeWorktreeStatuses, type WorktreeStatusRefresh } from './worktreeStatusSelection'
 
 /**
  * Build a full workspace snapshot from seed project paths.
@@ -49,7 +50,8 @@ export async function buildWorkspaceSnapshot(
 export async function buildRepositorySnapshot(
   commonDir: string,
   dirs: ResolvedGitDirs | null,
-  previous?: WorkspaceSnapshot | null
+  previous?: WorkspaceSnapshot | null,
+  statusRefresh?: WorktreeStatusRefresh,
 ): Promise<WorkspaceRepository> {
   const id = repositoryId(commonDir)
   const previousEntry = previous?.repositories.find((repository) => repository.id === id)
@@ -77,13 +79,7 @@ export async function buildRepositorySnapshot(
   }
 
   const mainWorktree = info.worktrees.find((worktree) => worktree.isMain) ?? info.worktrees[0]
-  // Dirty checks are independent per worktree: run them concurrently so a
-  // repository with many worktrees costs one round-trip, not N serial ones.
-  const dirtyByPath = new Map(
-    await Promise.all(
-      info.worktrees.map(async (worktree) => [worktree.path, await isWorktreeDirty(worktree.path)] as const)
-    )
-  )
+  const statusByPath = await observeWorktreeStatuses(commonDir, info.worktrees, statusRefresh)
   const worktrees: WorkspaceWorktree[] = info.worktrees
     .map((worktree) => ({
       id: worktreeId(id, worktree.path),
@@ -94,7 +90,7 @@ export async function buildRepositorySnapshot(
       isMain: worktree.isMain,
       // Prunable (missing-directory) worktrees report clean; they remain
       // listed because git porcelain is the source of truth.
-      dirty: dirtyByPath.get(worktree.path) ?? false,
+      dirty: statusByPath.get(worktree.path)?.dirty ?? false,
       openspec: { changes: [], stale: false },
       ...(worktree.branch !== undefined ? { branch: worktree.branch } : {}),
     }))
