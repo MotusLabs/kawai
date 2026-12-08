@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import type { ClientMessage, SendClientMessage } from '@shared/types'
 import type { PlanExecutionView } from '@shared/planExecution'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
+import { newClientId } from '../../utils/clientId'
 
 export default function PlanExecutionStopDialog({ teamPath, execution, connected, onSend }: {
   teamPath: string
@@ -25,7 +26,7 @@ export default function PlanExecutionStopDialog({ teamPath, execution, connected
 
   const send = () => {
     const store = useTeamPlanStore.getState()
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     const trimmed = reason.trim()
     const commandId = store.command(teamPath, slot, JSON.stringify({ executionId: execution.id, reason: trimmed }), requestId)
     store.begin(teamPath, requestId, 'stop')

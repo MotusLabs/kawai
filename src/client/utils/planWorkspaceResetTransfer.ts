@@ -24,6 +24,7 @@
 import type { SendClientMessage } from '@shared/types'
 import { useTeamPlanWorkspaceStore } from '../stores/teamPlanWorkspaceStore'
 import { usePlanWorkspaceScopeStore, type ResetTransferAttempt } from '../stores/planWorkspaceScopeStore'
+import { newClientId } from './clientId'
 
 /**
  * Transfer every repository role bound to `previousSessionId` onto the
@@ -38,13 +39,13 @@ export function transferBindingsOnReset(sendMessage: SendClientMessage, newSessi
     for (const binding of bindings) {
       if (binding.sessionId !== previousSessionId) continue
       bound = true
-      const requestId = crypto.randomUUID()
+      const requestId = newClientId()
       scopeStore.recordAttempt(teamPath, {
         at: new Date().toISOString(), newSessionId, previousSessionId,
         action: { kind: 'sent', role: binding.role, expectedVersion: binding.version, teamPath, requestId },
       })
       sendMessage({
-        type: 'team-plan-workspace-bind', teamPath, requestId, commandId: crypto.randomUUID(),
+        type: 'team-plan-workspace-bind', teamPath, requestId, commandId: newClientId(),
         role: binding.role, sessionId: newSessionId, expectedVersion: binding.version,
       })
     }

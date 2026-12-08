@@ -16,6 +16,7 @@ import { useTeamGroups } from '../../chat/useTeamGroups'
 import PlanDecisionCard from '../PlanDecisionCard'
 import PlanExecutionSection from '../PlanExecutionSection'
 import TaskResultsSection from '../TaskResultsSection'
+import { newClientId } from '../../../utils/clientId'
 
 export function usePlanDetail(teamPath: string, planId: string, connected: boolean, connectionEpoch: number, sendMessage: SendClientMessage) {
   useEffect(() => { useTeamPlanStore.getState().open(teamPath, planId) }, [teamPath, planId])
@@ -77,7 +78,7 @@ export function AcceptanceControl({ teamPath, taskId, sessions, connected, conne
   if (!detail) return <Loading what="the task's results" />
   // The task view's own act: a request id, the store's pending entry, and the armed command key.
   const act: TaskActFn = (action, message, command) => {
-    const requestId = crypto.randomUUID()
+    const requestId = newClientId()
     const store = useTeamTaskStore.getState()
     const requestKey = command ? store.command(teamPath, command.slot, command.payload, requestId) : undefined
     store.begin(teamPath, requestId, action as TaskAction)

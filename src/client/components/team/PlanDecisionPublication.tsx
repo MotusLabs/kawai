@@ -3,6 +3,7 @@ import { renderContract } from '@shared/implementationContract'
 import type { DecisionPublicationReceipt, DecisionPublicationView, PublicationContent, PublicationReview } from '@shared/planDecisions'
 import type { SendClientMessage } from '@shared/types'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
+import { newClientId } from '../../utils/clientId'
 
 function PublishedRevision({ receipt }: { receipt: DecisionPublicationReceipt }) {
   return <details className="text-chat-meta" data-testid="plan-publication-receipt">
@@ -79,7 +80,7 @@ export default function PlanDecisionPublication({ teamPath, planId, cardId, publ
   const blocked = !connected || busy || answered || !!receipt || !!approval?.result || !!approval?.requestId || review?.availability !== 'ready'
   const requestReview = () => {
     if (!connected) return
-    const request = { type: 'team-plan-publication-review' as const, teamPath, planId, cardId, requestId: crypto.randomUUID() }
+    const request = { type: 'team-plan-publication-review' as const, teamPath, planId, cardId, requestId: newClientId() }
     useTeamPlanStore.getState().beginPublicationReview(request, publication)
     onSend(request)
   }

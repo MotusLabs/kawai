@@ -25,6 +25,7 @@ import type { ServerMessage } from '@shared/types'
 import type { ToolStreakEntry, MetricSlice, MetricWindow, ProcessMetrics } from '@shared/processMetrics'
 import type { ProcessReport, ReportFreshness, VersionChange } from '@shared/processReports'
 import type { ProcessRecommendationDetail, WorkflowSnapshot } from '@shared/processRecommendations'
+import { newClientId } from '../utils/clientId'
 
 export interface MetricsRequest {
   window: MetricWindow
@@ -76,7 +77,7 @@ export const closedMetricsView = (): MetricsView => ({
   open: false, loading: false, requested: null, metrics: null, reports: [], freshness: [], unproposed: [], recommendations: [], workflow: null, commands: {}, opened: {},
 })
 
-const mintCommandId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `cmd-${Date.now()}-${Math.random()}`)
+const mintCommandId = () => newClientId()
 
 const sameRequest = (a: MetricsRequest | null, window: MetricWindow, slice: MetricSlice | null) =>
   a !== null && a.window === window && JSON.stringify(a.slice) === JSON.stringify(slice)
