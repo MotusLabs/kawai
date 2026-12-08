@@ -196,18 +196,66 @@ its `<summary>`. The standalone row keeps `data-testid="auto-approved"`, so
 a test can tell the two apart.
 
 A grant with no `toolCallId` (from a runtime before D4, or a Claude card
-with no id) keeps today's standalone row. A grant whose call is not in the
-loaded window draws nothing; the mark appears when the call is loaded.
+with no id) keeps today's standalone row.
 
-**Lifetime (finding F1).** No new storage. A grant is in `liveEvents` from
-the moment it is resolved until the session is killed or the server stops,
-and every snapshot and page in that time carries it, so a reconnecting or
-newly attaching client shows the mark. After a server restart the replayed
-transcript holds no policy resolution, so the call shows no mark and no
-standalone row appears, which is what today's standalone row already does.
-If a later change releases a session's live events earlier (for example
-`fast-chat-switching`'s release of an archived chat's loaded history), the
-mark goes with them, as today's row would.
+**The mark and the loaded history (finding F1, the Team Lead's invariant).**
+The client shows a call's mark exactly when its loaded history holds both
+the call and its id-bearing grant, in either order. `toolEntries` runs over
+every event the client holds (attach window, every earlier page, every live
+batch), so the rule is a property of the loaded set, not of arrival order:
+
+- An id-bearing grant whose call is not loaded renders nothing, with no
+  standalone row.
+- When a `beforeId` page or a live batch brings in the missing half, the
+  next render marks the call. Nothing else is needed: the client already
+  re-runs `toolEntries` over the merged list.
+- The window's cut rules do not change.
+
+Emission order, from code:
+
+- Claude: the call comes from the assistant frame
+  (`packages/agent-runtime/src/claude/frames.ts:138–140`, one `tool_call`
+  per `tool_use` block). The grant comes from the CLI's `can_use_tool`
+  control request: `requests.ts:87–90` emits the request and `settle`
+  (`requests.ts:160–166`) the resolution, which `claudeRuntime.ts:437–446`
+  maps through `resolvedDraft`. The CLI sends that request after the
+  assistant frame that holds the `tool_use`, and the tool's result after the
+  resolution; `developmentFixture.ts:224–239` scripts the same order. The
+  runtime does not enforce it.
+- Codex: the call is emitted at `item/started`
+  (`packages/agent-runtime/src/codex/events.ts:87–93`), where
+  `codexRuntime.ts:505` also records the item's input. The approval request
+  for that item arrives afterwards (`codexRuntime.ts:454–457` reads that
+  recorded input for the card), and the resolution (`codex/requests.ts:261`)
+  precedes `item/completed`, which carries the result.
+
+So in both runtimes a granted call is ordered call, then grant, then
+result, inside one turn. Can a window cut fall between call and grant?
+
+- Not on a turn boundary: units start at `turn_started` or a first-seen
+  `turnId` (`historyWindow.ts:77–90`), and the grant, which carries no turn,
+  sits in the unit of the turn it was resolved in.
+- Not on a quiet cut inside one oversized turn: `partStarts`
+  (`historyWindow.ts:132–141`) never starts a part while a `tool_call` is
+  still waiting for its `tool_result`, and the grant lies between the two.
+- It can only when the order above is broken: a grant delivered before
+  its call, inside an oversized turn, can sit at the end of one part with
+  the call opening the next. No runtime emits that order today; the
+  order-independent pass covers it anyway. The age cut (24 hours) moves
+  both out of the attach window together, which is not a separation: a
+  page brings them back together.
+
+G11–G13 pin these cases on the client and through the real manager, and G9
+and G10 keep the in-window attach and the restart.
+
+**Lifetime.** No new storage. A grant is in `liveEvents` from the moment it
+is resolved until the session is killed or the server stops; within that
+time a snapshot or page carries it whenever the window reaches it. After a
+server restart the replayed transcript holds no policy resolution, so the
+call shows no mark and no standalone row appears, which is what today's
+standalone row already does. If a later change releases a session's live
+events earlier (for example `fast-chat-switching`'s release of an archived
+chat's loaded history), the mark goes with them, as today's row would.
 
 *Alternative:* drop the per-call mark and rely on the header indicator and
 the policy-change notices. Rejected: after a policy switch in mid-session,
@@ -236,6 +284,10 @@ requirement "Live chat event batches are bounded in size" keeps its text;
 its burst scenario is restated over results delivered whole at the limit,
 which still make the byte cap bind, and a second scenario pins that an
 elided burst splits by count with every result delivered empty (table B).
+B1 proves splitting before the 128-event count. It does not tell envelope
+sizing from array-only sizing, since both give the same sizes for its
+fixture; E16 and E16a, which this change keeps as they are, prove the
+envelope boundary (finding F10).
 
 ### D8 — The peer change's prefix requirement is superseded (finding F4)
 
@@ -266,10 +318,10 @@ decided by the Team Lead:
   the reveal opens the entry, which loads the payload.
 - [Expanding a large payload while disconnected shows nothing] → Retry
   appears and works once the link is back. Small payloads are unaffected.
-- [A grant cut from its call by the history window shows no mark until the
-  call is loaded] → The window keeps same-turn tool pairs together, and a
-  grant sits in its call's turn, so the case needs a cut inside one
-  oversized turn. The header indicator still shows the policy.
+- [A grant separated from its call by the history window shows no mark
+  until both are loaded] → The cut rules cannot separate them in the
+  emission order both runtimes use (D5); paging in the missing half marks
+  the call (G11, G12). The header indicator still shows the policy.
 - [After a server restart no granted call is marked] → Unchanged from
   today, where the standalone row also disappears (D5, Lifetime).
 - [A stale browser tab built before this change] → It shows an elided
@@ -292,17 +344,26 @@ Order (finding F4, decided by the Team Lead):
    stay covered. Its owner runs that archive, which waits on that change's
    owner-only task 6.2 (the phone-link measurement).
 3. The implementation may start from master once step 1 lands, but its
-   pull request merges only after step 2 and is brought up to date with it
-   (the archived main spec) before its checks. In one pull request
-   it changes the code, rewrites or replaces the tests that pinned the
-   replaced oracles, moves the `@covers` annotations to this change's
-   scenarios, and archives this change (syncing its delta into the main
-   spec). Two of `bounded-chat-snapshot`'s scenarios, "A large result opens
-   as a preview" and "Non-ASCII output is cut on a character boundary",
-   leave the main spec in that archive; landing the code without the
-   archive would leave them in the main spec with no honest test, and the
-   coverage guard would fail. Landing the archive without the code would
-   specify behaviour that master does not have.
+   pull request merges only after step 2, and it lands as one pull request
+   with its code, tests, `@covers` moves and this change's archive. Every
+   commit on the branch passes the pre-commit hook, coverage guard included
+   (the Team Lead's invariant for finding F4):
+   - Earlier commits hold only work that leaves the old tests and
+     annotations green: the handle rules (tasks 1), the grant id and the
+     mark (tasks 4), and the browser test. Their new tests name this
+     change's scenarios, which are valid while the change is active.
+   - One combined commit, made once the branch contains step 2's archive,
+     changes delivery and the expanded entry (D1–D3), rewrites the tests
+     that pinned the replaced oracles, removes or moves the
+     `bounded-chat-snapshot` annotations, syncs this change's delta into
+     the main spec and moves the change to the archive (tasks 5.2). Two of
+     `bounded-chat-snapshot`'s scenarios, "A large result opens as a
+     preview" and "Non-ASCII output is cut on a character boundary", leave
+     the main spec in that commit. Split any other way, a commit either
+     leaves them in the main spec with no honest test, so the guard fails,
+     or specifies behaviour its code does not have. Made before step 2, the
+     archive would refuse the delta, whose modified requirements are not
+     yet in the main spec.
 4. Step 3's result and archive record note that this change supersedes
    `fast-chat-switching`'s prefix behaviour (D8). No step waits on an edit
    to that change.
@@ -368,8 +429,8 @@ the `<summary>` under test is the one the app composes.
 
 ### G — the auto-approved mark
 
-G1–G8 render through `ChatMessages`; G9 and G10 run through the real
-`ChatSessionManager`.
+G1–G8 and G11 render through `ChatMessages` and the client store; G9, G10,
+G12 and G13 run through the real `ChatSessionManager`.
 
 | # | Events | Expected |
 |---|---|---|
@@ -383,6 +444,9 @@ G1–G8 render through `ChatMessages`; G9 and G10 run through the real
 | G8 | `Agent` `tool_call` `w` whose id is in the worker roster; `request_resolved` policy `toolCallId: w` | one `chat-worker-row`; its summary keeps the description and status; its expanded body starts with `tool-auto-approved`; no `auto-approved` element |
 | G9 | warm: a session's driver emits `tool_call` `a` and a policy `request_resolved` `toolCallId: a`; a second client then attaches | its `chat-snapshot` holds the resolution with `toolCallId: a`; rendering that snapshot marks `a` |
 | G10 | cold: a fresh manager over the same session record, after the server stopped, replays a transcript that holds call `a` | the snapshot holds call `a` and no resolution with `decidedBy: 'policy'`; rendering it shows neither `tool-auto-approved` nor `auto-approved` |
+| G11 | client store, a cut between the two: (a) a snapshot holds call `a` and not its grant, then a `beforeId` page delivers the grant; (b) a snapshot holds the grant and not call `a`, then a page delivers the call; (c) a snapshot holds call `a`, then a live `chat-events` batch delivers the grant | before the missing half arrives: no `tool-auto-approved` and no `auto-approved` element; after it: `a` marked, still one row for `a`, no `auto-approved` element |
+| G12 | real manager: call `a` and its policy grant, then more than 24 hours of newer turns in the same session, all held in memory; a client attaches, then pages back until the page holds `a` | the snapshot holds neither `a` nor its grant (no row, no mark); the page that brings `a` also holds its grant; rendering snapshot plus pages marks `a` |
+| G13 | real manager and real `historyWindow`: one oversized turn whose events go call `a`, grant `a`, many large events, result `a`; a client attaches with the newest part only, then pages | no attach or page window holds `a` without its grant, or the grant without `a`; after paging, `a` is marked |
 
 ### R — the grant's id (runtime views)
 
@@ -398,11 +462,11 @@ G1–G8 render through `ChatMessages`; G9 and G10 run through the real
 
 | # | Events | Expected |
 |---|---|---|
-| B1 | two hundred `tool_result`s of 2,046 ASCII characters each (delivered whole), published (a) within one flush tick and (b) after 125 small events | every message as sent is at most 262,144 bytes; in each of (a) and (b) some message ends before 128 events and before a turn boundary, and adding its next event would exceed 262,144 bytes; every event once and in order; each delivered result equals its source (replaces E16b) |
+| B1 | two hundred `tool_result`s of 2,046 ASCII characters each (delivered whole), published (a) within one flush tick and (b) after 125 small events | every message as sent is at most 262,144 bytes; in each of (a) and (b) some message ends before 128 events and before a turn boundary, and adding its next event would exceed 262,144 bytes; every event once and in order; each delivered result equals its source (replaces E16b). The batch sizes are pinned as literals the test computes from its fixture (about [120, 80] and [128, 120, 77]) |
 | B2 | two hundred `tool_result`s of 2,000,000 × U+0001, published within one flush tick | messages of 128 and 72 events; each delivered result has `output` `''` and `outputElided.totalBytes` 2,000,000 |
 
 Hazards consulted in `docs/oracle-hazards.md`: M1 (production wiring) is
-answered by T4, T12, G9, G10 and V3, which run through the real manager and
+answered by T4, T12, G9, G10, G12, G13 and V3, which run through the real manager and
 connections rather than the pure functions alone.
 
 ## Implementation contract
@@ -413,8 +477,8 @@ connections rather than the pure functions alone.
   `ChatSessionManager`, `ChatConnections`, WebSocket and route.
 - A2: Table C rows C1–C12 hold through the rendered `ChatMessages`
   transcript over a fake `fetch`.
-- A3: Table G rows G1–G8 hold, read from the rendered transcript; G9 and
-  G10 hold through the real manager.
+- A3: Table G rows G1–G8 and G11 hold, read from the rendered
+  transcript; G9, G10, G12 and G13 hold through the real manager.
 - A4: Table R rows R1–R5 hold, read from the events each runtime emits.
 - A5: Table H rows H1–H4 hold; `toolCallLabel.test.ts` passes unchanged.
 - A6: Table B rows B1–B2 hold.
@@ -438,6 +502,11 @@ connections rather than the pure functions alone.
 - I5: A policy grant with no tool call id still draws its own row.
 - I6: Approval requests are delivered whole.
 - I7: Background-task and worker roster rows keep their summaries.
+- I8: A call shows the auto-approved mark exactly when the client's loaded
+  history holds both the call and its id-bearing grant, in either order;
+  an id-bearing grant without its call renders nothing.
+- I9: The history window's cut rules are unchanged, and no grant is
+  stored.
 
 ### Scope
 
@@ -455,8 +524,8 @@ connections rather than the pure functions alone.
 - `docs/recovery-matrix.md`
 - `AGENTS.md`
 - `openspec/changes/quiet-tool-rows/**`
-- `openspec/changes/archive/**` (this change's archive only)
-- `openspec/specs/chat-sessions/spec.md` (the archive's sync only)
+- `openspec/changes/archive/**`
+- `openspec/specs/chat-sessions/spec.md`
 
 ### Verification
 
@@ -479,9 +548,12 @@ connections rather than the pure functions alone.
   interrupted" states the new fallback (no part of the body; Retry or
   "Full output unavailable") and cites the rewritten test titles;
   `recoveryMatrix.test.ts` passes.
-- V5: The archive in the implementation pull request leaves
-  `scripts/__tests__/specCoverageGuard.test.ts` passing, with every
-  scenario of this change's delta covered.
+- V5: Every commit of the implementation branch passes the pre-commit
+  hook, coverage guard included. The one commit that removes or moves the
+  `bounded-chat-snapshot` annotations also syncs this change's delta into
+  the main spec and moves the change to the archive; after it,
+  `scripts/__tests__/specCoverageGuard.test.ts` passes with every scenario
+  of this change's delta covered.
 
 ### Excluded
 
@@ -491,3 +563,7 @@ connections rather than the pure functions alone.
   route.
 - X4: No cache of downloaded payloads.
 - X5: No storage of policy grants.
+- X6: Under `openspec/changes/archive/**` only this change's own archive
+  directory is added, and `openspec/specs/chat-sessions/spec.md` changes
+  only by syncing this change's delta; no other archive or main spec is
+  edited.

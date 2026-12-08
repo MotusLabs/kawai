@@ -4,12 +4,12 @@
 
 ### Requirement: Auto-approved activity is visible
 While a chat session's policy is auto, its chat view header SHALL show a
-clearly distinguishable auto-approve indicator. Each tool use granted by the
-policy SHALL be marked as auto-approved inside its expanded tool entry,
-distinct from a user's Allow, with no row of its own when the grant names
-its tool call. Each policy change SHALL add a transcript notice. The history
-snapshot SHALL carry the marks and notices while the server holds them;
-grants are not stored across a server restart.
+clearly distinguishable auto-approve indicator. A tool use granted by the
+policy SHALL be marked auto-approved inside its expanded entry, distinct
+from a user's Allow, with no row of its own when the grant names its call,
+exactly when the loaded history holds both the call and its grant. Each
+policy change SHALL add a transcript notice. Grants are not stored across a
+server restart.
 
 #### Scenario: Header indicates auto
 - **WHEN** a chat session's policy is auto
@@ -36,8 +36,16 @@ grants are not stored across a server restart.
 - **THEN** the transcript shows a separate auto-approved row naming the tool
 
 #### Scenario: A reconnecting client sees the mark
-- **WHEN** a client attaches after the auto policy granted a tool use, and the server has not restarted since the grant
+- **WHEN** a client attaches after the auto policy granted a tool use, the server has not restarted since the grant, and the attach window holds the tool use
 - **THEN** that tool entry's expanded details carry the auto-approved mark
+
+#### Scenario: Loading the missing half completes the mark
+- **WHEN** the client's loaded history holds a granted tool use without its grant, or the grant without its tool use, and an earlier history page or a live update then delivers the missing one
+- **THEN** no auto-approved mark or row is shown before it arrives, and afterwards the tool entry carries the mark in its expanded details
+
+#### Scenario: An older granted tool use is marked once paged in
+- **WHEN** a client attaches to a chat whose granted tool use is older than the attach window, and pages back until that tool use is loaded
+- **THEN** the page that delivers the tool use also delivers its grant, and the tool entry carries the auto-approved mark
 
 #### Scenario: A restart drops the mark
 - **WHEN** a client attaches to a chat after a server restart, and its replayed transcript holds a tool use the auto policy granted before the restart
