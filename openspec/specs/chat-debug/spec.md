@@ -10,7 +10,7 @@ fact, to diagnose chat behavior without adding ad-hoc logging.
 
 ### Requirement: Chat protocol traffic is always captured
 The system SHALL record, for every chat session and without user opt-in,
-each line Agentboard writes to the Claude Code process and each line it
+each line Kawai writes to the Claude Code process and each line it
 reads back, verbatim and in order, including SDK control messages. Each
 frame SHALL carry its direction, a timestamp, and a per-session sequence
 number that keeps increasing across process respawns and server restarts.
