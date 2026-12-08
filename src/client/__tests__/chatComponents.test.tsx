@@ -21,6 +21,8 @@ import { Switch } from '../components/Switch'
 import { chooseSessionMenuEntry, sessionMenuEntry } from './support/sessionMenu'
 
 describe('chat components', () => {
+  // @covers: chat-sessions › Attaching delivers the recent history window › Short conversation has no older history
+  // @covers: chat-sessions › Users load earlier history on request › Disconnected
   test('the load-earlier control renders its states (chat-history-window 4.1)', () => {
     const message: ChatEvent[] = [
       { type: 'user_message', id: 'u1', sequence: 0, at: 'now', turnId: 't', text: 'hello' },

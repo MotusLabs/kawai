@@ -1,41 +1,38 @@
-// The recent-history window a chat attach or history page delivers
-// (chat-history-window design D1): pure and SDK-free, so it is unit-testable
-// without a manager. Attach sends only the turns of the last 24 hours ending
-// at the session's newest dated event — at least the newest turn — and a
-// page (chat-history-page) sends the 24 hours before the oldest turn the
-// client already holds, at least one turn. Units are turn boundaries, so a
-// cut never separates a tool call from its result or splits an assistant
-// message. `hasOlder` says whether anything older remains, and `startId`
-// names the window's first event (the client's reconnect `historyFrom` and
-// page `beforeId`).
+// Select a suffix of recent chat history (bounded-chat-snapshot D1). Keep
+// turns whole unless the newest one alone exceeds the count or byte budget.
+// A quiet cut keeps same-turn tool pairs and continuing messages together.
+// IDs and boundaries belong to raw history; bytes belong to the projection.
 import type { ChatEvent } from '../../shared/chat'
 import { validTime } from '../../shared/chatTime'
+import { continuesEntry } from '../../shared/chatTranscriptMerge'
 
 /** Window length: attach and each page deliver one day of turns. */
 export const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000
+export const HISTORY_MAX_EVENTS = 500
+export const HISTORY_MAX_BYTES = 512 * 1024
 
 export interface HistoryWindowOptions {
   /**
-   * Anchor override (ISO time): the window ends 24 hours before this instead
-   * of the newest dated event. Tests pin it; production leaves it unset.
+   * Anchor override (ISO time) in place of the newest dated event.
+   * Tests pin it; production leaves it unset.
    */
   endAt?: string
   /**
    * Reconnect: the oldest event id the client already holds. When found and
-   * older than the default start, the window begins at that event's unit so
+   * older than the default start, the window begins at that event's part so
    * a reconnect never trims what was shown. Unknown ids are ignored.
    */
   fromId?: string
   /**
    * Page: the oldest event id the client already holds. The page ends
-   * before that event's unit and is anchored 24 hours before its time.
+   * before that event's part and covers up to 24 hours before its time.
    * Unknown ids make the window `stale` (the client re-attaches).
    */
   beforeId?: string
   /**
    * Search reveal: an event id, or a `tool:<callId>` anchor as the search
    * emits them, resolved to the event carrying that tool call. Extends the
-   * window back to that event's unit so the revealed row is included.
+   * window back to that event's part so the revealed row is included.
    * Unknown ids are ignored (the reveal falls back on its own).
    */
   throughId?: string
@@ -78,7 +75,8 @@ function turnIdOf(event: ChatEvent): string | undefined {
  * they sit in.
  */
 function unitsOf(events: ChatEvent[]): Unit[] {
-  const units: Unit[] = []
+  // Turnless leading events still have a page when the transcript is tiled.
+  const units: Unit[] = [{ start: 0, time: null }]
   const seenTurnIds = new Set<string>()
   for (let index = 0; index < events.length; index += 1) {
     const event = events[index]!
@@ -87,7 +85,7 @@ function unitsOf(events: ChatEvent[]): Unit[] {
       event.type === 'turn_started' ||
       (turnId !== undefined && !seenTurnIds.has(turnId))
     if (turnId !== undefined) seenTurnIds.add(turnId)
-    if (opens) units.push({ start: index, time: null })
+    if (opens && index > 0) units.push({ start: index, time: null })
     const unit = units[units.length - 1]
     if (unit && unit.time === null) {
       const time = validTime(event.at)
@@ -130,73 +128,82 @@ function resolveAnchor(events: ChatEvent[], anchorId: string): number {
   )
 }
 
+/** The index of each possible part start, from oldest to newest. */
+function partStarts(events: ChatEvent[], start: number, end: number): number[] {
+  const starts = [start]
+  const pending = new Set<string>()
+  for (let index = start; index < end; index++) {
+    const event = events[index]!
+    if (index > start && !pending.size && !continuesEntry(events[index - 1], event)) starts.push(index)
+    if (event.type === 'tool_call') pending.add(event.toolCallId)
+    if (event.type === 'tool_result') pending.delete(event.toolCallId)
+  }
+  return starts
+}
+
+/** Fill a suffix with whole units or whole parts, including array punctuation. */
+function budgetStart(starts: number[], end: number, sizeOf: (index: number) => number): number {
+  let selected = end
+  let bytes = 2
+  for (let candidate = starts.length - 1; candidate >= 0; candidate--) {
+    const start = starts[candidate]!
+    if (end - start > HISTORY_MAX_EVENTS) break
+    for (let index = selected - 1; index >= start; index--) {
+      bytes += sizeOf(index) + (index === end - 1 ? 0 : 1)
+      if (bytes > HISTORY_MAX_BYTES) return selected
+    }
+    selected = start
+  }
+  return selected
+}
+
 export function historyWindow(
   events: ChatEvent[],
-  options: HistoryWindowOptions = {}
+  options: HistoryWindowOptions = {},
+  projectEvent: (event: ChatEvent) => ChatEvent = event => event,
 ): HistoryWindowResult {
   const empty: HistoryWindowResult = { events: [], startId: null, hasOlder: false }
-  if (events.length === 0) return empty
+  const before = options.beforeId === undefined ? -1 : events.findIndex(event => event.id === options.beforeId)
+  if (options.beforeId !== undefined && before < 0) return { ...empty, stale: true }
+  if (!events.length) return empty
   const units = unitsOf(events)
-  /** The unit containing `index` (index 0 always opens the first unit). */
-  const unitAt = (index: number): Unit => {
-    let current = units[0]!
-    for (const unit of units) {
-      if (unit.start > index) break
-      current = unit
-    }
-    return current
+  const partAt = (index: number): number => {
+    const unit = units.findLastIndex(unit => unit.start <= index)
+    // Only the prefix ending at index can affect the part holding index.
+    return partStarts(events, units[unit]!.start, index + 1).at(-1)!
   }
 
-  // A page both bounds (it ends before the named event's unit) and anchors
-  // (24 hours before that unit's time) the window.
-  let end = events.length
-  let pageAnchor: number | null = null
-  if (options.beforeId !== undefined) {
-    const index = events.findIndex(event => event.id === options.beforeId)
-    if (index < 0) return { ...empty, stale: true }
-    end = unitAt(index).start
-    pageAnchor = unitAt(index).time
-  }
-
+  const end = before < 0 ? events.length : partAt(before)
+  if (end === 0) return empty
+  const pageAnchor = before < 0 ? null :
+    validTime(events[end]!.at)?.getTime() ?? units.findLast(unit => unit.start <= before)!.time
   const override = options.endAt !== undefined ? validTime(options.endAt) : null
   const anchor = override?.getTime() ?? pageAnchor ?? newestTimeOf(events)
-  // No dated event at all: nothing to measure against, keep the whole list.
-  if (anchor === null) {
-    const window = events.slice(0, end)
-    return { events: window, startId: window[0]?.id ?? null, hasOlder: false }
+  const lastUnit = units.findLastIndex(unit => unit.start < end)
+  const firstDated = anchor === null ? 0 : units.findIndex(
+    unit => unit.start < end && unit.time !== null && unit.time >= anchor - HISTORY_WINDOW_MS,
+  )
+  const firstUnit = firstDated < 0 ? lastUnit : firstDated
+  const projected = new Map<number, ChatEvent>()
+  const projectionAt = (index: number): ChatEvent => {
+    const cached = projected.get(index)
+    if (cached !== undefined) return cached
+    const event = projectEvent(events[index]!)
+    projected.set(index, event)
+    return event
   }
-  const cutoff = anchor - HISTORY_WINDOW_MS
+  const sizeOf = (index: number) => Buffer.byteLength(JSON.stringify(projectionAt(index)))
+  let start = budgetStart(units.slice(firstUnit, lastUnit + 1).map(unit => unit.start), end, sizeOf)
+  if (start === end) {
+    const parts = partStarts(events, units[lastUnit]!.start, end)
+    start = budgetStart(parts, end, sizeOf)
+    if (start === end) start = parts.at(-1)!
+  }
 
-  // At least one turn: start no later than the last unit inside the window.
-  let start = 0
-  for (const unit of units) {
-    if (unit.start >= end) break
-    start = unit.start
-  }
-  // The oldest unit inside the window: the first whose time reached the cutoff.
-  for (const unit of units) {
-    if (unit.start >= end) break
-    if (unit.time !== null && unit.time >= cutoff) {
-      start = unit.start
-      break
-    }
-  }
-  // Reconnect: widen to the client's oldest held event's unit.
-  if (options.fromId !== undefined) {
-    const index = events.findIndex(event => event.id === options.fromId)
-    if (index >= 0) {
-      const from = unitAt(index).start
-      if (from < start) start = from
-    }
-  }
-  // Search reveal: extend back to the revealed entry's unit.
-  if (options.throughId !== undefined) {
-    const index = resolveAnchor(events, options.throughId)
-    if (index >= 0) {
-      const through = unitAt(index).start
-      if (through < start) start = through
-    }
-  }
-  const window = events.slice(start, end)
-  return { events: window, startId: window[0]?.id ?? null, hasOlder: start > 0 }
+  const from = options.fromId === undefined ? -1 : events.findIndex(event => event.id === options.fromId)
+  const through = options.throughId === undefined ? -1 : resolveAnchor(events, options.throughId)
+  if (from >= 0 && from < start) start = partAt(from)
+  if (through >= 0 && through < start) start = partAt(through)
+  const window = events.slice(start, end).map((_event, index) => projectionAt(start + index))
+  return { events: window, startId: events[start]!.id, hasOlder: start > 0 }
 }

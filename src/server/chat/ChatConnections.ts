@@ -58,10 +58,18 @@ import { MetricsConnections } from '../metrics/metricsConnections'
 import { isWorkflowCommand } from '../metrics/workflow/workflowCommands'
 import type { TeamMessage } from '../../shared/team'
 import { chatImageSendError } from '../../shared/chatImages'
+import { elideToolEvent } from './toolOutputElision'
 
 /** Frames per debug page reply. */
 export const CHAT_DEBUG_PAGE_SIZE = 200
 const MAX_BATCH = 128
+export const CHAT_EVENTS_MAX_BYTES = 262_144
+
+interface EventBatch {
+  events: ChatEvent[]
+  /** UTF-8 bytes including the message envelope, array brackets and commas. */
+  bytes: number
+}
 
 export interface ChatConnection {
   send(message: ServerMessage): void
@@ -69,7 +77,7 @@ export interface ChatConnection {
 
 export class ChatConnections {
   private readonly subscriptions = new Map<ChatConnection, Set<string>>()
-  private readonly batches = new Map<ChatConnection, Map<string, ChatEvent[]>>()
+  private readonly batches = new Map<ChatConnection, Map<string, EventBatch>>()
   /** Latest activity per connection and session, sent by the next flush. */
   private readonly activityBatches = new Map<ChatConnection, Map<string, ChatActivity | null>>()
   /** Latest context-usage reading per connection and session (design D5). */
@@ -311,17 +319,24 @@ export class ChatConnections {
   }
 
   publish(sessionId: string, event: ChatEvent): void {
+    if (!this.subscriptions.size) return
+    const delivered = elideToolEvent(event)
+    const eventBytes = Buffer.byteLength(JSON.stringify(delivered))
+    const envelopeBytes = Buffer.byteLength(JSON.stringify({ type: 'chat-events', sessionId, events: [] }))
     for (const [connection, sessions] of this.subscriptions) {
       if (!sessions.has(sessionId)) continue
-      const batches = this.batches.get(connection) ?? new Map<string, ChatEvent[]>()
-      const events = batches.get(sessionId) ?? []
-      const previous = events.findLast(candidate => 'turnId' in candidate)
-      if (events.length >= MAX_BATCH || (previous && 'turnId' in previous && 'turnId' in event && previous.turnId !== event.turnId)) {
-        connection.send({ type: 'chat-events', sessionId, events: [...events] })
-        events.length = 0
+      const batches = this.batches.get(connection) ?? new Map<string, EventBatch>()
+      let batch = batches.get(sessionId) ?? { events: [], bytes: envelopeBytes }
+      const previous = batch.events.findLast(candidate => 'turnId' in candidate)
+      const turnChanged = previous && 'turnId' in delivered && previous.turnId !== delivered.turnId
+      if (batch.events.length && (batch.events.length >= MAX_BATCH || turnChanged ||
+          batch.bytes + 1 + eventBytes > CHAT_EVENTS_MAX_BYTES)) {
+        connection.send({ type: 'chat-events', sessionId, events: batch.events })
+        batch = { events: [], bytes: envelopeBytes }
       }
-      events.push(event)
-      batches.set(sessionId, events)
+      batch.bytes += eventBytes + (batch.events.length ? 1 : 0)
+      batch.events.push(delivered)
+      batches.set(sessionId, batch)
       this.batches.set(connection, batches)
     }
     this.scheduleFlush()
@@ -482,9 +497,9 @@ export class ChatConnections {
     const batches = new Map(this.batches)
     this.batches.clear()
     for (const [connection, sessions] of batches) {
-      for (const [sessionId, events] of sessions) {
+      for (const [sessionId, batch] of sessions) {
         if (this.subscriptions.get(connection)?.has(sessionId)) {
-          connection.send({ type: 'chat-events', sessionId, events })
+          connection.send({ type: 'chat-events', sessionId, events: batch.events })
         }
       }
     }
