@@ -1,5 +1,11 @@
 # Design
 
+Revision 2. This revision follows the independent design challenge
+(note-d9b649e7, REVISE on 1e0a64ed) and the Lead's direction r2. The
+feasibility evidence below comes from probes on generated databases with
+the pinned Bun 1.4.5. The probes live outside the repository, in
+`~/.cache/kawai-bgbackup-probe/f`.
+
 ## Context
 
 `DatabaseBackups` (`src/server/dbSafety/backups.ts`, execution-safety-recovery
@@ -11,69 +17,111 @@ backup. The fourth, `interval`, is started by `bootstrap.ts`
 (`db.backups?.start()`). An hourly timer calls `tick()`, which skips the tick
 while a snapshot is in flight or while `total_changes()` equals the value
 stored by the last good snapshot of this process. Otherwise it calls
-`snapshot('interval')`, which works as follows:
+`snapshot('interval')`:
 
 1. `take()`: refuse inside a transaction, create `backups/` as 0700, read
    `total_changes()`, call `db.serialize()` on the server's own connection
    (retried up to 3 times on bun's spurious "Out of memory"), and pick a
    strictly increasing stamp. This step is synchronous.
 2. Write the bytes to `<name>.partial` asynchronously, fsync, and rename to
-   `<name>` (async I/O; the image stays in the server heap until then).
-3. `finish()`: `integrityCheck(<name>)` over a separate read-only connection,
-   synchronous on the server thread. A failure is set aside as `.corrupt`
-   (else removed, else remembered as known-bad). Success stores the
-   `total_changes()` value from step 1, rotates, and logs `db_backup_written`.
+   `<name>`. The image stays in the server heap until then.
+3. `finish()`: `integrityCheck(<name>)` over a separate read-only
+   connection, synchronous on the server thread. A failure is set aside as
+   `.corrupt`. Success stores the marker, rotates, and logs
+   `db_backup_written`.
 
-Two facts shape the design.
+Facts that shape the design. Each was verified on generated data.
 
-- **The live database is in rollback-journal mode, not WAL.** `initDatabase`
+- **The live database uses the rollback journal, not WAL.** `initDatabase`
   (`src/server/db.ts`, the comment above `busy_timeout`) keeps the default
   journal on purpose. In this mode a reader's shared lock blocks every
-  commit: the writer needs an exclusive lock to change the file. Its busy
-  handler sleeps up to `busy_timeout = 5000` ms on the server thread and then
-  fails the statement. So an off-thread reader that holds a read
-  transaction for the length of a copy does not remove the stall. If the
-  server commits during that copy, the stall moves into the server's busy
-  wait, and a copy longer than 5 s fails the commit.
-- **The compiled binary only resolves Workers whose files are build
-  entrypoints.** `.github/workflows/release.yml` lists `index.ts` and three
-  worker files. A probe on Bun 1.4.5 showed that `new Worker` on a file not
-  in that list fails in the compiled binary with `ModuleNotFound … (entry
-  point)`, for both the string-path and the `new URL(…, import.meta.url)`
-  forms. A top-level `await import()` with a literal specifier from the
-  entry is bundled, and runs without evaluating the other branch.
+  commit. The writer waits in its busy handler on the server thread for up
+  to `busy_timeout = 5000` ms, then fails with `SQLITE_BUSY`. The challenge
+  reproduced the failure at 5,004 ms against a reader that held its lock
+  for 6.5 s. Busy retries step finely: a commit that waited on a lock held
+  for 50–2,050 ms finished 23–101 ms after the release (probe `busygran`).
+- **A raw descriptor and a SQLite connection opened by path can refer to
+  different files.** The challenge copied row 1 through the raw descriptor
+  while SQLite's lock covered a replacement file holding row 2. The
+  integrity check of the wrong copy passed.
+- **`SQLITE_FCNTL_HAS_MOVED` works through Bun.** `db.fileControl(20, buf)`
+  needs an `Int32Array(2)`; with a 4-byte array Bun throws. It reports 1
+  once the connection's file has been replaced at its path, and 0 again if
+  the same inode is put back.
+- **Bun 1.4.5 has no backup API, and no FFI route to one inside the
+  release.** The `Database` prototype has `serialize` and `fileControl`
+  only. The Bun executable exports no `sqlite3_*` symbols, and
+  `dlopen(process.execPath)` is refused ("cannot dynamically load
+  executable"). This host has a system `libsqlite3.so.0` (3.40.1), but the
+  release targets are not guaranteed one.
+- **Bun's SQLite has no `sqlite_dbpage`**, so a chunked copy through SQLite
+  itself is not possible.
+- **A compiled binary resolves Workers only from build entrypoints**
+  (`.github/workflows/release.yml`). A top-level `await import()` with a
+  literal specifier from the entry is bundled, and the branch that is not
+  taken is never evaluated.
+- **A read-only connection never recovers a hot journal.** With a journal
+  left by a killed writer, `BEGIN` plus a read fails with
+  `SQLITE_READONLY_ROLLBACK`, and both files stay byte-identical.
+- **A connection's `PRAGMA journal_mode` does not reveal another writer's
+  mode.** The challenge found that a writer in MEMORY, OFF, or PERSIST
+  appears as DELETE to a second connection. The serving connection must
+  report its own mode.
+- **Large writes on the same filesystem delay the server's commit fsync.**
+  On ext4 (data=ordered), a 450 MB write plus fsync of an unrelated file in
+  another process delayed 25 ms-cadence commits by up to 314–1,981 ms. The
+  same write without the fsync delayed them by 68–106 ms. Chunked and paced
+  flushing were inconclusive at load 7: 67–1,163 ms. Today's interval path
+  writes and fsyncs the same 450 MB, so it has the same exposure. It is a
+  disk effect, not a lock, and it delays commits rather than failing them.
 
 ## Measurements
 
-Synthetic database: 452,673,536 bytes, 325,000 rows of about 1 KB with one
-text index, rollback journal. Generated by a script outside the repository.
-Host: Linux container, 4 CPUs, load average 3.5–4.6 during the runs, warm
-page cache, Bun 1.4.5. The probe samples a 5 ms `setInterval` on the server
-thread and reports the largest gap beyond 5 ms, from the start of the backup
-to 100–200 ms after it ends. "Commits" is the server thread inserting one row
-every N ms on the same file with `busy_timeout = 5000`. Every run below
-finished with zero failed commits.
+### Lock window and supervision (probe `drive`, 452 MB, warm)
 
-| Variant | Commits | Lock held (ms) | Check (ms) | Largest server-thread gap (ms) |
-| --- | --- | --- | --- | --- |
-| Current: main-thread `serialize`, async write, main-thread check | none | 285–290 | 673–749 | 733–818 |
-| Current | every 25 ms | 285–293 | 683–777 | 743–842 |
-| Worker thread: `serialize`, write, check | every 25 ms | 296 | 737 | 341 |
-| Child: raw copy to the `.partial` under the lock | every 25 ms | 340–389 | 677–697 | 471–497 |
-| Child: raw read into memory under the lock (chosen) | none | 148–170 | 648–1,542 | 1–3 |
-| Child, chosen | every 250 ms | 157–177 | 696–1,542 | 23–77 |
-| Child, chosen | every 25 ms | 152–171 | 673–1,530 | 179–190 |
+A copier process takes SQLite's shared lock and reads the file with
+asynchronous parallel 8 MiB reads, under the release mechanisms of D2. A
+driver process plays the server: one serving connection with
+`busy_timeout = 5000`. On the copier's `locked` line, a second connection
+with `busy_timeout = 0` tries an insert. Then the serving connection
+commits.
 
-Raw reads of the same file under a shared lock: 114–122 ms to a file once
-the cache was warm, against 203–240 ms for `serialize()` on the same
-connection. The lock-free prefetch (D2) of the whole file took 32–58 ms when
-warm. The cold figures from the task (459 MB: serialize 1,711 ms, check
-6,992 ms) came from a sampled disposable copy and are not repeated here.
+| Scenario | Proof that the lock was held | Lock released by | Serving commit |
+| --- | --- | --- | --- |
+| Normal copy | `SQLITE_BUSY` at `busy_timeout = 0` | `COMMIT` 57 ms after the lock | succeeded |
+| Last read never completes | `SQLITE_BUSY` | copier timer `ROLLBACK` at 2,005 ms | succeeded |
+| Copier stops itself (`SIGSTOP`) right after the lock | `SQLITE_BUSY` | supervisor `SIGKILL` at 2,516 ms | succeeded |
+| A writer holds EXCLUSIVE for 3 s | (copier never locks) | acquisition fails with `database is locked` at 1,006 ms, holding nothing | holder committed |
+| The path is replaced between the raw open and the lock | n/a | identity check, `ROLLBACK` at 34 ms | n/a: the serving connection itself reported `SQLITE_READONLY_DBMOVED` |
 
-The table shows the residual. With the chosen design, a server-thread gap
-happens only when a server commit falls inside the child's lock window. It
-lasts about the window plus one busy-handler sleep step. The check, the
-write, and the fsync never stall the server.
+Serving-commit waits in this table include a fixture artifact. Each run
+began with a fresh `cp` of the 452 MB file, and the first commit's fsync
+flushed that dirty copy. A plain reader that held the lock for 2,000 ms on
+such a copy delayed the first commit 3,169 ms, then the next two only
+2,049–2,052 ms. V2 syncs its copies before measuring.
+
+### WAL (probe `walprobe`)
+
+The live database was in WAL mode with `wal_autocheckpoint = 0`, and one
+row lived only in the WAL. A read-only connection ran `serialize()` inside
+one read transaction. The image's header bytes 18–19 read 2/2 (WAL format)
+and were set to 1/1 before the image was written. Results:
+
+- the copy passed `integrity_check` with the WAL-only row;
+- checking it created no `-wal` or `-shm` file;
+- a copy restored alone, into an empty directory, held the row and opened
+  in `delete` mode;
+- the live database and the live `-wal` were byte-identical before and
+  after.
+
+### Prototype lag series (revision 1, synchronous reads)
+
+On a warm 452 MB file, today's path stalled the server thread 733–842 ms per
+backup, with or without commits. Revision 1's prototype stalled it 1–3 ms
+with no commits, 23–77 ms with a commit every 250 ms, and 179–190 ms with a
+commit every 25 ms. These are observations, not bounds. Revision 2 halves
+the lock window again (asynchronous parallel reads: 57 ms in the normal
+probe). V2 re-measures everything on the real scheduled path.
 
 ## Goals / Non-Goals
 
@@ -81,478 +129,567 @@ Goals:
 
 - The interval tick performs no serialization, no integrity check, and no
   whole-image handling on the server thread.
-- An interval copy carries a good name only after its integrity check
-  passes. An interruption at any point leaves no unchecked good name.
-- No live commit fails because of an interval backup, and the server's
-  commit wait during one is bounded below its busy timeout.
-- Freshness: the last-good marker never claims a change that the published
-  copy does not contain.
+- The copy is taken through the file the serving connection writes, proved
+  by identity checks, and is SQLite-consistent in both journal families.
+- An interval copy gets its good name only after its check passes, and the
+  copy that passed is the copy that is named.
+- A stated release bound for every lock the copy holds, with the
+  operating conditions under which it holds. Timeouts that only reject a
+  copy are kept apart from mechanisms that release a lock.
+- Freshness: the marker never claims a change the published copy lacks.
 - The mechanism runs from the compiled binary's normal entry, with no change
   to the release build command.
 
 Non-goals:
 
-- Switching the live database to WAL (D1, alternative F). It would remove
-  the lock window entirely, but it changes `db.ts`, the restore procedure,
-  the data-home move, and every backup consumer. It is a follow-up.
+- Changing the default journal mode, the restore procedure, or the release
+  packaging. Each is a separate owner decision (Options W and S).
 - Changing the startup, pre-migration, or pre-rename paths, the file layout,
-  the rotation, the status shape, or the restore procedure.
+  the rotation, or the status shape.
 - Backup uploads, schema changes, deployment, or measurement on live data
   (contract X1).
 
 ## Decisions
 
-### D1 — The interval copy runs in a child process of the same executable
+### D1 — Two processes of the same executable: a supervisor and a copier
 
-`tick()` spawns one short-lived child per interval backup. In a compiled
-binary the command is `[process.execPath]`. From source it is
-`[process.execPath, <abs path of src/server/index.ts>]`. Either way the child
-gets the environment `{ KAWAI_DB_BACKUP_CHILD: '1' }` and nothing else (D7).
+For each interval backup the server spawns a supervisor, and the
+supervisor spawns a copier. Both are the Kawai executable started with
+`KAWAI_DB_BACKUP_CHILD=supervisor` or `=copier`. `src/server/index.ts`
+dispatches on the variable with a literal top-level `await import()`
+(D7). The command is `[process.execPath]` in a compiled binary and
+`[process.execPath, <abs src/server/index.ts>]` from source.
 
-Alternatives compared:
+- The **copier** does all SQLite work (D2): it takes the lock, copies,
+  writes, flushes, and checks.
+- The **supervisor** never opens SQLite and never does synchronous I/O
+  beyond small pipe writes. Its event loop stays free, so it can enforce
+  the lock bound (D3) whatever the copier is doing in user space. It relays
+  the copier's progress lines to the server, and owns killing the copier.
+- The **server** keeps names, the marker, rotation, status, and the
+  publication point (D4). It never waits on either process synchronously.
 
-- **A. Worker thread, as in `logMatchWorkerClient`, `sessionRefreshWorkerClient`
-  and `ruleHost`.** Rejected for four reasons. It needs a new entrypoint in
-  `release.yml`, which is outside this change's scope, and nothing tests that
-  the release command still lists it. Its only copy mechanism is
-  `serialize()` (see C), with the same uninterruptible lock window. The
-  raw-read mechanism (D2) is unsafe in a thread: closing any descriptor on
-  the live file releases every POSIX lock the process holds on it, the
-  server connection's included. Finally, a hung Worker cannot be stopped
-  reliably. `logMatchWorkerClient` and `sessionRefreshWorkerClient` avoid
-  `terminate()` because of a segfault in compiled binaries (BUN-118B), while
-  `ruleHost` uses it.
-- **B. Child process running `VACUUM INTO`.** Rejected. In rollback mode it
-  holds the shared lock for the whole rebuild, which is seconds at this size
-  and blocks or fails commits. D15 already measured it at three to ten times
-  slower than `serialize()`.
-- **C. Child process running `serialize()`.** Simple and the same in every
-  journal mode. Rejected for rollback mode only, because the lock window
-  cannot be bounded: `serialize()` cannot be interrupted, and bun:sqlite
-  exposes neither `sqlite3_interrupt` nor the online backup API. It is
-  measured at 203–296 ms warm here and 1,711 ms cold on the sampled copy.
-  It is kept for WAL mode (D2), where a reader does not block writers.
-- **D. Chunked copy that releases the lock between chunks.** Rejected. Bun's
-  SQLite has no `sqlite_dbpage` (no `SQLITE_ENABLE_DBPAGE_VTAB` in
-  `compile_options`), and a raw chunked copy validated by the file change
-  counter restarts on every commit, so at the server's write rate it may
-  never finish.
-- **E. Child process, budgeted raw read under SQLite's own shared lock
-  (chosen for rollback mode).** It is the fastest lock window measured, and
-  the only one that can be bounded. Memory, crashes, and POSIX locks stay in
-  the child, and the child can be killed.
-- **F. Live database in WAL mode.** Out of scope (non-goals).
+The supervisor exists because no timer on the server thread can enforce
+the bound: while a server commit waits in SQLite's busy handler, the
+server's event loop does not run. The copier's own timer cannot enforce it
+either, while the copier is inside synchronous SQLite work (the challenge
+delayed a 300 ms timer to 5,041 ms behind a lock wait) or is not being
+scheduled.
 
-The child is the existing executable, so the compiled binary already embeds
-it. `src/server/index.ts` reads the variable and dispatches with a top-level
-`await import()`, so the child never evaluates `bootstrap.ts`, `config.ts`,
-or the logger (D7).
+Alternatives:
 
-### D2 — How the child copies
+- **A. Worker thread.** Rejected. It needs a new `release.yml` entrypoint,
+  which is outside scope. Its timer shares a process whose POSIX locks a
+  descriptor close can drop. `terminate()` is unreliable in compiled
+  binaries (BUN-118B, avoided by `logMatchWorkerClient`).
+- **B. `VACUUM INTO` in a child.** Rejected. In rollback mode it holds the
+  shared lock for the whole rebuild.
+- **C. `serialize()` in a child for rollback mode.** Rejected. One
+  uninterruptible synchronous call holds the lock for the whole read
+  (203–296 ms warm, 1,711 ms cold on the sampled copy). Only an outside
+  `SIGKILL` could release it, so every rollback copy would rely on the
+  last-resort path. It stays the WAL path (D2), where a reader does not
+  block commits.
+- **D. Short-step `sqlite3_backup` (Option S).** Not available in scope:
+  there is no Bun API and no exported or shipped SQLite library (Context).
+  It would need FFI and a library shipped on every release target, which is
+  a packaging change. Within one step the lock is still held across
+  synchronous I/O. In rollback mode every commit from the serving process
+  (another connection) restarts the backup, so at dense cadence it may
+  never finish. Kept as a separately named option for the owner.
+- **E. WAL as the default journal (Option W).** The only route under which
+  no copy ever holds a lock that a live commit needs. It changes `db.ts`,
+  the restore procedure, and the data-home move. Kept as a separate owner
+  decision. Existing WAL databases are supported now (D2).
 
-The child reads one request (D6) and works in this order:
+### D2 — How the copier copies
 
-0. Create the `.partial` with `O_CREAT | O_EXCL`, mode 0600. An existing
-   file fails with stage `write`, and the child never truncates it.
-1. Prefetch: open the live file, read it once sequentially into an 8 MiB
-   buffer, and discard the bytes. No lock is held. This fills the page
-   cache so that step 4 reads from memory. It is bounded by the file size.
-2. Open a raw read descriptor `fd` on the live file. The descriptor stays
-   open until after step 6, because closing a descriptor on a file releases
-   every POSIX lock this process holds on it, SQLite's included.
-3. Open `new Database(src, { readonly: true })`, set `busy_timeout = 5000`,
-   and read `PRAGMA journal_mode`. Only `delete`, `truncate`, and `persist`
-   take the raw path, and `wal` takes the WAL path. Any other mode fails
-   closed with stage `copy`.
-4. Raw path. `BEGIN`, then `SELECT count(*) FROM sqlite_schema`, which takes
-   the shared lock. A read-only connection cannot roll back a hot journal,
-   so a hot journal fails this step instead of changing the live file. (A
-   probe confirmed this: with a journal left by a killed writer, `BEGIN`
-   plus a read on a read-only connection fails with
-   `SQLITE_READONLY_ROLLBACK`, and both files stay byte-identical.)
-   `fstat(fd).size` gives the image length. If it is over
-   `INTERVAL_IMAGE_MAX_BYTES` (4 GiB), fail with stage `copy` before
-   reading. Otherwise read the file into one buffer in 8 MiB chunks with
-   asynchronous `fs.promises` reads on `fd`, and arm a `lockBudgetMs` timer
-   (default 2,000) when the lock is taken. The lock window ends with
-   whichever comes first:
-   - every read has completed: `COMMIT`, and continue;
-   - the timer fires: `ROLLBACK` at once, mark the attempt abandoned, and
-     fail with stage `copy` ("read lock budget exceeded"). A read still in
-     flight finishes into a buffer that is never written. It reads the raw
-     descriptor, not SQLite, and nothing waits for it.
+Request (D6) fields used here: `src`, `partial`, `expect` (`{ dev, ino }`
+from the server, D5), `mode` (the serving connection's journal mode, D5),
+`lockBudgetMs` (default 2,000), `acquireBusyMs` (default 1,000), and
+`stagingMaxBytes` (D8).
 
-   The reads run on Bun's I/O threads, so the child's main thread is idle
-   during the window. No synchronous read can delay the timer or the
-   `ROLLBACK`, which only drops the lock.
-   - WAL path: `BEGIN`, the same `SELECT`, `db.serialize()` (with the same
-     three tries on "Out of memory"), `COMMIT`. A WAL reader does not block
-     writers, so no budget applies, and the image includes every committed
-     WAL frame up to the read mark.
-5. Validate the image header: the 16-byte magic `SQLite format 3\0`, a page
-   size from bytes 16–17, a length that is a multiple of the page size, and,
-   when bytes 92–95 equal bytes 24–27, an in-header page count (bytes 28–31)
-   that matches the length. Failure is stage `copy`.
-6. Close the database, then `fd`.
-7. Write the image to the `.partial` created in step 0, fsync, and close.
-8. Run `integrityCheck(partial)` from `snapshotWrite.ts`: a separate
-   read-only connection running `PRAGMA integrity_check`.
-9. Print one result line and exit 0.
+1. Create `partial` with `O_CREAT | O_EXCL | O_WRONLY`, mode 0600. Report
+   `{ ev: 'created', dev, ino }` from `fstat`. `EEXIST` fails with stage
+   `write`, and the copier never touches a file it did not create.
+2. `stat(src)` must equal `expect`, and its size must be at most
+   `stagingMaxBytes`; otherwise fail before any read. Then prefetch: read
+   `src` once sequentially into an 8 MiB buffer and discard the bytes. No
+   lock is held, and the cost is bounded by the file size.
+3. Rollback modes (`delete`, `truncate`, `persist`):
+   1. Open the raw descriptor `fd` on `src`. It stays open until after the
+      SQLite connection closes, because closing any descriptor on a file
+      releases this process's POSIX locks on it.
+   2. Open `new Database(src, { readonly: true })` and set
+      `busy_timeout = acquireBusyMs`.
+   3. Acquire: `BEGIN`, then `PRAGMA schema_version`, which reads page 1
+      only. If this fails (busy, or a hot journal refused), fail with stage
+      `acquire`. Nothing is held while SQLite waits: a blocked acquisition
+      holds no lock (probe: holder committed, copier failed at 1,006 ms).
+   4. Report `{ ev: 'locked' }`. From here until `released`, the copy holds
+      the shared lock.
+   5. Identity, under the lock: `stat(src)`, then `HAS_MOVED` on the
+      copier's connection, then `stat(src)` again. Both stats must equal
+      `fstat(fd)` and `expect`, and `HAS_MOVED` must be 0. Then the
+      serving file, the copier's SQLite file (whose lock is held), and the
+      raw descriptor are one inode. Otherwise `ROLLBACK` and fail with
+      stage `identity`.
+   6. Header bytes 18–19 from `fd` must be 1/1. A WAL-format file here
+      fails with stage `identity` ("journal mode changed").
+   7. Read `fstat(fd).size` bytes into one buffer with parallel
+      asynchronous 8 MiB reads on `fd`. Arm a `lockBudgetMs` timer at
+      `locked`. The window ends with the first of:
+      - all reads complete: `COMMIT`;
+      - the timer fires: `ROLLBACK` at once, then fail with stage `copy`
+        ("read lock budget exceeded"). Pending reads finish into a buffer
+        that is never used.
+   8. Report `{ ev: 'released' }`. Close the connection, then `fd`.
+4. WAL mode: open read-only, acquire as in step 3.3, and report `locked`.
+   Check identity as in step 3.5, with no raw descriptor: both stats must
+   equal `expect`, and `HAS_MOVED` must be 0. Then `serialize()` (the same
+   three tries on "Out of memory"), `COMMIT`, report `released`, close, and
+   set header bytes 18–19 to 1/1. A WAL reader never blocks commits. The
+   supervisor's bound (D3) still applies, so a long serialize is killed as
+   a precaution. The serving connection's checkpoint is passive and is not
+   blocked.
+5. Validate the image: the 16-byte magic, the page size from bytes 16–17,
+   a length that is a multiple of the page size, and, when bytes 92–95
+   equal bytes 24–27, an in-header page count that matches. Failure is
+   stage `copy`.
+6. Write the image to `partial` in 8 MiB chunks with `fdatasync` after
+   each, then `fsync` and close. This keeps dirty data small, given the
+   commit-fsync interaction (Context). V2 measures whether it helps.
+7. `integrityCheck(partial)` (`snapshotWrite.ts`). It runs on a read-only
+   connection over the normalized file, which creates no sidecars.
+8. Report `{ ev: 'report', ok, bytes, holdMs, checkMs, retries, mode }`,
+   or `{ ev: 'fail', stage, error }`, and exit 0.
 
-Under the shared lock in rollback mode, the main file holds exactly the last
-committed state. A writer changes the file only under the exclusive lock, so
-neither a commit nor a cache spill can happen while the child holds the
-shared lock. The copy is therefore one SQLite-consistent state, the same one
-`serialize()` would return.
+Consistency: in rollback mode, while the shared lock is held, no writer
+can change the file. Commits and cache spills both need the exclusive
+lock. Step 3.5 proves the bytes read are that locked file. The copy is
+therefore exactly one committed state. In WAL mode, `serialize()` inside
+one read transaction returns one committed state with its WAL frames. The
+copier never writes the live database, its journal, or its WAL. A
+read-only connection does not checkpoint, and does not delete a WAL when
+it closes.
 
-The lock bound. A server commit that meets the window waits in its busy
-handler. It waits at most `lockBudgetMs`, plus the child's timer latency,
-plus one busy-handler sleep step (SQLite's steps top out at 100 ms). With
-the default that is about 2.1 s, below the 5 s `busy_timeout`, so the
-commit succeeds. Outside writers get the same bound. The child's timer
-latency is small because its main thread does nothing synchronous during
-the window. A host that stops scheduling the child (cgroup CPU throttling,
-for example) delays the timer by the same amount it delays everything else
-in the cgroup. Oracle C6 measures the bound with reads that never complete.
-A prototype of C6 on the synthetic database used a 500 ms budget and a
-pending read that never resolved. It released the lock at 501 ms, and an
-outside commit under `busy_timeout = 5000` succeeded after waiting 586 ms.
-An earlier draft checked the budget between synchronous reads, which one
-slow read could overshoot (Lead disposition, note-48fcfe2d). The
-asynchronous reads and the timer replace that check.
+### D3 — Lock release: what releases, what only rejects
 
-The child never writes to the live file or its journal. A read-only
-connection does not checkpoint and does not delete a WAL file when it
-closes. The image lives only in the child's memory and in the `.partial`.
+The lock lifetime is from `locked` to `released`, or to the copier's
+death. Phases that can hold it:
 
-### D3 — Publication order
-
-The server owns names, the marker, rotation, and the status. The child owns
-the bytes and the check. `tick()` and `snapshot('interval')` do this:
-
-| Step | Who | What |
+| Phase | Synchronous in the copier? | Released by |
 | --- | --- | --- |
-| 0 | server | If a snapshot is in flight, skip (return null). If `total_changes()` equals the marker, skip. If `db.inTransaction`, fail without spawning. |
-| 1 | server | `mkdir backups/` 0700 and tighten it (unchanged). Read `changes = total_changes()`. Pick the stamp and `final`, with `partial = final + '.partial'`. Set `writing = basename(partial)` and the in-flight promise. |
-| 2 | server | Spawn the child (D1, D7) with the request on stdin. Arm the deadline (D5). |
-| 3 | child | D2 steps 0–9. It creates only `partial`, never `final` and never `.corrupt`. |
-| 4 | server | Wait for exit and the report without blocking. Parse the report fail-closed (D6). |
-| 5a | server, report `ok` | `stat(partial)` must exist with size equal to the reported `bytes`. Then `fs.promises.rename(partial, final)`. Only now set marker = `changes`, then rotate, log `db_backup_written` (with `pid`, `holdMs`, `checkMs`), and resolve `{ ok: true, … }`. |
-| 5b | server, report `check` failure | Set `partial` aside as `final + '.corrupt'` with the existing `setAside` policy (rename, else unlink, else known-bad). Record the failure, rotate. The marker is unchanged. |
-| 5c | server, any other failure | Unlink `partial`; if that fails, rotation treats it as a leftover. Record the failure. The marker is unchanged. |
-| 6 | server | Clear `writing` and the in-flight promise only after the child has exited and 5a–5c have finished. |
+| Step 3.3, page 1 read just after acquisition | yes | supervisor `SIGKILL` |
+| Steps 3.5–3.6, identity stats and the header read | yes (small syscalls) | supervisor `SIGKILL` |
+| Step 3.7, parallel asynchronous reads (last read included) | no | copier timer `ROLLBACK` at `lockBudgetMs`; supervisor `SIGKILL` as backstop |
+| Step 3.7, `COMMIT` or `ROLLBACK` | yes (an unlock) | supervisor `SIGKILL` |
+| Step 4, WAL `serialize()` | yes | supervisor `SIGKILL` (no live commit waits on it) |
 
-Consequences:
+**Releasing mechanisms** end the lock:
 
-- A good name exists only after a passing check in the child and a size
-  match in the server. An interruption before 5a leaves a `.partial`, never a
-  good name. A rename is atomic within `backups/`.
-- While in flight: `status()` counts only good names, so the in-flight copy
-  is not shown, and `rotate()` never deletes `writing`. `tick()` skips.
-- `newestGood` keeps re-checking before it names a restore target, for files
-  left by older builds.
-- The interval path no longer passes through `take()` or `finish()`.
-  `snapshotSync` (D8) keeps them.
+- The copier's timer issues `ROLLBACK`, which drops the lock. Probe: the
+  never-completing last read was released at 2,005 ms.
+- The supervisor kills the copier with `SIGKILL` `lockBudgetMs + 500` ms
+  after `locked`, if `released` has not arrived. The kernel drops the
+  copier's POSIX locks when the process exits. Probe: after `SIGSTOP`, the
+  lock was released at 2,516 ms.
 
-### D4 — Freshness accounting
+**Rejecting timeouts** end the attempt without being a lock bound:
 
-The marker is "the `total_changes()` value read before the copy of the last
-good interval or startup snapshot of this process". It is read in step 1,
-before the child exists. Hence:
+- `acquireBusyMs`: the copier holds nothing while it waits.
+- Identity, mode, header, and size failures.
+- The server deadline (D5).
 
-- A server commit counted at or before the marker read is in the copy,
-  because the child's read transaction starts after it.
-- A server commit after the marker read raises `total_changes()` above the
-  marker. The next tick is eligible whether or not the copy contains the
-  commit. Commits between the marker read and the child's lock make one
-  extra, redundant backup. They never make a missed one.
-- Failure, timeout, or stop leaves the marker unchanged, so the next tick is
-  eligible even with no further change.
-- Changes from other processes are not counted. That is unchanged from D15.
+The bound, and the operating model. A serving commit that meets the lock
+waits at most `lockBudgetMs + 500` ms plus the copier's exit time plus
+one busy step (≤ 100 ms). With the defaults that is about 2.6 s, below the
+5 s busy timeout, so the commit succeeds. The bound holds when:
 
-### D5 — Bounded lifecycle
+1. the supervisor is scheduled;
+2. a `SIGKILL`ed copier finishes exiting within about 2.3 s.
 
-- Deadline. The server kills the child with SIGKILL `INTERVAL_CHILD_DEADLINE_MS`
-  (15 min) after the spawn, records `interval backup child exceeded its
-  deadline`, and goes to 5c once the child has exited. The child also
-  carries the deadline in its request and exits by itself if it passes.
-- Stop. `stop()`, which `SessionDatabase.close()` calls, clears the timer
-  and kills an in-flight child with SIGKILL. The pending promise resolves to
-  a failure, `stopped`. The `.partial` is left for rotation, because the
-  process may be exiting.
-- Parent death. The child polls `process.ppid` every second and exits with
-  code 3 when its parent changes. An orphan therefore lives at most about
-  one second past its parent. It never renames anything, so an orphan's
-  `.partial` is a leftover. The next start's rotation keeps or prunes it
-  under the existing 3-file leftover retention.
-- Spawn failure (for example, the binary was moved or replaced by an
-  update): stage `spawn`, then 5c.
-- Bounds. Disk and memory are bounded by one image, since only one child
-  runs at a time. The child's lock window is bounded by `lockBudgetMs`. The
-  child's lifetime is bounded by the deadline.
+Both hold on a local filesystem whose reads complete. Outside the model:
 
-### D6 — The child protocol is small and parsed fail-closed
+- the copier is in uninterruptible kernel I/O for more than about 2.3 s
+  while it holds the lock (a hung disk or network mount);
+- the cgroup is frozen.
 
-The request is one JSON object on stdin:
-`{ v: 1, src, partial, lockBudgetMs, deadlineMs }`. The child refuses a
-missing or extra field, a wrong type, `v` other than 1, or a `partial` not in
-the same directory as `<dir of src>/backups`. The server builds the request,
-so the last rule is a guard against misuse of the variable, not a trust
-boundary.
+There, `SIGKILL` cannot complete, and a serving commit can wait out its
+5 s busy timeout and fail. The same hung disk would also stall the
+server's own commits. No in-scope mechanism removes this case. Only
+Option W does. Accepting this operating model is the decision this
+revision asks for (Remaining trade-offs).
 
-The report is exactly one line of JSON on stdout, at most 64 KiB. The
-server stops reading at 64 KiB, kills the child, and fails with
-`oversized report`:
+Outside writers keep D15's position: they wait within their own busy
+timeout. A writer with a zero or short timeout can see `SQLITE_BUSY`
+during the window, as it can during today's main-thread serialize.
 
-- `{ v: 1, ok: true, bytes, holdMs, checkMs, retries, mode }`
-- `{ v: 1, ok: false, stage: 'request' | 'copy' | 'write' | 'check', error }`
+### D4 — Publication: the owned artifact and the point of no return
 
-Anything else fails the snapshot (stage `report`): no line, two lines,
-non-JSON, `v` other than 1, unknown `stage`, missing fields, a non-integer
-`bytes`, `ok: true` with a non-zero exit, or a zero exit with no report. This
-covers a version skew after an update swaps the binary. stderr is drained
-and kept up to 4 KiB for the failure text. `retries` > 0 logs
-`db_backup_serialize_retry` once per retry, as today.
+The server holds per attempt: `final`, `partial`, `created` (from the
+`created` line), `changes`, the supervisor and copier pids, and a
+`cancelled` flag that `stop()` and the deadline set.
 
-### D7 — Packaged and source dispatch
+1. Wait for the supervisor to exit. It exits only after the copier has
+   been reaped (D5).
+2. Accept only exit code 0 with exactly one final `report` line that has
+   `ok: true` (D6).
+3. Publication block, synchronous and in one event-loop turn:
+   1. if `cancelled`, go to failure;
+   2. `HAS_MOVED` on the serving connection must be 0, and `stat(src)`
+      must still equal `expect`;
+   3. `statSync(partial)` must equal `created` (dev, ino) and the reported
+      `bytes`;
+   4. `renameSync(partial, final)`: **publication**, the point of no
+      return;
+   5. set the marker to `changes`, rotate, and log `db_backup_written`
+      with the copier pid, `holdMs`, and `checkMs`.
+4. After the block, an asynchronous directory fsync of `backups/`. A
+   failure logs `db_backup_dir_fsync_failed`, but the backup stays
+   published. Durability across power loss is claimed only after a
+   successful directory fsync.
 
-`src/server/index.ts` becomes:
+No await separates the cancellation check from the rename, so `stop()`
+cannot interleave. A `stop()` after the rename finds a published backup.
+
+Failure paths. The marker is never advanced.
+
+- A `check` failure: rename `partial` to `final + '.corrupt'` only if
+  `partial` still matches `created`. If that fails, unlink, else remember
+  it as known-bad (the existing `setAside` policy).
+- Any other failure: unlink `partial` only if it matches `created`. A file
+  that does not match, or that has no `created` line (for example an
+  `EEXIST` collision), is never touched. Rotation treats it as a leftover.
+- Every failure records `{ reason, path, error, at }` in the process-local
+  status list and logs `db_backup_failed`, as today.
+
+Crashes:
+
+- Before the rename: a leftover `.partial`, never a good name.
+- After the rename, before the marker: a good, checked backup. The marker
+  is in memory, and the next start's `startup` backup sets a new one.
+
+Restart classification comes from names alone: good, `.partial`, or
+`.corrupt`. The failure list does not survive a restart (D15). Earlier good
+backups are never touched except by the existing per-reason rotation.
+
+### D5 — Lifecycle, identity before spawn, single flight, and freshness
+
+Before spawning, the server:
+
+- returns null if an attempt is in flight, or if `total_changes()` equals
+  the marker;
+- fails if `db.inTransaction`;
+- reads `PRAGMA journal_mode` on the serving connection, which must be
+  `delete`, `truncate`, `persist`, or `wal`. Otherwise it fails with stage
+  `mode`;
+- requires serving `HAS_MOVED` to be 0. Otherwise it fails with stage
+  `identity`, and logs `db_backup_source_moved` (the server would be
+  writing an unlinked file);
+- sets `expect = stat(src)` (dev, ino);
+- reads `changes = total_changes()`, creates `backups/`, and picks the
+  stamp;
+- sets `writing = basename(partial)`.
+
+Cancellation and reaping:
+
+- **Deadline.** The server sends `SIGTERM` to the supervisor 15 minutes
+  after the spawn and sets `cancelled`. The supervisor kills the copier
+  with `SIGKILL`, waits for it to exit, and exits. If the supervisor has
+  not exited 5 s later, the server kills it with `SIGKILL`.
+- **`stop()`**, which `SessionDatabase.close()` calls, does the same
+  without waiting. Its pending promise resolves to a failure, `stopped`,
+  once the supervisor has exited.
+- **Parent death.** The supervisor polls `process.ppid` every 500 ms. When
+  the parent changes, it kills the copier and exits. The copier also polls
+  its own ppid, because the supervisor itself might be killed.
+- **Single flight** clears only after the supervisor has been reaped (`await
+  proc.exited`) and the copier pid from the supervisor's `spawned` line is
+  no longer alive. A probe with `kill(pid, 0)` counts a zombie as dead. The
+  check polls every 100 ms for at most 5 s. If the copier is still alive
+  after that, the server keeps the slot, logs `db_backup_copier_lingering`,
+  and checks again at the next tick.
+
+Freshness:
+
+- The marker is read before the spawn on the serving connection, outside
+  any transaction, and stored only at publication.
+- A serving commit after the marker read keeps the next tick eligible.
+- A failure keeps the marker unchanged.
+- Outside writes do not move the marker (unchanged from D15).
+
+### D6 — Protocol
+
+Each process gets one JSON request on stdin, with a strict field set and
+`v: 1`. Each writes JSON lines on stdout. The server caps the total at
+64 KiB and kills the attempt beyond it. Lines:
+
+- `spawned { copierPid }` (supervisor);
+- `created { dev, ino }`, `locked`, `released`;
+- exactly one of `report { ok: true, bytes, holdMs, checkMs, retries, mode }`
+  or `fail { stage, error }`;
+- `supervisor-killed { phase }`.
+
+Any other shape, order, or exit fails the attempt with stage `report`.
+That includes a second final line, `report` without `released`, an unknown
+`stage`, a non-integer `bytes`, `v` other than 1, or a final line from an
+unknown sender. This also covers version skew after an update replaces the
+binary. stderr is kept up to 4 KiB for the failure text.
+
+### D7 — Dispatch and environment
 
 ```ts
-if (process.env.KAWAI_DB_BACKUP_CHILD === '1') await import('./dbSafety/backupChild')
+const role = process.env.KAWAI_DB_BACKUP_CHILD
+if (role === 'supervisor') await import('./dbSafety/backupSupervisor')
+else if (role === 'copier') await import('./dbSafety/backupCopier')
 else (await import('./bootstrap')).startServer()
 ```
 
-`backupChild.ts` imports only `node:fs`, `node:path`, `bun:sqlite`, and
-`snapshotWrite.ts`, which is already free of logger and config so that the
-data-home migration can use it. The child sets no log file, reads no config,
-and touches nothing under `HOME`. The command builder is a pure function
-`backupChildCommand({ compiled, execPath, indexPath })`, where `compiled` is
-`import.meta.url.includes('$bunfs')`, the repository's existing test.
+The supervisor and the copier import only `node:*`, `bun:sqlite` (the
+copier only), and `snapshotWrite.ts`. They load no logger, no config, and
+nothing under `HOME`. Each child gets the environment
+`{ KAWAI_DB_BACKUP_CHILD: <role> }` and nothing else. Any other value of
+the variable starts the server as before. A role with no valid request on
+stdin prints a `request` failure and exits non-zero.
 
-The variable is set only in the child's environment. A user who sets it on a
-server launch starts a child that finds no valid request on stdin, prints a
-`request` failure, and exits non-zero. It does not start a server with
-backups disabled.
+### D8 — Memory bound
 
-The environment is exactly `{ KAWAI_DB_BACKUP_CHILD: '1' }`. A probe showed
-that both `bun <file>` and a compiled binary run with an empty environment.
-No credential or provider variable reaches the child.
+Before the prefetch and before any allocation, the server sets
+`stagingMaxBytes` to half the available memory. Available memory is the
+cgroup's `memory.max − memory.current` when those files are readable, else
+`os.freemem()`. The copier refuses a larger file with stage `copy`
+("database larger than staging bound"), which is visible in the status. At
+459 MB this is far inside the 12 GiB cgroup. Today's path holds the same
+image in the server heap with no bound. The WAL path uses the same bound.
 
-### D8 — Startup, pre-migration, and pre-rename are unchanged
+### D9 — Timer seam and the fixture cadence
 
-`snapshotSync`, `take()`, `finish()`, `writeSnapshotFileSync`, and their
-callers stay as they are: synchronous, checked before `migrateSchema`
-proceeds. `snapshot(reason)` remains for the interval only. The `serialize`
-option keeps its role in `snapshotSync` tests.
+Unchanged from the Lead's decision (note-48fcfe2d):
 
-### D9 — Timer-driven tests use `start(intervalMs)`; the compiled server gets a fixture-only override
-
-This is the Lead's decision (note-48fcfe2d). There is no operator interval
-setting.
-
-- Tests from source drive the real timer through the existing
-  `start(intervalMs)` seam with a short interval (the production witness,
-  F and L rows).
-- The compiled child dispatch keeps its own proof (B1, B2).
-- The compiled full-server witness (B3) needs a cadence of seconds, so it
-  uses one fixture-only variable, `KAWAI_DB_BACKUP_FIXTURE_INTERVAL_MS`.
-  It follows the repository's `*_FIXTURE_*` convention
-  (`KAWAI_CHAT_RELAY_FIXTURE_ORIGIN`). A pure
-  `fixtureBackupIntervalMs(env)` in `backups.ts` returns an integer from
-  1,000 to 600,000, or null for anything else. `bootstrap.ts` passes it to
-  `db.backups?.start(…)` when it is not null, and logs
-  `db_backup_fixture_interval` once. The variable is documented as a test
-  fixture in `docs/operations/database-backups.md`, not as a setting. It is
-  added only if B3 cannot be shown without it.
+- tests from source use `start(intervalMs)`;
+- the compiled full-server witness (B3) may use the fixture-only
+  `KAWAI_DB_BACKUP_FIXTURE_INTERVAL_MS` (1,000–600,000, else ignored), read
+  by a pure `fixtureBackupIntervalMs(env)` and passed by `bootstrap.ts`;
+- there is no operator setting.
 
 ### D10 — D15 restated
 
-D15's "a snapshot runs on the server's own connection" now applies to the
-synchronous backups only. The interval backup runs out of process (D1–D3),
-publishes only after its check, and bounds its lock window (D2). The spec
-delta restates the requirement. `docs/architecture/database.md`, the
-operations page, and the recovery matrix's "Torn backup" row follow. The
-matrix gains an "Interval backup child hung or orphaned" row (D5).
+D15's same-connection rule now covers the synchronous backups only. The
+interval backup runs in a supervised copier (D1–D3). It is bound to the
+serving file by identity (D2, D5) and publishes only the owned, checked
+artifact (D4). The spec delta restates the requirement.
+`docs/architecture/database.md`, the operations page, and the recovery
+matrix follow. The matrix's "Torn backup" row moves to the new tests, and
+two rows are added: "Interval copier stalled while holding the read lock"
+(D3) and "Database file replaced at its path" (D2, D5).
 
-## Risks / Trade-offs
+## Remaining trade-offs and decisions for the Lead
 
-- **A residual server stall when a commit meets the lock window.** D2
-  bounds it. Two separate prototype series were taken with synchronous
-  reads under the lock: 23–77 ms with a server commit every 250 ms, and
-  179–190 ms with one every 25 ms. Today's path stalls 733–842 ms with no
-  commits. Contract r1 keeps its target of about 100 ms peak lag under
-  comparable load, and its concurrent-commit invariant. V2 measures both
-  cadences again with the asynchronous-read implementation, against the
-  base under the same conditions, and reports both series. If the dense
-  series misses the target, the result says so and does not claim it.
-  Changing the default journal mode to WAL is a separate follow-up decision.
-  Existing WAL databases stay supported (D2's WAL path).
-- **The lock budget can defer a backup** on a cold, slow disk where the
-  prefetch did not stay cached. The failure is visible, and the next tick
-  retries, because the marker did not advance. Startup backups are
-  unaffected.
-- **Child memory equals the database size**, which is the same peak the
-  server carries today with `serialize()`, now freed when the child exits.
-  The 4 GiB cap fails closed and visibly.
-- **Raw reads of the live file depart from D15's "never copied with cp"**,
-  which was written against copying without a lock. The read happens inside
-  SQLite's own read transaction, and D2 lists why that state is consistent.
-  The integrity check still guards the result.
-- **One process spawn per interval backup** (about 50–100 ms of child
-  start-up, off the server thread).
+1. **The operating model for I1 (decision).** Under D3 a serving commit
+   cannot fail because of a backup while the supervisor is scheduled and
+   a killed copier can exit. Uninterruptible kernel I/O longer than about
+   2.3 s while the lock is held, or a frozen cgroup, is outside the model.
+   Choices:
+   - (a) accept the model and record it in the spec and the operations
+     page (recommended);
+   - (b) Option W (WAL default), which is strict but a separate scope;
+   - (c) Option S (short-step backup with a shipped library), a packaging
+     change that still holds the lock across synchronous I/O within a step
+     and can starve under dense commits.
+2. **The disk-flush interaction.** The backup's write and fsync delay the
+   server's commit fsyncs (Context). Today's path does the same. D2 step 6
+   flushes in chunks, and V2 reports commit latency next to loop lag. If
+   the target is missed for this reason, the result says so. A paced write
+   rate is the next lever.
+3. **The dense-commit lag** stays within the lock window, measured at 57 ms
+   warm here. The ~100 ms target is judged on the observed representative
+   profile, and every other profile is labelled.
 
 ## Migration Plan
 
 One implementation pull request carries the code and this active change,
-delta included. The main-spec sync and the dated archive move are a later,
-mechanical task with its own scope (Lead disposition, note-48fcfe2d). No
-data migration. An older build's leftover `.partial` and `.corrupt` files are
-handled by the existing rotation. A good-named interval file from an older
-build is still re-checked by `newestGood` before being named. Rollback is a
-revert: the synchronous paths never changed.
+delta included. The main-spec sync and the dated archive move are a later
+mechanical task with its own scope (note-48fcfe2d). There is no data
+migration. Leftover `.partial` and `.corrupt` files from older builds go
+through the existing rotation. Good-named interval files from older builds
+are still re-checked by `newestGood` before they are named. Rollback is a
+revert.
 
 ## Acceptance oracles
 
-Every row runs through the real `DatabaseBackups` and the real child,
-spawned from source by the production command builder, unless the row says
-otherwise. Databases are generated in a temporary directory. "Server
-thread" assertions spy on `Database.prototype.serialize`, `prepare`, and
-`query` in the test process during the tick, and read the `pid` the outcome
-logs.
+Rows run through the real `DatabaseBackups` and the real supervisor and
+copier, spawned from source by the production command builder, unless a
+row says otherwise. Databases are generated in a temporary directory and
+synced before use. Spies for serialize and for integrity SQL wrap
+`Database.prototype` `serialize`, `prepare`, `query`, `exec`, and `run`.
+They are armed only after startup, and the copy is verified after they are
+disarmed.
 
 ### P — publication
 
 | Id | Setup | Expected |
 | --- | --- | --- |
-| P1 | Rollback database with rows, one tick | Outcome `ok`. One good `interval` file holds the rows and passes `integrityCheck`. No `.partial` remains. The file mode is 0600. The logged pid differs from `process.pid`. The test process made zero `serialize` calls and zero `integrity_check` statements during the tick. |
-| P2 | Generated database whose index page is corrupted (opens, fails `integrity_check`) | Outcome `ok: false` with an error starting `integrity check failed`. `<final>.corrupt` exists, and no good name for that stamp ever exists. The marker is unchanged. The status failure names the reason, path, and time. Earlier good backups remain. |
-| P3 | P2, with the `.corrupt` rename failing (`fileOps`) | The partial is removed, or kept as known-bad when removal also fails. It is never counted good, never in `status().newest`, never returned by `newestGood`. |
-| P4 | The child reports `ok` but the `.partial` size differs (seam: `spawnChild` double that returns a crafted report over a real file) | Failure `report`. No rename, marker unchanged. |
-| P5 | Database in WAL mode with `wal_autocheckpoint = 0` and rows committed only to the WAL | The copy holds those rows, and the live `-wal` file is unchanged in size and content after the tick. |
-| P6 | A 25th interval backup (existing test, through the new path) | The oldest interval is deleted. Startup and pre-migration backups are untouched. |
+| P1 | Rollback database, a known commit through the serving connection, one tick | `ok`. The good file holds the commit, passes `integrityCheck` alone, and has mode 0600. No `.partial` is left. The copier pid differs from `process.pid` and from the supervisor's. Spies record zero `serialize` calls and zero integrity statements on the server. |
+| P2 | Generated database with a corrupted index page | `integrity check failed`. `<final>.corrupt` exists, and no good name exists for that stamp. The marker is unchanged. Status shows the failure. Earlier good files are byte-identical. |
+| P3 | P2 with the `.corrupt` rename failing (`fileOps`) | Unlinked, or kept as known-bad if unlink also fails. Never in `status().newest`, never returned by `newestGood`. |
+| P4 | The `.partial` is replaced by another file with the same size after `created` (test hook between the report and publication) | Failure at publication (identity). No rename. The replacement file is untouched. Marker unchanged. |
+| P5 | A pre-existing `.partial` at the computed name (stamp pinned by `now`) | Copier `write` failure (`EEXIST`). The pre-existing file is byte-identical afterwards. |
+| P6 | WAL database with rows only in the WAL (`wal_autocheckpoint = 0`) | The copy holds those rows, restores alone in an empty directory, and checking it creates no sidecars. The live database and `-wal` are byte-identical before and after. |
+| P7 | A 25th interval backup | The oldest interval is deleted. Startup and pre-migration backups are untouched. |
+| P8 | `stop()` delivered in the same turn as an `ok` report, before the publication block | No rename, and the failure is `stopped`. A `stop()` after the rename leaves the backup published and the marker advanced. |
 
 ### F — freshness and single flight
 
 | Id | Sequence | Expected |
 | --- | --- | --- |
-| F1 | Tick, then tick with no change | The second returns null. Exactly one child is spawned in total (spawn counter on the real command). |
-| F2 | Hold an EXCLUSIVE lock from another process, tick (child waiting), tick again | The second returns null. While the first is in flight, `files()` shows one `partial` equal to `writing`, `status().newest` has no new interval, and `rotate()` leaves it. |
-| F3 | Tick in flight; the server commits a row after the spawn; tick finishes; tick | The second tick spawns a child (`total_changes()` > marker). |
-| F4 | Failure (P2 or L1), then tick with no change | The tick spawns a child (marker not advanced). |
-| F5 | Fresh `DatabaseBackups` with no snapshot yet (marker null), tick | Spawns (existing first-hour rule unchanged). |
-| F6 | `db.inTransaction` | Failure "a transaction is open on the connection", no spawn. |
+| F1 | Tick, then tick with no change | The second returns null. One supervisor was spawned in total. |
+| F2 | Tick with the copier paused before acquisition (test-only `stall: 'before-acquire'`, which holds no lock), then tick again. | The second returns null. During flight, `files()` shows the `partial` as `writing`, `status().newest` gains nothing, and `rotate()` keeps it. |
+| F3 | On `locked`, commit row R through the serving connection. The commit waits for the release, so it falls after the snapshot. Then tick again. | The first artifact lacks R. The second tick spawns with no further write, and its artifact holds R. |
+| F4 | A failure (P2), then a tick with no change | It spawns and succeeds with the same change count. |
+| F5 | Marker null (no snapshot yet), tick | Spawns. |
+| F6 | `db.inTransaction`, tick | Failure, no spawn. |
+| F7 | Only an outside process writes, then tick | Returns null (D15 unchanged). |
 
-### C — consistency and live commits
-
-| Id | Setup | Expected |
-| --- | --- | --- |
-| C1 | Another process inserts 100 rows under `busy_timeout = 5000` while ticks loop | Every insert succeeds. Every outcome is `ok`. Each copy passes `integrityCheck` and holds a prefix of the inserted keys: `k0…kN-1` for some N, with no gaps. |
-| C2 | The server thread inserts a row every 10 ms during a tick on a database of at least 50 MB | Every insert succeeds, and the copy is a gap-free prefix. |
-| C3 | `lockBudgetMs: 0` (option seam) | Failure stage `copy`, "read lock budget exceeded". A server insert right after succeeds without waiting. No good file. |
-| C4 | A hot journal left beside the live file (generated by killing a writer mid-commit in a child) | Failure stage `copy`. The live file and the journal are byte-identical before and after. |
-| C5 | Journal mode `memory` or `off` on a generated file | Failure stage `copy`, no good file. |
-| C6 | The child's copy function runs in the test process with an injected chunk reader that never resolves, `lockBudgetMs: 500`. A separate process starts a commit under `busy_timeout = 5000` just after the lock is taken. | The outside commit succeeds within 500 + 250 ms of its start. The copy fails with stage `copy`, "read lock budget exceeded". No `.partial` content is ever checked or reported `ok`. |
-
-### L — lifecycle
+### C — consistency, identity, and live commits
 
 | Id | Setup | Expected |
 | --- | --- | --- |
-| L1 | Deadline 300 ms (option seam), child held by an EXCLUSIVE lock from another process | Failure "exceeded its deadline". The child pid is gone (process-tree probe) before the in-flight slot clears. No good file, marker unchanged, next tick spawns. |
-| L2 | `stop()` while a child is in flight | The promise resolves to failure `stopped`. The child is gone. No rename happens afterwards, even when the lock is released. |
-| L3 | A parent script runs a tick with the child held, then is SIGKILLed | The child exits within 3 s. Its `.partial` remains and no good name appears. A new `DatabaseBackups` (restart) lists it as `partial`, and `rotate()` keeps the newest 3 leftovers. |
-| L4 | Spawn of a non-existent executable (command seam) | Failure stage `spawn`, marker unchanged. |
+| C1 | An outside process inserts `k0…k99` under `busy_timeout = 5000` while ticks loop | Every insert succeeds. Every copy is `ok`, passes its check, and holds a gap-free prefix. |
+| C2 | The serving connection inserts every 10 ms during a tick on a database of at least 50 MB | Every insert succeeds, and the copy is a gap-free prefix. |
+| C3 | Path replaced before the spawn: the serving connection stays on the old inode | Pre-spawn failure, stage `identity`. No copier runs. |
+| C4 | Path replaced after `created` and before the lock (test hook in the copier) | Copier failure, stage `identity`. No good file. |
+| C5 | A hot journal beside the live file (a writer killed mid-commit in a child) | Failure, stage `acquire`. Both files are byte-identical before and after. |
+| C6 | The serving connection's `journal_mode` is `memory` or `off` | Pre-spawn failure, stage `mode`. |
+| C7 | A database larger than `stagingMaxBytes` (test bound) | Failure, stage `copy`, before any prefetch read (read counter at 0). |
 
-### K — the report parser (pure, table-driven)
+### L — lock release and lifecycle
 
-`parseChildReport(stdout, exitCode)` over: one valid `ok` line with exit 0,
-which is accepted; a valid failure line with exit 0, which becomes that
-failure; and each of the following, which becomes failure `report`: an `ok`
-line with exit 1, no output with exit 0, two lines, non-JSON, `v: 2`, an
-unknown stage, `bytes: 1.5`, `bytes: -1`, a missing `checkMs`, and output
-over 64 KiB.
+The `stall` hooks are test-only request fields. The server never sets
+them: the request builder has no parameter for them, and a test asserts
+that.
 
-### R — the child request (pure)
+| Id | Setup | Expected |
+| --- | --- | --- |
+| L1 | The last chunk read never resolves; `lockBudgetMs: 500`; the serving connection commits on `locked` | Released by the copier timer: `released` comes before `supervisor-killed`, and there is no kill. The serving commit succeeds within 500 + 250 ms. Failure stage `copy`. |
+| L2 | The copier stops itself after `locked`; `lockBudgetMs: 500`; the serving connection commits on `locked` | `supervisor-killed`. The serving commit succeeds within 500 + 500 + 400 ms. The copier exits with `SIGKILL`. Failure stage `report`, no rename. |
+| L3 | A writer holds EXCLUSIVE for 3 s; `acquireBusyMs: 300` | Failure, stage `acquire`, at about 300 ms. The holder's commit succeeds, and a second writer is never blocked by the copier. |
+| L4 | Deadline of 300 ms (option seam), copier paused as in F2 | Failure: the deadline was exceeded. Both pids are gone before the slot clears. The next tick spawns. |
+| L5 | `stop()` with an attempt in flight | Failure `stopped`. Both pids are gone. No rename ever happens. |
+| L6 | The server process (a parent script) is killed with `SIGKILL` mid-flight | The copier and supervisor are gone within 2 s. Only a `.partial` remains. A new `DatabaseBackups` lists it as a leftover, and rotation keeps the newest 3. |
+| L7 | A spawn of a missing executable (command seam) | Failure stage `spawn`, marker unchanged. |
 
-`parseChildRequest` refuses a missing field, an extra field, a wrong type,
-`v: 2`, and a `partial` outside `<dir of src>/backups/`. Each prints a
-`request` failure and exits non-zero. An empty stdin does the same, which is
-the server-launch-with-variable case.
+### K — protocol parser (pure, table-driven)
+
+Accepted: the valid line sequences for success and for each failure stage.
+Rejected with stage `report`: `report` without `released`, two final
+lines, non-JSON, `v: 2`, an unknown stage, `bytes: 1.5` or `-1`, a missing
+`checkMs`, a non-zero exit with `ok: true`, an empty stream with exit 0,
+and a stream over 64 KiB.
+
+### R — requests (pure)
+
+The copier and the supervisor each refuse a missing field, an extra field,
+a wrong type, `v: 2`, or a `partial` outside `<dir of src>/backups/`. An
+empty stdin prints a `request` failure and exits non-zero. Another value
+of `KAWAI_DB_BACKUP_CHILD` starts the server (a source-mode probe sees
+`startServer` called).
 
 ### S — synchronous paths (regressions)
 
-- S1. `initDatabase` on a new file takes a checked `startup` backup before
-  returning, and spawns no child (spawn counter at zero).
-- S2. The existing `schemaMigrations.test.ts` pre-migration cases pass
-  unchanged: a corrupt pre-migration backup stops the migration.
-- S3. An in-memory database has no `DatabaseBackups` (existing test).
+- S1. `initDatabase` takes a checked `startup` backup before returning and
+  spawns no process.
+- S2. The pre-migration cases in `schemaMigrations.test.ts` pass unchanged.
+- S3. An in-memory database has no `DatabaseBackups`.
 
 ### B — packaged binary (slow tier)
 
-The test reads the `bun build` entrypoint list from `release.yml`
-(`// @reads: .github/workflows/release.yml`), compiles it for the host
-target into `<tmp>/bin/kawai`, and runs it:
+The test compiles with the entrypoint list read from `release.yml`
+(`// @reads: .github/workflows/release.yml`) into `<tmp>/bin/kawai`:
 
-- B1. `KAWAI_DB_BACKUP_CHILD=1` with a valid request, against a generated
-  rollback database and against a WAL database. The report is `ok`, and the
-  `.partial` passes `integrityCheck` with the rows. The temporary `HOME`
-  stays empty, so no server module ran.
-- B2. The same against a corrupted database gives a `check` failure.
-- B3. `backupChildCommand` for `compiled: true` returns `[execPath]`. The
-  compiled server runs on a disposable data home and a generated database,
-  on a spare port, with `KAWAI_DB_BACKUP_FIXTURE_INTERVAL_MS=2000` (D9). It
-  logs `db_backup_written` with a pid other than the server's, and the
-  backup passes `integrityCheck` with the rows.
+- B1. The copier role through the binary: a valid request on rollback and
+  WAL databases reports `ok`, and the copy restores alone with the rows.
+  The temporary `HOME` stays empty.
+- B2. The supervisor role through the binary: it relays and kills (L2's
+  stop hook).
+- B3. The compiled server boots normally in the installed layout, with a
+  disposable data home and `HOME`, an isolated tmux socket, a spare port,
+  and `KAWAI_DB_BACKUP_FIXTURE_INTERVAL_MS=2000`. After a known persisted
+  mutation, its log shows `db_backup_written` with a copier pid other than
+  the server's, and the artifact restores alone with the mutation.
 
 ### Controls (mutants each oracle must kill)
 
 | Mutant | Killed by |
 | --- | --- |
-| M1: interval calls `db.serialize()` on the server connection again | P1 (spy count), B3 |
-| M2: the server runs `integrityCheck` on the copy itself | P1 (statement spy) |
-| M3: the child skips the check and reports `ok` | P2 |
-| M4: the server renames before the report, or ignores `ok` | P2, P4 |
-| M5: the marker is set at spawn instead of at publication | F4 |
-| M6: the marker is read after the copy instead of before | F3 |
-| M7: the in-flight slot clears before the child exits | L1, F2 |
-| M8: no lock budget, or a budget checked only between synchronous reads | C3, C6 |
-| M9: the raw path used for a WAL database | P5 |
-| M10: the dispatch in `index.ts` removed | B1 |
+| M1: interval routed back through `take()` / `serialize()` on the server | the production witness, P1, B3 |
+| M2: the server runs `integrityCheck` on the copy | the production witness, P1 |
+| M3: the copier skips the check | P2 |
+| M4: publication ignores `created` (size-only check) | P4 |
+| M5: cleanup unlinks a `.partial` it did not create | P5 |
+| M6: the marker set at spawn, or read after the copy | F4, F3 |
+| M7: single flight clears before the copier is reaped | L4, L5 |
+| M8: no copier timer (the budget is checked between reads only) | L1 (the kill would arrive first) |
+| M9: no supervisor kill | L2 |
+| M10: no identity bracket | C4 |
+| M11: no serving `HAS_MOVED` or journal-mode guard | C3, C6 |
+| M12: the WAL header is not normalized | P6 (sidecars appear) |
+| M13: the cancellation check is not in the publication turn | P8 |
+| M14: the dispatch in `index.ts` is removed | B1, B3 |
 
 ## Production witness
 
-Pinned at the first implementation checkpoint, before any expansion: the
-real `bootstrap`-style composition. That is `initDatabase` on a generated
-rollback database, `db.backups.start(intervalMs)` with a short interval
-through the public `start()`, and a wait for the first timer-driven interval
-backup. The witness asserts P1's observable outcome (a good file with the
-rows, the child pid in `db_backup_written`, zero server-thread serialize and
-check calls). Its discriminating failure: with M1 applied (interval routed
-back through `take()`), the same test fails on the spy and pid assertions.
+This is pinned at the first implementation checkpoint, before any
+expansion:
+
+1. `initDatabase` on generated rollback data.
+2. A known commit through the serving handle after startup.
+3. The real `db.backups.start(intervalMs)` with a short interval, then a
+   wait for the first scheduled interval artifact.
+
+It asserts P1's outcome: the content, standalone integrity, no leftover
+`.partial`, and a real, distinct copier pid. The spies are armed only
+after startup.
+
+Discriminating failures, each through the same witness:
+
+- M1 (the real interval routed back to `take()` / `serialize()`) fails the
+  spy and pid assertions;
+- M2 (the real interval's integrity check run on the server) fails the
+  statement spy;
+- a corrupt-database control (P2) on the scheduled path must produce no
+  good name.
+
+Direct ticks and direct child runs are supporting evidence only.
 
 ## Large-database lag method (V2)
 
-Out-of-repository harness in `~/.cache/kawai-bgbackup-probe`:
+Out-of-repository harness:
 
-- Generate one database of at least 450 MB with the generator above.
-- Copy it fresh for each run.
-- Construct `DatabaseBackups` over it in the base checkout (8954d095) and in
-  the candidate head. Each run uses its own checkout's code, imported by
-  absolute path.
-- Sample a 5 ms `setInterval` on the server thread, and report the largest
-  gap and the p99 gap during `tick()`.
-- Three server-commit profiles: none, every 250 ms, every 25 ms.
-- Five runs per profile and side, alternating base and candidate. Warm
-  cache, plus a cold variant that drops the file's cache pages with
-  `posix_fadvise(DONTNEED)` before each run.
-- Record host CPU count, cgroup limits, load average before and after,
-  Bun version, database size, child hold, check time, and failed commits.
-
-Both commit cadences are reported as separate series. With the D9 fixture
-variable, the packaged server's existing `event_loop_lag` debug monitor
-(`bootstrap.ts`, at `logLevel=debug`) gives a second reading on the
-production path during a forced interval. Public artifacts carry aggregate
-timings and synthetic paths only.
+- A generated database of at least 450 MB. A fresh copy for each run,
+  synced with `fsync` before use.
+- The base checkout (8954d095) and the candidate head, each driven through
+  its own real `DatabaseBackups.start(intervalMs)` timer.
+- Profiles: serving commits never, every 250 ms, and every 25 ms.
+- Five alternating runs per profile and side, warm, and a cold variant
+  using `posix_fadvise(DONTNEED)` on the database file.
+- A common sample window from the tick to 500 ms after it settles. Per
+  run:
+  - peak and p99 of a 5 ms server-thread sampler;
+  - commits attempted and failed, and commit latency p99 and max;
+  - the copier's lock duration (`holdMs`), check time, and whether the
+    copy completed;
+  - copier peak RSS;
+  - host CPUs, cgroup limits, and load before and after.
+- Controls in the same harness:
+  - the L1 and L2 stall hooks: the writer succeeds, and release comes by
+    timer or by kill respectively;
+  - M1 and M2 applied: loop lag returns to the base level.
+- The ~100 ms claim uses the observed representative profile. Any other
+  profile is labelled met or unmet.
+- The compiled server's debug `event_loop_lag` monitor during a B3 tick
+  gives a production-path reading.
+- Public artifacts carry aggregates and synthetic paths only.
 
 ## Implementation contract
 
@@ -591,23 +728,25 @@ timings and synthetic paths only.
 
 ## Oracle crosswalk
 
-The contract above is task contract r1#ae2c733be1a7, verbatim. This section
-maps each of its clauses to the decisions and oracles that carry it.
+The contract above is task contract r1#ae2c733be1a7, verbatim. Revision r2
+leaves it unchanged. This section maps each clause to the decisions and
+oracles that carry it.
 
 | Clause | Decisions | Oracles and controls |
 | --- | --- | --- |
-| A1 | D1, D2, D7 | P1, P5, C1, C2, B1, B3; M1, M2 |
-| A2 | D2 steps 0 and 7, D3 | P1–P4, L2, L3; M3, M4 |
-| A3 | D3 step 0, D4 | F1–F6, C1, C2, C6; M5, M6 |
-| A4 | D7, D8, D9 | S1–S3, B1–B3; M10 |
-| I1 | D2 | C1–C6, P5; M8, M9 |
-| I2 | D3, D5 | F2, L1–L4, S3; M7 |
+| A1 | D1, D2, D7 | the production witness, P1, P6, C1, C2, B1, B3; M1, M2, M14 |
+| A2 | D2 steps 1, 6–7; D4 | P1–P5, P8, L5, L6; M3, M4, M5, M13 |
+| A3 | D4, D5 | F1–F7, C1, C2; M6, M7 |
+| A4 | D7, D8, D9 | S1–S3, B1–B3; M14 |
+| I1 | D2, D3, D5 | C1–C7, P6, L1–L3; M8–M12 (the operating model in D3) |
+| I2 | D4, D5 | F2, L4–L7, S3; M7 |
 | V1 | all | P, F, C, L, S, B, and the production witness |
-| V2 | — | Large-database lag method; M1 and M3 as production-path controls |
+| V2 | — | Large-database lag method, with the M1, M2, L1, and L2 controls |
 | V3 | — | Strict validation, the pinned check, review, PR checks |
 | X1 | — | No schema, restore, upload, or deployment change |
 
-The main-spec sync and the archive move are outside this scope and belong to
-a later scoped task (Lead disposition, note-48fcfe2d). D9's fixture variable
-stays within `src/server/dbSafety/**`, `src/server/bootstrap.ts`, and
-`docs/operations/database-backups.md`.
+The main-spec sync and the archive move are outside this scope and belong
+to a later scoped task (note-48fcfe2d). Every file this design touches is
+inside contract scope. That includes the new
+`src/server/dbSafety/backupSupervisor.ts`, `backupCopier.ts`, and
+`backupProtocol.ts`.

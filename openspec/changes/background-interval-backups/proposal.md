@@ -23,31 +23,36 @@ re-checks before naming a file.
 
 ## What Changes
 
-- The interval backup runs in a short-lived child process: the same Kawai
-  executable, started with one environment variable that makes
-  `src/server/index.ts` run the backup child instead of the server. The
-  child copies the database over its own read-only connection, writes and
-  fsyncs `<name>.partial`, runs `PRAGMA integrity_check` on it, and reports
-  one small JSON line. The server thread spawns it and waits for it without
-  blocking. It never serializes, never checks, and never holds the image.
-- In rollback-journal mode, which is the live database's mode, the child
-  takes SQLite's shared lock through its read-only connection and reads
-  the file into its own memory within a 2-second lock budget, then
-  releases the lock before it writes or checks. In WAL mode the child uses
-  `serialize()` inside one read transaction, which does not block writers.
-- The server renames `<name>.partial` to the good name only after the
-  child reports a passing check. An unfinished, unchecked, or failing copy
-  never carries a good name, so an interruption leaves only a leftover
-  `.partial`.
-- The single-flight slot, the `total_changes()` skip, and the last-good
-  marker keep their meaning. The marker is the value read before the child
-  starts, and it advances only when a checked copy is renamed into place.
-  A failure leaves the next tick eligible.
-- The child has a bounded lifecycle: a 15-minute deadline after which the
-  server kills it, a kill when the database closes, and self-exit when its
-  parent dies. Each of these is reported as a failure and never publishes.
+- The interval backup runs in two short-lived processes of the same Kawai
+  executable, both started from `src/server/index.ts` by one environment
+  variable. A copier does all the SQLite work. A supervisor, which never
+  touches SQLite, watches the copier's lock window and kills it if the
+  window outlives its bound. The server spawns the supervisor and waits
+  without blocking. It never serializes, never checks, and never holds the
+  image.
+- In rollback-journal mode, which is the live database's mode, the copier
+  takes SQLite's shared lock and proves that the locked file, its raw
+  descriptor, and the server's own connection are one file (`stat` and
+  `SQLITE_FCNTL_HAS_MOVED`). It then reads the file with asynchronous
+  reads under a 2-second release timer. The supervisor kills it at 2.5 s
+  as a backstop. In WAL mode the copier uses `serialize()` in one read
+  transaction, then normalizes the image to the rollback-journal format,
+  so the copy restores alone.
+- The copier writes and flushes `<name>.partial` and runs
+  `PRAGMA integrity_check` on it. The server renames it to the good name
+  only in one synchronous step that re-checks cancellation, the server
+  file's identity, and the artifact's identity (the device and inode the
+  copier created). Cleanup never touches a file the copier did not create.
+- The single-flight slot clears only after both processes are reaped. The
+  marker is read before the spawn and stored only at publication. A
+  failure leaves the next tick eligible.
 - Startup, pre-migration, and pre-rename backups keep their synchronous,
   checked path on the server thread.
+- The no-failed-commit guarantee holds under a stated operating model:
+  processes are scheduled, and a killed process can exit. Uninterruptible
+  kernel I/O while the lock is held is outside the model. WAL as the
+  default journal and a short-step backup through a shipped SQLite library
+  are named as separate owner options.
 - database-safety's backup requirement is restated for the two paths. The
   D15 language in `docs/architecture/database.md`,
   `docs/operations/database-backups.md`, and `docs/recovery-matrix.md`
@@ -60,20 +65,20 @@ re-checks before naming a file.
 - `database-safety`: the online-backup requirement distinguishes the
   synchronous startup and pre-migration path from the interval path, which
   runs out of process and publishes only checked copies. A new requirement
-  covers interval single flight, freshness, and the bounded child.
+  covers interval single flight, freshness, and the bounded processes.
 
 ## Impact
 
-- `src/server/dbSafety/backups.ts`: the interval path spawns the child, and
-  publishes after it reports.
-- New `src/server/dbSafety/backupChild.ts` (the child's work, with no logger
-  or config import) and `backupChildProcess.ts` (spawn, deadline, protocol
+- `src/server/dbSafety/backups.ts`: the interval path spawns the supervisor,
+  and publishes the owned artifact after it reports.
+- New `src/server/dbSafety/backupCopier.ts`, `backupSupervisor.ts` (neither
+  imports the logger or config), and `backupProtocol.ts` (requests, lines,
   parsing).
-- `src/server/index.ts`: dispatches to the backup child before the server
-  module is imported.
+- `src/server/index.ts`: dispatches the two roles before the server module
+  is imported.
 - No schema migration, no client or wire change, no new dependency. The
-  release build command is unchanged: the child runs from the main
+  release build command is unchanged: both roles run from the main
   entrypoint, which the compiled binary already embeds.
 - Tests under `src/server/__tests__/`, including one slow-tier test that
-  compiles the binary with the release command and runs the child through
-  it.
+  compiles the binary with the release command and runs both roles and a
+  scheduled server backup through it.

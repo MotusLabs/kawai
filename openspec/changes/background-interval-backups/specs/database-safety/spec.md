@@ -27,6 +27,14 @@ Kawai SHALL take startup and pre-migration backups from its own connection outsi
 - **WHEN** an interval copy of a rollback-journal database would hold the read lock past its budget
 - **THEN** the copy releases the lock and fails visibly, and a commit that follows succeeds
 
+#### Scenario: A stalled copy is stopped
+- **WHEN** the process copying an interval backup stops making progress while it holds the read lock
+- **THEN** a separate supervising process ends it within its bound, a commit waiting on the lock succeeds, and no file gets a backup name
+
+#### Scenario: The database file is replaced at its path
+- **WHEN** the file at the database's path is not the file the server writes, before or during an interval copy
+- **THEN** no file gets a backup name, and the failure is logged and shown
+
 ## ADDED Requirements
 
 ### Requirement: Interval backups run one at a time, stay fresh, and end
