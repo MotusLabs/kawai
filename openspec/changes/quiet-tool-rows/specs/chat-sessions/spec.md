@@ -6,10 +6,10 @@
 While a chat session's policy is auto, its chat view header SHALL show a
 clearly distinguishable auto-approve indicator. Each tool use granted by the
 policy SHALL be marked as auto-approved inside its expanded tool entry,
-distinct from a user's Allow, and SHALL add no transcript row of its own
-when the grant names its tool call. Each policy change SHALL add a
-transcript notice. Reconnecting clients SHALL receive these marks and
-notices in the history snapshot.
+distinct from a user's Allow, with no row of its own when the grant names
+its tool call. Each policy change SHALL add a transcript notice. The history
+snapshot SHALL carry the marks and notices while the server holds them;
+grants are not stored across a server restart.
 
 #### Scenario: Header indicates auto
 - **WHEN** a chat session's policy is auto
@@ -36,16 +36,25 @@ notices in the history snapshot.
 - **THEN** the transcript shows a separate auto-approved row naming the tool
 
 #### Scenario: A reconnecting client sees the mark
-- **WHEN** a client attaches after the auto policy granted a tool use
+- **WHEN** a client attaches after the auto policy granted a tool use, and the server has not restarted since the grant
 - **THEN** that tool entry's expanded details carry the auto-approved mark
+
+#### Scenario: A restart drops the mark
+- **WHEN** a client attaches to a chat after a server restart, and its replayed transcript holds a tool use the auto policy granted before the restart
+- **THEN** the tool entry shows no auto-approved mark and no separate auto-approved row appears
+
+#### Scenario: A background task or worker row carries the mark
+- **WHEN** the auto policy grants a tool use that the transcript draws as a background-task or worker row, and the grant names its tool call
+- **THEN** that row's expanded details carry the auto-approved mark, its summary is unchanged, and no separate auto-approved row appears
 
 ### Requirement: Collapsed tool entries show a short handle
 The chat view SHALL label each collapsed tool entry `<toolName>(<handle>)`,
 where the handle is a one-line value derived from the tool's input. An entry
 with no usable handle SHALL show the tool name alone. Long handles SHALL be
-truncated visually with an ellipsis, with the full value on hover. Beside
-the label, a collapsed entry SHALL show only the failure mark: no payload
-size, no shortened note, and no approval note.
+truncated visually with an ellipsis, with the full value on hover. A
+collapsed plain tool entry SHALL show only the failure mark beside the
+label: no payload size, no shortened note, and no approval note.
+Background-task and worker rows SHALL keep their own summaries.
 
 #### Scenario: Label shows the tool name and its handle
 - **WHEN** a tool call has a usable handle
@@ -65,7 +74,11 @@ size, no shortened note, and no approval note.
 
 #### Scenario: A withheld input keeps its handle
 - **WHEN** a `Write` call's input is over the delivery limit and is not delivered
-- **THEN** the collapsed entry reads `Write(<path>)` with the path shown as it is for a small input
+- **THEN** the collapsed entry reads `Write(<path>)` with the path shown as it is for a small input, relative to the session's project path when inside it
+
+#### Scenario: A tool name that matches a built-in property is unknown
+- **WHEN** a tool call names a tool such as `constructor` or `toString`
+- **THEN** the collapsed entry reads the tool name alone, and delivering or showing the call raises no error
 
 ### Requirement: Large tool outputs are elided from delivered events
 Every tool result delivered to a client in a snapshot, a history page, or
@@ -104,7 +117,8 @@ Every tool call delivered in a snapshot, a history page, or live chat events
 whose input serializes to more than 2,048 UTF-8 bytes SHALL be delivered
 without its input, with `inputElided` giving the full input's serialized
 UTF-8 size and the handle derived from the full input, cut to at most 256
-serialized bytes on a character boundary. A smaller input SHALL be delivered
+serialized bytes on a character boundary. The handle SHALL be the only part
+of such an input that is delivered. A smaller input SHALL be delivered
 whole. Approval requests SHALL never be elided. Stored history and the agent
 SHALL keep the full input.
 
@@ -184,3 +198,22 @@ expansion that was collapsed, replaced, or left.
 #### Scenario: Expanding keeps the WebSocket free
 - **WHEN** the user expands a 2 MB elided tool result
 - **THEN** no snapshot, history page or live chat events message carries the full output, while the Debug view's raw frames keep their own contract
+
+### Requirement: Live chat event batches are bounded in size
+Each live chat events message SHALL be at most 262,144 UTF-8 bytes as sent, envelope included, except a single event that alone exceeds that size, which SHALL be sent alone. Splitting a batch SHALL deliver every event exactly once and in order, and SHALL keep the existing turn and 128-event boundaries.
+
+#### Scenario: A burst of large results is split
+- **WHEN** two hundred tool results whose outputs are each delivered whole at the delivery limit arrive in one turn before a flush
+- **THEN** they are sent in messages each at most 262,144 bytes as sent, at least one message ends before 128 events because the next result would not fit, and every event is delivered once and in order
+
+#### Scenario: A burst of elided results splits by count
+- **WHEN** two hundred tool results with 2 MB outputs each arrive in one turn before a flush
+- **THEN** each is delivered with an empty output and `outputElided`, in messages of 128 and 72 events, every event once and in order
+
+#### Scenario: The envelope counts toward the size
+- **WHEN** a batch's events array is 262,062 bytes and its complete message, envelope included, is 262,145 bytes
+- **THEN** it is sent as two messages each within 262,144 bytes, and a batch whose complete message is exactly 262,144 bytes is sent whole
+
+#### Scenario: A single oversized event is sent alone
+- **WHEN** an assistant message event of 2 MB, which elision leaves whole, arrives between two small events of the same turn
+- **THEN** it is sent as a message of its own, and the small events are delivered in order around it

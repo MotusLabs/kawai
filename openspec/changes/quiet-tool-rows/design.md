@@ -3,7 +3,7 @@
 ## Context
 
 See proposal.md for the motivation. The facts below were read on master at
-`fe5deeab`.
+`734dd44c`.
 
 - `bounded-chat-snapshot` (D2, D3) is implemented on master and its change
   is still open. `elideToolEvent` in `src/server/chat/toolOutputElision.ts`
@@ -18,20 +18,44 @@ See proposal.md for the motivation. The facts below were read on master at
   event.
 - `ToolResultCard.tsx` shows the delivered preview, downloads the whole body
   on expand, and replaces the preview only when the body has the expected
-  length. `SummaryLabel` in `ChatMessages.tsx` prints the two "shortened"
-  notes in the `<summary>` line.
+  byte length and, for an input, parses as JSON. It receives its `<summary>`
+  already built: `ChatMessages.tsx` composes `SummaryLabel`, which prints
+  the two "shortened" notes.
+- `ChatMessages.tsx` draws a `Bash` or `Monitor` call through `ChatTaskRow`
+  and an `Agent` or `Task` call through `ChatWorkerRow`, passing the plain
+  card as `fallback`. When the session's roster holds an entry for the call
+  id, the roster row replaces the card entirely, with its own summary
+  (description, elapsed time or status, Stop) required by
+  `chat-session-background-tasks` and `chat-session-workers`.
 - The collapsed handle is computed in the browser from the delivered input
-  by `toolCallDetail` (`toolCallLabel.ts`), which also makes path handles
-  relative to the session's current project path.
+  by `toolCallDetail` (`toolCallLabel.ts`), which makes path handles
+  relative to the session's current project path. It looks the tool up with
+  `TOOL_DETAILS[tool]`, an ordinary object read, so a tool named
+  `constructor` reaches `Object.prototype.constructor` and then throws on
+  `spec.fields`.
 - A policy grant emits no `approval_request`: both runtimes record the card
   and resolve it (`claudeRuntime.ts`, `codexRuntime.ts`). The
   `request_resolved` event carries `decidedBy: 'policy'` and `tool`, and no
   tool call id. Both runtimes hold that id when they emit: the Claude card's
   `toolCallId` (an empty string when the runtime gave none) and the Codex
-  card's `itemId`, which is the key the runtime stores the call's input
-  under.
+  card's `itemId`, which equals the `toolCallId` of the Codex `tool_call`
+  event (`packages/agent-runtime/src/codex/events.ts` uses `item.id`).
 - `ChatMessages.tsx` draws a `request_resolved` with `decidedBy: 'policy'`
-  as its own row, "Auto-approved <tool>".
+  as its own row, "Auto-approved <tool>", with `data-testid="auto-approved"`.
+- Policy resolutions exist only in memory. `handleDriverEvent` appends them
+  to `liveEvents`, which `getSnapshot` and history pages read beside the
+  replayed transcript and which is dropped only when the session is killed
+  or the server stops. Neither replay source writes one:
+  `transcriptReplay.ts` synthesizes only cancelled resolutions for calls
+  left unmatched, and `codex/codexRollout.ts` rebuilds calls and results
+  with no resolutions. So today, after a server restart, a granted call
+  replays with no "Auto-approved" row.
+- The coverage guard (`scripts/lib/specCoverage.ts`, `requiredScenarios`)
+  requires a `@covers` annotation for every scenario of an archived change
+  dated on or after `since` that is still in the main specs.
+- `fast-chat-switching`'s chat-sessions delta (lines 109–162) modifies the
+  output elision requirement to a 65,536-byte prefix and the download
+  requirement to keep that preview until the whole body arrives.
 
 ## Goals / Non-Goals
 
@@ -41,7 +65,8 @@ See proposal.md for the motivation. The facts below were read on master at
   failure mark only.
 - No trimmed payload anywhere: whole when small, loaded whole on expand
   when large.
-- The auto-approved mark stays answerable per tool use.
+- The auto-approved mark stays answerable per tool use for as long as the
+  server holds the grant.
 
 **Non-Goals:**
 
@@ -49,7 +74,10 @@ See proposal.md for the motivation. The facts below were read on master at
   the HTTP route.
 - No change to manual-session rows: the "Approval · …" row and the "Allowed
   by user" and "Denied by user" rows stay.
+- No change to the summaries of background-task and worker roster rows.
 - No change to nested worker transcripts, which are not elided today.
+- No new storage of policy grants: a grant survives exactly as long as it
+  does today.
 - No caching of downloaded payloads across collapse.
 
 ## Decisions
@@ -73,26 +101,35 @@ while disconnected. The limit already bounds what the small ones cost.
 
 `elideToolInput` keeps its limit test. Over the limit it returns the event
 with `input: null`, `inputElided: { totalBytes }`, and, when the tool has a
-usable handle, `handle: { text, path }`.
+usable handle, `handle: { text, path }`. The handle is the one piece of an
+over-limit input that is delivered; invariant I1 names it as the exception.
 
-- `text` is the handle computed from the full stored input, cut with the
-  existing `cutString` to 256 serialized bytes. This is the size a handle
-  field could reach under the old per-string cut, so headers read as they
-  do today.
-- `path` is true when the handle came from a path field. The client makes
-  such a handle relative to the session's current project path, as it does
-  now. The server does not, because the project path follows the agent's
-  working directory and the client already holds the current value.
-- No `handle` is set when the tool is unknown or no field is usable; the
-  row then reads the tool name alone.
+The handle rules split in two layers (finding F3):
 
-The handle rules move from `src/client/components/chat/toolCallLabel.ts` to
-`src/shared/toolCallHandle.ts` as
-`toolCallHandle(tool, input): { text: string; path: boolean } | null`. The
-client's `toolCallDetail(tool, input, projectPath)` stays as the caller's
-entry point and becomes that function plus `relativeToProject`. For a call
-with `inputElided`, the client uses the delivered `handle` instead of
-computing one.
+- `toolCallHandle(tool, input): { text: string; path: boolean } | null` in
+  `src/shared/toolCallHandle.ts` returns the **raw** handle: the first
+  usable field value on one line (line breaks replaced by spaces, trimmed),
+  or the formatted text of `TaskUpdate` and `AskUserQuestion`. It never
+  makes a path relative. `path` is true only when the value came from a
+  path field (`Read`, `Write`, `Edit` `file_path`; `NotebookEdit`
+  `notebook_path`; `EnterWorktree` `path`; `ExitPlanMode` `planFilePath`).
+- The tool is looked up as an own property only
+  (`Object.hasOwn(TOOL_HANDLES, tool)`), so `constructor`, `toString`,
+  `__proto__` and any other inherited name are unknown tools and return
+  `null` without throwing, on the server and in the browser.
+- The client's `toolCallDetail(tool, input, projectPath)` stays the
+  caller's entry point. It is `toolCallHandle` followed by
+  `relativeToProject(text, projectPath)` when `path` is true. Its strings
+  are unchanged for every case in `toolCallLabel.test.ts`, including the
+  absolute `/repo/src/index.ts` without a project path and `src/index.ts`
+  with `/repo`.
+- On the server, `text` is `toolCallHandle(...).text` of the full stored
+  input, cut with the existing `cutString` to 256 serialized bytes on a
+  character boundary. The server never relativizes, because the project
+  path follows the agent's working directory and the client holds the
+  current value. For a call with `inputElided`, the client takes the
+  delivered `handle` and applies `relativeToProject` when `path` is true;
+  with no `handle` the row reads the tool name alone.
 
 One behaviour changes on purpose: the old rule left an input over the limit
 whole when no single string exceeded 256 bytes (oracle E24 of
@@ -107,7 +144,7 @@ its size has no bound for inputs with many keys.
 ### D3 — The expanded entry shows whole payloads only
 
 `ToolResultCard` keeps one download per elided payload with its own
-`AbortController` and the existing adoption rule (whole body, expected
+`AbortController` and the existing adoption rule (whole body, expected byte
 length, still current; JSON that parses, for an input). What it shows
 changes:
 
@@ -116,7 +153,7 @@ changes:
 | delivered whole | the payload, at once, with no request |
 | loading | "Loading output — N KB…" or "Loading input — N KB…" |
 | complete | the whole payload |
-| failed or wrong length | "Retry" and nothing of the body |
+| failed, too short, too long, or not JSON | "Retry" and nothing of the body |
 | 404 | "Full output unavailable" and nothing of the body |
 
 N is `Math.ceil(totalBytes / 1024)`. The loading line is the only place a
@@ -146,16 +183,79 @@ and records the id as granted. A tool call entry whose id is recorded gets
 `autoApproved: true`. The pass does not depend on order, since the grant
 can be delivered before or after its call.
 
-The expanded entry shows "Auto-approved" as its first line, with
-`data-testid="auto-approved"`. The collapsed row shows nothing for it.
+The mark is the line "Auto-approved" with
+`data-testid="tool-auto-approved"`, the first line of the expanded body of
+whichever row draws the call (finding F2):
 
-A grant with no `toolCallId` (stored history from before D4, or a Claude
-card with no id) keeps today's standalone row. A grant whose call is not in
-the loaded window draws nothing; the mark appears when the call is loaded.
+- the plain tool card (`ToolResultCard`), above the input;
+- a background-task row (`ChatTaskRow`), above the task summary and tail;
+- a worker row (`ChatWorkerRow`), above the worker summary and body.
+
+`ChatMessages` passes `autoApproved` to all three. No row shows the mark in
+its `<summary>`. The standalone row keeps `data-testid="auto-approved"`, so
+a test can tell the two apart.
+
+A grant with no `toolCallId` (from a runtime before D4, or a Claude card
+with no id) keeps today's standalone row. A grant whose call is not in the
+loaded window draws nothing; the mark appears when the call is loaded.
+
+**Lifetime (finding F1).** No new storage. A grant is in `liveEvents` from
+the moment it is resolved until the session is killed or the server stops,
+and every snapshot and page in that time carries it, so a reconnecting or
+newly attaching client shows the mark. After a server restart the replayed
+transcript holds no policy resolution, so the call shows no mark and no
+standalone row appears, which is what today's standalone row already does.
+If a later change releases a session's live events earlier (for example
+`fast-chat-switching`'s release of an archived chat's loaded history), the
+mark goes with them, as today's row would.
 
 *Alternative:* drop the per-call mark and rely on the header indicator and
 the policy-change notices. Rejected: after a policy switch in mid-session,
 the transcript could no longer say which calls a person approved.
+
+*Alternative:* persist grants so a cold replay can mark them. Rejected by
+the owner's decision: it adds storage for a mark that has never survived a
+restart.
+
+### D6 — Roster rows keep their own summary (finding F2)
+
+The collapsed-entry rule of this change (label plus failure mark only)
+applies to the plain tool card. A call drawn as a background-task or worker
+row keeps that row's summary as `chat-session-background-tasks` and
+`chat-session-workers` require (description, elapsed time or status, Stop).
+Those rows never showed a size or shortened note, and they show no approval
+note either; only their expanded body gains the mark.
+
+### D7 — Live batches stay proven by delivered sizes (finding F5)
+
+`bounded-chat-snapshot`'s burst oracle (E16b) used two hundred elided
+results whose 2,048-byte previews made the 262,144-byte cap bind before the
+128-event count. An empty elided result is about 164 bytes, so the same
+burst now splits by count alone and no longer proves the byte cap. The
+requirement "Live chat event batches are bounded in size" keeps its text;
+its burst scenario is restated over results delivered whole at the limit,
+which still make the byte cap bind, and a second scenario pins that an
+elided burst splits by count with every result delivered empty (table B).
+
+### D8 — The peer change's prefix requirement is superseded (finding F4)
+
+`fast-chat-switching` modifies the output elision requirement to keep a
+65,536-byte prefix and the download requirement to keep that preview on
+expansion until the whole body arrives. The owner's decision for this
+change (no trimmed payloads) supersedes both clauses. Resolution, as
+decided by the Team Lead:
+
+- The prefix and the kept preview are dropped. Its owner amends the
+  `fast-chat-switching` delta to restate both requirements with this
+  change's wording (an empty output and a whole-or-nothing expansion) at
+  whatever limit it sets.
+- This change does not change the limit. Its oracles are written for the
+  2,048-byte limit in force on master. If a different limit is on master
+  when the implementation starts, the implementation rescales the sizes of
+  T1–T3, T5 and B1 to that limit and says so in its result.
+- `fast-chat-switching` must not archive with the prefix text, since its
+  MODIFIED requirement would then replace this change's text in the main
+  spec.
 
 ## Risks / Trade-offs
 
@@ -168,28 +268,42 @@ the transcript could no longer say which calls a person approved.
   call is loaded] → The window keeps same-turn tool pairs together, and a
   grant sits in its call's turn, so the case needs a cut inside one
   oversized turn. The header indicator still shows the policy.
+- [After a server restart no granted call is marked] → Unchanged from
+  today, where the standalone row also disappears (D5, Lifetime).
 - [A stale browser tab built before this change] → It shows an elided
   result as empty until expanded and an elided call as `null` with a bare
   tool name. Reloading fixes it; no data is wrong.
-- [Two open changes edit the same requirements] → See Migration Plan.
+- [Two open changes edit the same requirements] → See Migration Plan and
+  D8.
 
 ## Migration Plan
 
 No data migration: elision is a delivery projection and stored events are
-untouched. The new `toolCallId` is optional, so stored resolutions keep
-their standalone row.
+untouched. The new `toolCallId` is optional, so resolutions from an older
+runtime keep their standalone row.
 
-This change's delta modifies three requirements that exist only in the
-`bounded-chat-snapshot` delta. Either route works, and the Team Lead picks:
+Order (finding F4, decided by the Team Lead):
 
-1. Fold this change into `bounded-chat-snapshot` before it archives: its
-   delta, D2/D3 text, and oracle rows E2–E4, E7, E13, E22–E24 and E27 are
-   replaced by the tables below.
-2. Keep this change separate and archive it after `bounded-chat-snapshot`.
-   The implementation updates the tests that pin the replaced rows in the
-   same commits as the code.
+1. This proposal lands as a docs pull request. No code changes.
+2. `bounded-chat-snapshot` archives, with its code, tests and `@covers`
+   annotations as they are on master. Its scenarios enter the main spec and
+   stay covered. Its owner runs that archive.
+3. The implementation starts from master after step 2. In one pull request
+   it changes the code, rewrites or replaces the tests that pinned the
+   replaced oracles, moves the `@covers` annotations to this change's
+   scenarios, and archives this change (syncing its delta into the main
+   spec). Two of `bounded-chat-snapshot`'s scenarios, "A large result opens
+   as a preview" and "Non-ASCII output is cut on a character boundary",
+   leave the main spec in that archive; landing the code without the
+   archive would leave them in the main spec with no honest test, and the
+   coverage guard would fail. Landing the archive without the code would
+   specify behaviour that master does not have.
+4. Before step 3's archive, `fast-chat-switching`'s delta no longer
+   requires the prefix (D8). If it does, the implementation stops and asks
+   the Team Lead.
 
-Rollback is a revert of the implementation commits.
+Rollback is a revert of the implementation pull request, which restores the
+code, the tests and the main spec together.
 
 ## Acceptance oracles
 
@@ -197,85 +311,119 @@ Sizes are serialized values (UTF-8 of `JSON.stringify`, quotes included for
 a string). `totalBytes` is the UTF-8 length of the whole original output,
 or of `JSON.stringify(input)`.
 
-### T — delivery (`elideToolEvent`)
+### T — delivery
+
+T1–T3 and T5–T11, T13 run against `elideToolEvent`. T4 and T12 run through
+the real bootstrap in `boundedChatProduction.test.ts`.
 
 | # | Input | Expected |
 |---|---|---|
 | T1 | `tool_result`, output 2,046 ASCII characters (serialized 2,048) | unchanged, same object, no `outputElided` |
 | T2 | `tool_result`, output 2,047 ASCII characters (serialized 2,049) | `output` is `''`; `outputElided.totalBytes` = 2,047; source object unchanged |
 | T3 | `tool_result`, output 400 × U+0001 (serialized 2,402) | `output` is `''`; `outputElided.totalBytes` = 400 |
-| T4 | `tool_result`, output 2,097,152 ASCII characters, delivered by snapshot, page and live `chat-events` | the same event on all three routes: `output` `''`, `outputElided.totalBytes` = 2,097,152 |
+| T4 | a `tool_result` with 2,097,152 ASCII characters and a `Write` call as in T6, delivered by snapshot, `beforeId` page, and live `chat-events` on both the overflow and the flush send, through the real `ChatSessionManager`, `ChatConnections` and WebSocket | on every route the result has `output` `''` and `outputElided.totalBytes` = 2,097,152, the call has `input` `null` and T6's `handle`, and no message's UTF-8 holds 2,049 consecutive bytes of either payload |
 | T5 | `tool_call`, input `{ "command": <ASCII> }` serializing to exactly 2,048 bytes | unchanged, same object, no `inputElided`, no `handle` |
-| T6 | `tool_call` `Write` `{ "file_path": "/p/a.txt", "content": 10,000 × "a" }` | `input` is `null`; `inputElided.totalBytes` = length of the original `JSON.stringify(input)`; `handle` = `{ text: "/p/a.txt", path: true }`; source unchanged |
+| T6 | `tool_call` `Write` `{ "file_path": "/p/a.txt", "content": 10,000 × "a" }` | `input` is `null`; `inputElided.totalBytes` = length of the original `JSON.stringify(input)`; `handle` = `{ text: "/p/a.txt", path: true }` (raw, not relative); source unchanged |
 | T7 | `tool_call` `Bash` `{ "command": 5,000 × "a" }` (no description) | `input` `null`; `handle.text` = 254 × `a` (serialized 256); `handle.path` false |
 | T8 | `tool_call` `Bash` `{ "command": 1,000 × "€" }` (no description) | `handle.text` = 84 × `€` (serialized 254); decodes with no U+FFFD |
 | T9 | `tool_call` to an unknown tool, input 300 keys of 20 bytes each | `input` `null`; `inputElided` set; no `handle` |
 | T10 | `tool_call` `Read` with a blank `file_path` and a 10,000-character other field | `input` `null`; `inputElided` set; no `handle` |
 | T11 | `approval_request` with a 2 MB input; `assistant_text` of 2 MB | unchanged, same object |
-| T12 | `GET` the route for T2's result and T6's call through the real app and manager | `200`; body byte-identical to the stored output, and to `JSON.stringify(stored input)`; `Content-Length` = `totalBytes` |
+| T12 | `GET` the route for T2's result and T6's call through the real app and manager | `200`; body byte-identical to the stored output, and to `JSON.stringify(stored input)`; `Content-Type` `text/plain; charset=utf-8` and `application/json; charset=utf-8`; `Content-Length` = `totalBytes` |
+| T13 | `tool_call` to each of `constructor`, `toString`, `__proto__`, `hasOwnProperty`, with a 3,000-byte input and separately a 20-byte input | no throw; the large one has `input` `null`, `inputElided`, no `handle`; the small one is unchanged |
 
-### C — the expanded entry (`ToolResultCard`, fake `fetch`)
+### H — the handle rules (`toolCallHandle`, `toolCallDetail`)
+
+| # | Call | Expected |
+|---|---|---|
+| H1 | every case of `toolCallLabel.test.ts` through `toolCallDetail` | the same string as before, with and without a project path; the file passes unchanged |
+| H2 | `Read` `{ file_path: "/repo/src/index.ts" }` through `toolCallHandle` | `{ text: "/repo/src/index.ts", path: true }` |
+| H3 | `EnterWorktree` `{ name: "/repo/docs" }`; `Bash` `{ command: "a\nb" }` | `{ text: "/repo/docs", path: false }`; `{ text: "a b", path: false }` |
+| H4 | `toolCallHandle` and `toolCallDetail` for `constructor`, `toString`, `__proto__`, `hasOwnProperty` | `null`, no throw |
+
+### C — the expanded entry (rendered through `ChatMessages`, fake `fetch`)
+
+Every row renders the real transcript (`ChatMessages` with the events), so
+the `<summary>` under test is the one the app composes.
 
 | # | Entry and response | Expected |
 |---|---|---|
-| C1 | result delivered whole (no `outputElided`), expanded | output shown; `fetch` not called |
+| C1 | result and call delivered whole (no `outputElided`, no `inputElided`), expanded | input and output shown; `fetch` not called |
 | C2 | elided result of 10,000 bytes, expanded, response pending | "Loading output — 10 KB…"; no `<pre>` for the output |
 | C3 | C2, then the whole body arrives | the body shown; the loading line gone |
-| C4 | C2, then a body one byte short; separately a network error | "Retry"; no output `<pre>`; pressing Retry issues a second request |
+| C4 | C2, then separately: a body one byte short; a body one byte long; a network error | each: "Retry"; no output `<pre>`; pressing Retry issues a second request |
 | C5 | C2, then `404` | "Full output unavailable"; no output `<pre>` |
-| C6 | elided call (T6), expanded, the full JSON arrives | pretty-printed full input shown; the summary reads `Write(a.txt)` before and after, with project path `/p` |
-| C7 | elided call, body that is not JSON | "Retry"; no input `<pre>` |
+| C6 | elided call (T6, delivered `handle`), project path `/p`, expanded, the full JSON arrives | the `<summary>` reads `Write(a.txt)` before and after; pretty-printed full input shown |
+| C7 | elided call whose `inputElided.totalBytes` = N, a body of exactly N bytes that is not JSON | "Retry"; no input `<pre>` |
 | C8 | entry expanded with a pending call; an elided result event is then added | one request for the result's id starts with no toggle |
-| C9 | collapsed entries for T2's result and T6's call | the `<summary>` text is exactly the label; it holds no "KB", no "shortened" |
+| C9 | collapsed entries for T2's result and T6's call | each `<summary>` text is exactly the label (`Write(a.txt)`, `Tool(handle)`); it holds no "KB", no "shortened" |
+| C10 | collapse and re-expand while the first request is pending, and the first then completes; separately, chat switch, detach and unmount while pending (E14) | the first request's signal is aborted and its late body discarded; after re-expand the loading line shows, never a preview; only the second body is adopted; switch, detach and unmount abort with no later state update |
+| C11 | the WebSocket closes and reconnects, and a resume verification succeeds, while a download is pending (E15) | the same request continues; no second request; the loading line shows until the body is adopted |
+| C12 | a snapshot delivers an elided result whose call is not loaded; then a `beforeId` page delivers the call (E20) | first: one standalone "Tool result" row marked "call not loaded", which loads on expand and shows no body before; after the page: one paired entry, no duplicate row, no marker |
 
-### G — the auto-approved mark (`toolEntries`, `ChatMessages`)
+### G — the auto-approved mark
 
-| # | Events in order | Expected rows |
+G1–G8 render through `ChatMessages`; G9 and G10 run through the real
+`ChatSessionManager`.
+
+| # | Events | Expected |
 |---|---|---|
-| G1 | `tool_call` id `a`; `request_resolved` policy `toolCallId: a` | one row; expanded shows "Auto-approved"; the summary does not |
+| G1 | `tool_call` id `a`; `request_resolved` policy `toolCallId: a` | one row; its expanded body starts with `tool-auto-approved`; its `<summary>` holds no "Auto-approved"; no `auto-approved` element |
 | G2 | `request_resolved` policy `toolCallId: a`; `tool_call` id `a` | as G1 |
-| G3 | `tool_call` id `a`; `request_resolved` policy with no `toolCallId`, `tool: Bash` | two rows: the call with no mark, and "Auto-approved Bash" |
+| G3 | `tool_call` id `a`; `request_resolved` policy with no `toolCallId`, `tool: Bash` | two rows: the call with no `tool-auto-approved`, and the `auto-approved` row "Auto-approved Bash" |
 | G4 | `request_resolved` policy `toolCallId: b`, no call `b` in the events | no row |
 | G5 | `tool_call` id `a`; `request_resolved` `decidedBy: user`, outcome `allowed` | two rows: the call with no mark, and "Allowed by user" |
 | G6 | `tool_call` ids `a` and `c`; `request_resolved` policy `toolCallId: a` | `a` marked, `c` not |
+| G7 | `Bash` `tool_call` `a` whose id is in the session's task roster; `request_resolved` policy `toolCallId: a` | one `chat-task-row`; its summary keeps the description and status; its expanded body starts with `tool-auto-approved`; no `auto-approved` element |
+| G8 | `Agent` `tool_call` `w` whose id is in the worker roster; `request_resolved` policy `toolCallId: w` | one `chat-worker-row`; its summary keeps the description and status; its expanded body starts with `tool-auto-approved`; no `auto-approved` element |
+| G9 | warm: a session's driver emits `tool_call` `a` and a policy `request_resolved` `toolCallId: a`; a second client then attaches | its `chat-snapshot` holds the resolution with `toolCallId: a`; rendering that snapshot marks `a` |
+| G10 | cold: a fresh manager over the same session record, after the server stopped, replays a transcript that holds call `a` | the snapshot holds call `a` and no resolution with `decidedBy: 'policy'`; rendering it shows neither `tool-auto-approved` nor `auto-approved` |
 
 ### R — the grant's id (runtime views)
 
 | # | Resolution | Expected event |
 |---|---|---|
-| R1 | Claude, policy grant, card `toolCallId` `"toolu_1"` | `request_resolved` with `decidedBy: 'policy'`, `tool`, `toolCallId: "toolu_1"` |
+| R1 | Claude, policy grant, card `toolCallId` `"toolu_1"` | `request_resolved` with `decidedBy: 'policy'`, `tool`, `toolCallId: "toolu_1"` equal to the emitted `tool_call`'s `toolCallId` |
 | R2 | Claude, policy grant, card `toolCallId` `""` | no `toolCallId` key |
 | R3 | Claude, resolved by the user | no `toolCallId` key |
-| R4 | Codex, auto policy, card `itemId` `"item_1"` | `toolCallId: "item_1"` |
+| R4 | Codex, auto policy, card `itemId` `"item_1"` | `toolCallId: "item_1"`, equal to the `tool_call` event's `toolCallId` for the same item |
 | R5 | Codex, auto policy, card `itemId` `""` | no `toolCallId` key |
 
+### B — live batches (`boundedChatBatches.test.ts`)
+
+| # | Events | Expected |
+|---|---|---|
+| B1 | two hundred `tool_result`s of 2,046 ASCII characters each (delivered whole), published (a) within one flush tick and (b) after 125 small events | every message as sent is at most 262,144 bytes; in each of (a) and (b) some message ends before 128 events and before a turn boundary, and adding its next event would exceed 262,144 bytes; every event once and in order; each delivered result equals its source (replaces E16b) |
+| B2 | two hundred `tool_result`s of 2,000,000 × U+0001, published within one flush tick | messages of 128 and 72 events; each delivered result has `output` `''` and `outputElided.totalBytes` 2,000,000 |
+
 Hazards consulted in `docs/oracle-hazards.md`: M1 (production wiring) is
-answered by T4, T12 and V3, which run through the real manager and
+answered by T4, T12, G9, G10 and V3, which run through the real manager and
 connections rather than the pure functions alone.
 
 ## Implementation contract
 
 ### Acceptance
 
-- A1: Table T rows T1–T12 hold; T4 and T12 run through the real
-  `ChatSessionManager`, `ChatConnections` and route.
-- A2: Table C rows C1–C9 hold in component tests over a fake `fetch`.
-- A3: Table G rows G1–G6 hold, read from the rendered transcript.
+- A1: Table T rows T1–T13 hold; T4 and T12 run through the real
+  `ChatSessionManager`, `ChatConnections`, WebSocket and route.
+- A2: Table C rows C1–C12 hold through the rendered `ChatMessages`
+  transcript over a fake `fetch`.
+- A3: Table G rows G1–G8 hold, read from the rendered transcript; G9 and
+  G10 hold through the real manager.
 - A4: Table R rows R1–R5 hold, read from the events each runtime emits.
-- A5: `toolCallHandle` in `src/shared/` returns, for every case in
-  `toolCallLabel.test.ts`, the text the client showed before this change,
-  and `toolCallDetail` gives the same strings as before for delivered
-  inputs.
-- A6: The strings "Output shortened" and "Input shortened" appear nowhere
+- A5: Table H rows H1–H4 hold; `toolCallLabel.test.ts` passes unchanged.
+- A6: Table B rows B1–B2 hold.
+- A7: The strings "Output shortened" and "Input shortened" appear nowhere
   under `src/`.
-- A7: `tests/e2e/chat-auto-approve.spec.ts` passes with the mark read from
-  the expanded tool entry, and asserts that no standalone auto-approved row
-  exists for a grant that names its call.
+- A8: `tests/e2e/chat-auto-approve.spec.ts` passes with the fixture
+  enabled, reads the mark from the expanded tool entry, and asserts that no
+  `auto-approved` row exists for a grant that names its call.
 
 ### Invariants
 
 - I1: No snapshot, history page, or live `chat-events` message carries any
-  part of an output or input that is over the limit.
+  part of an output over the limit, or any part of an input over the limit
+  except its handle text of at most 256 serialized bytes.
 - I2: A payload at or under the limit is delivered byte-identical to the
   stored one, and expanding it makes no request.
 - I3: The expanded entry never shows a partial payload: it shows the whole
@@ -284,12 +432,13 @@ connections rather than the pure functions alone.
   unchanged.
 - I5: A policy grant with no tool call id still draws its own row.
 - I6: Approval requests are delivered whole.
+- I7: Background-task and worker roster rows keep their summaries.
 
 ### Scope
 
 - `src/server/chat/toolOutputElision.ts`
-- `src/server/chat/provider/claudeRuntime.ts`
 - `src/server/chat/provider/claudeRuntimeViews.ts`
+- `src/server/chat/provider/claudeRuntime.ts`
 - `src/server/chat/provider/codexRuntime.ts`
 - `src/shared/chat.ts`
 - `src/shared/toolCallHandle.ts`
@@ -298,19 +447,36 @@ connections rather than the pure functions alone.
 - `src/client/__tests__/**`
 - `src/shared/__tests__/**`
 - `tests/e2e/chat-auto-approve.spec.ts`
-- `openspec/changes/bounded-chat-snapshot/**`
+- `docs/recovery-matrix.md`
 - `AGENTS.md`
+- `openspec/changes/quiet-tool-rows/**`
+- `openspec/changes/archive/**` (this change's archive only)
+- `openspec/specs/chat-sessions/spec.md` (the archive's sync only)
 
 ### Verification
 
-- V1: Tables T, C, G and R are committed verbatim as table-driven tests
-  and pass.
-- V2: The tests that pinned the replaced `bounded-chat-snapshot` rows (E2–
-  E4, E7, E13, E22–E24, E27) are updated or removed in the commit that
-  changes the behaviour, and no test asserts a prefix preview.
-- V3: `bun run check` passes on the clean committed tree, and
-  `bun run build` then `bun run test:e2e tests/e2e/chat-auto-approve.spec.ts`
-  passes.
+- V1: Tables T, H, C, G, R and B are committed verbatim as table-driven
+  tests and pass.
+- V2: Every test that pinned a replaced `bounded-chat-snapshot` oracle is
+  rewritten or removed in the implementation pull request: the prefix
+  assertions of E2–E4 and E7 (the test "E1–E4, E7–E8: …"), E13, E14, E15,
+  E16b, E20, E22–E24, the elided attach and page of "E22, E25, E26
+  wiring: …", the preview checks of "OW4, E6, E9: …", the live "E22, E25
+  live: …" test, and E27. The rewritten E14, E15 and E20 checks keep
+  their fault cases (C10–C12). No test asserts a prefix preview.
+- V3: `bun run check` passes on the clean committed tree. In a disposable
+  checkout with its own `HOME`, database and a spare port, `bun run build`
+  then
+  `NODE_ENV=development KAWAI_CHAT_FIXTURE=1 E2E_PORT=<port> bunx playwright test tests/e2e/chat-auto-approve.spec.ts --workers=1 --reporter=list`
+  passes, and the list shows the auto-approve test as passed, not skipped.
+  Never `bun run test:e2e` against the live server.
+- V4: The `docs/recovery-matrix.md` row "Full tool output download is
+  interrupted" states the new fallback (no part of the body; Retry or
+  "Full output unavailable") and cites the rewritten test titles;
+  `recoveryMatrix.test.ts` passes.
+- V5: The archive in the implementation pull request leaves
+  `scripts/__tests__/specCoverageGuard.test.ts` passing, with every
+  scenario of this change's delta covered.
 
 ### Excluded
 
@@ -319,3 +485,4 @@ connections rather than the pure functions alone.
 - X3: No change to the limit, the window budget, the batch cap, or the
   route.
 - X4: No cache of downloaded payloads.
+- X5: No storage of policy grants.

@@ -33,7 +33,9 @@ whole when the row is expanded.
 - A tool use granted by the approval policy is marked inside its own
   expanded row instead of by a separate "Auto-approved <tool>" row. The
   policy resolution event carries the tool call id that links the two. A
-  resolution with no tool call id keeps the separate row.
+  resolution with no tool call id keeps the separate row. A tool use drawn
+  as a background-task or worker row carries the mark in that row's
+  expanded body and keeps its lifecycle summary.
 - Rows of manual sessions ("Approval · …", "Allowed by user", "Denied by
   user") do not change.
 
@@ -47,30 +49,41 @@ None.
 
 - `chat-sessions`: the collapsed tool entry carries no notes; large tool
   outputs and inputs are withheld from delivered events instead of trimmed;
-  the full-payload route's client rules no longer keep a preview; a
+  the full-payload route's client rules no longer keep a preview; the live
+  batch scenarios are recalibrated to payloads that are still delivered; a
   policy-granted tool use is marked on its tool entry.
 
 ## Impact
 
-- **Depends on `bounded-chat-snapshot`.** Three of the modified
-  requirements ("Large tool outputs are elided from delivered events",
-  "Large tool call inputs are elided from delivered events", "The full tool
-  output is served byte for byte") exist only in that change's delta. Its
-  code is on master and its change is still open. This change's delta
-  modifies them, so it archives after `bounded-chat-snapshot` does, or is
-  folded into that change before it archives. Oracle rows E2–E4, E7, E13,
-  E22, E23 and E27 of that change describe the prefix preview and are
-  replaced by this change's tables.
+- **Order.** Three of the modified requirements ("Large tool outputs are
+  elided from delivered events", "Large tool call inputs are elided from
+  delivered events", "The full tool output is served byte for byte") and a
+  fourth ("Live chat event batches are bounded in size") exist only in the
+  `bounded-chat-snapshot` delta. That change archives first, with its code
+  and tests as they are on master. This change's code then lands in one
+  pull request with its tests, its `@covers` annotations and this change's
+  archive, so the coverage guard never sees a main-spec scenario that no
+  honest test can cover (design, Migration Plan).
+- **Peer change `fast-chat-switching`.** Its delta requires a 65,536-byte
+  output prefix that the expanded entry keeps until the whole body arrives.
+  The owner's decision (no trimmed payloads) supersedes that requirement;
+  its owner is asked to amend its delta to match (design, D6).
 - Server: `src/server/chat/toolOutputElision.ts`, the policy resolution in
-  `src/server/chat/provider/claudeRuntime.ts`, `claudeRuntimeViews.ts` and
-  `codexRuntime.ts`.
+  `src/server/chat/provider/claudeRuntimeViews.ts` and `codexRuntime.ts`.
 - Shared: `src/shared/chat.ts` (event fields), a new
-  `src/shared/toolCallHandle.ts` holding the handle rules now in
+  `src/shared/toolCallHandle.ts` holding the raw handle rules now in
   `src/client/components/chat/toolCallLabel.ts`.
-- Client: `ChatMessages.tsx`, `ToolResultCard.tsx`, `transcriptLayout.ts`.
-- Tests: `toolOutputElision.test.ts`, `chatToolOutputDownload.test.tsx`,
-  `chatComponents.test.tsx`, `toolCallLabel.test.ts`,
-  `boundedChatProduction.test.ts`, `tests/e2e/chat-auto-approve.spec.ts`.
-- Docs: the chat-history-window bullet in `AGENTS.md`.
+- Client: `ChatMessages.tsx`, `ToolResultCard.tsx`, `transcriptLayout.ts`,
+  `ChatTaskRow.tsx`, `ChatWorkerRow.tsx`, `toolCallLabel.ts`.
+- Tests: `toolOutputElision.test.ts`, `boundedChatProduction.test.ts`,
+  `boundedChatBatches.test.ts`, `chatToolOutputDownload.test.tsx`,
+  `chatComponents.test.tsx`, `chatQuestionAutoAnswerClient.test.tsx`,
+  `chatTranscriptRows.test.tsx`, `toolCallLabel.test.ts`, the runtime
+  policy-grant tests, a new `src/shared/__tests__/toolCallHandle.test.ts`,
+  and `tests/e2e/chat-auto-approve.spec.ts`.
+- Docs: the chat-history-window bullet in `AGENTS.md` and the "Full tool
+  output download is interrupted" row of `docs/recovery-matrix.md`.
 - No database change, no new route, no new WebSocket message. Stored
-  history, search, and what the agent receives are unchanged.
+  history, search, and what the agent receives are unchanged. A policy
+  grant's mark lives as long as today's "Auto-approved" row: while the
+  server holds the session's live events, and not after a restart.
