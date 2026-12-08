@@ -1,5 +1,7 @@
 // Image submission uses the same connection-level terminal answer owner as
 // plan-context sends. A disconnected request is unconfirmed, never replayed.
+// Text `when-idle` sends (chat-held-messages D1, H10) settle here too: their
+// correlated refusal brings the submitted text back into the draft.
 import type { ChatSendDelivery, SendClientMessage, ServerMessage } from '@shared/types'
 import { isChatImageId, type ChatImage } from '@shared/chatImages'
 import { useChatStore } from './chatStore'
@@ -62,8 +64,36 @@ export async function submitImageDraft(input: {
   }
 }
 
+/**
+ * Unanswered text `when-idle` sends by requestId (chat-held-messages D1). The
+ * composer clears on submit; a refusal holds nothing on the server, so the
+ * text returns to the draft, appended below anything typed since (D8's rule),
+ * never replacing it. An acceptance, held or sent, forgets the entry. A
+ * dropped connection forgets every entry: like any plain send, nothing is
+ * restored or resent.
+ */
+const queuedTextSends = new Map<string, { sessionId: string; text: string }>()
+
+/** Correlate one text `when-idle` send; returns the requestId to send with it. */
+export function trackQueuedTextSend(sessionId: string, text: string): string {
+  const requestId = crypto.randomUUID()
+  queuedTextSends.set(requestId, { sessionId, text })
+  return requestId
+}
+
+function consumeQueuedTextAnswer(message: Extract<ServerMessage, { type: 'chat-send-result' | 'error' }>): boolean {
+  const pending = message.requestId === undefined ? undefined : queuedTextSends.get(message.requestId)
+  if (!pending || pending.sessionId !== message.sessionId) return false
+  queuedTextSends.delete(message.requestId!)
+  if (message.type === 'error') {
+    useChatStore.getState().restoreHeld(pending.sessionId, [{ id: message.requestId!, text: pending.text, images: [], createdAt: '' }])
+  }
+  return true
+}
+
 export function consumeImageSendAnswer(message: ServerMessage): boolean {
   if ((message.type !== 'chat-send-result' && message.type !== 'error') || !message.requestId) return false
+  if (consumeQueuedTextAnswer(message)) return true
   const state = useChatImageDrafts.getState()
   const pending = state.attempts[message.requestId]
   if (!pending || pending.sessionId !== message.sessionId || pending.state === 'refused') return false
@@ -81,6 +111,7 @@ export function consumeImageSendAnswer(message: ServerMessage): boolean {
 }
 
 export function markImageSendsUnconfirmed(): void {
+  queuedTextSends.clear()
   const state = useChatImageDrafts.getState()
   for (const pending of Object.values(state.attempts)) {
     if (pending.state === 'awaiting-result') state.attempt({ ...pending, state: 'unconfirmed' })

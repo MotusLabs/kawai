@@ -147,7 +147,7 @@ describe('ChatSurface host lifecycle', () => {
     expect(renderer!.root.findAllByProps({ 'data-testid': 'chat-reset-unsupported' })).toHaveLength(0)
     type('ordinary message')
     submit()
-    expect(of('chat-send')).toEqual([{ type: 'chat-send', sessionId: 'chat-a', text: 'ordinary message', delivery: 'when-idle' }])
+    expect(of('chat-send')).toEqual([{ type: 'chat-send', sessionId: 'chat-a', text: 'ordinary message', delivery: 'when-idle', requestId: expect.any(String) }])
   })
 })
 
@@ -366,7 +366,7 @@ describe('ChatSurface host parity', () => {
     expect(useChatStore.getState().drafts['chat-a']).toBeUndefined()
     expect(renderer!.root.findAllByType('textarea').map(node => node.props.value)).toEqual(['', ''])
     expect(sent.filter(message => message.type === 'chat-send'))
-      .toEqual([{ type: 'chat-send', sessionId: 'chat-a', text: 'shared draft text', delivery: 'when-idle' }])
+      .toEqual([{ type: 'chat-send', sessionId: 'chat-a', text: 'shared draft text', delivery: 'when-idle', requestId: expect.any(String) }])
   })
 
   test('showStrips={false} drops the surface strips; the default renders them once', () => {

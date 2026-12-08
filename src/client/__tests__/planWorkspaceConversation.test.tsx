@@ -471,7 +471,7 @@ describe('PlanWorkspaceConversation captured scope (§6.3)', () => {
     expect(unscoped.has('composer-scope-unscoped')).toBe(true)
     type(unscoped, 'hello')
     submit(unscoped)
-    expect(sends(unscoped)[0]).toEqual({ type: 'chat-send', sessionId: 's-a', text: 'hello', delivery: 'when-idle' })
+    expect(sends(unscoped)[0]).toEqual({ type: 'chat-send', sessionId: 's-a', text: 'hello', delivery: 'when-idle', requestId: expect.any(String) })
     // A plan open with a displayed version: the capture happens when the draft
     // first becomes nonempty, and the send carries the envelope.
     const panel = boundPanel()

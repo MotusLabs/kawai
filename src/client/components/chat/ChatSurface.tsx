@@ -65,7 +65,7 @@ import { agentLabelOf } from './transcriptLayout'
 import { useHistoryAnchor } from './useHistoryAnchor'
 import { useRevealRow } from './useRevealRow'
 import { useChatImageDrafts } from '../../stores/chatImageDrafts'
-import { submitImageDraft } from '../../stores/chatImageSends'
+import { submitImageDraft, trackQueuedTextSend } from '../../stores/chatImageSends'
 
 const EMPTY = emptyTranscript()
 /** Stable empty list so an absent directory never re-renders (getSnapshot caching). */
@@ -231,14 +231,18 @@ export default function ChatSurface({
     // refusal, which restores text and attachment. Entries are keyed by the
     // requestId, so rapid sends stay independent.
     const scope = onSubmitContext?.() ?? null
-    const requestId = scope ? crypto.randomUUID() : undefined
+    // A text `when-idle` send is correlated too (chat-held-messages D1): its
+    // refusal returns the text to the draft (chatImageSends). Delivery-less
+    // and `now` sends keep today's frame.
+    const requestId = scope ? crypto.randomUUID() : delivery === 'when-idle' ? trackQueuedTextSend(session.id, trimmed) : undefined
     // The entry starts LIVE (ineligible): recovery (pendingSendRecovery)
     // cannot pull it back through the composer's post-submit clear — only a
     // connection drop makes an outstanding entry recoverable.
     if (scope) pendingContextSends.set(requestId!, { sessionId: session.id, text: trimmed, scope, eligible: false })
     sendMessage({
       type: 'chat-send', sessionId: session.id, text: trimmed,
-      ...(scope ? { workspaceContext: scope.envelope, requestId } : {}),
+      ...(scope ? { workspaceContext: scope.envelope } : {}),
+      ...(requestId ? { requestId } : {}),
       delivery,
     })
   }

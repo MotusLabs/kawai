@@ -9,6 +9,7 @@ import { useChatStore } from '../stores/chatStore'
 import { useChatImageDrafts } from '../stores/chatImageDrafts'
 import { submitImageDraft } from '../stores/chatImageSends'
 import { handleChatMessage } from '../protocol/chatMessages'
+import { handleError } from '../protocol/serverMessages'
 
 const COMMANDS: ChatCommandState = {
   status: 'ready',
@@ -24,6 +25,8 @@ const textOf = (node: ReactTestInstance): string =>
   node.children.map(child => typeof child === 'string' ? child : textOf(child)).join('')
 const buttons = (root: ReactTestInstance) => root.findAllByType('button').map(textOf).map(text => text.trim())
 const route = (message: ServerMessage) => handleChatMessage(message as Extract<ServerMessage, { type: `chat-${string}` }>, {} as never)
+/** An `error` frame through the router's own error handler (the connection consumer). */
+const routeError = (message: Extract<ServerMessage, { type: 'error' }>) => handleError(message, { setTransientError: () => {} } as never)
 
 let renderer: TestRenderer.ReactTestRenderer | undefined
 beforeEach(() => {
@@ -203,5 +206,52 @@ describe('returned entries (D8)', () => {
     expect(useChatImageDrafts.getState().drafts['chat-1']!.map(image => image.uploaded?.id)).toEqual([1, 2, 3, 4].map(n => imageRef(n).id))
     expect(useChatImageDrafts.getState().errors['chat-1']).toBe('1 returned image was not restored: a message holds at most four images.')
     expect(useChatStore.getState().drafts['chat-1']).toBe('one\n\ntwo')
+  })
+})
+
+describe('a refused Queue send keeps its text (D1, H10)', () => {
+  const requestIdOf = (sent: ClientMessage[], text: string) =>
+    (sent.find(m => m.type === 'chat-send' && m.text === text) as Extract<ClientMessage, { type: 'chat-send' }>).requestId
+
+  // @covers: chat-sessions › Held messages carry their images › A refused hold keeps the draft
+  test('a correlated refusal of a text Queue send returns its text to the draft, below edits typed since', () => {
+    const h = render('working')
+    h.type('queued text'); h.submit()
+    const requestId = requestIdOf(h.sent, 'queued text')
+    expect(typeof requestId).toBe('string')
+    // The composer cleared on submit; the human types on.
+    expect(useChatStore.getState().drafts['chat-1'] ?? '').toBe('')
+    h.type('newer edit')
+    routeError({ type: 'error', message: 'This chat is archived. Restore it to continue.', sessionId: 'chat-1', requestId })
+    expect(useChatStore.getState().drafts['chat-1']).toBe('newer edit\n\nqueued text')
+    // The answer is consumed once: a repeat changes nothing.
+    routeError({ type: 'error', message: 'This chat is archived. Restore it to continue.', sessionId: 'chat-1', requestId })
+    expect(useChatStore.getState().drafts['chat-1']).toBe('newer edit\n\nqueued text')
+  })
+
+  test('a correlated refusal of an Enter send into an empty draft restores the text alone', () => {
+    const h = render('working')
+    h.type('enter text'); h.key('Enter')
+    routeError({ type: 'error', message: 'refused', sessionId: 'chat-1', requestId: requestIdOf(h.sent, 'enter text') })
+    expect(useChatStore.getState().drafts['chat-1']).toBe('enter text')
+  })
+
+  test('an accepted Queue send settles its entry: a later error with its id, or an uncorrelated one, restores nothing', () => {
+    const h = render('working')
+    h.type('held text'); h.submit()
+    const requestId = requestIdOf(h.sent, 'held text')
+    route({ type: 'chat-send-result', sessionId: 'chat-1', requestId: requestId!, accepted: true, held: true })
+    routeError({ type: 'error', message: 'late', sessionId: 'chat-1', requestId })
+    h.type('other'); h.submit()
+    const other = requestIdOf(h.sent, 'other')
+    routeError({ type: 'error', message: 'wrong session', sessionId: 'chat-2', requestId: other })
+    routeError({ type: 'error', message: 'no id', sessionId: 'chat-1' })
+    expect(useChatStore.getState().drafts['chat-1'] ?? '').toBe('')
+  })
+
+  test('Send now keeps its uncorrelated frame', () => {
+    const h = render('working')
+    h.type('now text'); h.click('Send now')
+    expect(h.sent.filter(m => m.type === 'chat-send')).toEqual([{ type: 'chat-send', sessionId: 'chat-1', text: 'now text', delivery: 'now' }])
   })
 })

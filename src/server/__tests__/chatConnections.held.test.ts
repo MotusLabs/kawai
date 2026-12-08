@@ -71,6 +71,24 @@ describe('hold and release', () => {
   })
 })
 
+describe('a refused when-idle text send (D1, H10)', () => {
+  test('a when-idle text send to a chat archived meanwhile is answered with the correlated refusal and holds nothing', async () => {
+    h = await heldHarness()
+    const tab = peer()
+    await h.attach(tab)
+    await h.openTurn(tab, 'first')
+    expect(h.manager.archive(h.sessionId)).toEqual({ ok: true })
+    const before = tab.sent.length
+    await h.send(tab, 'queued text', { delivery: 'when-idle', requestId: 'q-archived' })
+    const answers = tab.sent.slice(before).filter(message => message.type === 'error' || message.type === 'chat-send-result')
+    expect(answers).toHaveLength(1)
+    expect(answers[0]).toMatchObject({ type: 'error', sessionId: h.sessionId, requestId: 'q-archived' })
+    expect(h.manager.held.list(h.sessionId)).toEqual([])
+    await settle(60)
+    expect(h.admitted()).toEqual(['first'])
+  })
+})
+
 describe('Stop', () => {
   // @covers: chat-sessions › Stop returns held messages to the composer › Stop with two held messages
   test('Stop returns every held entry in order to the stopping connection only, sends none, and broadcasts an empty list', async () => {
