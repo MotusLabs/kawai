@@ -16,13 +16,24 @@ concurrency:
 # pull request whose CI already ran those on the merge result, so it runs only
 # what pull requests skip: the coverage pass and its artifact
 # (ci-push-coverage-only).
+#
+# A docs-only pull request (the `changes` job) runs what the pre-commit hook
+# runs for a docs-only commit: lint, type check, and the unit tests whose
+# `@reads` header names a changed path, instead of the whole unit suite, the
+# dependency scan, and the build (ci-docs-only-tests). The job still reports,
+# so the quality-gates check is never missing. A failed or cancelled
+# classification runs the full job.
 jobs:
   ci:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # Depth 2 keeps the merge commit's base parent for the docs-only diff.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 2
 
       - uses: ./.github/actions/setup-bun
 
@@ -30,6 +41,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Dependency risk scan
+        if: needs.changes.outputs.docs_only != 'true'
         run: bun run deps:risk:ci
 
       - name: Lint
@@ -40,9 +52,17 @@ jobs:
 
       # test:ci also covers the isolated files the coverage run skips.
       - name: Test
+        if: needs.changes.outputs.docs_only != 'true'
         run: bun run test:ci
 
+      # HEAD is the PR's merge commit and HEAD^1 its base; the script refuses
+      # a range that is not docs-only.
+      - name: Test (docs-only, declared readers)
+        if: needs.changes.outputs.docs_only == 'true'
+        run: bun scripts/ci-docs-tests.ts HEAD^1 HEAD
+
       - name: Build
+        if: needs.changes.outputs.docs_only != 'true'
         run: bun run build
 
   # Pushes only. The upload keeps always() so a failed pass still leaves its
@@ -71,8 +91,8 @@ jobs:
           retention-days: 7
 
   # Pull requests whose every changed path is documentation (the same rule the
-  # pre-commit hook uses, scripts/docs-only-changes.sh) skip e2e: the suite
-  # cannot be affected by them, and its slow serial run only adds noise.
+  # pre-commit hook uses, scripts/docs-only-changes.sh) skip e2e and run only
+  # their declared unit readers in `ci`: the rest cannot be affected by them.
   # Pushes to master/main skip e2e: their pull request ran it.
   changes:
     if: github.event_name == 'pull_request'

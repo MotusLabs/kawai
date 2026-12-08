@@ -2,10 +2,13 @@
 // ci-push-coverage-only) runs the quality gates and e2e on pull requests
 // only, with the unit suite once and no coverage pass; a push to master runs
 // only the coverage job, whose upload survives a failed pass and expires after
-// 7 days. The release build's platform artifacts expire after 1 day, and the
-// runner probe targets local-k8s. The release and tag jobs run on hosted
-// runners, and one release job builds the frontend once and cross-compiles
-// all four platforms. Reads the workflow files as YAML; spawns nothing.
+// 7 days. A docs-only pull request's quality-gates job (ci-docs-only-tests)
+// runs lint, the type check and the declared readers instead of the suite and
+// the build, and a failed classification runs the full job. The release
+// build's platform artifacts expire after 1 day, and the runner probe targets
+// local-k8s. The release and tag jobs run on hosted runners, and one release
+// job builds the frontend once and cross-compiles all four platforms. Reads
+// the workflow files as YAML; spawns nothing.
 // @reads: .github/workflows/ci.yml, .github/workflows/release.yml, .github/workflows/local-runner-test.yml, .github/workflows/create-release-tag.yml
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
@@ -37,16 +40,45 @@ function stepsRunning(jobs: Record<string, Job>, command: string): Array<{ job: 
   )
 }
 
+const DOCS_ONLY = "needs.changes.outputs.docs_only == 'true'"
+const NOT_DOCS_ONLY = "needs.changes.outputs.docs_only != 'true'"
+const DOCS_STEP = 'Test (docs-only, declared readers)'
+
 describe('CI on pull requests', () => {
   // @covers: github-workflows › Pull-request CI runs the unit suite once › Pull request
   test('the quality-gates job runs on pull requests only, with the unit suite once and no coverage pass', () => {
     const jobs = workflowJobs('.github/workflows/ci.yml')
-    expect(jobs.ci.if).toBe(PR_ONLY)
+    expect(jobs.ci.if).toContain(PR_ONLY)
     const suite = stepsRunning(jobs, 'bun run test:ci')
     expect(suite).toHaveLength(1)
     expect(suite[0].job).toBe('ci')
-    expect(suite[0].step).not.toHaveProperty('if')
+    expect(suite[0].step.if).toBe(NOT_DOCS_ONLY)
     expect(stepsRunning({ ci: jobs.ci }, 'test:coverage')).toEqual([])
+  })
+
+  // @covers: github-workflows › Pull-request CI runs the unit suite once › Documentation-only pull request
+  test('a docs-only pull request runs lint, the type check and the declared readers, and skips the suite and build', () => {
+    const ci = workflowJobs('.github/workflows/ci.yml').ci
+    expect(stepNamed(ci, 'Lint')).not.toHaveProperty('if')
+    expect(stepNamed(ci, 'Type check')).not.toHaveProperty('if')
+    const docs = stepNamed(ci, DOCS_STEP)
+    expect(docs.if).toBe(DOCS_ONLY)
+    expect(docs.run).toBe('bun scripts/ci-docs-tests.ts HEAD^1 HEAD')
+    for (const name of ['Dependency risk scan', 'Test', 'Build']) expect(stepNamed(ci, name).if, name).toBe(NOT_DOCS_ONLY)
+    // The docs-only range is the merge commit against its base parent.
+    expect((ci.steps[0].with as Record<string, unknown>)['fetch-depth']).toBe(2)
+  })
+
+  // @covers: github-workflows › Pull-request CI runs the unit suite once › Classification fails
+  test('a failed or cancelled classification still runs the full quality-gates job', () => {
+    const ci = workflowJobs('.github/workflows/ci.yml').ci as Job & { needs?: unknown }
+    expect(ci.needs).toBe('changes')
+    // !cancelled() keeps the job when `changes` failed; its empty output then
+    // fails the docs-only test, so the full steps run and the docs step does not.
+    expect(ci.if).toContain('!cancelled()')
+    expect(stepNamed(ci, 'Test').if).toBe(NOT_DOCS_ONLY)
+    expect(stepNamed(ci, 'Build').if).toBe(NOT_DOCS_ONLY)
+    expect(stepNamed(ci, DOCS_STEP).if).toBe(DOCS_ONLY)
   })
 
   test('the e2e job runs on pull requests only', () => {
