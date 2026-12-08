@@ -116,7 +116,6 @@ test('E13 + Phase 2: the morning summary fills each bucket, an accepted result i
     await expect(await items('capacityWaits')).toContainText(['at capacity'])
     await expect(bucket('capacityWaits').getByTestId('summary-runtime-only')).toContainText('Runtime only')
     await expect(await items('approvals')).toHaveCount(1)
-    // The fixture writes no CLI transcript, so its own delivered mail also lands uncertain.
     await expect((await items('uncertainDeliveries')).first()).toContainText('Delivery uncertain')
     await expect(await items('finishedTurnsWithoutResult')).toContainText(['finished with no result'])
     // A finished turn is never a completion: the result belongs to the other bucket.

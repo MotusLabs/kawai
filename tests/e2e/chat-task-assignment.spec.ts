@@ -103,9 +103,7 @@ test('E01/E02: create and assign reaches one member; a refusal keeps the form; a
     const outstanding = page.getByTestId('task-outstanding-assignment')
     await expect(outstanding).toContainText('group devs', { timeout: 20_000 })
     await page.screenshot({ path: info.outputPath('create-and-assign.png') })
-    // The task names its owner once claimed. The browser fixture confirms no
-    // receipt, so the assignment settles at `uncertain` — its own name, with
-    // the claimant still recorded.
+    // The task names its owner once claimed or delivered, with the claimant recorded.
     await expect(outstanding).toContainText(/claimed|delivered|uncertain/, { timeout: 20_000 })
     await expect(outstanding).toContainText('claimed by Browser developer')
     // The instruction row lives in the taker's chat: switch to the member the
@@ -222,8 +220,7 @@ test('E03: worktree-targeted subtasks reach only matching members and create no 
       await panel.getByLabel('Assignment group').selectOption('devs')
       await panel.getByLabel('Assignment instruction').fill(`Build ${title} here`)
       await panel.getByTestId('task-create-assign-button').click()
-      // The created subtask's detail shows its assignment (the fixture's
-      // unconfirmed receipts may already have settled it to `uncertain`).
+      // The created subtask's detail shows its assignment.
       await expect(page.getByTestId('task-outstanding-assignment')).toContainText('group devs', { timeout: 15_000 })
     }
     await subtask('API endpoints', apiRoot)

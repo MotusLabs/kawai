@@ -153,12 +153,11 @@ test('group picker, badge, peer replay and mailbox controls', async ({ page }, i
     await panel.locator(`[data-message-id="${seeded.dead}"]`).getByRole('button', { name: 'Discard' }).click()
     await expect(panel.locator(`[data-message-id="${seeded.dead}"]`)).toHaveCount(0)
     await panel.locator(`[data-message-id="${seeded.held}"]`).getByRole('button', { name: 'Retry' }).click()
-    await panel.locator(`[data-message-id="${seeded.held}"]`).getByTestId('mailbox-row-toggle').click()
-    await expect(panel.locator(`[data-message-id="${seeded.held}"]`)).toContainText('receipt-unconfirmed-after-delivery')
+    await expect(panel.locator(`[data-message-id="${seeded.held}"]`)).toHaveCount(0, { timeout: 15_000 })
     // Back to the chat through its navigator row (there is no close button
-    // on the Team page; the selection leaves the route). The SDK-free
-    // fixture writes no CLI transcript: even after retry, the unconfirmed
-    // receipt replays in the transcript with its possible-duplicate notice.
+    // on the Team page; the selection leaves the route). Retrying re-delivers
+    // the held mail with its possible-duplicate notice, confirms its receipt
+    // against the fixture transcript, and clears the row from the Mailbox.
     await openSession(page, dev)
     await expect(page.getByTestId('chat-view')).toBeVisible()
     await expect(page.locator('[data-chat-role="peer"]').filter({ hasText: 'Held browser mail' })).toContainText('Possible duplicate')
@@ -267,8 +266,8 @@ test('waiting reasons: starting agent, expandable blockers, dead-letter labels, 
 
 // Task results and handoffs (task-results-handoffs 8.4). Fixture agents
 // cannot call task_submit_result, so each result is seeded through the
-// server's own store and the task view reopened; the fixture confirms no
-// receipts, so delivered instructions settle Uncertain (still outstanding).
+// server's own store and the task view reopened; delivered instructions settle
+// Delivered (still outstanding).
 // Headless coverage (taskResultsE07/E08/E10) adds what a browser cannot
 // drive: a contributor's refused accept, findings, and a restart.
 test('E07: a result, a review queued behind the developer, and release and hand off to one reviewer', async ({ page }, info) => {

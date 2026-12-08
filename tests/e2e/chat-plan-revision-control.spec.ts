@@ -28,10 +28,8 @@ const isolatedDb = (): string => {
 /**
  * The spawned dev holding the walk-api task, once it has claimed the
  * instruction — a pause withdraws an unclaimed one instead of asking its
- * holder (D6). The fixture writes no CLI transcript, so a pushed instruction
- * settles `uncertain` rather than `delivered`; either is claimed. Scoped to
- * this spec's own team: CI's one-server run shares the database across
- * walkthrough teams.
+ * holder (D6). Scoped to this spec's own team: CI's one-server run shares the
+ * database across walkthrough teams.
  */
 async function claimedHolder(root: string, deadline: number): Promise<{ holder: string; taskId: string }> {
   const script = `
@@ -66,12 +64,9 @@ async function claimedHolder(root: string, deadline: number): Promise<{ holder: 
 }
 
 /**
- * The pause mail's receipt, standing in for the CLI transcript the fixture
- * never writes: once the mail was pushed and settled `uncertain` (receipt
- * unconfirmed), mark it delivered — the same late-receipt transition the
- * server makes when the transcript shows the message (`markDelivered` takes
- * `claimed` or `uncertain`). Without it the target stays Pausing on
- * `awaiting-delivery`, as it would for a holder that never received the mail.
+ * Wait for the pause mail's receipt to settle `delivered` (and if an uncertain
+ * fallback ever occurs, record the late receipt via `markDelivered`). Without a
+ * delivered receipt the target stays Pausing on `awaiting-delivery`.
  */
 function settlePauseReceipt(root: string): string {
   const script = `
