@@ -44,7 +44,7 @@ import type {
   ChatHeldMessage,
 } from '../../shared/chat'
 import { EXHAUSTING_REASONS, turnSucceeded } from '../../shared/chat'
-import { HeldMessages, HeldRelease, publicHeld, type HeldEntry, type HeldResult } from './heldMessages'
+import { HeldMessages, HeldRelease, publicHeld, type HeldEntry, type HeldPrepared, type HeldResult } from './heldMessages'
 import type {
   ChatNameSource,
   ChatSendDelivery,
@@ -1902,7 +1902,7 @@ export class ChatSessionManager {
     pendingRequest: sessionId => this.getPendingRequests(sessionId).length > 0,
     claimed: sessionId => this.teamMail.hasClaims(sessionId),
     urgentAhead: (sessionId, releaseTurn) => this.teamMail.urgentAhead(sessionId, releaseTurn),
-    send: (sessionId, entry) => this.releaseHeld(sessionId, entry),
+    prepare: (sessionId, entry) => this.prepareHeld(sessionId, entry),
     refused: (sessionId, entry, error) => this.heldRefused(sessionId, entry, error),
     onError: error => logger.warn('chat_held_release_read_failed', { error: error instanceof Error ? error.message : String(error) }),
   })
@@ -2201,10 +2201,12 @@ export class ChatSessionManager {
   }
 
   /**
-   * Hand one released entry to the agent (D3): the same start guard and
-   * driver path a send takes, with the images stored when it was held.
+   * Make the driver ready for one released entry (D3): the same start guard
+   * and driver path a send takes, while the entry stays listed. The returned
+   * handoff calls the driver in its first synchronous step, with the images
+   * stored when the entry was held.
    */
-  private async releaseHeld(sessionId: string, entry: HeldEntry): Promise<ChatActionResult> {
+  private async prepareHeld(sessionId: string, entry: HeldEntry): Promise<HeldPrepared> {
     const record = this.records.get(sessionId)
     if (!record) return { ok: false, error: 'This chat was killed; nothing was sent.' }
     const blocked = this.startBlocker(record)
@@ -2216,10 +2218,16 @@ export class ChatSessionManager {
       return { ok: false, error: sdkLoadError(error) }
     }
     if (!driver) return { ok: false, error: 'This chat was killed; nothing was sent.' }
-    const sent = await this.sendDriverText(driver, entry.text, undefined, entry.images.length ? entry.images : undefined)
-    if (!sent.ok) return { ok: false, error: sent.error }
-    this.touch(sessionId)
-    return { ok: true }
+    const ready = driver
+    return {
+      ok: true,
+      handOver: async () => {
+        const sent = await this.sendDriverText(ready, entry.text, undefined, entry.images.length ? entry.images : undefined)
+        if (!sent.ok) return { ok: false, error: sent.error }
+        this.touch(sessionId)
+        return { ok: true }
+      },
+    }
   }
 
   /** A released entry the agent did not take: the refusal and its full text stay visible (D3). */

@@ -78,7 +78,7 @@ describe('HeldMessages', () => {
     const { held, flips } = setup()
     held.hold('s1', 'one')
     expect(held.beginRelease('s1')).toBe(true)
-    expect(held.shift('s1')?.text).toBe('one')
+    expect(held.removeHead('s1', held.peek('s1')!.id)?.text).toBe('one')
     expect(held.list('s1')).toEqual([])
     expect(held.holdsInput('s1')).toBe(true)
     flips.length = 0
@@ -96,15 +96,21 @@ describe('HeldMessages', () => {
     expect(held.beginRelease('s1')).toBe(true)
   })
 
-  test('shift publishes the remaining list and returns undefined when empty', () => {
+  test('removeHead removes only the named first entry, publishes the remaining list, and returns undefined otherwise', () => {
     const { held, published } = setup()
-    held.hold('s1', 'one')
-    held.hold('s1', 'two')
+    const one = held.hold('s1', 'one')
+    const two = held.hold('s1', 'two')
     published.length = 0
-    expect(held.shift('s1')?.text).toBe('one')
+    expect(held.peek('s1')?.id).toBe(one.id)
+    // An id that is not first (or no longer listed) removes nothing.
+    expect(held.removeHead('s1', two.id)).toBeUndefined()
+    expect(published).toEqual([])
+    expect(held.removeHead('s1', one.id)?.text).toBe('one')
     expect(published.map(row => texts(row.held))).toEqual([['two']])
-    expect(held.shift('s1')?.text).toBe('two')
-    expect(held.shift('s1')).toBeUndefined()
+    expect(held.removeHead('s1', one.id)).toBeUndefined()
+    expect(held.removeHead('s1', two.id)?.text).toBe('two')
+    expect(held.peek('s1')).toBeUndefined()
+    expect(held.removeHead('s1', two.id)).toBeUndefined()
   })
 
   test('the public form carries image descriptors without bytes or paths', () => {

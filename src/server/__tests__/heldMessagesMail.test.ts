@@ -227,6 +227,66 @@ describe('the release and urgent direct mail (A12)', () => {
     expect(admittedAt('HELD-ONE')[0]!).toBeGreaterThan(admittedAt('A12 deliverable urgent')[0]!)
   })
 
+  /** Enqueue urgent direct mail for the session; the dispatcher runs on its own. */
+  const urgent = (body: string) => {
+    store().enqueue({
+      teamId: teamId(), toKind: 'session', toId: h!.sessionId, fromSession: null, fromGroup: null,
+      originPath: h!.dir, priority: 'urgent', body,
+    })
+    h!.manager.dispatcher.notify()
+  }
+
+  test('urgent direct mail that becomes due while the release prepares the driver goes first; every entry stays held until its turn ends', async () => {
+    h = await heldHarness()
+    const tab = peer()
+    await h.attach(tab)
+    await h.openTurn(tab, 'first')
+    await h.send(tab, 'HELD-A', { delivery: 'when-idle' })
+    await h.send(tab, 'HELD-B', { delivery: 'when-idle' })
+    // The release prepares the driver for "HELD-A", still listed, and waits.
+    const gate = h.gateDriver(() => h!.manager.held.peek(h!.sessionId)?.text === 'HELD-A')
+    await h.endTurn()
+    await until(() => gate.reached())
+    urgent('A12 pre-handoff urgent')
+    await until(() => handed('A12 pre-handoff urgent'))
+    gate.open()
+    await until(() => !h!.manager.held.releasing(h!.sessionId))
+    await settle(60)
+    expect(handed('HELD-A')).toBe(false)
+    expect(heldTexts()).toEqual(['HELD-A', 'HELD-B'])
+    await h.endTurn()
+    await until(() => handed('HELD-B'))
+    expect(admittedAt('HELD-A')[0]!).toBeGreaterThan(admittedAt('A12 pre-handoff urgent')[0]!)
+    expect(admittedAt('HELD-B')[0]!).toBeGreaterThan(admittedAt('HELD-A')[0]!)
+  })
+
+  test('urgent direct mail due while the driver is prepared, still unclaimed at the handoff, stops the release before it', async () => {
+    h = await heldHarness()
+    const tab = peer()
+    await h.attach(tab)
+    await h.openTurn(tab, 'first')
+    await h.send(tab, 'HELD-A', { delivery: 'when-idle' })
+    const gate = h.gateDriver(() => h!.manager.held.peek(h!.sessionId)?.text === 'HELD-A')
+    await h.endTurn()
+    await until(() => gate.reached())
+    // Due and deliverable, but no dispatch pass has claimed it yet.
+    const row = store().enqueue({
+      teamId: teamId(), toKind: 'session', toId: h.sessionId, fromSession: null, fromGroup: null,
+      originPath: h.dir, priority: 'urgent', body: 'A12 unclaimed urgent',
+    })
+    expect(h.teamMail().urgentAhead(h.sessionId)).toBe(true)
+    expect(stateOf(row.id)).toBe('queued')
+    gate.open()
+    await until(() => !h!.manager.held.releasing(h!.sessionId))
+    expect(handed('HELD-A')).toBe(false)
+    expect(heldTexts()).toEqual(['HELD-A'])
+    await pass()
+    await until(() => handed('A12 unclaimed urgent'))
+    await h.endTurn()
+    await until(() => handed('HELD-A'))
+    expect(admittedAt('HELD-A')[0]!).toBeGreaterThan(admittedAt('A12 unclaimed urgent')[0]!)
+  })
+
   test('a running release stops before its next entry once urgent direct mail is due; the rest release after the urgent turn', async () => {
     h = await heldHarness()
     const tab = peer()
@@ -234,25 +294,15 @@ describe('the release and urgent direct mail (A12)', () => {
     await h.openTurn(tab, 'first')
     await h.send(tab, 'HELD-A', { delivery: 'when-idle' })
     await h.send(tab, 'HELD-B', { delivery: 'when-idle' })
-    // The urgent message becomes due right after the release shifts "HELD-A".
-    const held = h.manager.held
-    const shift = held.shift.bind(held)
-    let enqueued = false
-    held.shift = sessionId => {
-      const entry = shift(sessionId)
-      if (entry?.text === 'HELD-A' && !enqueued) {
-        enqueued = true
-        store().enqueue({
-          teamId: teamId(), toKind: 'session', toId: h!.sessionId, fromSession: null, fromGroup: null,
-          originPath: h!.dir, priority: 'urgent', body: 'A12 mid-release urgent',
-        })
-      }
-      return entry
-    }
+    // "HELD-A" is handed over; the release then prepares the driver for "HELD-B" and waits.
+    const gate = h.gateDriver(() => h!.manager.held.peek(h!.sessionId)?.text === 'HELD-B')
     await h.endTurn()
-    await until(() => handed('HELD-A'))
-    await pass()
+    await until(() => gate.reached() && handed('HELD-A'))
+    urgent('A12 mid-release urgent')
     await until(() => handed('A12 mid-release urgent'))
+    gate.open()
+    await until(() => !h!.manager.held.releasing(h!.sessionId))
+    await settle(60)
     expect(handed('HELD-B')).toBe(false)
     expect(heldTexts()).toEqual(['HELD-B'])
     // The interrupted turn settles, the urgent turn ends, then "HELD-B" goes.
@@ -276,10 +326,10 @@ describe('normal and group mail during a release (I3)', () => {
     await h.send(tab, 'HELD-TWO', { delivery: 'when-idle' })
     // Mail queued during the release, between its two sends, never claims.
     const held = h.manager.held
-    const shift = held.shift.bind(held)
+    const removeHead = held.removeHead.bind(held)
     const queued: string[] = []
-    held.shift = sessionId => {
-      const entry = shift(sessionId)
+    held.removeHead = (sessionId, id) => {
+      const entry = removeHead(sessionId, id)
       if (entry?.text === 'HELD-ONE') {
         for (const [body, group] of [['I3 normal', undefined], ['I3 group', 'devs']] as const) {
           queued.push(store().enqueue({

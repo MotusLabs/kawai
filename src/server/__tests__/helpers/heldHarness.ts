@@ -84,6 +84,14 @@ export const peer = (): Peer => {
   return { sent, send: message => { sent.push(message) } }
 }
 
+/** A one-shot gate on the manager's driver preparation (`ensureDriver`). */
+export interface DriverGate {
+  /** The gated call has started and is waiting. */
+  reached(): boolean
+  /** Let the gated call continue. */
+  open(): void
+}
+
 export interface HeldHarness {
   dir: string
   db: SessionDatabase
@@ -116,6 +124,11 @@ export interface HeldHarness {
   /** The session's mailbox, for table R's claimed and urgent-mail inputs. */
   teamMail(): SessionMailbox
   heldOf(from: Peer): ChatHeldMessage[][]
+  /**
+   * Hold the first `ensureDriver` call made while `when()` is true until
+   * `open()`: the release's driver preparation, with its entry still listed.
+   */
+  gateDriver(when: () => boolean): DriverGate
   close(): Promise<void>
 }
 
@@ -192,6 +205,21 @@ export async function heldHarness(options: { db?: SessionDatabase; dir?: string;
     },
     teamMail: () => (manager as unknown as { teamMail: SessionMailbox }).teamMail,
     heldOf: from => from.sent.flatMap(message => (message.type === 'chat-held-messages' ? [message.held] : [])),
+    gateDriver: when => {
+      const seam = manager as unknown as { ensureDriver(id: string): Promise<unknown> }
+      const real = seam.ensureDriver.bind(manager)
+      let release!: () => void
+      const opened = new Promise<void>(resolve => (release = resolve))
+      let reached = false
+      seam.ensureDriver = async id => {
+        if (!reached && when()) {
+          reached = true
+          await opened
+        }
+        return real(id)
+      }
+      return { reached: () => reached, open: () => release() }
+    },
     close: async () => {
       manager.shutdown()
       await manager.retiredSettled()

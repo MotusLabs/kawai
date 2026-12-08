@@ -10,8 +10,10 @@
 // `HeldRelease` is the release gate and loop (D3). Order rule: urgent direct
 // mail goes before any entry not yet handed to the driver; held entries go
 // before normal and group mail. The gate check and `beginRelease` are one
-// synchronous step, and the loop shifts then sends over the live list, so an
-// entry is either still listed (Stop returns it) or already handed over,
+// synchronous step. The loop prepares the driver while the head entry is
+// still listed, then — with no await in between — re-checks the entry and
+// the gate, removes the entry and calls the driver. An entry is therefore
+// either still listed (Stop, cancel and take see it) or already handed over,
 // never both (I1, I2).
 import { randomUUID } from 'node:crypto'
 import type { ChatHeldMessage } from '../../shared/chat'
@@ -150,11 +152,19 @@ export class HeldMessages {
     return true
   }
 
-  /** Remove and return the first entry for the release loop, if any. */
-  shift(sessionId: string): HeldEntry | undefined {
-    const held = this.sessions.get(sessionId)
-    if (!held || held.entries.length === 0) return undefined
-    const [first] = held.entries
+  /** The first entry, still listed (the release prepares the driver for it). */
+  peek(sessionId: string): HeldEntry | undefined {
+    return this.sessions.get(sessionId)?.entries[0]
+  }
+
+  /**
+   * Remove the first entry for the release's handoff step, only while `id`
+   * is still first: an entry Stop, cancel, take, archive or kill removed
+   * meanwhile is never returned.
+   */
+  removeHead(sessionId: string, id: string): HeldEntry | undefined {
+    const first = this.peek(sessionId)
+    if (!first || first.id !== id) return undefined
     this.mutate(sessionId, current => { current.entries = current.entries.slice(1) })
     return first
   }
@@ -198,6 +208,15 @@ export class HeldMessages {
   }
 }
 
+/** A driver send's outcome. */
+export type HeldSendOutcome = { ok: true } | { ok: false; error: string }
+
+/**
+ * A prepared handoff: `handOver` calls the driver in its first synchronous
+ * step, so removing the entry and calling it are one step (D3).
+ */
+export type HeldPrepared = { ok: true; handOver: () => Promise<HeldSendOutcome> } | { ok: false; error: string }
+
 /** What the release gate and loop read and do, supplied by the manager. */
 export interface HeldReleaseDeps {
   /** The session's status, or undefined once it is gone. */
@@ -211,12 +230,17 @@ export interface HeldReleaseDeps {
    * session is busy only with its own release's turn.
    */
   urgentAhead: (sessionId: string, releaseTurn: boolean) => boolean
-  /** Hand one entry to the agent; a refusal resolves `ok: false`. */
-  send: (sessionId: string, entry: HeldEntry) => Promise<{ ok: true } | { ok: false; error: string }>
+  /**
+   * Make the driver ready for `entry` while it stays listed (start guard,
+   * spawn or respawn). A refusal resolves `ok: false`.
+   */
+  prepare: (sessionId: string, entry: HeldEntry) => Promise<HeldPrepared>
   /** Show a refused or thrown send with the entry's full text (D3). */
   refused: (sessionId: string, entry: HeldEntry, error: string) => void
   onError?: (error: unknown) => void
 }
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** The release gate (table R) and the live-list release loop (D3). */
 export class HeldRelease {
@@ -228,36 +252,60 @@ export class HeldRelease {
    * trigger sees `releasing` and defers (R6).
    */
   maybeRelease(sessionId: string): boolean {
-    if (!this.gateOpen(sessionId)) return false
+    if (this.held.count(sessionId) === 0 || this.held.releasing(sessionId)) return false
+    if (!this.mayHandOver(sessionId, false)) return false
     if (!this.held.beginRelease(sessionId)) return false
     void this.run(sessionId)
     return true
   }
 
-  private gateOpen(sessionId: string): boolean {
-    const status = this.deps.status(sessionId)
-    if (status !== 'waiting' && status !== 'unknown') return false
-    if (this.held.count(sessionId) === 0 || this.held.releasing(sessionId)) return false
-    // A failed mail read fails closed: the release waits for the next trigger.
-    return this.read(() => !this.deps.pendingRequest(sessionId) && !this.deps.claimed(sessionId) && !this.deps.urgentAhead(sessionId, false))
+  /**
+   * Table R's conditions, asked by the gate and again right before every
+   * handoff. Before the release's first accepted send the session must be
+   * idle (waiting or unknown); after it, the busy status is the release's
+   * own turn, and urgent direct mail is judged as the idle pass would (the
+   * loop's stop). A failed read fails closed: the entries stay held.
+   */
+  private mayHandOver(sessionId: string, handed: boolean): boolean {
+    if (!handed) {
+      const status = this.deps.status(sessionId)
+      if (status !== 'waiting' && status !== 'unknown') return false
+    }
+    return this.read(() => !this.deps.pendingRequest(sessionId) && !this.deps.claimed(sessionId) && !this.deps.urgentAhead(sessionId, handed))
   }
 
   private async run(sessionId: string): Promise<void> {
     try {
       // The live list is re-read after every await: entries held meanwhile
       // join this loop, and entries Stop or cancel removed are never sent.
-      // Before the first accepted send the gate's own question is asked; after
-      // it, the session's busy status is this release's turn (D3's stop).
       let handed = false
-      while (!this.read(() => this.deps.urgentAhead(sessionId, handed), true)) {
-        const entry = this.held.shift(sessionId)
-        if (!entry) break
+      for (;;) {
+        const head = this.held.peek(sessionId)
+        if (!head || !this.mayHandOver(sessionId, handed)) break
+        let prepared: HeldPrepared
         try {
-          const outcome = await this.deps.send(sessionId, entry)
+          prepared = await this.deps.prepare(sessionId, head)
+        } catch (error) {
+          prepared = { ok: false, error: messageOf(error) }
+        }
+        // No await from here to the driver call. The entry must still be
+        // first: Stop, cancel, take, archive or kill may have removed it.
+        if (this.held.peek(sessionId)?.id !== head.id) continue
+        if (!prepared.ok) {
+          if (this.held.removeHead(sessionId, head.id)) this.deps.refused(sessionId, head, prepared.error)
+          continue
+        }
+        // The gate again: a status change, a card, a claim or due urgent
+        // direct mail during preparation leaves every entry held.
+        if (!this.mayHandOver(sessionId, handed)) break
+        const entry = this.held.removeHead(sessionId, head.id)
+        if (!entry) continue
+        try {
+          const outcome = await prepared.handOver()
           if (outcome.ok) handed = true
           else this.deps.refused(sessionId, entry, outcome.error)
         } catch (error) {
-          this.deps.refused(sessionId, entry, error instanceof Error ? error.message : String(error))
+          this.deps.refused(sessionId, entry, messageOf(error))
         }
       }
     } finally {
@@ -265,12 +313,12 @@ export class HeldRelease {
     }
   }
 
-  private read(check: () => boolean, onError = false): boolean {
+  private read(check: () => boolean): boolean {
     try {
       return check()
     } catch (error) {
       this.deps.onError?.(error)
-      return onError
+      return false
     }
   }
 }

@@ -107,6 +107,79 @@ describe('Stop', () => {
   })
 })
 
+describe('removal while the release prepares the driver (I2, F1)', () => {
+  // The release prepares the driver with its head entry still listed; the
+  // gated `ensureDriver` call is that preparation. Removing the entry
+  // meanwhile means it is never handed over.
+  async function preparing(texts: string[]) {
+    h = await heldHarness()
+    const tab = peer()
+    await h.attach(tab)
+    await h.openTurn(tab, 'first')
+    for (const text of texts) await h.send(tab, text, { delivery: 'when-idle' })
+    const held = h.manager.held
+    const first = held.peek(h.sessionId)!
+    const gate = h.gateDriver(() => held.peek(h!.sessionId)?.id === first.id)
+    await h.endTurn()
+    await until(() => gate.reached())
+    // The entry is still listed while the driver is prepared.
+    expect(held.list(h.sessionId).map(entry => entry.text)).toEqual(texts)
+    return { tab, gate, first }
+  }
+  const finished = async () => {
+    await until(() => !h!.manager.held.releasing(h!.sessionId))
+    await settle(60)
+  }
+
+  test('Stop while the release prepares the driver returns the entry and hands nothing to the agent', async () => {
+    const { tab, gate } = await preparing(['one'])
+    await h!.handle(tab, { type: 'chat-interrupt', sessionId: h!.sessionId })
+    const returned = tab.sent.filter(message => message.type === 'chat-held-returned')
+    expect(returned.map(message => texts((message as { entries: ChatHeldMessage[] }).entries))).toEqual([['one']])
+    gate.open()
+    await finished()
+    expect(h!.admitted()).toEqual(['first'])
+    expect(h!.manager.held.holdsInput(h!.sessionId)).toBe(false)
+  })
+
+  test('a cancel while the release prepares the driver hands the cancelled entry to no one and releases the next', async () => {
+    const { tab, gate, first } = await preparing(['one', 'two'])
+    await h!.handle(tab, { type: 'chat-held-cancel', sessionId: h!.sessionId, heldId: first.id })
+    gate.open()
+    await until(() => h!.admitted().includes('two'))
+    await finished()
+    expect(h!.admitted()).toEqual(['first', 'two'])
+  })
+
+  test('a take while the release prepares the driver returns the entry to the requester and never hands it over', async () => {
+    const { tab, gate, first } = await preparing(['one', 'two'])
+    await h!.handle(tab, { type: 'chat-held-take', sessionId: h!.sessionId, heldId: first.id })
+    const returned = tab.sent.filter(message => message.type === 'chat-held-returned')
+    expect(returned.map(message => texts((message as { entries: ChatHeldMessage[] }).entries))).toEqual([['one']])
+    gate.open()
+    await until(() => h!.admitted().includes('two'))
+    await finished()
+    expect(h!.admitted()).toEqual(['first', 'two'])
+  })
+
+  test('an archive while the release prepares the driver discards the entry and hands nothing over', async () => {
+    const { gate } = await preparing(['one'])
+    expect(h!.manager.archive(h!.sessionId)).toEqual({ ok: true })
+    gate.open()
+    await finished()
+    expect(h!.admitted()).toEqual(['first'])
+  })
+
+  test('a kill while the release prepares the driver drops the entry and hands nothing over', async () => {
+    const { gate } = await preparing(['one'])
+    expect(h!.manager.kill(h!.sessionId)).toBe(true)
+    gate.open()
+    await settle(80)
+    expect(h!.admitted()).toEqual(['first'])
+    expect(h!.manager.held.holdsInput(h!.sessionId)).toBe(false)
+  })
+})
+
 describe('teardown and restart (A5)', () => {
   // @covers: chat-sessions › Held messages last only while the server holds the session › Archive discards held messages
   test('archive discards held entries before the interrupt, claim settle and status patch, and a restore holds none', async () => {

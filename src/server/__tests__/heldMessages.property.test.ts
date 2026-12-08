@@ -2,15 +2,19 @@
 // I2): seeded command sequences over one session, run through the production
 // manager and connections, the real sessionMailbox dispatcher over a fresh
 // test database, and the Claude runtime on a scripted CLI that records every
-// prompt it reads. P1 judges what the agent was handed; P2 judges the one
-// `holdsInput` derivation after every command and inside every release step.
+// prompt it reads. P1 judges what the agent was handed, and judges urgent
+// direct mail at the instant each held entry is handed over (claim state,
+// deliverability and handoff in one trace); `prepare` commands hold a
+// release's driver preparation open while later commands run. P2 judges the
+// one `holdsInput` derivation after every command and inside every release
+// step.
 import { afterEach, expect, test } from 'bun:test'
 import type { MailRecipient } from '../team/dispatcher'
 import { mulberry32 } from './helpers/digestHarness'
 import { heldHarness, peer, settle, type HeldHarness, type Peer } from './helpers/heldHarness'
 import { propertyCases } from './helpers/propertyCases'
 
-const KINDS = ['hold', 'sendNow', 'cancel', 'take', 'stop', 'turnEnd', 'urgentMail', 'normalMail', 'cardOpen', 'cardAnswer', 'archive'] as const
+const KINDS = ['hold', 'sendNow', 'cancel', 'take', 'stop', 'turnEnd', 'urgentMail', 'normalMail', 'cardOpen', 'cardAnswer', 'archive', 'prepare'] as const
 type Command = { kind: (typeof KINDS)[number]; index: number }
 
 /** Up to 40 commands; archive is rare (it ends the sequence). */
@@ -76,15 +80,51 @@ async function runCase(seed: number): Promise<Outcome> {
     if (holds && !pending() && !readiness.ready && readiness.reason !== 'it is busy') p2.push(`${where}: release reason ${readiness.reason}`)
     if (holdsNext() !== (status === 'working' || status === 'permission' || holds)) p2.push(`${where}: holdsNext ${holdsNext()} at ${status}, holds ${holds}`)
   }
-  const shift = held.shift.bind(held)
-  held.shift = sessionId => { const entry = shift(sessionId); agree(`release step after ${entry?.text ?? 'nothing'}`); return entry }
-
   let step = 0
-  const promptStep: number[] = []
   const heldAt = new Map<string, number>()
   const removed = new Set<string>()
   const normal: Array<{ id: string; body: string; claimStep?: number }> = []
-  const urgent: Array<{ body: string; step: number }> = []
+  const urgent: Array<{ id: string; body: string }> = []
+  const mailState = (mailId: string) => harness.manager.mailbox.store.get(mailId)?.state
+
+  // The handoff step: the release removes the head entry and calls the
+  // driver with no await between. Urgent direct mail claimed, or queued while
+  // the idle pass (waiting) or the interrupt path (working) would deliver it
+  // now, must go first (the order rule, D3), whether or not it is ever
+  // admitted later.
+  const removeHead = held.removeHead.bind(held)
+  held.removeHead = (sessionId, entryId) => {
+    const status = harness.status()
+    const card = pending()
+    const entry = removeHead(sessionId, entryId)
+    if (entry) {
+      for (const mail of urgent) {
+        const state = mailState(mail.id)
+        const deliverable = state === 'queued' && (status === 'waiting' || status === 'working') && !card
+        if (state === 'claimed' || deliverable) p1.push(`${entry.text} handed at step ${step} (${status}) while ${mail.body} was ${state}`)
+      }
+    }
+    agree(`release step after ${entry?.text ?? 'nothing'}`)
+    return entry
+  }
+
+  // `prepare` holds the next release's driver preparation open, its entry
+  // still listed, for the next `index + 1` commands (interleavings before
+  // the handoff).
+  const internals = harness.manager as unknown as { prepareHeld(sessionId: string, entry: unknown): Promise<unknown> }
+  const prepareHeld = internals.prepareHeld.bind(harness.manager)
+  let armed = false
+  let gateFor = 0
+  let openGate: (() => void) | undefined
+  internals.prepareHeld = async (sessionId, entry) => {
+    const prepared = await prepareHeld(sessionId, entry)
+    if (armed) {
+      armed = false
+      await new Promise<void>(resolve => (openGate = resolve))
+    }
+    return prepared
+  }
+  const releaseGate = () => { armed = false; gateFor = 0; openGate?.(); openGate = undefined }
   // Each interrupt owes the CLI's result for the prompts read before it.
   const interrupts: number[] = []
   harness.clis[0]!.onInterrupt = () => { interrupts.push(harness.clis[0]!.prompts.length) }
@@ -101,7 +141,6 @@ async function runCase(seed: number): Promise<Outcome> {
       await quiesce(harness)
     }
     for (const entry of list()) if (!heldAt.has(entry.text)) heldAt.set(entry.text, step)
-    while (promptStep.length < harness.admitted().length) promptStep.push(step)
     for (const mail of normal) {
       if (mail.claimStep === undefined && harness.manager.mailbox.store.get(mail.id)?.state !== 'queued') mail.claimStep = step
     }
@@ -111,8 +150,10 @@ async function runCase(seed: number): Promise<Outcome> {
   let archived = false
   for (const command of script) {
     step += 1
+    if (openGate && gateFor <= 0) { releaseGate(); await settleStep() }
+    gateFor -= 1
     const status = harness.status()
-    trace.push(`${command.kind}${command.index}@${status}`)
+    trace.push(`${command.kind}${command.index}@${status}${openGate ? '/preparing' : ''}`)
     const entries = list()
     const target = entries.length > 0 ? entries[command.index % entries.length]! : undefined
     switch (command.kind) {
@@ -121,13 +162,13 @@ async function runCase(seed: number): Promise<Outcome> {
       case 'cancel': if (target && harness.manager.cancelHeld(id, target.id).ok) removed.add(target.text); break
       case 'take': if (target && harness.manager.takeHeld(id, target.id).ok) removed.add(target.text); break
       case 'stop':
-        if (status === 'working' || status === 'permission') {
+        if (status === 'working' || status === 'permission' || entries.length > 0) {
           for (const entry of entries) removed.add(entry.text)
           await harness.handle(tab, { type: 'chat-interrupt', sessionId: id })
         }
         break
       case 'turnEnd': if (status === 'working' && !pending()) await harness.endTurn(); break
-      case 'urgentMail': urgent.push({ body: `URG-${step}-`, step }); enqueue(`URG-${step}-`, 'urgent'); break
+      case 'urgentMail': urgent.push({ id: enqueue(`URG-${step}-`, 'urgent').id, body: `URG-${step}-` }); break
       case 'normalMail': normal.push({ id: enqueue(`NRM-${step}-`, 'normal').id, body: `NRM-${step}-` }); break
       case 'cardOpen': if (status === 'working' && !pending()) await harness.requestPermission(); break
       case 'cardAnswer': {
@@ -135,6 +176,7 @@ async function runCase(seed: number): Promise<Outcome> {
         if (request) await harness.handle(tab, { type: 'chat-approval', sessionId: id, requestId: request.requestId, decision: 'allow' })
         break
       }
+      case 'prepare': if (!openGate) { armed = true; gateFor = command.index + 1 } break
       case 'archive':
         for (const entry of entries) removed.add(entry.text)
         harness.manager.archive(id)
@@ -145,6 +187,8 @@ async function runCase(seed: number): Promise<Outcome> {
     await settleStep()
   }
   // Drive the session to rest: answer cards, end turns, until nothing is held or running.
+  releaseGate()
+  if (!archived) await settleStep()
   for (let round = 0; !archived && round < 60; round += 1) {
     step += 1
     const request = harness.manager.getPendingRequests(id)[0]
@@ -179,12 +223,6 @@ async function runCase(seed: number): Promise<Outcome> {
       const mailIndex = at(mail.body)[0]
       if (mail.claimStep !== undefined && mailIndex !== undefined && heldAt.get(text)! <= mail.claimStep && mailIndex < index) {
         p1.push(`${mail.body} (claimed at step ${mail.claimStep}) before ${text} (held at step ${heldAt.get(text)})`)
-      }
-    }
-    for (const mail of urgent) {
-      const mailIndex = at(mail.body)[0]
-      if (mailIndex !== undefined && mail.step < promptStep[index]! && mailIndex > index) {
-        p1.push(`${text} (handed at step ${promptStep[index]}) before ${mail.body} (due at step ${mail.step})`)
       }
     }
   }

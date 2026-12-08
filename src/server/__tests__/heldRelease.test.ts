@@ -21,13 +21,13 @@ test('a when-idle send made while the release runs is appended after the entries
   await h.openTurn(tab, 'first')
   await h.send(tab, 'one', { delivery: 'when-idle' })
   await h.send(tab, 'two', { delivery: 'when-idle' })
-  // The human presses Enter on "four" right after the release shifted "one".
+  // The human presses Enter on "four" right after the release handed "one" over.
   const held = h.manager.held
-  const shift = held.shift.bind(held)
+  const removeHead = held.removeHead.bind(held)
   let atFour: string[] | undefined
   let sent: Promise<void> | undefined
-  held.shift = sessionId => {
-    const entry = shift(sessionId)
+  held.removeHead = (sessionId, id) => {
+    const entry = removeHead(sessionId, id)
     if (entry?.text === 'one' && !sent) {
       sent = h!.send(tab, 'four', { delivery: 'when-idle' }).then(() => { atFour = heldTexts() })
     }
