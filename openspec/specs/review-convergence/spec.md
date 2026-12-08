@@ -124,7 +124,7 @@ When the diagnosis card is decided with `Fix round`, Kawai SHALL dispatch the fa
 - **THEN** releasing the hold dispatches the fix once with the applied decision's rationale, even if the owner overrode the closed diagnosis afterward
 
 ### Requirement: Reject rejects the named findings
-When the diagnosis card is decided with its `Reject` option, every finding that option names SHALL read rejected by that decision. If the round failed on a structured review, its CI passes, no finding then blocks, and none is disputed, Kawai SHALL gate the failed round's result again as a passing round, keeping its CI and review. Rejecting findings SHALL NOT override failed CI or substitute for a missing structured review. Otherwise Kawai SHALL dispatch a fix for the failed checks and findings that still block or await a dispute decision. Either way the diagnosis SHALL close.
+When the diagnosis card is decided with `Reject`, every finding it names SHALL read rejected by that decision. If the round failed on a structured review, its CI passes, no finding blocks or is disputed, Kawai SHALL gate its result again as a passing round, keeping its CI and review. Rejection SHALL NOT override failed CI or replace a missing structured review. Otherwise Kawai SHALL dispatch a fix for failed checks and findings still blocking or disputed. Either way the diagnosis SHALL close.
 
 #### Scenario: Rejecting every blocker passes the result
 - **WHEN** a round failed on F3 and F4, and the diagnosis is decided with `Reject F3, F4`
