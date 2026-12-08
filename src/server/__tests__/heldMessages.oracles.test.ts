@@ -58,6 +58,10 @@ interface HoldRow { id: string; delivery: 'when-idle' | 'now' | 'absent'; status
 const expand = (id: string, delivery: HoldRow['delivery'], statuses: Status[], inputs: boolean[], result: HoldRow['result']): HoldRow[] =>
   statuses.flatMap(status => inputs.map(holdsInput => ({ id, delivery, status, holdsInput, result })))
 const BOTH = [false, true]
+// test.each rows as printf cells, the row itself last: coverage maps cite a
+// `%s` template title; a `$field` one and its expanded rows are uncitable.
+const holdCells = (rows: HoldRow[]) => rows.map(row => [row.id, row.delivery, row.status, row.holdsInput, row.result, row] as const)
+const contextCells = (rows: HoldRow[]) => rows.map(row => [row.id, row.status, row.holdsInput, row] as const)
 
 // Table H, plan context "no".
 const HOLD_ROWS: HoldRow[] = [
@@ -70,10 +74,11 @@ const HOLD_ROWS: HoldRow[] = [
   ...expand('H8', 'now', STATUSES, BOTH, 'sent'),
   ...expand('H9', 'absent', STATUSES, BOTH, 'sent'),
 ]
+const HOLD_CELLS = holdCells(HOLD_ROWS)
 
 describe('table H: the hold decision', () => {
   // @covers: chat-sessions › Messages sent during a turn are held until it ends › Enter while an approval card is pending holds the message
-  test.each(HOLD_ROWS)('$id: delivery $delivery, status $status, holdsInput $holdsInput gives $result', async row => {
+  test.each(HOLD_CELLS)('%s: delivery %s, status %s, holdsInput %s gives %s', async (_id, _delivery, _status, _holdsInput, _result, row) => {
     const tab = await sessionIn(row.status, row.holdsInput)
     await h!.send(tab, 'm', { requestId: 'q', ...(row.delivery === 'absent' ? {} : { delivery: row.delivery }) })
     if (row.result === 'held') await expectHeld(tab, row.holdsInput)
@@ -85,11 +90,10 @@ describe('table H: the hold decision', () => {
   const envelope: WorkspaceMessageEnvelope = {
     teamId: '/repo/example/main', planId: 'plan-1', version: { kind: 'revision', revision: 2, contentHash: 'a'.repeat(64) },
   }
-  // Named tables: a call inside test.each's parentheses makes its title uncitable in coverage maps.
-  const H7_ROWS = expand('H7', 'when-idle', STATUSES, BOTH, 'sent')
-  const H10_ROWS = expand('H10', 'when-idle', ['working', 'waiting'], BOTH, 'held')
+  const H7_CELLS = contextCells(expand('H7', 'when-idle', STATUSES, BOTH, 'sent'))
+  const H10_CELLS = contextCells(expand('H10', 'when-idle', ['working', 'waiting'], BOTH, 'held'))
   // @covers: chat-sessions › Some messages are never held › A message with a plan attachment is sent at once
-  test.each(H7_ROWS)('$id: a when-idle send with a plan context, status $status, holdsInput $holdsInput, takes the delivery-less path', async row => {
+  test.each(H7_CELLS)('%s: a when-idle send with a plan context, status %s, holdsInput %s, takes the delivery-less path', async (_id, _status, _holdsInput, row) => {
     const tab = await sessionIn(row.status, row.holdsInput)
     await h!.send(tab, 'with context', { workspaceContext: envelope, delivery: 'when-idle', requestId: 'q1' })
     await h!.send(tab, 'with context', { workspaceContext: envelope, requestId: 'q2' })
@@ -104,7 +108,7 @@ describe('table H: the hold decision', () => {
   })
 
   // @covers: chat-sessions › Held messages carry their images › A refused hold keeps the draft
-  test.each(H10_ROWS)('$id: a refused when-idle send, status $status, holdsInput $holdsInput, holds and sends nothing', async row => {
+  test.each(H10_CELLS)('%s: a refused when-idle send, status %s, holdsInput %s, holds and sends nothing', async (_id, _status, _holdsInput, row) => {
     const tab = await sessionIn(row.status, row.holdsInput)
     await h!.send(tab, 'see this', { delivery: 'when-idle', requestId: 'q', images: [{ id: `${'b'.repeat(64)}.png` }] })
     await settle(60)
@@ -142,10 +146,11 @@ const RELEASE_ROWS: ReleaseRow[] = [
   row('R8', 'unknown', 'release'),
   row('R9', 'waiting', 'defer', { urgent: true }),
 ]
+const RELEASE_CELLS = RELEASE_ROWS.map(r => [r.id, r.status, r.pending, r.list, r.releasing, r.claimed, r.urgent, r.result, r] as const)
 
 describe('table R: the release gate', () => {
   // @covers: chat-sessions › Held messages are released in order when the turn ends › Two held messages release after the turn
-  test.each(RELEASE_ROWS)('$id: status $status, pending $pending, list $list, releasing $releasing, claimed $claimed, urgent $urgent gives $result', async r => {
+  test.each(RELEASE_CELLS)('%s: status %s, pending %s, list %s, releasing %s, claimed %s, urgent %s gives %s', async (_id, _status, _pending, _list, _releasing, _claimed, _urgent, _result, r) => {
     h = await heldHarness()
     const tab = peer()
     await h.attach(tab)
