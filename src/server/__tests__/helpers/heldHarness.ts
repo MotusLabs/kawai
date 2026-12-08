@@ -104,9 +104,10 @@ export interface HeldHarness {
   endTurn(): Promise<void>
   /**
    * The CLI's side of an interrupt: the owed result of the interrupted turn
-   * (its oldest unfinished prompt), then the init that opens the next turn.
+   * (its unfinished prompts below `upTo`, by default the oldest one), then,
+   * unless `init` is false, the init that opens the next turn.
    */
-  settleInterrupted(): Promise<void>
+  settleInterrupted(options?: { upTo?: number; init?: boolean }): Promise<void>
   status(): string | undefined
   /** Apply a status patch through the manager's own patch path (table R's input). */
   patchStatus(status: 'working' | 'waiting' | 'permission' | 'unknown'): void
@@ -171,12 +172,14 @@ export async function heldHarness(options: { db?: SessionDatabase; dir?: string;
       await until(() => ended() > before)
       await settle()
     },
-    settleInterrupted: async () => {
+    settleInterrupted: async ({ upTo, init = true } = {}) => {
       const cli = clis.at(-1)!
-      const uuid = String(cli.prompts[finished]!.uuid)
-      finished += 1
-      cli.push(resultFor([uuid]))
-      cli.push(INIT)
+      const end = upTo ?? finished + 1
+      if (end > finished) {
+        cli.push(resultFor(cli.prompts.slice(finished, end).map(prompt => String(prompt.uuid))))
+        finished = end
+      }
+      if (init) cli.push(INIT)
       await settle()
     },
     status: () => manager.getSnapshot(sessionId)?.status,
