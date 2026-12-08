@@ -8,7 +8,7 @@
 // server-side guard (`wsPruneGuard`) for the viewer's stable session id.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { config } from '../config'
-import { pruneOrphanedWsSessions, wsPruneGuard } from '../startupPreflight'
+import { literalPattern, pruneOrphanedWsSessions, wsPruneGuard } from '../startupPreflight'
 import { TMUX_FIELD_SEPARATOR } from '../tmuxFormat'
 
 const bunAny = Bun as typeof Bun & { spawnSync: typeof Bun.spawnSync }
@@ -127,14 +127,17 @@ describe('pruneOrphanedWsSessions — T7/T8', () => {
     expect(guarded[1]![5]).toBe(wsPruneGuard('$3', 'work+ops', 'kawai', ['kawai-ws-', 'agentboard-ws-'])!)
   })
 
-  // Review F5: names are escaped into the format, never refused; only a non-id viewer is.
-  test('the guard escapes format and glob characters and refuses only a viewer that is not a session id', () => {
+  // Review F5: every name enters the guard as one exact literal pattern; only a non-id viewer is refused.
+  test('the guard matches group, base and prefixes as exact literal patterns and refuses only a viewer that is not a session id', () => {
     expect(wsPruneGuard('kawai-ws-a', 'kawai', 'kawai', ['kawai-ws-'])).toBeNull()
-    const guard = wsPruneGuard('$1', 'a,b#}c', 'b*s', ['b*s-ws-'])!
-    expect(guard).toContain('#{==:#{session_group},a#,b###}c}')
-    expect(guard).toContain('#{!=:#{session_name},b*s}')
+    expect(literalPattern('#[literal]')).toBe('[#]\\[literal\\]')
+    expect(literalPattern('a,b}c*d?e\\f')).toBe('a[#,]b[#}]c\\*d\\?e\\\\f')
+    expect(literalPattern('work+ops')).toBe('work+ops')
+    const guard = wsPruneGuard('$1', '#[literal]', 'b*s', ['b*s-ws-'])!
+    expect(guard).toContain('#{m:[#]\\[literal\\],#{session_group}}')
+    expect(guard).toContain('#{==:#{m:b\\*s,#{session_name}},0}')
     expect(guard).toContain('#{m:b\\*s-ws-*,#{session_name}}')
-    expect(wsPruneGuard('$1', 'work+ops', 'kawai', ['kawai-ws-'])).toContain('#{==:#{session_group},work+ops}')
+    expect(guard).not.toContain('#{==:#{session_group}')
   })
 
   test('pruning disabled kills nothing', () => {

@@ -11,7 +11,8 @@
 // session under a ws prefix, a configured base under a ws prefix, or the last
 // holder of a group whose base goes away after the prune's listing; the
 // server-side guard is checked directly on the same socket, for group names
-// holding format and glob characters too (T7, T8, I3, review F5).
+// holding format and glob characters too, as exact literal patterns that no
+// near-miss group or base matches (T7, T8, I3, review F5).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -204,6 +205,23 @@ if (!tmuxAvailable) {
       expect(output).not.toContain('ws_session_prune_skipped')
     })
 
+    // Review F5 round 2: a group literally named #[literal], which an escaped `==` read as unequal.
+    test('T7: with TMUX_SESSION unset, a detached legacy viewer grouped with #[literal] by its id is pruned and #[literal] keeps its window', () => {
+      for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
+      tmux('new-session', '-d', '-s', '#[literal]', '-n', 'owned-window', 'sleep 600')
+      const ownerId = tmux('display-message', '-p', '-t', '=#[literal]:', '#{session_id}')
+      tmux('new-session', '-d', '-s', 'agentboard-ws-viewer', '-t', ownerId)
+      expect(tmux('display-message', '-p', '-t', '=agentboard-ws-viewer:', '#{session_group}')).toBe('#[literal]')
+      expect(tmux('display-message', '-p', '-t', ownerId, '#{socket_path}').startsWith(tmuxTmpDir)).toBe(true)
+
+      const output = runProbe(null)
+
+      expect(sessions()).toEqual(['#[literal]'])
+      expect(tmux('list-windows', '-t', ownerId, '-F', '#{window_name}')).toBe('owned-window')
+      expect(output).toContain('ws_sessions_pruned')
+      expect(output).not.toContain('ws_session_prune_skipped')
+    })
+
     // Review F3 round 2: the survivor removed after the prune's final client-side listing.
     test('I3: a viewer whose base disappears after the final listing, just before the kill, keeps the windows', () => {
       for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
@@ -249,9 +267,13 @@ if (!tmuxAvailable) {
     // Review F5: escaped literals compare exactly on the server for format and glob characters.
     test('the server-side guard prunes a viewer of a group whose name holds format or glob characters, and no wrong group', () => {
       const prefixes = ['kawai-ws-', 'agentboard-ws-']
-      for (const group of ['work+ops', 'a,b', 'a#b', 'a}b', 'a{b', 'a*b', 'a[b]', 'a b', "a'b", 'ünï']) {
+      for (const group of ['work+ops', '#[literal]', '##[x]', 'a,b', 'a#b', 'a}b', 'a{b', 'a#{b}', 'a#,b', 'a*b', 'a?b', 'a[b]', 'a\\\\b', 'a b', "a'b", 'ünï']) {
         for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
-        tmux('new-session', '-d', '-s', group, '-n', 'owned-window', 'sleep 600')
+        // Each entry is a name as tmux stores it: `new-session -s` expands formats
+        // (`#{` and `#,` arrive only through `##`) and stores a backslash doubled.
+        const createAs = group.replace(/#(?=[{,])/g, '##').replace(/\\\\/g, '\\')
+        tmux('new-session', '-d', '-s', createAs, '-n', 'owned-window', 'sleep 600')
+        expect(sessions()).toEqual([group])
         tmux('new-session', '-d', '-s', 'agentboard-ws-v', '-t', `=${group}`)
         expect(tmux('display-message', '-p', '-t', `=${group}`, '#{socket_path}').startsWith(tmuxTmpDir)).toBe(true)
         const viewerId = tmux('display-message', '-p', '-t', '=agentboard-ws-v:', '#{session_id}')
@@ -263,6 +285,38 @@ if (!tmuxAvailable) {
         expect({ group, sessions: sessions() }).toEqual({ group, sessions: [group] })
         expect(tmux('list-windows', '-t', `=${group}`, '-F', '#{window_name}')).toBe('owned-window')
       }
+    })
+
+    // Review F5 round 2: a name never matches as a pattern, so a near miss never turns into a kill.
+    test('the server-side guard never matches a near-miss group, and excludes a configured base by its exact literal name', () => {
+      const prefixes = ['kawai-ws-', 'agentboard-ws-']
+      const start = (group: string) => {
+        for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
+        tmux('new-session', '-d', '-s', group, '-n', 'owned-window', 'sleep 600')
+        tmux('new-session', '-d', '-s', 'agentboard-ws-v', '-t', `=${group}`)
+        expect(tmux('display-message', '-p', '-t', `=${group}`, '#{socket_path}').startsWith(tmuxTmpDir)).toBe(true)
+        return tmux('display-message', '-p', '-t', '=agentboard-ws-v:', '#{session_id}')
+      }
+      // [actual group, guard group]: each guard group read as a glob would match the actual one.
+      for (const [actual, named] of [['axb', 'a*b'], ['axb', 'a?b'], ['ab', 'a[b]'], ['ab', 'a\\b'], ['#literal', '#[literal]'], ['xliteral', '#[literal]']]) {
+        const viewerId = start(actual!)
+        tmux('if-shell', '-F', '-t', viewerId, wsPruneGuard(viewerId, named!, 'kawai', prefixes)!, `kill-session -t '${viewerId}'`)
+        expect({ actual, named, sessions: sessions() }).toEqual({ actual, named, sessions: [actual!, 'agentboard-ws-v'].sort() })
+      }
+      // A configured base under a ws prefix with glob and format characters is never pruned by its own guard.
+      const base = 'agentboard-ws-#[b]*'
+      for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
+      tmux('new-session', '-d', '-s', base, '-n', 'owned-window', 'sleep 600')
+      tmux('new-session', '-d', '-s', 'peer', '-t', `=${base}`)
+      tmux('new-session', '-d', '-s', 'agentboard-ws-x', '-t', `=${base}`)
+      const baseId = tmux('display-message', '-p', '-t', `=${base}:`, '#{session_id}')
+      tmux('if-shell', '-F', '-t', baseId, wsPruneGuard(baseId, base, base, prefixes)!, `kill-session -t '${baseId}'`)
+      expect(sessions()).toEqual([base, 'agentboard-ws-x', 'peer'].sort())
+      // A ws viewer that the base's name would match as a glob is still pruned: the base exclusion is exact.
+      const viewerId = tmux('display-message', '-p', '-t', '=agentboard-ws-x:', '#{session_id}')
+      tmux('if-shell', '-F', '-t', viewerId, wsPruneGuard(viewerId, base, base, prefixes)!, `kill-session -t '${viewerId}'`)
+      expect(sessions()).toEqual([base, 'peer'].sort())
+      expect(tmux('list-windows', '-t', baseId, '-F', '#{window_name}')).toBe('owned-window')
     })
   })
 }

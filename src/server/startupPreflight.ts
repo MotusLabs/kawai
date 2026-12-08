@@ -159,14 +159,17 @@ function listSessionsForPrune(): ListedSession[] | null {
 
 const GUARD_SESSION_ID = /^\$[0-9]+$/
 
-/** A literal inside a tmux format argument: `#`, `,` and `}` are escaped with `#`. */
-function formatLiteral(value: string): string {
-  return value.replace(/[#,}]/g, (char) => `#${char}`)
-}
-
-/** A literal prefix as an fnmatch pattern (`m:`), so any name compares by bytes, not display width. */
-function prefixPattern(prefix: string): string {
-  return formatLiteral(prefix.replace(/[\\*?[\]]/g, (char) => `\\${char}`)) + '*'
+/**
+ * The one literal boundary of the prune guard: `value` as an fnmatch (`m:`)
+ * pattern that matches exactly `value`. fnmatch specials take a backslash;
+ * `#`, `,` and `}` become one-character classes (`[#]`, `[#,]`, `[#}]`), so no
+ * format escape survives expansion: tmux keeps `##[` escaped as two bytes in
+ * an expanded argument, which made a `==` comparison against a `#[literal]`
+ * group read unequal (review F5).
+ */
+export function literalPattern(value: string): string {
+  return value.replace(/[\\*?[\]#,}]/g, (char) =>
+    char === '#' ? '[#]' : char === ',' ? '[#,]' : char === '}' ? '[#}]' : `\\${char}`)
 }
 
 function allOf(conditions: string[]): string {
@@ -178,27 +181,28 @@ function allOf(conditions: string[]): string {
  * `viewerId`, under which killing it keeps every window: the viewer is still
  * an unattached member of `group` under a ws prefix and not the base, and a
  * distinct member of `group` that is not itself prunable exists now. Group,
- * base and prefixes are escaped into the format, so any session name is
- * guarded (review F5). Null only when `viewerId` is not a session id.
+ * base and prefixes enter the format only through `literalPattern`, so any
+ * session name is guarded by an exact match (review F5). Null only when
+ * `viewerId` is not a session id.
  */
 export function wsPruneGuard(viewerId: string, group: string, base: string, prefixes: string[]): string | null {
   if (!GUARD_SESSION_ID.test(viewerId) || prefixes.length === 0) {
     return null
   }
-  const groupLiteral = formatLiteral(group)
+  const sameGroup = `#{m:${literalPattern(group)},#{session_group}}`
   const prefixed = prefixes
-    .map((prefix) => `#{m:${prefixPattern(prefix)},#{session_name}}`)
+    .map((prefix) => `#{m:${literalPattern(prefix)}*,#{session_name}}`)
     .reduce((left, right) => `#{||:${left},${right}}`)
   const prunable = allOf([
-    `#{!=:#{session_name},${formatLiteral(base)}}`,
+    `#{==:#{m:${literalPattern(base)},#{session_name}},0}`,
     prefixed,
     '#{==:#{session_attached},0}',
     '#{==:#{session_grouped},1}',
   ])
-  const survivor = `#{?${allOf([`#{==:#{session_group},${groupLiteral}}`, `#{!=:#{session_id},${viewerId}}`])},#{?${prunable},,1},}`
+  const survivor = `#{?${allOf([sameGroup, `#{!=:#{session_id},${viewerId}}`])},#{?${prunable},,1},}`
   return allOf([
     `#{==:#{session_id},${viewerId}}`,
-    `#{==:#{session_group},${groupLiteral}}`,
+    sameGroup,
     prunable,
     `#{!=:#{S:${survivor}},}`,
   ])
