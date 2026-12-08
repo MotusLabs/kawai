@@ -313,7 +313,7 @@ describe('preset migration', () => {
       { id: 'custom-1', label: 'Custom', baseCommand: 'bun', modifiers: '--fast --inspect', isBuiltIn: false },
     ]
 
-    storage.setItem('agentboard-settings', JSON.stringify({
+    storage.setItem('kawai-settings', JSON.stringify({
       state: {
         commandPresets: v1Presets,
         defaultPresetId: 'claude',
@@ -324,7 +324,7 @@ describe('preset migration', () => {
     // Re-import the store to trigger migration
     // The migration happens during rehydration, so we need to manually trigger it
     // by accessing the persisted state and running the migrate function
-    const persisted = JSON.parse(storage.getItem('agentboard-settings') || '{}')
+    const persisted = JSON.parse(storage.getItem('kawai-settings') || '{}')
 
     // Simulate migration logic (same as in settingsStore.ts)
     const migrateOldPreset = (p: Record<string, unknown>) => {
@@ -431,7 +431,7 @@ describe('workspace pane fractions', () => {
   })
 
   test('state persisted at version 7 without the pane keys rehydrates to the defaults', async () => {
-    storage.setItem('agentboard-settings', JSON.stringify({
+    storage.setItem('kawai-settings', JSON.stringify({
       state: { sessionSortMode: 'status' },
       version: 7,
     }))
@@ -445,7 +445,7 @@ describe('workspace pane fractions', () => {
   })
 
   test('hand-edited persisted fractions are re-clamped on rehydration', async () => {
-    storage.setItem('agentboard-settings', JSON.stringify({
+    storage.setItem('kawai-settings', JSON.stringify({
       state: { workspacePaneFraction: 5, remotePaneFraction: 'garbage', archivePaneFraction: -2 },
       version: 7,
     }))
@@ -483,24 +483,24 @@ describe('chat font size', () => {
   })
 
   test('state persisted without the key rehydrates to the default', async () => {
-    storage.setItem('agentboard-settings', JSON.stringify({ state: { sessionSortMode: 'status' }, version: 7 }))
+    storage.setItem('kawai-settings', JSON.stringify({ state: { sessionSortMode: 'status' }, version: 7 }))
     await useSettingsStore.persist.rehydrate()
     expect(useSettingsStore.getState().chatFontSize).toBe(15)
   })
 
   test('hand-edited persisted values are sanitized on rehydration', async () => {
-    storage.setItem('agentboard-settings', JSON.stringify({ state: { chatFontSize: 'abc' }, version: 7 }))
+    storage.setItem('kawai-settings', JSON.stringify({ state: { chatFontSize: 'abc' }, version: 7 }))
     await useSettingsStore.persist.rehydrate()
     expect(useSettingsStore.getState().chatFontSize).toBe(15)
 
-    storage.setItem('agentboard-settings', JSON.stringify({ state: { chatFontSize: 40 }, version: 7 }))
+    storage.setItem('kawai-settings', JSON.stringify({ state: { chatFontSize: 40 }, version: 7 }))
     await useSettingsStore.persist.rehydrate()
     expect(useSettingsStore.getState().chatFontSize).toBe(20)
   })
 
   test('a saved size is persisted and read back on reload', async () => {
     useSettingsStore.getState().setChatFontSize(18)
-    expect(JSON.parse(storage.getItem('agentboard-settings') ?? '{}').state.chatFontSize).toBe(18)
+    expect(JSON.parse(storage.getItem('kawai-settings') ?? '{}').state.chatFontSize).toBe(18)
     await useSettingsStore.persist.rehydrate()
     expect(useSettingsStore.getState().chatFontSize).toBe(18)
   })
@@ -515,7 +515,7 @@ describe('retired default approval policy (unify-approval-defaults D1)', () => {
 
   // @covers: chat-sessions › New chats start from their team's default approval policy › A browser's stored value is ignored
   test('a stored auto is dropped on rehydrate and never written back', async () => {
-    storage.setItem('agentboard-settings', JSON.stringify({ state: { defaultApprovalPolicy: 'auto', chatFontSize: 18 }, version: 7 }))
+    storage.setItem('kawai-settings', JSON.stringify({ state: { defaultApprovalPolicy: 'auto', chatFontSize: 18 }, version: 7 }))
     await useSettingsStore.persist.rehydrate()
     const state = useSettingsStore.getState() as unknown as Record<string, unknown>
     expect('defaultApprovalPolicy' in state).toBe(false)
@@ -523,7 +523,7 @@ describe('retired default approval policy (unify-approval-defaults D1)', () => {
     expect(state.chatFontSize).toBe(18)
     // The next persisted write omits the retired key.
     useSettingsStore.getState().setChatFontSize(16)
-    const persisted = JSON.parse(storage.getItem('agentboard-settings') ?? '{}').state as Record<string, unknown>
+    const persisted = JSON.parse(storage.getItem('kawai-settings') ?? '{}').state as Record<string, unknown>
     expect('defaultApprovalPolicy' in persisted).toBe(false)
     expect(persisted.chatFontSize).toBe(16)
   })
@@ -583,12 +583,12 @@ describe('manual session order persistence', () => {
   test('setManualSessionOrder writes the order to persisted settings', () => {
     useSettingsStore.getState().setManualSessionOrder(['abc123', 'session:@2'])
 
-    const persisted = JSON.parse(storage.getItem('agentboard-settings') || '{}')
+    const persisted = JSON.parse(storage.getItem('kawai-settings') || '{}')
     expect(persisted.state.manualSessionOrder).toEqual(['abc123', 'session:@2'])
   })
 
   test('persisted manual order rehydrates into the store', async () => {
-    storage.setItem('agentboard-settings', JSON.stringify({
+    storage.setItem('kawai-settings', JSON.stringify({
       state: { manualSessionOrder: ['session:@7'], sessionSortMode: 'manual' },
       version: 6,
     }))

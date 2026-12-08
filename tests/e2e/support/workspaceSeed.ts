@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process'
 
 function isolatedDb(): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   return dbPath
 }

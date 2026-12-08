@@ -39,9 +39,9 @@ try {
   const serverOutput = fs.openSync(path.join(artifacts, 'server.stdout.log'), 'w')
   server = Bun.spawn(['bun', 'src/server/index.ts'], {
     env: { ...env, PORT: String(port), HOSTNAME: '127.0.0.1', TMUX_SESSION: session,
-      DISCOVER_PREFIXES: '', NODE_ENV: 'production', AGENTBOARD_STATIC_DIR: path.resolve('dist/client'),
-      AGENTBOARD_TMUX_PID_FILE: path.join(artifacts, 'tmux-server.pid'),
-      AGENTBOARD_REMOTE_HOSTS: '', AGENTBOARD_DB_PATH: path.join(artifacts, 'agentboard.db'), LOG_FILE: path.join(artifacts, 'agentboard.log'),
+      DISCOVER_PREFIXES: '', NODE_ENV: 'production', KAWAI_STATIC_DIR: path.resolve('dist/client'),
+      KAWAI_TMUX_PID_FILE: path.join(artifacts, 'tmux-server.pid'),
+      KAWAI_REMOTE_HOSTS: '', KAWAI_DB_PATH: path.join(artifacts, 'kawai.db'), LOG_FILE: path.join(artifacts, 'kawai.log'),
       LOG_LEVEL: 'debug', CLAUDE_CONFIG_DIR: path.join(artifacts, 'claude'),
       CODEX_HOME: path.join(artifacts, 'codex'), PI_HOME: path.join(artifacts, 'pi'),
     }, stdout: serverOutput, stderr: serverOutput,

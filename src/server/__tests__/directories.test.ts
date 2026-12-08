@@ -24,7 +24,7 @@ const originalConsoleLog = console.log
 const originalConsoleError = console.error
 const originalProcessOn = processAny.on
 const originalProcessExit = processAny.exit
-const originalDbPath = process.env.AGENTBOARD_DB_PATH
+const originalDbPath = process.env.KAWAI_DB_PATH
 
 let tempDbPath: string | null = null
 
@@ -34,15 +34,15 @@ let importCounter = 0
 
 async function loadIndex() {
   importCounter += 1
-  const originalLogPoll = process.env.AGENTBOARD_LOG_POLL_MS
-  process.env.AGENTBOARD_LOG_POLL_MS = '0'
+  const originalLogPoll = process.env.KAWAI_LOG_POLL_MS
+  process.env.KAWAI_LOG_POLL_MS = '0'
   try {
     await import(`../index?directories=${importCounter}`)
   } finally {
     if (originalLogPoll === undefined) {
-      delete process.env.AGENTBOARD_LOG_POLL_MS
+      delete process.env.KAWAI_LOG_POLL_MS
     } else {
-      process.env.AGENTBOARD_LOG_POLL_MS = originalLogPoll
+      process.env.KAWAI_LOG_POLL_MS = originalLogPoll
     }
   }
   if (!serveOptions) {
@@ -75,7 +75,7 @@ beforeAll(() => {
     .toString(36)
     .slice(2, 8)}`
   tempDbPath = path.join(os.tmpdir(), `agentboard-${suffix}.db`)
-  process.env.AGENTBOARD_DB_PATH = tempDbPath
+  process.env.KAWAI_DB_PATH = tempDbPath
 })
 
 beforeEach(() => {
@@ -103,9 +103,9 @@ beforeEach(() => {
 
 afterAll(async () => {
   if (originalDbPath === undefined) {
-    delete process.env.AGENTBOARD_DB_PATH
+    delete process.env.KAWAI_DB_PATH
   } else {
-    process.env.AGENTBOARD_DB_PATH = originalDbPath
+    process.env.KAWAI_DB_PATH = originalDbPath
   }
   if (tempDbPath) {
     try {

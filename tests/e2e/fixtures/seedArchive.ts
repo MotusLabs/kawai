@@ -20,4 +20,4 @@ for (let i = 0; i < liveCount; i++) db.insertChatSession({ sessionId: `chat-live
 const persisted = db.getChatSessions()
 if (persisted.length !== count + liveCount || persisted.filter(row => !!row.archivedAt).length !== count) throw new Error('Archive seed did not persist the requested state')
 db.close()
-console.log(JSON.stringify({ archived: count, live: liveCount, db: join(root, 'agentboard.db') }))
+console.log(JSON.stringify({ archived: count, live: liveCount, db: join(root, 'kawai.db') }))

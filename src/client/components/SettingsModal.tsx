@@ -34,7 +34,7 @@ interface SettingsModalProps {
   onClose: (flags?: SettingsChangeFlags) => void
   /**
    * Directory the server would use when this setting is empty
-   * (AGENTBOARD_PROJECT_DIR, else the server's working directory), from
+   * (KAWAI_PROJECT_DIR, else the server's working directory), from
    * /api/server-info. Shown as the placeholder default.
    */
   serverDefaultDir?: string | null
@@ -248,7 +248,7 @@ export default function SettingsModal({
     const trimmedDir = draftDir.trim()
     const webglChanged = draftUseWebGL !== useWebGL
     // Empty means "not set" — the New Session dialog then defaults to the
-    // server's directory (AGENTBOARD_PROJECT_DIR, else its working directory).
+    // server's directory (KAWAI_PROJECT_DIR, else its working directory).
     setDefaultProjectDir(trimmedDir)
     setCommandPresets(draftPresets)
     setDefaultPresetId(draftDefaultPresetId)

@@ -164,12 +164,11 @@ describe('parseTmuxWindows', () => {
       joinTmuxFields(['main', '0', '@3', 'work', '/home/user', '1706745600', '1706745000', 'claude']),
     ].join('\n')
 
-    // With prefix "myboard", only myboard-ws-* is filtered
+    // With prefix "myboard", myboard-ws-* and the legacy agentboard-ws-* are filtered
     const sessions = parseTmuxWindows('host', output, 'myboard', noPrefixes)
 
-    expect(sessions).toHaveLength(2)
-    expect(sessions[0].name).toBe('agentboard-ws-conn2') // external uses sessionName
-    expect(sessions[1].name).toBe('main') // external uses sessionName
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0].name).toBe('main') // external uses sessionName
   })
 
   test('includes all sessions when discoverPrefixes is empty', () => {
@@ -773,5 +772,33 @@ describe('cleanupRemoteContentCache', () => {
     ])
 
     expect(remoteContentCache.size).toBe(0)
+  })
+})
+
+// design.md "Acceptance oracles" › R, verbatim: a remote host may still run
+// the legacy build. Both session names are managed and both per-connection
+// prefixes are skipped; other names follow the discover-prefix rules.
+describe('parseTmuxWindows — table R', () => {
+  const line = (session: string, id: string) =>
+    [session, '0', id, `w${id}`, '/p', '1706745600', '1706745000', 'claude'].join(TMUX_FIELD_SEPARATOR)
+  const listed = (sessions: TerminalSession[]) =>
+    sessions.map((session) => [session.tmuxWindow, session.source]).sort()
+
+  // @covers: runtime-naming › Remote hosts on either name are recognized › Remote host not yet upgraded
+  test('table R rows R1-R4 hold verbatim', () => {
+    const rows: { id: string; lines: string[]; prefixes: string[]; want: string[][] }[] = [
+      { id: 'R1', lines: [line('agentboard', '@1'), line('agentboard-ws-x', '@2')], prefixes: [],
+        want: [['agentboard:@1', 'managed']] },
+      { id: 'R2', lines: [line('kawai', '@1'), line('kawai-ws-x', '@2')], prefixes: [],
+        want: [['kawai:@1', 'managed']] },
+      { id: 'R3', lines: [line('agentboard', '@1'), line('kawai', '@2'), line('agentboard-ws-a', '@3'), line('kawai-ws-b', '@4')], prefixes: [],
+        want: [['agentboard:@1', 'managed'], ['kawai:@2', 'managed']] },
+      { id: 'R4', lines: [line('dev-x', '@1'), line('other', '@2'), line('agentboard', '@3')], prefixes: ['dev-'],
+        want: [['agentboard:@3', 'managed'], ['dev-x:@1', 'external']] },
+    ]
+    for (const row of rows) {
+      const got = listed(parseTmuxWindows('host', row.lines.join('\n'), 'kawai', row.prefixes))
+      expect({ row: row.id, got }).toEqual({ row: row.id, got: row.want })
+    }
   })
 })

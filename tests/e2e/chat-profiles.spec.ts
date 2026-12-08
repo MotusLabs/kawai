@@ -3,14 +3,14 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
-// Run with NODE_ENV=development AGENTBOARD_CHAT_FIXTURE=1; sessions use the SDK-independent chat
+// Run with NODE_ENV=development KAWAI_CHAT_FIXTURE=1; sessions use the SDK-independent chat
 // fixture, while separate smoke scripts verify actual subprocess routing.
 test('select named profile, create, display, reconnect, and retain terminal form', async ({ page }, info) => {
   // A project outside the server home: catalogs under /home would layer the
   // real user file as a project level and re-home the shipped keys.
-  const project = await mkdtemp(path.join(os.tmpdir(), 'agentboard-e2e-profile-main-'))
+  const project = await mkdtemp(path.join(os.tmpdir(), 'kawai-e2e-profile-main-'))
   try {
     await page.goto('/')
     await page.getByRole('button', { name: 'New session', exact: true }).first().click()
@@ -51,7 +51,7 @@ test('select named profile, create, display, reconnect, and retain terminal form
 })
 
 test('project-level .kawai catalog extends the picker for that path', async ({ page }, info) => {
-  const project = await mkdtemp(path.join(os.tmpdir(), 'agentboard-e2e-profiles-'))
+  const project = await mkdtemp(path.join(os.tmpdir(), 'kawai-e2e-profiles-'))
   try {
     await mkdir(path.join(project, '.kawai'), { recursive: true })
     await writeFile(path.join(project, '.kawai', 'profiles.json'), JSON.stringify({
@@ -86,7 +86,7 @@ test('project-level .kawai catalog extends the picker for that path', async ({ p
 })
 
 test('a Codex profile option identifies its runtime in the picker and chat view', async ({ page }, info) => {
-  const project = await mkdtemp(path.join(os.tmpdir(), 'agentboard-e2e-profiles-codex-'))
+  const project = await mkdtemp(path.join(os.tmpdir(), 'kawai-e2e-profiles-codex-'))
   try {
     await mkdir(path.join(project, '.kawai'), { recursive: true })
     // Codex entries may live at project level; only codexHome/network are
@@ -118,7 +118,7 @@ test('a Codex profile option identifies its runtime in the picker and chat view'
 })
 
 test('invalid project catalog file warns without blocking creation', async ({ page }, info) => {
-  const project = await mkdtemp(path.join(os.tmpdir(), 'agentboard-e2e-profiles-bad-'))
+  const project = await mkdtemp(path.join(os.tmpdir(), 'kawai-e2e-profiles-bad-'))
   try {
     await mkdir(path.join(project, '.kawai'), { recursive: true })
     await writeFile(path.join(project, '.kawai', 'profiles.json'), '{ not json')

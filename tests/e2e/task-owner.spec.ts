@@ -8,10 +8,10 @@ import { execFileSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { createChat, createTask, openTaskId, openTasks, reopenTask, resultsTeam } from './support/taskResults'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 function seedOwner(taskId: string, session: string) {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   execFileSync('bun', ['-e', `
     import { Database } from 'bun:sqlite';

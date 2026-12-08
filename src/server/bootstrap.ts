@@ -6,6 +6,8 @@
 // the shutdown list run on SIGINT/SIGTERM. Nothing here lives at module
 // scope: each call boots a fresh graph (the isolated index harness re-imports
 // the entry per section and relies on that).
+// Settles the data home (migration or reconciliation) before config.ts loads.
+import './dbSafety/dataHomeStartup'
 import { registerMetricsRoute } from './metrics/export/route'
 import fsSync from 'node:fs'
 import os from 'node:os'
@@ -14,10 +16,11 @@ import type { ServerWebSocket } from 'bun'
 import { Hono } from 'hono'
 import { staticAssetsMiddleware } from './staticAssets'
 import { config } from './config'
-import { logger, logLevel } from './logger'
+import { logger, logLevel, openLogFile } from './logger'
 import { ensureTmux } from './prerequisites'
-import { checkPortAvailable, pruneOrphanedWsSessions } from './startupPreflight'
+import { checkPortAvailable, ensureManagedSessionAtStartup } from './startupPreflight'
 import { initDatabase, resolveDataDir } from './db'
+import { currentDataHome, type DataHome } from './dbSafety/dataHomeResolve'
 import { DatabaseStartupError } from './dbSafety/migrations'
 import { SessionManager } from './SessionManager'
 import { SessionRegistry } from './SessionRegistry'
@@ -64,8 +67,14 @@ import type { TerminalAttachContext } from './ws/terminalAttach'
 import { clearAttachDedup } from './ws/terminalProxy'
 import { handleMessage, type MessageRouterContext } from './ws/messageRouter'
 import { createServerFetch, createWebSocketHandlers } from './ws/socketHandlers'
+import { readEnv } from './env'
 
 export function startServer(): void {
+  // 0. The data home: a refused one stops before any effect (H11–H15); only then does the log file open.
+  const dataHome = exitOnRefusedDataHome()
+  openLogFile()
+  for (const note of dataHome?.notes ?? []) logger.info('data_home', { row: dataHome!.row, note })
+
   // 1. Preflight: port free, tmux present, terminal mode resolved.
   checkPortAvailable(config.port)
   ensureTmux()
@@ -110,30 +119,10 @@ export function startServer(): void {
     mouseMode: initialMouseMode,
     terminalColorsEnabled: config.terminalColorsEnabled,
   })
-  // Ensure the base tmux session exists so listing/orphan logic has a real
-  // session to read from. SessionManager creates it with a placeholder window
-  // (filtered out of listings) when missing.
-  try {
-    const ensureResult = sessionManager.ensureSession()
-    // One-time: if an older agentboard booted the tmux daemon with leaked
-    // launch env (NODE_ENV=production etc.), scrub it so new windows are clean.
-    // Startup only — never per refresh tick (each unset is a tmux spawn).
-    const scrubbedEnvVars = sessionManager.scrubLeakedGlobalEnvironment()
-    if (scrubbedEnvVars.length > 0) {
-      logger.info('tmux_global_env_scrubbed', { vars: scrubbedEnvVars })
-    }
-    if (ensureResult.canPruneWsSessions) {
-      pruneOrphanedWsSessions()
-    } else {
-      logger.warn('ws_session_prune_skipped', {
-        reason: 'session_group_lookup_unavailable',
-      })
-    }
-  } catch (error) {
-    logger.warn('startup_ensure_session_failed', {
-      message: error instanceof Error ? error.message : String(error),
-    })
-  }
+  // Ensure the base tmux session exists, move the stored targets after a
+  // legacy rename, scrub leaked env, and prune orphaned viewers (one
+  // production step, shared with the private-socket checkpoint test).
+  ensureManagedSessionAtStartup(sessionManager, db)
 
   // 3. Session registry, client hub, and remote sessions.
   const registry = new SessionRegistry()
@@ -487,7 +476,7 @@ export function startServer(): void {
 
   app.route('/api', createPasteRoutes())
 
-  const staticDir = process.env.AGENTBOARD_STATIC_DIR || './dist/client'
+  const staticDir = readEnv('STATIC_DIR') || './dist/client'
   app.use('/*', staticAssetsMiddleware(staticDir))
 
   // 8. WebSocket routing and Bun.serve; Bun.serve opens only after every
@@ -603,6 +592,16 @@ export function startServer(): void {
   process.on('SIGTERM', () => {
     void cleanupAllTerminals().finally(() => process.exit(0))
   })
+}
+
+/** The settled data home; a refusal goes to stderr and exits non-zero before `initDatabase`. */
+function exitOnRefusedDataHome(): DataHome | null {
+  const home = currentDataHome()
+  if (home?.refusal) {
+    console.error(home.refusal.message)
+    process.exit(1)
+  }
+  return home
 }
 
 /**

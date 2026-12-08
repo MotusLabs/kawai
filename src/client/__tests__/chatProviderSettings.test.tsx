@@ -34,11 +34,14 @@ let failNext: { status: number; code: string; error: string } | null
 let durable: boolean
 /** Homes of the real servers a test started (removed after each test). */
 let serverHomes: string[]
+/** Rows the fake listing adds after the store's (a seed-sourced row). */
+let extraRows: CredentialListingRow[]
 
 function listing(): CredentialListing {
   const rows: CredentialListingRow[] = [...store.entries()].map(([name, entry]) => ({
     name, kind: entry.kind, state: entry.value === '' ? 'blank' : 'set', source: 'store', overriding: false, collision: false,
   }))
+  rows.push(...extraRows)
   return { store: { ok: true }, rows, migration: { state: 'none', text: null, skipped: [], ignored: [] } }
 }
 
@@ -47,6 +50,7 @@ beforeEach(() => {
   failNext = null
   durable = true
   serverHomes = []
+  extraRows = []
   store = new Map([['ANTHROPIC_AUTH_TOKEN', { kind: 'secret-source', value: SECRET }], ['ANTHROPIC_BASE_URL', { kind: 'launch-env', value: 'https://gw.example' }]])
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -144,6 +148,17 @@ describe('ChatProviderSettings — the write-only credential section', () => {
     expect(rendered(renderer)).toContain('Saved here')
     expect(rendered(renderer)).not.toContain(SECRET)
     expect(rendered(renderer)).not.toContain('https://gw.example')
+    renderer.unmount()
+  })
+
+  // rename-agentboard-to-kawai task 1.5: a seed-sourced row names the
+  // variable by its Kawai name (mutant: the legacy name left in the label).
+  test('a seed-sourced row names KAWAI_CHAT_ENV as its source', async () => {
+    extraRows = [{ name: 'SEED_ONLY', kind: 'launch-env', state: 'set', source: 'seed', overriding: false, collision: false }]
+    const renderer = await render()
+    expect(byTestId(renderer, 'credential-row-SEED_ONLY')).toHaveLength(1)
+    expect(rendered(renderer)).toContain('KAWAI_CHAT_ENV')
+    expect(rendered(renderer)).not.toContain('AGENTBOARD')
     renderer.unmount()
   })
 

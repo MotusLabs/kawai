@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clickTeamTab, ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 const CONTRACT = ['## Implementation contract', '### Acceptance', '- A1: Exports a CSV', '### Invariants', '- I1: Never writes twice',
   '### Scope', '- `src/server/export/**`', '### Verification', '- V1: the export test passes', '### Excluded', '- X1: JSON export'].join('\n')

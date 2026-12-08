@@ -9,7 +9,7 @@
 // tab's decision left open across an `adapt` and refused inline as stale, the
 // superseded `continue` in the history, and an assessment request to `lead`
 // shown in the Messages view.
-// Local execution requires the fixture webServer (AGENTBOARD_CHAT_FIXTURE=1);
+// Local execution requires the fixture webServer (KAWAI_CHAT_FIXTURE=1);
 // CI runs it — never run test:e2e against a live kawai server.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clickTeamTab, ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 async function createChat(page: Page, root: string, name: string, group: string) {
   await ensureSessions(page)
@@ -40,7 +40,7 @@ async function createChat(page: Page, root: string, name: string, group: string)
  * the human under revision 1, then strategy revision 2 submitted for review.
  */
 function seedImpactPrerequisites(root: string, sessionId: string) {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   execFileSync('bun', ['-e', `
     import { initDatabase } from './src/server/db';

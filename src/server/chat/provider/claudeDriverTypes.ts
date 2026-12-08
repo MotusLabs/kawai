@@ -50,7 +50,7 @@ export interface ChatSessionDriverOptions extends ChatDriverCallbacks {
     turnId: string
     context: WorkspaceMessageContext
   }) => WorkspaceContextOutcome
-  /** Agentboard session id (chat-<uuid>); used for logging context only. */
+  /** Kawai session id (chat-<uuid>); used for logging context only. */
   sessionId: string
   projectPath: string
   queryFactory: ChatQueryFactory

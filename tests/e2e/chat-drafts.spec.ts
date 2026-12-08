@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { killChat, archiveChat } from './support/chatHeader'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 const composer = (page: import('@playwright/test').Page) => page.getByLabel('Message Claude')
 

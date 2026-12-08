@@ -10,7 +10,7 @@ import { archiveChat, killChat, toggleDebug } from './support/chatHeader'
 
 test.describe.configure({ mode: 'serial' })
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 const LONG_NAME = 'Transcript layout walkthrough with a deliberately long chat name that has to wrap'
 
@@ -125,9 +125,9 @@ test('message metadata takes a gutter when wide and stacks when narrow', async (
   // A wider navigator at a mid window narrows the chat column.
   await page.setViewportSize({ width: 900, height: 900 })
   await page.evaluate(() => {
-    const raw = JSON.parse(localStorage.getItem('agentboard-settings') ?? '{"state":{},"version":7}')
+    const raw = JSON.parse(localStorage.getItem('kawai-settings') ?? '{"state":{},"version":7}')
     raw.state.sidebarWidth = 400
-    localStorage.setItem('agentboard-settings', JSON.stringify(raw))
+    localStorage.setItem('kawai-settings', JSON.stringify(raw))
   })
   await openFromNavigator(page, 'Transcript layout walkthrough')
   await expectLayout(page)
@@ -148,9 +148,9 @@ test('a larger chat font reflows by ems and an archived chat keeps the layout', 
 
   // At 20px (the setting's maximum) the same transcript is fewer ems wide.
   await page.evaluate(() => {
-    const raw = JSON.parse(localStorage.getItem('agentboard-settings') ?? '{"state":{},"version":7}')
+    const raw = JSON.parse(localStorage.getItem('kawai-settings') ?? '{"state":{},"version":7}')
     raw.state.chatFontSize = 20
-    localStorage.setItem('agentboard-settings', JSON.stringify(raw))
+    localStorage.setItem('kawai-settings', JSON.stringify(raw))
   })
   await openFromNavigator(page, 'Transcript font and archive')
   await expectLayout(page, 'gutter')
@@ -213,9 +213,9 @@ test('long task and paused context wrap in their own row at every width', async 
     await page.setViewportSize({ width, height: 900 })
     if (font !== 15) {
       await page.evaluate(size => {
-        const raw = JSON.parse(localStorage.getItem('agentboard-settings') ?? '{"state":{},"version":7}')
+        const raw = JSON.parse(localStorage.getItem('kawai-settings') ?? '{"state":{},"version":7}')
         raw.state.chatFontSize = size
-        localStorage.setItem('agentboard-settings', JSON.stringify(raw))
+        localStorage.setItem('kawai-settings', JSON.stringify(raw))
       }, font)
       await openFromNavigator(page, DECORATED)
     }

@@ -4,9 +4,10 @@ import type { AgentSession, HostStatus, Session } from '@shared/types'
 import { sortSessions } from '../utils/sessions'
 import { useSettingsStore } from './settingsStore'
 import { createTabStorage } from '../utils/storage'
+import { withLegacyFallback } from '../utils/legacyStorage'
 import { rowResolutionOwnsSelection } from './archiveRequestState'
 
-const SESSION_PERSIST_KEY = 'agentboard-session'
+const SESSION_PERSIST_KEY = 'kawai-session'
 const tabStorage = createTabStorage(SESSION_PERSIST_KEY)
 
 function sessionsEqualById(a: Session, b: Session): boolean {
@@ -267,7 +268,7 @@ export const useSessionStore = create<SessionState>()(
     }),
     {
       name: SESSION_PERSIST_KEY,
-      storage: createJSONStorage(() => tabStorage),
+      storage: createJSONStorage(() => withLegacyFallback(tabStorage, 'agentboard-session')),
       partialize: (state) => ({
         selectedSessionId: state.selectedSessionId,
         selectedHibernatingSessionId: state.selectedHibernatingSessionId,

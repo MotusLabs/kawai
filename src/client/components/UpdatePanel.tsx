@@ -21,7 +21,7 @@ type Phase = 'idle' | 'updating' | 'restarting' | 'failed'
 const RESTART_SETTLE_MS = 10_000
 
 const RESTART_STALLED =
-  'The update was installed, but this server is still the previous build — the restart may have failed. Check ~/.agentboard/agentboard.log for update_restart_failed, then retry.'
+  'The update was installed, but this server is still the previous build — the restart may have failed. Check ~/.kawai/kawai.log for update_restart_failed, then retry.'
 
 export default function UpdatePanel() {
   const update = useUpdateStore((state) => state.update)

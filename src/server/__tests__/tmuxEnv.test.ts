@@ -5,7 +5,7 @@ import { isLeakedLaunchEnvVar, sanitizedTmuxEnv } from '../tmuxEnv'
 describe('isLeakedLaunchEnvVar', () => {
   test('flags the launch-chain vars', () => {
     expect(isLeakedLaunchEnvVar('NODE_ENV')).toBe(true)
-    expect(isLeakedLaunchEnvVar('AGENTBOARD_STATIC_DIR')).toBe(true)
+    expect(isLeakedLaunchEnvVar('KAWAI_STATIC_DIR')).toBe(true)
     expect(isLeakedLaunchEnvVar('npm_config_cache')).toBe(true)
     expect(isLeakedLaunchEnvVar('npm_lifecycle_script')).toBe(true)
     expect(isLeakedLaunchEnvVar('npm_execpath')).toBe(true)
@@ -16,8 +16,8 @@ describe('isLeakedLaunchEnvVar', () => {
     expect(isLeakedLaunchEnvVar('HOME')).toBe(false)
     expect(isLeakedLaunchEnvVar('SSH_AUTH_SOCK')).toBe(false)
     expect(isLeakedLaunchEnvVar('TERM')).toBe(false)
-    // Other AGENTBOARD_* config vars are deliberately not stripped.
-    expect(isLeakedLaunchEnvVar('AGENTBOARD_DB_PATH')).toBe(false)
+    // Other KAWAI_* config vars are deliberately not stripped.
+    expect(isLeakedLaunchEnvVar('KAWAI_DB_PATH')).toBe(false)
     expect(isLeakedLaunchEnvVar('NODE_OPTIONS')).toBe(false)
     expect(isLeakedLaunchEnvVar('NPM_TOKEN')).toBe(false)
   })
@@ -30,7 +30,7 @@ describe('sanitizedTmuxEnv', () => {
       HOME: '/Users/x',
       SSH_AUTH_SOCK: '/tmp/agent.sock',
       NODE_ENV: 'production',
-      AGENTBOARD_STATIC_DIR: '/npx/dist/client',
+      KAWAI_STATIC_DIR: '/npx/dist/client',
       npm_config_cache: '/Users/x/.npm',
       npm_execpath: '/opt/npm-cli.js',
     })
@@ -48,7 +48,7 @@ describe('sanitizedTmuxEnv', () => {
   test('defaults to process.env', () => {
     const env = sanitizedTmuxEnv()
     expect(env.NODE_ENV).toBeUndefined()
-    expect(env.AGENTBOARD_STATIC_DIR).toBeUndefined()
+    expect(env.KAWAI_STATIC_DIR).toBeUndefined()
     expect(Object.keys(env).some((k) => k.startsWith('npm_'))).toBe(false)
   })
 })
@@ -73,7 +73,7 @@ describe('SessionManager.scrubLeakedGlobalEnvironment', () => {
     const calls: string[][] = []
     const manager = managerWithGlobalEnv(
       [
-        'AGENTBOARD_STATIC_DIR=/npx/dist/client',
+        'KAWAI_STATIC_DIR=/npx/dist/client',
         'NODE_ENV=production',
         'npm_config_cache=/Users/x/.npm',
         'npm_execpath=/opt/npm-cli.js',
@@ -84,7 +84,7 @@ describe('SessionManager.scrubLeakedGlobalEnvironment', () => {
     )
     const scrubbed = manager.scrubLeakedGlobalEnvironment()
     expect(scrubbed.sort()).toEqual([
-      'AGENTBOARD_STATIC_DIR',
+      'KAWAI_STATIC_DIR',
       'NODE_ENV',
       'npm_config_cache',
       'npm_execpath',
@@ -113,11 +113,11 @@ describe('SessionManager.scrubLeakedGlobalEnvironment', () => {
   test('ignores removed-var markers', () => {
     const calls: string[][] = []
     const manager = managerWithGlobalEnv(
-      ['AGENTBOARD_STATIC_DIR=/x', '-NODE_ENV', 'npm_config_yes=true'],
+      ['KAWAI_STATIC_DIR=/x', '-NODE_ENV', 'npm_config_yes=true'],
       calls
     )
     expect(manager.scrubLeakedGlobalEnvironment().sort()).toEqual([
-      'AGENTBOARD_STATIC_DIR',
+      'KAWAI_STATIC_DIR',
       'npm_config_yes',
     ])
   })
@@ -137,14 +137,41 @@ describe('SessionManager.scrubLeakedGlobalEnvironment', () => {
       runTmux: (args: string[]) => {
         calls.push(args)
         if (args[0] === 'show-environment') {
-          return ['AGENTBOARD_STATIC_DIR=/x', 'NODE_ENV=production'].join('\n')
+          return ['KAWAI_STATIC_DIR=/x', 'NODE_ENV=production'].join('\n')
         }
-        if (args[0] === 'set-environment' && args[3] === 'AGENTBOARD_STATIC_DIR') {
+        if (args[0] === 'set-environment' && args[3] === 'KAWAI_STATIC_DIR') {
           throw new Error('boom')
         }
         return ''
       },
     })
     expect(manager.scrubLeakedGlobalEnvironment()).toEqual(['NODE_ENV'])
+  })
+})
+
+// Table E row E10: strippers and fingerprints recognize both names, one
+// case per legacy name (mutant: "stripper drops only the new name").
+describe('E10: both static-dir names', () => {
+  test('E10: the stripper drops KAWAI_STATIC_DIR and AGENTBOARD_STATIC_DIR', () => {
+    expect(isLeakedLaunchEnvVar('AGENTBOARD_STATIC_DIR')).toBe(true)
+    const env = sanitizedTmuxEnv({
+      PATH: '/usr/bin',
+      KAWAI_STATIC_DIR: '/new/dist/client',
+      AGENTBOARD_STATIC_DIR: '/legacy/dist/client',
+    })
+    expect(env).toEqual({ PATH: '/usr/bin' })
+  })
+
+  test('E10: a daemon carrying only the legacy fingerprint is scrubbed', () => {
+    const calls: string[][] = []
+    const manager = new SessionManager('kawai', {
+      runTmux: (args: string[]) => {
+        calls.push(args)
+        if (args[0] === 'show-environment') return ['AGENTBOARD_STATIC_DIR=/x', 'NODE_ENV=production'].join('\n')
+        return ''
+      },
+    })
+    expect(manager.scrubLeakedGlobalEnvironment().sort()).toEqual(['AGENTBOARD_STATIC_DIR', 'NODE_ENV'])
+    expect(calls.filter((args) => args[0] === 'set-environment')).toHaveLength(2)
   })
 })

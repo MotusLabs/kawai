@@ -11,7 +11,7 @@
 //    refused naming that change's artifacts;
 // 4. revalidation and approval commit.
 // Desktop and mobile screenshots are captured. Local execution requires the
-// fixture webServer (AGENTBOARD_CHAT_FIXTURE=1); CI runs it — never run
+// fixture webServer (KAWAI_CHAT_FIXTURE=1); CI runs it — never run
 // test:e2e against a live kawai server.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { initPlanRepository, serveDeltas } from './fixtures/planWalkthrough'
 import { ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 async function createChat(page: Page, root: string, name: string, group: string) {
   await ensureSessions(page)
@@ -37,7 +37,7 @@ async function createChat(page: Page, root: string, name: string, group: string)
 
 /** Seed the plan, submit the conflicting revision, and ask the mandatory question — as the lead agent would. */
 function seedPlanAsAgent(sessionId: string): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   const script = `
     import { initDatabase } from './src/server/db';
@@ -99,7 +99,7 @@ function seedPlanAsAgent(sessionId: string): string {
 
 /** Submit the next revision with the dependsOn edge, as the agent would after the conflict. */
 function resubmitOrdered(sessionId: string, planId: string) {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   const script = `
     import { initDatabase } from './src/server/db';
     import { MailboxStore } from './src/server/team/mailboxStore';

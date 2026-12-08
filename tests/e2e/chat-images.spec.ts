@@ -3,8 +3,8 @@ import { imageChatTest as test } from './fixtures/imageChatServer'
 import { CHAT_IMAGE_RED_BASE64 } from '../fixtures/chatImage'
 import { archiveChat } from './support/chatHeader'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
-test.use({ imageServerEnvironment: { AGENTBOARD_CHAT_FIXTURE: '1' } })
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.use({ imageServerEnvironment: { KAWAI_CHAT_FIXTURE: '1' } })
 
 async function pasteImage(page: Page) {
   await page.getByLabel('Message Claude').evaluate((textarea, data) => {

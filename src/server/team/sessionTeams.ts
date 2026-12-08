@@ -5,11 +5,12 @@
 // Group display — label, and whether the group's file still exists — is read
 // from the team's catalog on demand, so a removed or edited file shows up the
 // next time the session is published.
+import fs from 'node:fs'
 import path from 'node:path'
 import { groupCatalogStamp, loadGroupCatalog, type GroupCatalog } from './groupCatalog'
 import type { GroupEffort } from './groupFile'
 import { buildTeamPrompt } from './teamPrompt'
-import { resolveTeam, type TeamIdentity } from './teamIdentity'
+import { recoverRepositoryTeam, resolveTeam, type TeamIdentity } from './teamIdentity'
 import { OutboundDestinations } from '../outbound/destinations'
 
 export interface SessionGroupInfo {
@@ -52,6 +53,11 @@ export class SessionTeams {
       onResolved?: (sessionId: string) => void
       /** The destinations loader (execution-safety-recovery D2); defaults to one on `homeDir`. */
       outbound?: OutboundDestinations
+      /**
+       * Every team recorded for a session, newest first, for a session whose
+       * project directory no longer exists.
+       */
+      recordedTeams?: (sessionId: string) => readonly string[]
     } = {}
   ) {
     this.outbound = options.outbound
@@ -64,7 +70,7 @@ export class SessionTeams {
     if (current?.projectPath === projectPath) return current.pending ?? Promise.resolve()
     const entry: Entry = { projectPath, ...(current?.team ? { team: current.team } : {}) }
     this.entries.set(sessionId, entry)
-    entry.pending = resolveTeam(projectPath).then(team => {
+    entry.pending = this.resolve(sessionId, projectPath).then(team => {
       // A newer track() or forget() superseded this resolution.
       if (this.entries.get(sessionId) !== entry) return
       delete entry.pending
@@ -73,6 +79,25 @@ export class SessionTeams {
       if (changed) this.options.onResolved?.(sessionId)
     })
     return entry.pending
+  }
+
+  /**
+   * The session's team. A project directory that no longer exists (a removed
+   * worktree) is not a directory outside any repository: git can no longer
+   * say which repository it belonged to, so the teams recorded for the
+   * session while it existed are tried newest first, and the first that git
+   * confirms is a repository (`recoverRepositoryTeam`) is kept instead of a
+   * team of its own keyed by a path that is gone. Without one the path
+   * resolves as before.
+   */
+  private async resolve(sessionId: string, projectPath: string): Promise<TeamIdentity> {
+    if (!fs.existsSync(projectPath)) {
+      for (const recorded of this.options.recordedTeams?.(sessionId) ?? []) {
+        const identity = await recoverRepositoryTeam(recorded, projectPath)
+        if (identity) return identity
+      }
+    }
+    return resolveTeam(projectPath)
   }
 
   forget(sessionId: string): void {

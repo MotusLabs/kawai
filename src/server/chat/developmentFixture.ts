@@ -5,16 +5,17 @@
 // (thinking / tool / retry) hold each phase long enough to watch the
 // indicator's timer tick; the context turn climbs the meter toward the
 // compaction threshold; the worker turn spawns a subagent through task frames.
-// Tests shrink the holds via AGENTBOARD_CHAT_FIXTURE_HOLD_MS.
+// Tests shrink the holds via KAWAI_CHAT_FIXTURE_HOLD_MS.
 import type { Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { ClaudeExecutableCheck } from './claudeExecutable'
 import type { ChatQueryFactory } from './provider/claudeDriverTypes'
+import { readEnv } from '../env'
 
 export const chatFixtureEnabled =
-  process.env.NODE_ENV === 'development' && process.env.AGENTBOARD_CHAT_FIXTURE === '1'
+  process.env.NODE_ENV === 'development' && readEnv('CHAT_FIXTURE') === '1'
 
 /**
  * The chat-manager options the development fixture adds (fixture-relay r2
@@ -44,7 +45,7 @@ export function fixtureExecutableOptions(
 /** Hold a phase for human-scale watching unless a test collapses all holds. */
 const hold = (ms: number) =>
   new Promise<void>(resolve =>
-    setTimeout(resolve, Number(process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS ?? ms)))
+    setTimeout(resolve, Number(readEnv('CHAT_FIXTURE_HOLD_MS') ?? ms)))
 
 /** The one host the fixture's relay paths accept: the disposable relay binds
  * 127.0.0.1 alone (fixture-relay I2/F2), so only that literal spelling pins
@@ -64,7 +65,7 @@ function loopbackOriginOf(raw: string): string | null {
 
 /**
  * The origin the fixture setup opted this run's probe into (fixture-relay
- * I2/F2): `AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN`, set by the disposable
+ * I2/F2): `KAWAI_CHAT_RELAY_FIXTURE_ORIGIN` (read through env.ts), set by the disposable
  * harness on the server it spawned, naming the relay's exact 127.0.0.1
  * origin, port included. The default environment is the server's own — the
  * one state the launch composition cannot write (a seed, store entry, or
@@ -75,7 +76,7 @@ function loopbackOriginOf(raw: string): string | null {
  * probe then forwards no composed credential anywhere.
  */
 export function fixtureRelayOrigin(env: Record<string, string | undefined> = process.env): string | null {
-  const raw = (env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN ?? '').trim().replace(/\/+$/, '')
+  const raw = (readEnv('CHAT_RELAY_FIXTURE_ORIGIN', env) ?? '').trim().replace(/\/+$/, '')
   return raw ? loopbackOriginOf(raw) : null
 }
 
@@ -179,7 +180,7 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
       } else {
         body = allowedOrigin
           ? 'refused: the composed base URL is not the opted-in fixture relay origin (127.0.0.1 only)'
-          : 'refused: no fixture relay is opted in (AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN unset on the server), so the probe forwards no credentials'
+          : 'refused: no fixture relay is opted in (KAWAI_CHAT_RELAY_FIXTURE_ORIGIN unset on the server), so the probe forwards no credentials'
       }
       if (closed || turn !== generation) return
       if (status >= 200 && status < 300) {
@@ -335,7 +336,7 @@ export const fixtureQueryFactory: ChatQueryFactory = ({ prompt, options, wire })
         push({ type: 'system', subtype: 'status', status: 'requesting' })
         push({ type: 'assistant', message: { id: crypto.randomUUID(), role: 'assistant', content: [{ type: 'text', text: 'The marker printed fixture-shell-done.' }] } })
         push({ type: 'result', subtype: 'success', result: '', total_cost_usd: 0, num_turns: 1, ...resultUsage })
-      }, Number(process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS ?? 1200))
+      }, Number(readEnv('CHAT_FIXTURE_HOLD_MS') ?? 1200))
     }
     if (/worker/i.test(text)) {
       // Spawned-worker walkthrough (workers design D9): a top-level Agent call

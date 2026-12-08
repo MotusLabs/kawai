@@ -61,13 +61,13 @@ if (!tmuxAvailable || !localhostBindable) {
           PORT: String(port),
           TMUX_SESSION: sessionName,
           DISCOVER_PREFIXES: '',
-          AGENTBOARD_LOG_POLL_MS: '0',
-          AGENTBOARD_DB_PATH: dbPath,
+          KAWAI_LOG_POLL_MS: '0',
+          KAWAI_DB_PATH: dbPath,
           TMUX_TMPDIR: tmuxTmpDir,
           // The development chat fixture gives this harness a live chat
           // session (and a permissive auth check) without the SDK.
           NODE_ENV: 'development',
-          AGENTBOARD_CHAT_FIXTURE: '1',
+          KAWAI_CHAT_FIXTURE: '1',
         },
         stdout: 'pipe',
         stderr: 'pipe',

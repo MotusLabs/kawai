@@ -27,8 +27,8 @@ describe('I6 a contextual send carries no authority', () => {
   let priorHold: string | undefined
 
   beforeEach(() => {
-    priorHold = process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-    process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = '0'
+    priorHold = process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+    process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = '0'
     managers = []
     tempDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-pwd-i6-')))
     project = path.join(tempDir, 'project')
@@ -46,8 +46,8 @@ describe('I6 a contextual send carries no authority', () => {
     }
     db.close()
     fs.rmSync(tempDir, { recursive: true, force: true })
-    if (priorHold === undefined) delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-    else process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = priorHold
+    if (priorHold === undefined) delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+    else process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = priorHold
   })
 
   const createManager = () => {

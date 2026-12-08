@@ -1,12 +1,12 @@
 // Fresh bundle, isolated server and synthetic wire history; no model calls.
-// Run: NODE_ENV=development AGENTBOARD_CHAT_FIXTURE=1 E2E_PORT=4189 bunx playwright test tests/e2e/chat-typing-performance.spec.ts --workers=1
+// Run: NODE_ENV=development KAWAI_CHAT_FIXTURE=1 E2E_PORT=4189 bunx playwright test tests/e2e/chat-typing-performance.spec.ts --workers=1
 import { expect, test, type Page } from '@playwright/test'
 import type { ChatCommandState } from '../../src/shared/chat'
 import type { ServerMessage } from '../../src/shared/types'
 import { typingHistory } from './support/chatTypingFixture'
 import { killChat } from './support/chatHeader'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 test.setTimeout(180_000)
 
 async function createChat(page: Page, name: string) {

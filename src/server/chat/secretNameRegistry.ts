@@ -56,11 +56,11 @@ export function readRetainedNames(db: RetainedNamesDb): Set<string> {
   try {
     parsed = JSON.parse(stored)
   } catch {
-    console.warn(`[agentboard] ${RETAINED_SECRET_NAMES_KEY} is not valid JSON; treating the retained names as empty until the next registration rewrites them.`)
+    console.warn(`[kawai] ${RETAINED_SECRET_NAMES_KEY} is not valid JSON; treating the retained names as empty until the next registration rewrites them.`)
     return new Set()
   }
   if (!Array.isArray(parsed) || parsed.some(name => typeof name !== 'string')) {
-    console.warn(`[agentboard] ${RETAINED_SECRET_NAMES_KEY} is not a list of names; treating the retained names as empty until the next registration rewrites them.`)
+    console.warn(`[kawai] ${RETAINED_SECRET_NAMES_KEY} is not a list of names; treating the retained names as empty until the next registration rewrites them.`)
     return new Set()
   }
   return new Set(parsed as string[])
@@ -84,7 +84,7 @@ export function observeRegisteredNames(
   try {
     db.setAppSetting(RETAINED_SECRET_NAMES_KEY, JSON.stringify([...names]))
   } catch (error) {
-    console.error(`[agentboard] Could not persist ${RETAINED_SECRET_NAMES_KEY} (${names.size} names): ${error instanceof Error ? error.message : String(error)}`)
+    console.error(`[kawai] Could not persist ${RETAINED_SECRET_NAMES_KEY} (${names.size} names): ${error instanceof Error ? error.message : String(error)}`)
   }
   return names
 }

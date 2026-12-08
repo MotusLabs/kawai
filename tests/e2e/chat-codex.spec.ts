@@ -26,24 +26,24 @@ import { Script, THREAD_ID } from '../../tests/fixtures/codexTranscript'
 import { ServerProcess } from './fixtures/serverProcess'
 import { killChat } from './support/chatHeader'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 const COMMAND = { type: 'commandExecution', id: 'cmd-1', command: 'git push origin', cwd: '/w', status: 'inProgress', aggregatedOutput: null, exitCode: null }
 
 test('a Codex chat drives the app-server: approval card, question card, and a live peer turn', async ({ page }, info) => {
-  const project = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'agentboard-e2e-codex-')))
+  const project = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'kawai-e2e-codex-')))
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'kawai-codex-e2e-')))
   const server = new ServerProcess()
   const port = Number(process.env.E2E_PORT || 4173) + 200
   const url = `http://127.0.0.1:${port}`
   const transcript = path.join(root, 'codex-transcript.jsonl')
   const env = { ...process.env, HOME: root, TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'codex-e2e',
-    NODE_ENV: 'development', AGENTBOARD_CHAT_FIXTURE: '1', AGENTBOARD_DB_PATH: path.join(root, 'agentboard.db'),
-    LOG_FILE: path.join(root, 'agentboard.log'), AGENTBOARD_TMUX_PID_FILE: path.join(root, 'tmux.pid'),
+    NODE_ENV: 'development', KAWAI_CHAT_FIXTURE: '1', KAWAI_DB_PATH: path.join(root, 'kawai.db'),
+    LOG_FILE: path.join(root, 'kawai.log'), KAWAI_TMUX_PID_FILE: path.join(root, 'tmux.pid'),
     CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), PI_HOME: path.join(root, 'pi'),
-    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', AGENTBOARD_REMOTE_HOSTS: '',
+    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', KAWAI_REMOTE_HOSTS: '',
     KAWAI_CODEX_PATH: process.env.KAWAI_CODEX_PATH, FAKE_TRANSCRIPT: transcript,
-    AGENTBOARD_STATIC_DIR: path.join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
+    KAWAI_STATIC_DIR: path.join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
   for (const name of ['claude', 'codex', 'pi']) mkdirSync(path.join(root, name))
   // The login gate's fake auth.json, as playwright.config writes it.
   writeFileSync(path.join(root, 'codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: null, tokens: { access_token: 'fake' } }))

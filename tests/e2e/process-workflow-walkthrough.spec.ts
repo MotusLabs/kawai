@@ -15,7 +15,7 @@
 // the database on a spare port: unauthorized scrapes are refused, a scrape
 // gap (the listener down while work goes on) loses no count, and a quota
 // account shared by two teams is one series.
-// Local execution requires the fixture webServer (AGENTBOARD_CHAT_FIXTURE=1);
+// Local execution requires the fixture webServer (KAWAI_CHAT_FIXTURE=1);
 // private CI runs it through `scripts/e2e-fixture-specs.ts`. Never run
 // `bun run test:e2e` against a live kawai server.
 import { expect, test, type Page } from '@playwright/test'
@@ -26,10 +26,10 @@ import { join } from 'node:path'
 import { openTasks, reopenTask } from './support/taskResults'
 import { ensureSessions } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 function isolatedDb(): string {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse touching a non-isolated database')
   return dbPath
 }
@@ -298,7 +298,7 @@ test('walkthrough: dispatch, quota incident, human handoff, review, acceptance, 
     await page.getByTestId('system-digests').screenshot({ path: info.outputPath('walkthrough-digests.png') })
 
     // The export branch, on a copy and a spare port.
-    const copy = join(exportDir, 'agentboard.db')
+    const copy = join(exportDir, 'kawai.db')
     copyFileSync(isolatedDb(), copy)
     const exported = exportBranch(copy, done.teamId)
     expect([exported.missing, exported.wrong, exported.ok]).toEqual([401, 401, 200])

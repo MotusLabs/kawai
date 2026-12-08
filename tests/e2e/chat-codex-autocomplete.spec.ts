@@ -14,7 +14,7 @@ import { ServerProcess } from './fixtures/serverProcess'
 import { killChat } from './support/chatHeader'
 import type { ClientMessage, ServerMessage } from '../../src/shared/types'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 test('Codex autocomplete selects without sending, refreshes both browsers, and invokes the exact native skill', async ({ page, context }, info) => {
   const project = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'codex-autocomplete-e2e-')))
@@ -32,12 +32,12 @@ test('Codex autocomplete selects without sending, refreshes both browsers, and i
   const url = `http://127.0.0.1:${port}`
   const transcript = path.join(root, 'codex-transcript.jsonl')
   const env = { ...process.env, HOME: root, TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'codex-autocomplete',
-    NODE_ENV: 'development', AGENTBOARD_CHAT_FIXTURE: '1', AGENTBOARD_DB_PATH: path.join(root, 'agentboard.db'),
-    LOG_FILE: path.join(root, 'agentboard.log'), AGENTBOARD_TMUX_PID_FILE: path.join(root, 'tmux.pid'),
+    NODE_ENV: 'development', KAWAI_CHAT_FIXTURE: '1', KAWAI_DB_PATH: path.join(root, 'kawai.db'),
+    LOG_FILE: path.join(root, 'kawai.log'), KAWAI_TMUX_PID_FILE: path.join(root, 'tmux.pid'),
     CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), PI_HOME: path.join(root, 'pi'),
-    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', AGENTBOARD_REMOTE_HOSTS: '',
+    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', KAWAI_REMOTE_HOSTS: '',
     KAWAI_CODEX_PATH: process.env.KAWAI_CODEX_PATH, FAKE_TRANSCRIPT: transcript,
-    AGENTBOARD_STATIC_DIR: path.join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
+    KAWAI_STATIC_DIR: path.join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
   for (const name of ['claude', 'codex', 'pi']) mkdirSync(path.join(root, name))
   // The login gate's fake auth.json, as playwright.config writes it.
   writeFileSync(path.join(root, 'codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: null, tokens: { access_token: 'fake' } }))

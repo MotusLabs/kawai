@@ -40,7 +40,7 @@ const PREFIXED = [
   'OPENROUTER_FUTURE_SETTING',
 ]
 // Names removed exactly.
-const EXACT = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'AGENTBOARD_CHAT_ENV']
+const EXACT = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'KAWAI_CHAT_ENV', 'AGENTBOARD_CHAT_ENV']
 // Exported with an empty value: an empty variable goes too.
 const EMPTY_VALUED = ['ANTHROPIC_EMPTY', 'OPENROUTER_EMPTY']
 // The transport variables the removal must leave alone.
@@ -56,6 +56,7 @@ const NEAR_MISS = [
   'ANTHROPICX_BASE_URL',
   'OPENROUTERX_API_KEY',
   'OPENAI_API_KEY_OLD',
+  'KAWAI_CHAT_ENV_BACKUP',
   'AGENTBOARD_CHAT_ENV_BACKUP',
 ]
 // Every unlisted name exported with a synthetic value: each must pass through.
@@ -296,8 +297,8 @@ describe("scripts/test-preload.ts: the launching shell's provider variables", ()
         'HOME in a file- directory': path.basename(fileRoot).startsWith('file-'),
         CLAUDE_CONFIG_DIR: snap.claudeConfigDir === path.join(fileRoot, 'claude'),
         CODEX_HOME: snap.codexHome === path.join(fileRoot, 'codex'),
-        LOG_FILE: snap.logFile === path.join(fileRoot, 'agentboard.log'),
-        AGENTBOARD_DB_PATH: snap.dbPath === path.join(fileRoot, 'agentboard.db'),
+        LOG_FILE: snap.logFile === path.join(fileRoot, 'kawai.log'),
+        KAWAI_DB_PATH: snap.dbPath === path.join(fileRoot, 'kawai.db'),
         KAWAI_TEST_RUN_ROOT: snap.runRoot === runRoot,
       }
       expect(Object.keys(paths).filter((name) => !paths[name])).toEqual([])

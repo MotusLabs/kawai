@@ -170,7 +170,7 @@ describe('TerminalProxyBase', () => {
       'tmux',
       'load-buffer',
       '-b',
-      'agentboard-paste-conn-1-1',
+      'kawai-paste-conn-1-1',
       '-',
     ])
     expect(calls[0]?.options?.stdin?.toString()).toBe('line1\nline2\nline3\nline4')
@@ -182,7 +182,7 @@ describe('TerminalProxyBase', () => {
       '-d',
       '-p',
       '-b',
-      'agentboard-paste-conn-1-1',
+      'kawai-paste-conn-1-1',
       '-t',
       'agentboard:@1',
     ])
@@ -190,11 +190,11 @@ describe('TerminalProxyBase', () => {
 
   test('nextPasteBufferName is unique per paste and sanitizes the connection id', () => {
     const proxy = new TestProxy(makeOptions(okSpawnSync))
-    expect(proxy.nextBufferName()).toBe('agentboard-paste-conn-1-1')
-    expect(proxy.nextBufferName()).toBe('agentboard-paste-conn-1-2')
+    expect(proxy.nextBufferName()).toBe('kawai-paste-conn-1-1')
+    expect(proxy.nextBufferName()).toBe('kawai-paste-conn-1-2')
 
     const dirty = new TestProxy({ ...makeOptions(okSpawnSync), connectionId: 'a/b c:1' })
-    expect(dirty.nextBufferName()).toBe('agentboard-paste-abc1-1')
+    expect(dirty.nextBufferName()).toBe('kawai-paste-abc1-1')
   })
 
   test('normalizePasteData collapses CRLF and lone CR to LF', () => {

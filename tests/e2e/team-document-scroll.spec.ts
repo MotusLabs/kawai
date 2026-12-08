@@ -3,13 +3,13 @@ import { expect, test, type Page } from '@playwright/test'
 import { documentScrollFixture, expectViewport, scrollOracles, viewportFacts } from './fixtures/teamDocumentScroll'
 import { ensureSessions, openToday } from './support/teamAreas'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 test.describe.configure({ mode: 'serial' })
 test.use({ viewport: { width: 1200, height: 758 } })
 test.setTimeout(120_000)
 let fixture: ReturnType<typeof documentScrollFixture>
 test.beforeAll(async ({ browser }) => {
-  fixture = documentScrollFixture({ ...process.env, AGENTBOARD_CHAT_FIXTURE: '1' })
+  fixture = documentScrollFixture({ ...process.env, KAWAI_CHAT_FIXTURE: '1' })
   const page = await browser.newPage()
   try { await fixture.start(page) } finally { await page.close() }
 })

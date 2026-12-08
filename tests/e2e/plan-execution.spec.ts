@@ -8,7 +8,7 @@
 // arrive through the agent tool path (task_submit_result /
 // task_submit_findings) against the same database; git stays real over a
 // local bare origin behind a GitHub-shaped remote. Local execution requires
-// the fixture webServer (AGENTBOARD_CHAT_FIXTURE=1); CI runs it — never run
+// the fixture webServer (KAWAI_CHAT_FIXTURE=1); CI runs it — never run
 // test:e2e against a live kawai server.
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -17,12 +17,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createChat, git, initOrigin, initPlanRepository, seedPlan, submitRound, validateUntilReady } from './fixtures/planWalkthrough'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
 
 /** Poll the execution's progress until a row reads `until` (e.g. its outcome `completed`). */
 async function pollExecution(root: string, until: string): Promise<boolean> {
-  const dbPath = process.env.AGENTBOARD_DB_PATH!
+  const dbPath = process.env.KAWAI_DB_PATH!
   const script = `
     import { initDatabase } from './src/server/db';
     import { ExecutionStore } from './src/server/plans/execution/executionStore';
@@ -129,7 +129,7 @@ test('a plan without an execution shows the empty state with the Start dialog', 
     await page.goto('/')
     await createChat(page, root, 'Empty looker', 'devs')
     // Approve a revision with no execution seeded.
-    const dbPath = process.env.AGENTBOARD_DB_PATH!
+    const dbPath = process.env.KAWAI_DB_PATH!
     execFileSync('bun', ['-e', `
       import { initDatabase } from './src/server/db';
       import { PlanStore } from './src/server/plans/planStore';

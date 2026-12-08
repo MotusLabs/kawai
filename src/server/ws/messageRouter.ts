@@ -78,7 +78,7 @@ function staleProjectPathError(ctx: MessageRouterContext, missingPath: string): 
     ) ?? []
   const owner = deepestPathMatch(canonicalizePath(missingPath), worktreePaths)
   if (owner) {
-    return `Worktree no longer exists: ${owner}. It may have been removed outside Agentboard; workspace metadata is refreshing.`
+    return `Worktree no longer exists: ${owner}. It may have been removed outside Kawai; workspace metadata is refreshing.`
   }
   return `Project path does not exist: ${missingPath}`
 }
@@ -238,7 +238,7 @@ export function handleMessage(
           send(ws, { type: 'session-created', session: created })
         } catch (error) {
           // A directory that vanished between discovery and submission —
-          // typically a worktree removed outside Agentboard — gets an
+          // typically a worktree removed outside Kawai — gets an
           // actionable, worktree-aware error plus a scoped workspace refresh
           // so the stale group reconciles without a page reload (§7.3).
           const resolvedPath = resolveProjectPath(message.projectPath)

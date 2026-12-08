@@ -14,15 +14,15 @@ import type { OutboundAuditSink } from '../outbound/observer'
 let driver: (ChatAgentDriver & { settled(): Promise<void> }) | null = null
 let priorHold: string | undefined
 beforeEach(() => {
-  priorHold = process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-  process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = '0'
+  priorHold = process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+  process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = '0'
 })
 afterEach(async () => {
   driver?.kill()
   await driver?.settled().catch(() => {})
   driver = null
-  if (priorHold === undefined) delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
-  else process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = priorHold
+  if (priorHold === undefined) delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
+  else process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = priorHold
 })
 
 test('the fixture audit walkthrough records both sends through the package hooks', async () => {

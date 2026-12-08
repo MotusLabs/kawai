@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ServerProcess } from './fixtures/serverProcess'
 
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires development fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development fixture')
 
 // @covers: workspace-navigation › Archived chats are fetched by id when referenced › Reload with an archived chat selected
 // @covers: workspace-navigation › Archived chats are fetched by id when referenced › The chat no longer exists
@@ -16,11 +16,11 @@ test('archive pages and collapsed selection survive reload and reconnect with co
   const port = Number(process.env.KAWAI_ARCHIVE_PORT ?? (Number(process.env.E2E_PORT || 4173) + 180))
   const url = `http://127.0.0.1:${port}`
   const env = { ...process.env, HOME: root, TMUX_TMPDIR: root, TMUX: '', TMUX_SESSION: 'archive-lazy',
-    NODE_ENV: 'development', AGENTBOARD_CHAT_FIXTURE: '1', AGENTBOARD_DB_PATH: join(root, 'agentboard.db'),
-    LOG_FILE: join(root, 'agentboard.log'), AGENTBOARD_TMUX_PID_FILE: join(root, 'tmux.pid'),
+    NODE_ENV: 'development', KAWAI_CHAT_FIXTURE: '1', KAWAI_DB_PATH: join(root, 'kawai.db'),
+    LOG_FILE: join(root, 'kawai.log'), KAWAI_TMUX_PID_FILE: join(root, 'tmux.pid'),
     CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'), PI_HOME: join(root, 'pi'),
-    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', AGENTBOARD_REMOTE_HOSTS: '',
-    AGENTBOARD_STATIC_DIR: join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
+    CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', KAWAI_REMOTE_HOSTS: '',
+    KAWAI_STATIC_DIR: join(process.cwd(), 'dist/client'), PORT: String(port), HOSTNAME: '127.0.0.1' }
   for (const name of ['claude', 'codex', 'pi']) mkdirSync(join(root, name))
   const lists: Array<Array<{ archivedAt?: string | null }>> = []
   const requests: string[] = []
@@ -30,7 +30,7 @@ test('archive pages and collapsed selection survive reload and reconnect with co
     if (message.type === 'sessions') lists.push(message.sessions)
   }))
   try {
-    execFileSync('bun', ['tests/e2e/fixtures/seedArchive.ts', env.AGENTBOARD_DB_PATH, root, '120'], { cwd: process.cwd(), env })
+    execFileSync('bun', ['tests/e2e/fixtures/seedArchive.ts', env.KAWAI_DB_PATH, root, '120'], { cwd: process.cwd(), env })
     execFileSync('tmux', ['new-session', '-d', '-s', 'archive-lazy'], { env })
     server.spawn('bun', ['src/server/index.ts'], { cwd: process.cwd(), env, stdio: ['ignore', 'pipe', 'pipe'] })
     await expect.poll(async () => { try { return (await page.request.get(url, { timeout: 1000 })).ok() } catch { return false } }, { timeout: 30_000 }).toBe(true)

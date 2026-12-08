@@ -10,7 +10,7 @@ import { killChat } from './support/chatHeader'
 // The chat walkthrough needs a working backend: the e2e server pins auth
 // empty, so chat creation only succeeds with the development fixture's
 // injected authCheck (see playwright.config.ts).
-test.skip(process.env.AGENTBOARD_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
+test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires the development chat fixture')
 
 const TABS = ['Sessions', 'Chat', 'Terminal', 'General'] as const
 

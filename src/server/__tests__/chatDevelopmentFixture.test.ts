@@ -163,10 +163,10 @@ describe('development fixture rate-limit turn', () => {
 describe('development fixture activity turns', () => {
   /** Collapse the human-scale phase holds to near-zero. */
   beforeEach(() => {
-    process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = '1'
+    process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = '1'
   })
   afterEach(() => {
-    delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
+    delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
   })
 
   async function runFixtureTurn(text: string): Promise<SDKMessage[]> {
@@ -239,10 +239,10 @@ describe('development fixture activity turns', () => {
 
 describe('development fixture worker turn', () => {
   beforeEach(() => {
-    process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = '1'
+    process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = '1'
   })
   afterEach(() => {
-    delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
+    delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
   })
 
   test('the real driver keeps spawn anchors, drops worker tools, and settles from the notification', async () => {
@@ -292,10 +292,10 @@ describe('development fixture worker turn', () => {
 
 describe('development fixture background turn', () => {
   beforeEach(() => {
-    process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS = '1'
+    process.env.KAWAI_CHAT_FIXTURE_HOLD_MS = '1'
   })
   afterEach(() => {
-    delete process.env.AGENTBOARD_CHAT_FIXTURE_HOLD_MS
+    delete process.env.KAWAI_CHAT_FIXTURE_HOLD_MS
   })
 
   test('a shell settles and wakes the agent while a dev server keeps running until stopped', async () => {
@@ -381,8 +381,8 @@ describe('development fixture relay probe settlement', () => {
     })
     // The harness pin travels in the server environment, as the disposable
     // harness sets it at spawn (fixture-relay F2); restored below.
-    const originalPin = process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
-    process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = `http://127.0.0.1:${relay.port}`
+    const originalPin = process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN
+    process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN = `http://127.0.0.1:${relay.port}`
     try {
       fs.writeFileSync(path.join(tempDir, 'home', '.kawai', 'providers.json'), JSON.stringify({
         relay: {
@@ -398,7 +398,7 @@ describe('development fixture relay probe settlement', () => {
           // The composed launch environment (production's resolution shape).
           // Its copy of the harness variable rides along and is inert: the
           // probe reads the pin from the server environment alone.
-          env: { RELAY_TOKEN: 'token-sentinel-x', RELAY_VK: 'vk-sentinel-x', AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${relay.port}` },
+          env: { RELAY_TOKEN: 'token-sentinel-x', RELAY_VK: 'vk-sentinel-x', KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${relay.port}` },
           storeSourced: new Set(['RELAY_TOKEN', 'RELAY_VK']),
         }),
       })
@@ -428,8 +428,8 @@ describe('development fixture relay probe settlement', () => {
         headers.authorization !== 'Bearer token-sentinel-x' || headers['x-bf-vk'] !== 'vk-sentinel-x')
       expect(uncomposed).toEqual([])
     } finally {
-      if (originalPin === undefined) delete process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
-      else process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = originalPin
+      if (originalPin === undefined) delete process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN
+      else process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN = originalPin
       relay.stop(true)
     }
   }, 60_000)
@@ -437,7 +437,7 @@ describe('development fixture relay probe settlement', () => {
 
 // The probe's credential boundary (fixture-relay I2, fix round F2): the
 // composed headers leave only for the exact origin the fixture setup opted
-// in — AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN, port included. Without the
+// in — KAWAI_CHAT_RELAY_FIXTURE_ORIGIN, port included. Without the
 // opt-in, with a base on another loopback port, or with a non-loopback base,
 // nothing is fetched and the turn fails closed. A redirect must not move the
 // request off the machine either. Every refusal settles the turn like any
@@ -445,7 +445,7 @@ describe('development fixture relay probe settlement', () => {
 describe('development fixture relay probe guard', () => {
   /** One probe turn against a composed environment, with fetch spied out.
    * The harness pin travels the way production carries it — the server's own
-   * `AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN` (undefined deletes it) — set here
+   * `KAWAI_CHAT_RELAY_FIXTURE_ORIGIN` (undefined deletes it) — set here
    * and restored afterwards; the composed `env` never carries the authority. */
   async function runProbe(composed: Record<string, string>, pin?: string): Promise<{ messages: SDKMessage[]; fetchCalls: unknown[] }> {
     const fetchCalls: unknown[] = []
@@ -454,9 +454,9 @@ describe('development fixture relay probe guard', () => {
       fetchCalls.push(args)
       throw new Error('no network in this test')
     }) as unknown as typeof fetch
-    const originalPin = process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
-    if (pin === undefined) delete process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
-    else process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = pin
+    const originalPin = process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN
+    if (pin === undefined) delete process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN
+    else process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN = pin
     try {
       const queue = new TurnQueue()
       const query = fixtureQueryFactory({ prompt: queue, options: { env: composed } })
@@ -470,8 +470,8 @@ describe('development fixture relay probe guard', () => {
       return { messages, fetchCalls }
     } finally {
       globalThis.fetch = original
-      if (originalPin === undefined) delete process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
-      else process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = originalPin
+      if (originalPin === undefined) delete process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN
+      else process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN = originalPin
     }
   }
 
@@ -536,7 +536,7 @@ describe('development fixture relay probe guard', () => {
     // environment alone, so the composed pair match each other and still
     // receive nothing: no fetch, no connection, fail closed.
     const { messages, fetchCalls } = await runProbe({
-      AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://127.0.0.1:43202',
+      KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: 'http://127.0.0.1:43202',
       ANTHROPIC_BASE_URL: 'http://127.0.0.1:43202/v1',
       ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
     }, 'http://127.0.0.1:43201')
@@ -565,12 +565,12 @@ describe('development fixture relay probe guard', () => {
     // The harness pin rides in the server environment; the composed launch
     // environment carries a copy of the variable (as production's resolution
     // would) and the probe must still read the pin from the server alone.
-    const originalPin = process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
-    process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = `http://127.0.0.1:${relay.port}`
+    const originalPin = process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN
+    process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN = `http://127.0.0.1:${relay.port}`
     try {
       const queue = new TurnQueue()
       const query = fixtureQueryFactory({ prompt: queue, options: { env: {
-        AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${relay.port}`,
+        KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: `http://127.0.0.1:${relay.port}`,
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${relay.port}/`,
         ANTHROPIC_AUTH_TOKEN: 'token-sentinel-x',
         ANTHROPIC_CUSTOM_HEADERS: 'x-bf-vk: vk-sentinel-x',
@@ -592,8 +592,8 @@ describe('development fixture relay probe guard', () => {
       expect(blocks.map(block => block.text ?? '').join('')).toBe('opted-relay-ok')
       expect(messages.at(-1)).toMatchObject({ subtype: 'success' })
     } finally {
-      if (originalPin === undefined) delete process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN
-      else process.env.AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN = originalPin
+      if (originalPin === undefined) delete process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN
+      else process.env.KAWAI_CHAT_RELAY_FIXTURE_ORIGIN = originalPin
       relay.stop(true)
     }
   })
@@ -635,17 +635,17 @@ describe('development fixture relay probe guard', () => {
   })
 
   test('fixtureRelayOrigin pins only an http(s) origin on the literal 127.0.0.1 bind', () => {
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://127.0.0.1:4319/base' })).toBe('http://127.0.0.1:4319')
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'https://127.0.0.1:4319' })).toBe('https://127.0.0.1:4319')
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: 'http://127.0.0.1:4319/base' })).toBe('http://127.0.0.1:4319')
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: 'https://127.0.0.1:4319' })).toBe('https://127.0.0.1:4319')
     // A localhost or IPv6 spelling names another stack than the relay's bind.
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://localhost:4319' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://[::1]:4319' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'http://10.9.8.7:8080' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'https://relay.example.invalid' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'file:///tmp' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: 'not a url' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: '' })).toBeNull()
-    expect(fixtureRelayOrigin({ AGENTBOARD_CHAT_RELAY_FIXTURE_ORIGIN: '   ' })).toBeNull()
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: 'http://localhost:4319' })).toBeNull()
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: 'http://[::1]:4319' })).toBeNull()
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: 'http://10.9.8.7:8080' })).toBeNull()
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: 'https://relay.example.invalid' })).toBeNull()
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: 'file:///tmp' })).toBeNull()
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: 'not a url' })).toBeNull()
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: '' })).toBeNull()
+    expect(fixtureRelayOrigin({ KAWAI_CHAT_RELAY_FIXTURE_ORIGIN: '   ' })).toBeNull()
     expect(fixtureRelayOrigin({})).toBeNull()
   })
 })
