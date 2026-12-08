@@ -126,3 +126,25 @@ test('E16–E18: live batches preserve the sequence and split by whole envelope 
     }
   }
 }, 10_000)
+
+// @covers: chat-sessions › Large tool call inputs are elided from delivered events › A large input keeps its header
+// @covers: chat-sessions › Large tool call inputs are elided from delivered events › An approval shows its whole input
+test('E22, E25 live: publish elides a long call input and sends a two-megabyte approval whole and alone', async () => {
+  const input = { command: 'ls -la /tmp/x', content: 'a'.repeat(10_000) }
+  const call: ChatEvent = Object.freeze({ ...eventBase(1), type: 'tool_call', toolCallId: 'long', tool: 'Bash', input })
+  const approval: ChatEvent = Object.freeze({
+    ...eventBase(2), type: 'approval_request', requestId: 'approval', tool: 'Write',
+    input: { file_path: '/tmp/x', content: 'x'.repeat(2_000_000) },
+  })
+  const events = [call, approval, text(3)]
+  const { all } = await batched(events)
+  expect(all.map(batch => batch.events.length)).toEqual([1, 1, 1])
+  expect(all.map(batch => batch.bytes > cap)).toEqual([false, true, false])
+  const [deliveredCall, deliveredApproval] = all.flatMap(batch => batch.events)
+  expect(deliveredCall).toEqual({
+    ...call, input: { command: 'ls -la /tmp/x', content: 'a'.repeat(254) },
+    inputElided: { totalBytes: bytes(input) },
+  })
+  expect(deliveredApproval).toEqual(approval)
+  expect(call.type === 'tool_call' && call.input).toBe(input)
+})
