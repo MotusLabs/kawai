@@ -84,13 +84,24 @@ test('a fix round with blocking findings asks for the class and keeps every othe
 test('a findings block past 4,000 characters keeps the base cut at the aggregate limit', () => {
   // Eight findings whose evidence is under 600 characters each, so the field
   // cut never fires and the aggregate block limit alone is exercised.
-  const rows = Array.from({ length: 8 }, (_, i) => findingRow(`F${i + 1}`, `r2#9f2c4ab1e07d › A${i + 1}`))
-  const fixtures: EvidenceFixture = {}
-  for (const [index, rowEntry] of rows.entries()) fixtures[rowEntry.id] = { evidence: `evidence ${index + 1} ${'e'.repeat(540)} E${index + 1}END`, reproduction: null }
+  const cases = Array.from({ length: 8 }, (_, i) => ({
+    id: `F${i + 1}`,
+    clause: `r2#9f2c4ab1e07d › A${i + 1}`,
+    evidence: `evidence ${i + 1} ${'e'.repeat(540)} E${i + 1}END`,
+  }))
+  const rows = cases.map(fixtureCase => findingRow(fixtureCase.id, fixtureCase.clause))
+  const fixtures: EvidenceFixture = Object.fromEntries(cases.map(fixtureCase => [fixtureCase.id, { evidence: fixtureCase.evidence, reproduction: null }]))
+  // The expected block derives from the fixture alone, in the renderer's
+  // documented line shape — never from the renderer's own output (F1),
+  // so a shifted cut cannot pass by echoing what it dropped.
+  const expected = cases.map(fixtureCase => `${fixtureCase.id} (P1, ${fixtureCase.clause}): ${fixtureCase.evidence}`).join('\n')
+  expect(expected.length).toBeGreaterThan(4_000)
+  expect(expected).not.toContain('…')
+  for (const fixtureCase of cases) expect(fixtureCase.evidence.length).toBeLessThan(600)
+  const marker = '\n…(cut — task_get has the rest)'
   const blockingText = blockingLines(rows, evidenceOf(fixtures))
-  expect(blockingText.slice(0, 4_000)).not.toContain('…')
-  expect(blockingText.length).toBe(4_000 + '\n…(cut — task_get has the rest)'.length)
-  expect(blockingText).toBe(`${blockingText.slice(0, 4_000)}\n…(cut — task_get has the rest)`)
+  expect(blockingText).toBe(`${expected.slice(0, 4_000)}${marker}`)
+  expect(blockingText.length).toBe(4_000 + marker.length)
   const text = fixInstruction({ ...base, findings: findings(rows, blockingText) })
   expect(text).toContain(blockingText)
   expect(text).not.toContain('E7END')
