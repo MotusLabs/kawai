@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bu
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createElement } from 'react'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ChatEvent } from '../../shared/chat'
@@ -35,7 +36,7 @@ const textOf = (node: ReactTestInstance): string =>
 /** Render events as the app does and read call `id`'s rows and marks. */
 function observe(events: ChatEvent[], id: string) {
   let renderer!: TestRenderer.ReactTestRenderer
-  act(() => { renderer = TestRenderer.create(<ChatMessages events={events} sessionId="chat-view" connected />) })
+  act(() => { renderer = TestRenderer.create(createElement(ChatMessages, { events, sessionId: 'chat-view', connected: true })) })
   const rows = renderer.root.findAll(node => node.type === 'details' && node.props['data-anchor-id'] === `tool:${id}`)
   const state = {
     rows: rows.length,
