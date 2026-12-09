@@ -9,7 +9,10 @@ Facts read from the base (master a48c7c7d), none run; task 1.1 pins each as a te
 - `assessBottlenecks` (`src/server/metrics/stages/bottlenecks.ts`) takes one value, `stage_elapsed_hours`, and reads its breakdown by primary cause. The four rules are judged independently, so more than one can fire: queue at 25% of known time, wait at 25%, execution at 50%, unknown at 50% of all time. The task count is the metric's drill total, and fewer than `MIN_SAMPLE` (10) marks an entry insufficient.
 - The stage metrics load a task cohort in `loadMetricsInputs` (`metricsQuery.ts`): tasks with a status event, result, finding, or acceptance in `[loadFrom, end)`, plus every task whose status is open now. A task that was open during a past window and has since been closed, with no event in range, is not loaded.
 - `taskPartition` (`stages/workflowFamilies.ts`) runs a task's elapsed time from creation to its first acceptance, else its last close before the read's end, else that end, and `stageObservations` emits only positive overlap with the window. A `dependency` interval is a `blocked` status span.
-- `loadStageRows` (`stages/stageFacts.ts`) reads an assignment's start as `COALESCE(delivered_at, claimed_at)` with no cutoff. Both are mutable copies: `syncFromMail` (`assignmentStore.ts`) clears or overwrites the assignment's claim when its mail is released or requeued, and the mail row's own times follow its current state. The append-only history is `team_message_events`, keyed by `(message_id, seq)`, written by every mailbox transition (`mailboxStore.ts` `logged`), and an assignment's `message_id` is set in its dispatch transaction.
+- `loadStageRows` (`stages/stageFacts.ts`) reads an assignment's start as `COALESCE(delivered_at, claimed_at)` with no cutoff. Both are mutable copies: `syncFromMail` (`assignmentStore.ts`) clears or overwrites the assignment's claim when its mail is released or requeued, and the mail row's own times follow its current state. The append-only history is `team_message_events`, keyed by `(message_id, seq)`: the send writes the first row (`sent`, or `dead-lettered` for a message over the hop limit) with a null `prev_state`, and every later transition writes one row in its own transaction with the state it left (`mailboxStore.ts` `logged`). An assignment's `message_id` is set in its dispatch transaction.
+- Mailbox transitions (`mailboxStore.ts`, `mailboxSql.ts`, `mailboxRetry.ts`, `parkedCancel.ts`): `claimed` moves a queued, reserved, or request-held message to claimed; `pushed` leaves it claimed; `delivered` comes from claimed or uncertain; `held-uncertain` only from claimed; `parked` from delivered or parked and `unparked` back to delivered; `requeued` (from claimed or a pre-claim hold), `released` (from delivered or parked), and `retried` from uncertain return it to queued and clear the claim; `retried` from dead also returns it to queued; `forwarded`, `dead-lettered`, `cancelled`, and `discarded` are terminal, and a forwarded or dead-lettered row keeps its stored claim. A claimed message cannot be retried.
+- The migration that created `team_task_status_events` wrote one row for each task already closed, with a null `from_status` and `at` set to the task's `updated_at` (`taskStatusEventsSchema.ts`). `setStatus` always writes a non-null `from_status`, so a null one marks the synthetic row, and its time is only an upper bound of the real close.
+- `stageIntervals` (`stages/stageFacts.ts`) ends a review interval at the earliest of the handoff's first findings, the assignment's supersession, the reviewed result's supersession, and the task's settlement, and a fix or execution interval at the earliest of the next result after its start, the assignment's supersession, and the settlement.
 - A status change writes a `team_task_status_events` row in the same transaction (`taskStore.ts`). Accepting a result goes through `setStatus` and overwrites the result's `accepted_at` (`taskResultStore.ts` `markAccepted`), so re-accepting the same result loses the first acceptance's time; the journal line is prose.
 - The assessment has two readers: `computeMetrics.ts` (the Metrics tab and `team_metrics`) and `workflow/processWorkflow.ts` (the daily digest, over the 1d read).
 - `composeDigest` (`workflow/digestContent.ts`) builds one evidence hash from three parts: recommendations, experiments, and, for bottlenecks, each entry's rule and `insufficient` flag. When the hash differs from the previous digest's it stores the whole bottleneck entries in the digest's content (`digestStore.ts` writes the content as JSON); when it is equal it still stores a digest, marked no-change, with empty lists and the previous digest's id. The digest view (`SystemDigests.tsx`) renders each entry's rule and sufficiency.
@@ -39,21 +42,40 @@ Facts read from the base (master a48c7c7d), none run; task 1.1 pins each as a te
 
 ### D1. The assessment has its own population, read from append-only history as of the window's end
 
-Every fact below is read with its time before `to`; no mutable copy is read.
+Every fact below is read with its time before `to`; no mutable copy is read. The one record read whatever its time is the migration's synthetic close row, which is written once and never changes.
 
 Elapsed spans. A task's open spans come from `team_tasks.created_at` and its status events before `to`: a span opens at creation, or at a move out of `done` or `cancelled`; it closes at a move into `done` or `cancelled`, else at `to`. Population P of `[from, to)` is the tasks whose spans overlap the window by more than zero. An acceptance counts only through the status change it causes; `accepted_at` and the journal are not read, so a reopened task's later span is elapsed time here, where the stage metrics stop at the first acceptance. The stage metrics keep their own rule.
 
 P is loaded beside the stage metrics' inputs and adds no task id to them: the legacy cohort misses tasks that were open then and are closed now, and widening it would change the values the stage metrics report for past windows.
 
-Coverage of older histories. A task with no status event at all whose row is closed was closed before status events were recorded (every later change writes one), so its close cannot be placed: it is left out of P and counted in the assessment's `unplaced` count. A task with no status event whose row is open has been open since creation. An acceptance that changes no status leaves no dated durable record and is not read.
+Coverage of older task histories. A task with the migration's synthetic close row (null `from_status`) was closed before status changes were recorded. The row is immutable and is read as a coverage bound whatever the window: `[created_at, at)` is an unplaced prefix, no span is derived from it, and the task is counted in `unplaced.tasks` for every window that prefix overlaps. A later recorded move out of `done` or `cancelled` opens a span as usual, so the same task can be counted as unplaced and hold a proved span in P. A task with no status event is open since creation. An acceptance that changes no status leaves no dated durable record and is not read.
 
-Assignment attempts. For an assignment, the events of its `message_id` in `team_message_events`, in `seq` order, with `created_at` before `to`, are cut into attempts: an attempt opens at a `claimed` event; a `delivered` event inside it is its delivery evidence; it closes at the next event that clears the claim (proposed list: `requeued`, `released`, `retried`, `forwarded`, `cancelled`, `discarded`, `dead-lettered`; task 1.1 pins the list against the store's transitions). An assignment with no instruction message, or whose events predate the event log, has no attempt and contributes no running time here; such assignments are counted in `unplaced`.
+Assignment attempts. For an assignment of a task of P, the events of its `message_id` in `team_message_events`, in `seq` order, with `created_at` before `to`, are read as follows.
+
+| Event | Effect |
+|---|---|
+| `sent`, `reserved`, `held-for-request`, `pushed` | none |
+| `claimed` | opens an attempt; no running time |
+| `delivered` | running starts, in the open attempt; with no open attempt (partial history) it opens one |
+| `held-uncertain` | the attempt stays open; no running time |
+| `parked` | the open attempt pauses |
+| `unparked` | a still-open paused attempt resumes; otherwise nothing |
+| `requeued`, `released`, `retried` | closes the open attempt, if any |
+| `forwarded`, `dead-lettered`, `cancelled`, `discarded` | closes the open attempt, if any, whatever claim the row keeps |
+
+An attempt's running interval is `[its first delivered event, end)`, where `end` is the earliest of: the event that closes the attempt; the semantic stop the stage metrics use for that kind of assignment, read before `to` (review: the handoff's first findings, the assignment's supersession, the reviewed result's supersession; fix and execution: the next result after the interval's start, the assignment's supersession); the close of the task's open span; and `to`. An attempt never delivered has no running interval, and an uncertain span, which the store allows only before a delivery, has none either. A second claim of the same message after a reset is a second attempt.
+
+Coverage of message histories. A history is complete when its first visible event has `seq` 1 and is the send, `seq` rises by one, and each event's `prev_state` is the state its predecessor left. A complete history with no claim is a queued instruction: no attempt, zero running, full coverage. Any other history is partial, and an assignment with no `message_id` or no visible event has no history. Both are counted in `unplaced.assignments`. A partial history still contributes what its visible events prove: each `claimed` or `delivered` event is activity, and a `delivered` event anchors a running interval from that event on. Nothing before the first visible event is inferred, and no current column of the message or assignment row is read.
 
 Activity. A task of P is active when one of these is dated in `[from, to)`: a status event; an assignment's creation; a `claimed` or `delivered` event of an assignment's instruction message; a result's submission; a finding submission, counted or not; the end of a turn whose usage row names the task. Otherwise it is idle.
 
-Proposed by the author: mail does not count unless it is an assignment's instruction being claimed or delivered, because reminder and stall mail goes to exactly the tasks this change wants out of the shares, and mail that leads to work produces a turn end. An open running interval does not count: a stale claimed assignment on a blocked task has one for as long as it stays open.
+Proposed by the author: mail does not count unless it is an assignment's instruction being claimed or delivered, because reminder and stall mail goes to exactly the tasks this change wants out of the shares, and mail that leads to work produces a turn end. An open running interval does not count: a stale delivered assignment on a blocked task has one for as long as it stays open.
 
-Cause hours inside P use the stage metrics' partition and priorities over these inputs: `dependency` from `blocked` status spans; holds from the plan hold and pause rows with their own start and end times before `to`; and one running interval per attempt, of the assignment's cause (review queued until the attempt, then running; fix; execution), starting at the attempt's `delivered` event when visible, else its `claimed` event, and ending at the attempt's close, else at the existing end rules read before `to` (the handoff's findings, the next result, supersession, the span's close), else at `to`. So a claim inside a window that is requeued after `to` stays a claim and a running start in that window, and a second claim of the same message after a retry is a second attempt.
+Cause hours inside P use the stage metrics' partition and priorities over these inputs: `dependency` from `blocked` status spans; holds from the plan hold and pause rows with their own start and end times before `to`; and each attempt's running interval, with the assignment's cause (fix, execution, or review-running). A review handoff is `review-queued` from its creation to its semantic stop, inside the task's span and before `to`, wherever no running interval of it lies; a fix or execution assignment gives no cause outside its running intervals.
+
+Elapsed time and agent time differ on a pause. A parked subinterval of a running interval keeps the assignment's cause in elapsed time, under the ordinary cause priorities, and is left out of accumulated agent hours: those count only time with running evidence, delivered and not parked. So a fix delivered at 09:00, parked from 10:00 to 13:00, with its result at 14:00, has five elapsed fix hours and two accumulated ones.
+
+The mutable copies a later transition rewrites are never read, so a claim inside a window that is requeued after `to` stays a claim in that window, and a delivery released after `to` keeps running to `to`.
 
 ### D2. One prepared input, two readers
 
@@ -61,8 +83,8 @@ The assessment takes a prepared input built by one function from P:
 
 - elapsed hours by primary cause over active tasks, and their count;
 - the idle tasks' count, elapsed hours in the window, and ages at `to`;
-- the `unplaced` count of D1;
-- accumulated agent hours by running cause over active tasks, with nF (tasks contributing fix time), nE (tasks contributing execution time), and their union.
+- the `unplaced` counts of D1, tasks and assignments;
+- accumulated agent hours by running cause over active tasks (running evidence only, D1), with nF (tasks contributing fix time), nE (tasks contributing execution time), and their union.
 
 The four existing rules keep their thresholds, independence, and wording and read the active view. With no active task they produce nothing.
 
@@ -83,7 +105,7 @@ An optional field `form` (`execution` or `all-agent-time`) says which. `causes` 
 
 A submission enters the loop metrics when `structured = 1` and `counted = 1`, whichever handoff kind it answered. At a cutoff C it is effective when its `created_at` is before C and it has no replacement whose `created_at` is before C. Submissions of a task order by `ledger_seq`.
 
-Result order comes from the stored link first. Y is proven later than X when X is an ancestor of Y through `supersedes_result_id`. When no chain of links connects two results of a task in either direction (results written before the link existed), Y is proven later than X when X's `created_at` is strictly earlier. Two unlinked results with equal times are unordered: neither is earlier. Ids never decide order, so a successor whose random id sorts before its predecessor's is still the later result.
+Repeat-citation order comes from the stored link first; this order decides only which reviewed results are earlier for a repeat. Y is proven later than X when X is an ancestor of Y through `supersedes_result_id`. When no chain of links connects two results of a task in either direction (results written before the link existed), Y is proven later than X when X's `created_at` is strictly earlier. Two unlinked results with equal times are unordered: neither is earlier. Ids never decide order, so a successor whose random id sorts before its predecessor's is still the later result.
 
 A reviewed result, for a window ending at `to`, has a submission effective at `to`. An item is of eligible kind when it is a `finding` with class accepted, or a disposition that keeps its finding open, in an effective failing submission, with a non-null `clause_id`. Advisory, unsupported, out-of-contract, and resolved items are never of eligible kind.
 
@@ -91,7 +113,7 @@ Cohort (the denominator): items of eligible kind in submissions recorded in the 
 
 Proposed by the author: matching on `clause_id` only. A task without a contract cites the revision identity on every item, so matching on clause text would call every second-round item a repeat; such tasks contribute nothing and the uncited count shows it.
 
-`repeat_finding_share`: one observation per task with `num` repeats and `den` cohort items. The value is Σnum / Σden. The sample is the number of tasks with `den > 0`, in the whole read and in each slice, through a new aggregation that counts observations instead of the denominator; the drill list is those tasks. Attribution is `taskOwner`, the guard `first_pass_yield`, lower is better.
+`repeat_finding_share`: one observation per task with `num` repeats and `den` cohort items. The value is Σnum / Σden. The sample is the number of tasks with `den > 0`, in the whole read and in each slice, through a new aggregation that counts observations instead of the denominator; the drill list is those tasks. Attribution is `taskOwner`, the guard `first_pass_yield`, lower is better. `taskOwner` and the guard keep their installed rule, the first result by `created_at` then id, and the lineage order does not touch them. Witness: X by writer A and its recorded successor S by writer B carry one time and S's id sorts first; counted failing reviews cite A3 on X and then on S. S's item is a repeat by lineage, the installed order makes S the task's first result and B its owner, so the repeat, the unreviewed observation for X, and the task's `first_pass_yield` all sit in B's slice and A's slice gets nothing from the task.
 
 ### D6. Sessions per reviewed task, and unreviewed results
 
@@ -102,7 +124,7 @@ Proposed by the author: matching on `clause_id` only. A task without a contract 
 1. S is visible (its `created_at` is before `to`): X is reviewed when a counted submission on X is effective at the cutoff S's `created_at`, that is, recorded strictly before S and not replaced before S; otherwise X is unreviewed.
 2. S is not visible: X is reviewed when a counted submission on X is effective at `to`; otherwise X is pending and left out.
 
-The cutoff freezes the answer: a review Q1 recorded before S keeps X reviewed when Q2 replaces Q1 after S, and a review first recorded at or after S, or at or after `to`, changes nothing. A review and a successor with equal times read as unreviewed. One observation per reviewed or unreviewed result, the existing ratio aggregation, sample the denominator. Breakdown `replacedAfter`: `task-revision` when S's `task_revision` is higher than X's, else `unknown`. Checks are not read: no stored fact is a failed verdict on the exact result, a missing or warning `recorded` fact is not a failure, and `branches` describes peers. This is a stated limit, not new telemetry. Attribution is `taskOwner` (the first result's author, also when a later writer submitted X), guard `first_pass_yield`, lower is better.
+The cutoff freezes the answer: a review Q1 recorded before S keeps X reviewed when Q2 replaces Q1 after S, and a review first recorded at or after S, or at or after `to`, changes nothing. A review and a successor with equal times read as unreviewed. One observation per reviewed or unreviewed result, the existing ratio aggregation, sample the denominator. Breakdown `replacedAfter`: `task-revision` when S's `task_revision` is higher than X's, else `unknown`. Checks are not read: no stored fact is a failed verdict on the exact result, a missing or warning `recorded` fact is not a failure, and `branches` describes peers. This is a stated limit, not new telemetry. Attribution is `taskOwner` (the first result in the installed order, also when another writer submitted X), guard `first_pass_yield`, lower is better. The successor here is always the exact recorded link, never an order.
 
 ### D7. Version, surfaces, rollback
 
@@ -119,25 +141,43 @@ The metrics query gains what D1, D5, and D6 need (P's task ids and status events
 
 ## Acceptance oracles
 
-Table B, bottleneck entries (floor 10). The fixture is a live 7-day read (168 h): 43 tasks blocked before the window, open at the read, with no event in it (7,224 h of dependency), and 12 active tasks with 1,000 h of elapsed time, 200 h of it unknown.
+Table B, bottleneck entries (floor 10). Fixture for B1–B3, a live 7-day read (168 h) written through the production services, every assignment delivered at its claim, sequential, never parked, so each cause's accumulated hours equal its primary elapsed hours:
+
+- 43 tasks blocked before the window, open at the read, with no event in it: 7,224 h of dependency. The legacy query loads them because they are open.
+- 8 tasks of type A, created 80 h before the end: 15 h before the first delivery (unknown), execution 35 h to its result, review-queued 10 h, review-running 5 h to its findings, then blocked 15 h to the end.
+- 4 tasks of type B, created 90 h before the end: unknown 20 h, execution 30 h, review-queued 10 h, review-running 10 h, then a fix delivered and running 20 h to the end.
+
+Sums over the 12: elapsed 1,000 h; unknown 200; known 800 = execution 400, fix 80, review-running 80, review-queued 120, dependency 120. Agent time F 80, E 400, R 80; nF 4, nE 12, union 12. The existing execution rule reads execution, fix, and review-running together.
 
 | # | State | Entries |
 |---|---|---|
-| B1 | the 12 active tasks' known 800 h: execution+fix 480, review-queued 120, dependency 120, review-running 80; agent time F 100, E 300, nF 12, nE 12 | `execution` (480/800) over 12 and `idle-backlog` (43 tasks, 7,224 h, share 7,224/8,224); none of `intentional-wait` (120/800), `queue-investigation` (120/800), `insufficient-coverage` (200/1,000), `rework` (100/400) |
-| B2 | the same records through the base rule at the same live read, where the legacy query loads all 55 tasks | (control) `intentional-wait` only (7,344/8,024); not `execution` (480/8,024), `queue-investigation` (120/8,024), or `insufficient-coverage` (200/8,224) |
-| B3 | B1 with known 800 h: execution+fix 400, dependency 200, review-queued 120, review-running 80 | `execution` and `intentional-wait`, both over 12; `idle-backlog` |
+| B1 | the fixture, new assessment | `execution` (560/800) over 12 and `idle-backlog` (43 tasks, 7,224 h, share 7,224/8,224); none of `intentional-wait` (120/800), `queue-investigation` (120/800), `insufficient-coverage` (200/1,000), `rework` (80/480) |
+| B2 | the same records through the base rule at the same live read, where the legacy query loads all 55 tasks | (control) `intentional-wait` only (7,344/8,024); not `execution` (560/8,024), `queue-investigation` (120/8,024), or `insufficient-coverage` (200/8,224) |
+| B3 | the fixture with type A's execution 25 h and blocked 25 h: execution 320, fix 80, review-running 80, review-queued 120, dependency 200 | `execution` (480/800) and `intentional-wait` (200/800), both over 12; `idle-backlog`; no `rework` (80/400) |
 | B4 | only idle tasks | `idle-backlog` only |
 | B5 | no idle task | no `idle-backlog` |
 | B6 | mail only; stale running assignment only | idle |
 | B7 | turn end only; `claimed` event only | active |
 | B8 | the task's only span closes exactly at `from` | outside P |
 | B9 | past window; task blocked throughout, closed after `to`; read before and after the close | idle in P both times; stage metrics as the base's each time (the base omits the task after the close) |
-| B10 | `claimed` at `to` − 1 min, `delivered` at `to` + 1 min | active; running from the claim |
-| B11 | `claimed` in the window, `requeued` after `to`; read before and after the requeue | active both times; running from the claim to `to` |
+| B10 | `claimed` at `to` − 1 min, `delivered` at `to` + 1 min | active by the claim; zero running |
+| B11 | `claimed` in the window, `requeued` after `to`; read before and after the requeue | active both times; zero running both times |
 | B12 | `delivered` in the window, `released` after `to`; read before and after the release | active both times; running from the delivery to `to` |
-| B13 | `claimed`, `retried`, `claimed` again, all in the window | two attempts; the first ends at the retry |
+| B13 | one message: `claimed`, `held-uncertain`, `retried`, `claimed`, `delivered` | two attempts; the first has no running time, the second runs from its delivery |
 | B14 | accepted and reopened before `to`, the same result re-accepted after `to`; read before and after | the reopened span ends at `to` both times |
-| B15 | no status event, row closed | outside P, counted as unplaced |
+| B15 | a task with the synthetic close row at T; windows before T, across T, and after T | `unplaced.tasks` counts it in the first two; outside P in all three |
+| B16 | B15's task reopened by a recorded status change at T2 > T | a span from T2 in P; still counted for windows overlapping the prefix |
+| B17 | fix `delivered` 09:00, result 10:00, `released` 14:00 | 1 h fix (the semantic stop first) |
+| B18 | fix `delivered` 09:00, `released` 10:00, result 14:00 | 1 h fix (the mail stop first) |
+| B19 | review `delivered` 09:00, reviewed result superseded 09:20, findings 09:30, `forwarded` 12:00 | 20 min review-running |
+| B20 | execution `delivered` 09:00, task cancelled 11:00, `dead-lettered` 12:00 | 2 h execution (the span's close first) |
+| B21 | `delivered` 09:00, `dead-lettered` 10:00, the row keeping its claimant; no result | 1 h |
+| B22 | fix `delivered` 09:00, `parked` 10:00, `unparked` 13:00, result 14:00 | one attempt; elapsed fix 5 h; accumulated fix 2 h |
+| B22b | fix `delivered` 09:00, `parked` 10:00, `cancelled` 12:00, no result | elapsed fix 3 h; accumulated fix 1 h |
+| B22c | (pure) an `unparked` event with no open attempt | no attempt, no running |
+| B23 | a complete history of `sent` only | no attempt, zero running, not unplaced |
+| B24 | first visible event `delivered` at 09:00 with `seq` 3, result 11:00 | 2 h running; counted in `unplaced.assignments` |
+| B25 | an assignment with no `message_id` | no running; counted in `unplaced.assignments` |
 
 Table R, rework (F, E, R in hours; nF, nE, union in tasks):
 
@@ -158,14 +198,15 @@ Table R, rework (F, E, R in hours; nF, nE, union in tasks):
 Properties:
 
 - PM1 (the stage metrics are untouched): for any seeded history and any window, live or past, `stage_elapsed_hours` and `agent_execution_hours` have the base's values, breakdowns, and drill lists. Seed `0x524c4d31`, 200 cases.
-- PM2 (partition, as of the end): active and idle are disjoint and their union is P; and appending any records dated at or after `to` (status changes, re-acceptances, mailbox transitions including requeue, release, and retry, results, submissions, turns) leaves P, the active set, the attempts, and every entry of that window unchanged. Seed `0x524c4d32`, 200 cases.
+- PM2 (partition, as of the end): active and idle are disjoint and their union is P; and appending any records dated at or after `to` (status changes, re-acceptances, mailbox transitions including requeue, release, and retry, results, submissions, turns) leaves P, the active set, the attempts, their running intervals, both `unplaced` counts, and every entry of that window unchanged; and accumulated hours of a cause never exceed its attempts' running intervals less their parked time. Seed `0x524c4d32`, 200 cases.
 - PM3 (one assessment): for any seeded history, team, window, and end, the digest's reader and the Metrics reader receive equal prepared inputs and return equal entries. Seed `0x524c4d33`, 100 cases.
-- PM4 (loop metrics as of the end): the repeat share's numerator never exceeds its denominator; a result with no proven-earlier reviewed result contributes nothing to it; result order never contradicts a stored link; and appending any submissions, replacements, results, or checks dated at or after `to` leaves all four loop metrics of that window unchanged. Seed `0x524c4d34`, 200 cases.
+- PM4 (loop metrics as of the end): the repeat share's numerator never exceeds its denominator; a result with no proven-earlier reviewed result contributes nothing to it; repeat-citation order never contradicts a stored link; attribution of both shares equals `taskOwner`'s; and appending any submissions, replacements, results, or checks dated at or after `to` leaves all four loop metrics of that window unchanged. Seed `0x524c4d34`, 200 cases.
 
 ## Risks / Trade-offs
 
 - [The assessment counts tasks the stage metrics do not show for a past window, and counts a reopened task's later span where they stop at the first acceptance] → Stated in the spec; the alternative changes historical stage values.
-- [Tasks closed before status events existed, and assignments with no event history, cannot be placed] → Left out and counted as unplaced, never filled from a mutable row.
+- [Tasks closed before status events existed, and assignments with a partial or missing event history, cannot be fully placed] → The unprovable part is left out and counted as unplaced, never filled from a mutable row; what visible events prove is kept.
+- [An instruction claimed and worked on without a recorded delivery shows activity and no running time] → Agent hours need running evidence; the claim still makes the task active.
 - [A long task with no event on a quiet day is idle in the 1d digest] → Its turn ends keep it active while an agent works; otherwise the idle entry reports it.
 - [Tasks without contracts are invisible to the repeat share] → Shown as the uncited count.
 - [Unreviewed results mostly read `unknown` as a cause] → No durable record says more today; the breakdown stays honest.
@@ -179,7 +220,8 @@ No schema change. Deploying raises the definition version; reports frozen earlie
 ## Implementation contract
 
 - A1: The four existing rules read P's active tasks, independently and with unchanged thresholds (B1–B3, B6, B7).
-- A2: P, attempts, and activity are judged from append-only records before `to`: status events and message events, never `accepted_at`, `claimed_at`, or `delivered_at` (B8–B15, PM2).
+- A2: P, attempts, and activity are judged from append-only records before `to`: status events and message events, never `accepted_at`, `claimed_at`, or `delivered_at` (B8–B14, PM2).
+- A2b: Running starts at a recorded delivery and ends at the earliest of the attempt's close, the semantic stop, the span's close, and `to`; parked time is elapsed cause and not agent time; synthetic closes and partial or missing histories are counted as unplaced (B10–B13, B15–B25).
 - A3: `idle-backlog` is present exactly when P has an idle task (B1, B4, B5).
 - A4: `rework` fires as Table R gives, in the stated form.
 - A5: The loop metrics have D5's and D6's cohorts, ordering, attribution, samples, and breakdown, as of `to` (PM4).

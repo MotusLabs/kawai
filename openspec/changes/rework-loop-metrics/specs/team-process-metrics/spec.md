@@ -21,8 +21,8 @@ The loop metrics SHALL read only structured review or QA submissions the finding
 - **WHEN** two counted submissions of a task carry the same time
 - **THEN** the one with the lower ledger sequence is the earlier
 
-### Requirement: Result order follows the recorded successor link
-For the loop metrics a result SHALL be later than another of its task when the other is its ancestor through recorded successor links. Where no chain of links connects two results in either direction, the one with the strictly earlier submission time SHALL be the earlier. Two unlinked results with equal times SHALL be unordered, and neither SHALL count as earlier. A result's id SHALL NOT decide order.
+### Requirement: Repeat citations follow the recorded successor link
+In deciding which reviewed results are earlier for a repeat, a result SHALL be later than another of its task when the other is its ancestor through recorded successor links. Where no chain of links connects two results in either direction, the one with the strictly earlier submission time SHALL be the earlier. Two unlinked results with equal times SHALL be unordered, and neither SHALL count as earlier. A result's id SHALL NOT decide this order.
 
 #### Scenario: A successor at the same instant whose id sorts first
 - **WHEN** a result and its recorded successor carry the same time, the successor's id sorts before its predecessor's, and both have counted reviews citing clause A3
@@ -68,7 +68,7 @@ Kawai SHALL report the repeat finding share. An item is of eligible kind when it
 - **THEN** that disposition is not an eligible item
 
 ### Requirement: The repeat share's sample counts tasks
-The repeat finding share's value SHALL be all repeats over all eligible items, and its sample SHALL be the number of distinct tasks with at least one eligible item, in the whole read and in each slice. Its drill list SHALL be those tasks. It SHALL be attributed to each task's author-side owner, with first-pass review yield as its guard.
+The repeat finding share's value SHALL be all repeats over all eligible items, and its sample SHALL be the number of distinct tasks with at least one eligible item, in the whole read and in each slice. Its drill list SHALL be those tasks. It SHALL be attributed to each task's author-side owner, with first-pass review yield as its guard; both keep their existing first-result rule.
 
 #### Scenario: Twelve items on four tasks
 - **WHEN** four tasks each have three eligible items in the window and five of the twelve are repeats
@@ -77,6 +77,10 @@ The repeat finding share's value SHALL be all repeats over all eligible items, a
 #### Scenario: A later writer's task stays with its owner
 - **WHEN** a task's first result was submitted by writer A and the result whose review repeats a clause was submitted by writer B
 - **THEN** the repeat is counted in A's slice, beside A's first-pass review yield
+
+#### Scenario: An equal-time successor whose id sorts first owns the task
+- **WHEN** a result by writer A and its recorded successor by writer B carry the same time, the successor's id sorts first, and counted failing reviews cite clause A3 on A's result and then on B's
+- **THEN** B's item is a repeat by the successor link, and it is counted in B's slice beside B's first-pass review yield, because the existing owner rule reads B's result as the task's first
 
 ### Requirement: Sessions per reviewed task are counted on both sides
 For tasks with an effective counted submission recorded in the window, Kawai SHALL report the mean number of distinct submitters of the task's results and the mean number of distinct authors of its effective counted submissions, both over records dated before the window's end. A task SHALL enter the cohort once per window. A human SHALL count as one submitter or author. Both SHALL be team-side context metrics.
@@ -146,6 +150,10 @@ The unreviewed result share's breakdown SHALL say task revision when the success
 #### Scenario: A later writer's result stays with the task's owner
 - **WHEN** a task's first result was submitted by writer A and a later result by writer B is replaced unreviewed
 - **THEN** it is counted in A's slice, beside A's first-pass review yield
+
+#### Scenario: An equal-time successor's predecessor replaced unreviewed
+- **WHEN** a result by writer A and its recorded successor by writer B carry the same time, the successor's id sorts first, and A's result had no counted review before the successor
+- **THEN** A's result counts as unreviewed in B's slice, beside B's first-pass review yield
 
 ### Requirement: Loop metrics follow the quality family's rules
 The four loop metrics SHALL belong to the quality family and use its windows, baselines, sample floor, and slices. The metric definition version SHALL rise, and a snapshot stored before it SHALL read them as absent, never as zero. A full `team_metrics` read SHALL equal the Metrics tab's read of them; a compact read SHALL equal it in value, sample, baseline, and flags, within its existing byte budget, totals, and shortening marks.

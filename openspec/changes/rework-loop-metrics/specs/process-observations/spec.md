@@ -6,7 +6,7 @@
 The bottleneck assessment SHALL take its elapsed-time shares, its coverage share, and its task count only from the active tasks of its population. A task is active when a status change, an assignment's creation, a recorded claim or delivery of its instruction, a result, a finding submission, or a completed turn recorded for the task is dated inside the window. Other mail, and a running assignment alone, SHALL NOT make a task active.
 
 #### Scenario: Old blocked tasks no longer decide the assessment
-- **WHEN** a 7-day window holds 43 tasks blocked before it began with no activity in it, and 12 active tasks whose known elapsed time is 60% execution and fixes, 15% queued review, 15% dependency, and 10% running review, with 20% of their elapsed time unknown
+- **WHEN** a 7-day window holds 43 tasks blocked before it began with no activity in it, and 12 active tasks whose known elapsed time is 50% execution, 10% fixes, 10% running review, 15% queued review, and 15% dependency, with 20% of their elapsed time unknown
 - **THEN** of the four existing rules the assessment names only execution, over 12 tasks
 
 #### Scenario: An active blocked task still counts as waiting
@@ -22,11 +22,11 @@ The bottleneck assessment SHALL take its elapsed-time shares, its coverage share
 - **THEN** the task is active and its execution time enters the shares
 
 #### Scenario: A stale running assignment is not activity
-- **WHEN** a blocked task holds an assignment claimed before the window with no later event, and nothing else is recorded for it in the window
+- **WHEN** a blocked task holds an assignment delivered before the window with no later event, and nothing else is recorded for it in the window
 - **THEN** the task is idle, although its assignment counts as running throughout the window
 
 ### Requirement: The assessment's population is read as of the window's end
-The assessment's population SHALL be the tasks whose open spans overlap the window by more than zero. A span opens at the task's creation or at a recorded move out of done or cancelled, and closes at a recorded move into them, else at the window's end. Only status changes recorded before the window's end SHALL be read. A result's stored acceptance time SHALL NOT be read. A task closed with no recorded status change SHALL be left out and counted as unplaced.
+The assessment's population SHALL be the tasks whose open spans overlap the window by more than zero. A span opens at the task's creation or at a recorded move out of done or cancelled, and closes at a recorded move into them, else at the window's end. Only status changes recorded before the window's end SHALL be read. A result's stored acceptance time SHALL NOT be read.
 
 #### Scenario: A span that closes at the window's start
 - **WHEN** a task's only span closes exactly at the window's start and nothing else is recorded for it in the window
@@ -40,28 +40,85 @@ The assessment's population SHALL be the tasks whose open spans overlap the wind
 - **WHEN** a task was accepted, then reopened before a past window's end, and the same result is accepted again after that end
 - **THEN** every read of that window keeps the reopened span running to the window's end
 
-#### Scenario: A task closed before status changes were recorded
-- **WHEN** a task is closed and has no recorded status change at all
-- **THEN** it is outside the population and counted as unplaced
-
 ### Requirement: Assignment activity is read from the instruction's recorded history
-An assignment's claim and delivery SHALL be read from the recorded history of its instruction message, in that history's order and only up to the window's end. A claim opens an attempt, a delivery inside it is its start, and a recorded requeue, release, retry, forward, cancellation, discard, or dead-letter closes it. The assignment's current claim and delivery times SHALL NOT be read. An assignment with no such history SHALL be counted as unplaced.
+An assignment's claim and delivery SHALL be read from the recorded history of its instruction message, in that history's order and only up to the window's end; its current claim and delivery times SHALL NOT be read. A claim opens an attempt and is activity with no running time. A requeue, release, retry, forward, cancellation, discard, or dead-letter closes the attempt, whatever claim the message keeps. A further claim opens another attempt.
 
 #### Scenario: A delivery after the window is not read
 - **WHEN** an assignment is claimed one minute before a past window's end and its instruction is delivered one minute after it
-- **THEN** the task is active in that window by the claim, its work runs from the claim, and the delivery plays no part
+- **THEN** the task is active in that window by the claim and its assignment has no running time in it
 
 #### Scenario: A claim requeued after the window
 - **WHEN** an assignment's instruction is claimed inside a past window and requeued after its end, which clears the assignment's current claim
-- **THEN** every read of that window keeps the task active and its work running from the claim to the window's end
+- **THEN** every read of that window keeps the task active by the claim, with no running time
 
 #### Scenario: A delivered instruction released after the window
 - **WHEN** an assignment's instruction is delivered inside a past window and released after its end
-- **THEN** every read of that window keeps the task active and its work running from the delivery
+- **THEN** every read of that window keeps the task active and its work running from the delivery to the window's end
 
-#### Scenario: A retry and a second claim
-- **WHEN** an assignment's instruction is claimed, retried, and claimed again inside the window
-- **THEN** the first attempt ends at the retry and the second starts at the second claim
+#### Scenario: An uncertain claim retried and claimed again
+- **WHEN** one instruction is claimed, held as uncertain, retried, claimed again, and delivered inside the window
+- **THEN** there are two attempts, the first with no running time and the second running from its delivery
+
+#### Scenario: A dead-lettered instruction that keeps its claimant
+- **WHEN** a fix instruction is delivered at 09:00 and dead-lettered at 10:00, the message still naming its claimant, and no result follows
+- **THEN** the fix runs for one hour
+
+### Requirement: Running time starts at a recorded delivery and ends at the earliest stop
+An attempt's work SHALL run from its recorded delivery to the earliest of: the event closing the attempt; the stop the stage metrics apply to that kind of assignment (a review's first findings or its reviewed result's replacement, a fix's or execution's next result, the assignment's supersession); the close of the task's span; and the window's end. Time held as uncertain SHALL NOT run.
+
+#### Scenario: A result before the release
+- **WHEN** a fix is delivered at 09:00, its result is submitted at 10:00, and its instruction is released at 14:00
+- **THEN** the fix runs for one hour
+
+#### Scenario: A release before the result
+- **WHEN** a fix is delivered at 09:00, its instruction is released at 10:00, and a result is submitted at 14:00
+- **THEN** the fix runs for one hour
+
+#### Scenario: A review whose result is replaced
+- **WHEN** a review is delivered at 09:00, the reviewed result is replaced at 09:20, findings arrive at 09:30, and the instruction is forwarded at 12:00
+- **THEN** the review runs for twenty minutes
+
+#### Scenario: The task closes first
+- **WHEN** an execution instruction is delivered at 09:00, its task is cancelled at 11:00, and the instruction is dead-lettered at 12:00
+- **THEN** the execution runs for two hours
+
+### Requirement: A parked attempt keeps its cause and adds no agent time
+While an attempt is parked it SHALL stay one attempt, and its time SHALL keep the assignment's cause in elapsed task time under the ordinary cause order. Accumulated agent time, which the rework assessment reads, SHALL count only time with running evidence: after a recorded delivery and not parked. An unpark SHALL resume only an attempt that is still open.
+
+#### Scenario: A fix parked for three hours
+- **WHEN** a fix is delivered at 09:00, parked at 10:00, unparked at 13:00, and its result is submitted at 14:00
+- **THEN** it is one attempt with five elapsed fix hours and two accumulated agent hours
+
+#### Scenario: A parked instruction cancelled
+- **WHEN** a fix is delivered at 09:00, parked at 10:00, and cancelled at 12:00 with no result
+- **THEN** it has three elapsed fix hours and one accumulated agent hour
+
+### Requirement: History that cannot be proved is counted, never filled in
+A task closed before status changes were recorded carries one backfilled close whose time is only an upper bound. The time from its creation to that close SHALL give no span, and the task SHALL be counted as unplaced in every window that time overlaps; a later recorded reopening SHALL give a span. An instruction history that does not begin at its send, or has a gap, SHALL be counted as unplaced and SHALL contribute only what its recorded events show.
+
+#### Scenario: A task closed before status changes were recorded
+- **WHEN** a task's only status record is the backfilled close, and a window before that close's time and a window across it are read
+- **THEN** in both the task is outside the population and counted as unplaced
+
+#### Scenario: A window after the backfilled close
+- **WHEN** a window that begins after that close's time is read
+- **THEN** the task is outside the population and is not counted as unplaced
+
+#### Scenario: A backfilled task reopened later
+- **WHEN** that task is reopened by a recorded status change after the backfilled close
+- **THEN** it is in the population from the reopening on, and still counted as unplaced in windows overlapping the earlier time
+
+#### Scenario: A queued instruction is fully covered
+- **WHEN** an assignment's instruction history holds only its send
+- **THEN** the assignment has no attempt and no running time and is not counted as unplaced
+
+#### Scenario: A history that begins at a delivery
+- **WHEN** the first recorded event of a fix instruction is a delivery at 09:00 and the fix's result follows at 11:00
+- **THEN** the fix runs for two hours and the assignment is counted as unplaced
+
+#### Scenario: An assignment with no instruction history
+- **WHEN** an assignment names no instruction message
+- **THEN** it has no running time and is counted as unplaced
 
 ### Requirement: The stage metrics keep their cohort and values
 Elapsed task time by primary cause and accumulated agent time SHALL keep their task cohort, attribution, values, breakdowns, and drill lists. The bottleneck population SHALL be read beside them and SHALL add no task to them, so a task the stage metrics do not load can still be counted by the assessment.
