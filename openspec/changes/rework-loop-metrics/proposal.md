@@ -12,12 +12,12 @@ The Metrics tab did not surface the review rework loop that a manual read of the
 
 ## What Changes
 
-- **The bottleneck rules read active work.** The rules take their shares from tasks that had activity in the window: a status change, an assignment, a result, a finding, or a completed turn. Tasks with none are left out of the shares and reported beside them as idle backlog, with their count and age. The stage metrics themselves keep their definitions and values.
+- **The bottleneck rules read active work.** The rules take their shares from tasks that had activity in the window: a status change, an assignment's creation or start, a result, an acceptance, a finding submission, or a completed turn recorded for the task. Mail alone is not activity. Tasks with none are left out of the shares and reported beside them as idle backlog, with their count and age. The stage metrics themselves keep their definitions and values.
 - **A rework rule.** A new bottleneck assessment fires when fix time is at least as large as first-time execution time in accumulated agent hours, on a sufficient sample of tasks. It names first-pass yield and fix iterations as the figures to read beside it and gives no faster-model advice. When the execution side is below the sample floor it reads fix time as a share of all accumulated agent time instead, and says which form it used.
 - **Three loop metrics** in the quality family, over the existing windows, baselines, sample floor, and drill lists:
-  - repeat findings: of blocking findings raised in the window on a second or later reviewed result of a task, the share that cite a contract clause a finding on an earlier result of that task already cited, whether or not the ledger reopened the earlier finding;
-  - sessions per reviewed task: for tasks whose review reached a verdict in the window, the mean number of distinct sessions that submitted its results, and the mean number that submitted its counted reviews;
-  - unreviewed results: of results submitted in the window, the share replaced by a newer result of the same task before any counted review, split by what came between them where a record says (a failed check, a base update, a new task revision), and otherwise unknown.
+  - repeat findings: of blocking findings raised in the window on a second or later reviewed result of a task, among those citing a contract clause, the share whose clause a finding on an earlier result of that task already cited, whether or not the ledger reopened the earlier finding;
+  - sessions per reviewed task: for tasks with a counted review submitted in the window, the mean number of distinct sessions that submitted its results, and the mean number that submitted its counted reviews;
+  - unreviewed results: of results submitted in the window, the share replaced by a newer result of the same task before any counted review, split by what the records show between them (a failed check, else a new task revision), and otherwise unknown. Results with neither a review nor a successor are pending and left out.
 - The daily system digest and `team_metrics` carry the new assessment and the idle-backlog line through the fields they already have for bottlenecks.
 - Not in this change: owner-set absolute floors, a proposal kind for code or OpenSpec changes, the Lead's report instructions (user-level configuration), and any change to `delivery-outcome-metrics`.
 
@@ -38,9 +38,9 @@ The Metrics tab did not surface the review rework loop that a manual read of the
 - The metric definition version rises, and reports frozen before it read the new metrics as absent.
 - Reads only durable records that exist today: task histories, assignments, results, the findings ledger with its clause citations, round and attempt rows for plan changes, and turn ends. No new table is expected; design confirms it.
 - `docs/architecture/metrics.md` and `docs/operations/process-observability.md`.
-- Open for design:
-  - what counts as activity for a task whose only event in the window is mail;
-  - whether a finding with no clause citation can count as a repeat (the proposal says no);
-  - the rework rule's threshold and its fallback form, which need fixture cases declared before the constants are read;
-  - whether the Prometheus export gains the three metrics or leaves them to a later change.
+- Settled in design:
+  - mail alone is not activity; a completed turn recorded for the task is (D1);
+  - a finding with no contract clause cannot count as a repeat and is reported as uncited (D5);
+  - the rework rule is one constant, a share of one half, in two forms, with boundary fixtures declared before it is read (D4);
+  - the Prometheus export gains nothing in this change (D7).
 - The figures above come from one week and from a sample skewed toward large changes; they motivate the measurement and prove no threshold.
