@@ -57,5 +57,7 @@ test('a structured round lists the fold, never the stored notes', () => {
   const text = fixInstruction({ ...base, findings })
   expect(text).toContain(`F1 (P1, ${task.identity}): src/a.ts:1 off by one`)
   expect(text).toContain('1 other finding is (advisory, unsupported, out of contract) in task_get; it is not required.')
+  // The class request reaches the real composition: a store-built blocking fold renders the new closing sentence.
+  expect(text).toContain('Fix only the listed ids. For each, name the invariant it violates')
   expect(text).not.toContain('NOTES')
 })

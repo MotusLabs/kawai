@@ -100,7 +100,7 @@ export function fixInstruction(input: FixInstructionInput): string {
     `Failing checks:\n${checks || '- none reported'}`,
     blockingCount > 0 ? `Blocking findings to fix (task_get has each in full):\n${input.findings.blockingText}` : null,
     others > 0 ? `${others} other finding${others === 1 ? ' is' : 's are'} (advisory, unsupported, out of contract) in task_get; ${others === 1 ? 'it is' : 'they are'} not required.` : null,
-    blockingCount > 0 ? 'Fix only the listed ids with minimal changes. If you can refute one with evidence, dispute it with task_dispute_findings instead of changing code.' : null,
+    blockingCount > 0 ? `Fix only the listed ids. For each, name the invariant it violates and commit a reproducer as a test — the finding's reproduction when it carries one, otherwise a reproducer you derive from its evidence — with variants and boundaries of the same class, as one table or property test where that fits. If you can refute one with evidence, dispute it with task_dispute_findings instead of changing code.` : null,
     legacy !== '' ? `Review findings:\n${legacy.slice(0, LIST_CHARS)}${legacy.length > LIST_CHARS ? '\n…(cut — task_get has the rest)' : ''}` : null,
     `Continue from commit ${input.continueFrom}.`,
   ].filter(line => line !== null).join('\n')
