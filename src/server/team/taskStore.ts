@@ -429,6 +429,12 @@ export class TaskStore {
     return { replay: true, task: this.get(id)!, revision }
   }
 
+  /** A task revision's publication request key, or null (fix-round-session-affinity D2's one narrow read). */
+  revisionRequestKey(id: string, revision: number): string | null {
+    const row = this.db.prepare('SELECT request_key FROM team_task_revisions WHERE task_id = ? AND revision = ?').get(id, revision) as { request_key: string | null } | null
+    return row?.request_key ?? null
+  }
+
   /** Supersede one assignment by `by` (review-findings-ledger D8: a re-gate answers the fix handoff); false when already superseded. */
   supersedeAssignment(id: string, by: string): boolean {
     return this.assignments?.supersede(id, by) ?? false
