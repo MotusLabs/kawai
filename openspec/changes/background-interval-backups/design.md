@@ -560,9 +560,21 @@ two rows are added: "Interval copier stalled while holding the read lock"
    25 ms the warm maximum stayed within the ~100 ms goal in the comparison
    run, and the cold maximum reached 209 ms (136 ms in an earlier run). The
    no-backup control itself reached 153 ms once, so part of the tail is host
-   variance. No general 100 ms bound is claimed: the final V2 table labels
-   each profile met or unmet on the delivery head. Any serving commit that
-   fails because of a backup fails the contract.
+   variance. No general 100 ms bound is claimed. The final V2 on the
+   delivery head (d6e673db against base 094851f0, five runs per cell, all
+   60 backups valid, 0 of 1,250 serving commits failed, 934 of them on the
+   candidate) gave a lag maximum,
+   median (max), of:
+
+   | Profile | Warm | Cold | Base, warm / cold |
+   | --- | --- | --- | --- |
+   | No writes | 1 (1) ms, met | 1 (2) ms, met | 704 (993) / 724 (786) ms |
+   | Every 250 ms | 21 (42) ms, met | 26 (151) ms, unmet | 706 (716) / 702 (1,002) ms |
+   | Every 25 ms | 63 (73) ms, met | 75 (257) ms, unmet | 662 (680) / 642 (657) ms |
+
+   The cold maxima are single runs whose serving commits waited on the disk
+   (commit max 93 and 259 ms). Any serving commit that fails because of a
+   backup fails the contract.
 4. **Continuous serving writes starve the acquisition.** The copier yields
    to writers: when commits follow each other with no idle gap for 500 ms
    (on the development host a fully synced commit on a 52 MB rollback file

@@ -49,7 +49,7 @@ The server checks that the file at the database path is still the one it serves,
 
 A killed copier's lock is released by the operating system, so a commit that waited succeeds within its five-second busy timeout. This holds while the supervisor gets scheduled and a stopped process can exit. Prolonged uninterruptible disk I/O, or a frozen container, is outside this guarantee. When serving commits follow each other with no idle gap (each one can take tens of milliseconds on a slow disk), the copier cannot take its lock within half a second: the backup fails visibly at `acquire`, no commit is delayed, and the next hourly tick tries again.
 
-The copy also writes and flushes a file as large as the database, which can slow the server's own commit flushes on a shared disk. On a 450 MB test database, the server thread's worst stall during a backup was 80 to 209 ms, against 730 to 840 ms when the server made the copy itself.
+The copy also writes and flushes a file as large as the database, which can slow the server's own commit flushes on a shared disk. On a 450 MB test database, the server thread's longest stall during a backup was at most 73 ms with the file in the page cache, and up to 257 ms when it had to be read from disk while the server committed every 25 ms; before this change, with the copy and check on the server thread, it was 640 to 1,000 ms.
 
 **One backup at a time.** A tick that arrives while an interval backup runs is skipped. If the supervisor exits without reporting that the copier has ended, Kawai cannot tell whether the copier is still running, so it takes no further interval backup until the server restarts, and the backup status shows `cleanup unresolved`. An interval backup is stopped after 15 minutes, and when the server stops.
 
