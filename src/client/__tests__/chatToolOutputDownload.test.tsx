@@ -2,8 +2,9 @@
 // rendered through `ChatMessages` over a fake `fetch`: a payload delivered
 // whole opens with no request; a withheld one shows a loading line naming its
 // size, then only its whole body, or Retry, or "Full output unavailable",
-// never a part. C10–C12 (the fault cases) are in
-// chatToolOutputDownloadFaults.test.tsx.
+// never a part. A withheld input with no handle reads the bare tool name.
+// C10–C12 (the fault cases) are in chatToolOutputDownloadFaults.test.tsx, and
+// the search reveal of a withheld result in chatToolOutputReveal.test.tsx.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestRenderer } from 'react-test-renderer'
 import type { ChatEvent } from '@shared/chat'
@@ -197,4 +198,22 @@ test('C9: collapsed entries with a withheld output or input read exactly their l
     expect(summaryOf(id).toLowerCase()).not.toContain('shortened')
   }
   expect(fetchDouble.spy).not.toHaveBeenCalled()
+})
+
+// T9's call as delivered: an unknown tool's input withheld with no handle beside it.
+const elidedUnknown = (): ToolCall => ({
+  ...base, type: 'tool_call', id: 'event-probe', toolCallId: 'probe', tool: 'mcp__lab__probe', input: null,
+  inputElided: { totalBytes: 6_321 },
+})
+
+// @covers: chat-sessions › Large tool call inputs are elided from delivered events › A large input with no usable handle
+test('handle-less input: a withheld unknown-tool input with no handle reads the bare tool name, collapsed and expanded', () => {
+  fetchDouble = holdFetch()
+  fetchDouble.expected.push(outputUrl(SESSION, 'event-probe'))
+  render([elidedUnknown()], '/p')
+  expect(summaryOf('probe')).toBe('mcp__lab__probe')
+  expect(fetchDouble.requests).toHaveLength(0)
+  open('probe')
+  expect(summaryOf('probe')).toBe('mcp__lab__probe')
+  expect(shownIn(entry('probe'))).toEqual({ pre: [], status: ['Loading input — 7 KB…'], retry: 0 })
 })
