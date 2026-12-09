@@ -534,17 +534,41 @@ two rows are added: "Interval copier stalled while holding the read lock"
    prolonged uninterruptible I/O or a frozen cgroup, is a limit of the
    proof. Option W (WAL default) and Option S (a shipped short-step
    library) are separate scope decisions and are not part of this change.
-2. **The disk-flush interaction (open).** The backup's write and fsync
-   delay the server's commit fsyncs on a shared volume (Context: 314–1,981
-   ms observed). Isolation alone does not resolve this. D2 step 6 flushes
-   in chunks, and V2 measures commit latency in the same window. If
-   comparable results miss the latency goal or show a failed serving
-   commit, the production checkpoint reports the narrow mitigation (for
-   example, a paced write rate) or the scope choice before any expansion.
-3. **The dense-commit lag** stays within the lock window (57 ms warm in
-   the revision 2 probe). The ~100 ms target is judged on the observed
-   representative profile, and every other profile is labelled met or
-   unmet.
+2. **The disk-flush interaction (decided: unpaced, r5).** The backup's
+   write and fsync can delay the server's commit fsyncs on a shared volume
+   (Context: 314–1,981 ms observed on the base path). D2 step 6 flushes in
+   8 MiB chunks with no pacing. A matched comparison on the 452,673,536 B
+   fixture (dense profile, five rounds per temperature, task journal
+   note-107dc058) measured a paced variant (1 MiB chunks, `fdatasync` each,
+   then a 10 ms pause; experiment commit a5d9bd84, kept as evidence and not
+   delivered) against this path and a no-backup control:
+
+   | Arm | Lag max, warm: median (max) | Lag max, cold: median (max) | Attempt |
+   | --- | --- | --- | --- |
+   | Unpaced (delivered) | 74 (80) ms | 88 (209) ms | 1.4–2.2 s |
+   | Paced | 87 (148) ms | 109 (115) ms | 7.7–8.7 s |
+   | No backup | 27 (153) ms | 27 (73) ms | — |
+
+   All 20 backups completed and passed their checks, with no failed serving
+   commit among 5,647. Pacing lengthened the attempt four to five times and
+   the write window about twelve times, did not lower the maxima, and added
+   slow commits (8 over 100 ms against 3). The interval path stays unpaced.
+3. **The residual dense tail, as measured.** The server thread no longer
+   copies or checks, so the remaining stalls are serving commits that wait:
+   for the lock window (43–49 ms holds at 452 MB), or for the disk while
+   the copier writes, flushes, or prefetches. With serving commits every
+   25 ms the warm maximum stayed within the ~100 ms goal in the comparison
+   run, and the cold maximum reached 209 ms (136 ms in an earlier run). The
+   no-backup control itself reached 153 ms once, so part of the tail is host
+   variance. No general 100 ms bound is claimed: the final V2 table labels
+   each profile met or unmet on the delivery head. Any serving commit that
+   fails because of a backup fails the contract.
+4. **Continuous serving writes starve the acquisition.** The copier yields
+   to writers: when commits follow each other with no idle gap for 500 ms
+   (on the development host a fully synced commit on a 52 MB rollback file
+   takes about 24 ms, so a writer every 10 ms never leaves the file idle),
+   the attempt fails at `acquire`, visibly, and the next tick tries again.
+   No serving commit is delayed by it (C1, C2, C8).
 
 ## Migration Plan
 
@@ -597,7 +621,7 @@ disarmed.
 | Id | Setup | Expected |
 | --- | --- | --- |
 | C1 | An outside process inserts `k0…k99` under `busy_timeout = 5000` while attempts loop | Every insert succeeds. Every published copy passes its check and holds a gap-free prefix. An attempt may fail only at `acquire` (the 500 ms busy bound): the failure is in the status, the earlier good backups and the marker are unchanged, and nothing is left behind. After the writer ends, the next attempt holds all 100 rows. |
-| C2 | The serving connection inserts every 10 ms during a tick on a database of at least 50 MB | Every insert succeeds, and the copy is a gap-free prefix. |
+| C2 | The serving connection inserts every 10 ms during ticks on a database of at least 50 MB, with commits short enough to leave idle gaps (`synchronous = OFF` on the test connection; fully synced commits take longer than 10 ms on the development host, the case in trade-off 4) | Every insert succeeds. An attempt may fail only at `acquire`, visibly; the published copy is a gap-free prefix. |
 | C3 | Path replaced before the spawn: the serving connection stays on the old inode | Pre-spawn failure, stage `identity`. No copier runs. |
 | C4 | Path replaced after `created` and before the lock (test hook in the copier) | Copier failure, stage `identity`. No good file. |
 | C5 | A hot journal beside the live file (a writer killed mid-commit in a child) | Failure, stage `acquire`. Both files are byte-identical before and after. |

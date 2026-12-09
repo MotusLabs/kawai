@@ -21,16 +21,41 @@ The examples assume the default data directory, `~/.kawai/`. With `KAWAI_DB_PATH
 Each backup is named `kawai-<UTC time>-<reason>.db`. The time is the moment of the snapshot, to the millisecond. The reasons are:
 
 - `startup`: taken at every server start, after the version check and before any schema step.
-- `interval`: taken hourly, but only when the database changed since the last snapshot this server process took. If another process holds the database for more than half a second when the backup starts, that hour's backup is listed as a failure, the earlier backups stay, and the next hourly tick tries again.
+- `interval`: taken hourly in a separate process, but only when the database changed since the last interval or startup backup this server process took. If another process holds the database for more than half a second when the backup starts, that hour's backup is listed as a failure, the earlier backups stay, and the next hourly tick tries again.
 - `pre-migration-<n>`: taken before schema migration `n` runs. The migration starts only after this backup is in place and has passed its integrity check.
 
-A backup is written to `<name>.partial`, flushed to disk, and then renamed, so a file without a suffix is always complete. Each copy is then checked with `PRAGMA integrity_check` over a separate read-only connection. A copy that fails the check is renamed `<name>.corrupt` (or removed, if it cannot be renamed; if both the rename and the removal fail, the file stays, is remembered as known-bad, and is never offered as a restore target), logged as `db_backup_failed`, and never counted as a backup. When the server names a backup to restore, it checks that file again first. A `.partial` file left over means the server stopped while writing it. Both kinds are kept only for diagnosis.
+A backup is written to `<name>.partial`, flushed to disk, and checked with `PRAGMA integrity_check` over a separate read-only connection. A file without a suffix is always complete: an interval backup gets its name only after its check passes, and a startup or pre-migration backup is renamed before its check and taken out of the good set if the check fails. A copy that fails the check is renamed `<name>.corrupt` (or removed, if it cannot be renamed; if both the rename and the removal fail, the file stays, is remembered as known-bad, and is never offered as a restore target), logged as `db_backup_failed`, and never counted as a backup. When the server names a backup to restore, it checks that file again first. A `.partial` file left over means the server stopped while writing it. Both kinds are kept only for diagnosis.
 
 Kawai only reads, rotates, or deletes files that match this naming. Any other file you put in `backups/` stays untouched.
 
 ## How a backup is taken
 
-Backups are online. They run on the server's own database connection, outside any transaction, and copy the database with SQLite's `serialize()` under a shared lock held for a few milliseconds. A backup never makes a commit fail: the server's own writes cannot run during the copy, and another process waits within its busy timeout. The live file is never copied with `cp`, and nothing is attached to the live connection.
+Backups are online and never make a commit fail. The live file is never copied with `cp`, and nothing is attached to the live connection.
+
+**Startup and pre-migration backups** run on the server's own database connection, outside any transaction, before the server goes on. They copy the database with SQLite's `serialize()` under a shared lock held for a few milliseconds, write, flush, rename, and check the copy, all before the server continues. The server's own writes cannot run during the copy, and another process waits within its busy timeout.
+
+**Interval backups** run in two short-lived processes of the same Kawai executable, so the server keeps serving while the copy is made:
+
+- The **copier** does all the database work. It creates `<name>.partial` (only a file it created itself), takes a read lock, reads the whole file into memory, releases the lock, writes and flushes the copy, and checks it with `PRAGMA integrity_check` over its own read-only connection. In WAL mode it reads inside one read transaction, which never blocks a commit, and writes the copy as a standalone file. It never writes the live database, its journal, or its WAL.
+- The **supervisor** starts the copier, relays its report, and enforces the lock bound. It opens no database.
+
+The server checks that the file at the database path is still the one it serves, then starts the supervisor. When the report says the copy passed its check, the server checks again that the file is the copier's own, unchanged, and renames it to its backup name. A copy that fails its check is renamed `.corrupt` as above. A copy that did not finish never gets a backup name.
+
+**The operating model.** In a rollback-journal database (the default), the copier's read lock makes the server's commits wait. Three bounds keep that wait short:
+
+- the copier waits at most half a second for the lock, and fails that hour's backup if another writer holds the database longer;
+- the copier releases the lock after at most two seconds of reading, whatever happens to its reads;
+- the supervisor kills the copier three seconds after the copier asks to lock, if it is still running.
+
+A killed copier's lock is released by the operating system, so a commit that waited succeeds within its five-second busy timeout. This holds while the supervisor gets scheduled and a stopped process can exit. Prolonged uninterruptible disk I/O, or a frozen container, is outside this guarantee. When serving commits follow each other with no idle gap (each one can take tens of milliseconds on a slow disk), the copier cannot take its lock within half a second: the backup fails visibly at `acquire`, no commit is delayed, and the next hourly tick tries again.
+
+The copy also writes and flushes a file as large as the database, which can slow the server's own commit flushes on a shared disk. On a 450 MB test database, the server thread's worst stall during a backup was 80 to 209 ms, against 730 to 840 ms when the server made the copy itself.
+
+**One backup at a time.** A tick that arrives while an interval backup runs is skipped. If the supervisor exits without reporting that the copier has ended, Kawai cannot tell whether the copier is still running, so it takes no further interval backup until the server restarts, and the backup status shows `cleanup unresolved`. An interval backup is stopped after 15 minutes, and when the server stops.
+
+**A leftover `.partial`** means the server, or the backup's processes, stopped before the copy was named. Nothing reads it. Rotation keeps the newest three for diagnosis.
+
+**Test fixtures only.** `KAWAI_DB_BACKUP_FIXTURE_INTERVAL_MS` (1,000 to 600,000) shortens the hourly interval for automated tests of a built binary. It is not an operator setting: leave it unset.
 
 ## Rotation
 
