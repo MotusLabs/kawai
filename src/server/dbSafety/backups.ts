@@ -13,10 +13,16 @@
 //
 // Schedule: `startup` and `pre-migration-<n>` are taken synchronously by
 // `migrateSchema` (nothing else runs yet, and a migration must wait for its
-// checked backup); `interval` runs hourly and asynchronously, skipped when the
-// connection's `total_changes()` still equals the value stored by the last
-// snapshot of this process (the counter restarts with each process, and the
-// startup snapshot stores the first value).
+// checked backup); `interval` runs hourly, skipped when the connection's
+// `total_changes()` still equals the value stored by the last snapshot of this
+// process (the counter restarts with each process, and the startup snapshot
+// stores the first value).
+//
+// The interval backup runs out of process (background-interval-backups D1–D5):
+// a supervised copier takes the read lock, copies, writes, flushes, and checks
+// the owned `.partial`; this thread checks identity before the spawn, then
+// publishes only that checked file, in one synchronous block, after the
+// supervisor has proved the copier reaped (`intervalBackup.ts`).
 import fs from 'node:fs'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
@@ -31,6 +37,9 @@ import {
   type BackupReason,
 } from './backupFiles'
 import { integrityCheck, writeSnapshotFileSync } from './snapshotWrite'
+import { IntervalAttempt, type AttemptOptions } from './intervalAttempt'
+import { prepareInterval, settleInterval, type IntervalHost } from './intervalBackup'
+import type { SupervisorRequest } from './backupProtocol'
 
 export { integrityCheck }
 
@@ -60,6 +69,12 @@ export interface DatabaseBackupsOptions {
   fileOps?: Pick<typeof fs, 'renameSync' | 'unlinkSync'>
   /** The backups-dir tightening step; tests make it throw. Defaults to `fs.chmodSync`. */
   chmod?: (path: string, mode: number) => void
+  /** Interval attempt seams: the child command and the deadline. */
+  attempt?: AttemptOptions
+  /** Test-only: rewrites the supervisor request (stall hooks, small budgets). The server never sets it. */
+  testRequest?: (request: SupervisorRequest) => SupervisorRequest
+  /** The copier's staging bound; defaults to half the available memory (D8). */
+  stagingMaxBytes?: () => number
 }
 
 const MAX_FAILURES = 20
@@ -73,7 +88,10 @@ export class DatabaseBackups {
   /** `total_changes()` stored by this process's last good snapshot. */
   private lastChanges: number | null = null
   private inFlight: Promise<BackupOutcome> | null = null
-  /** The `.partial` an asynchronous snapshot is writing; rotation never deletes it. */
+  private attempt: IntervalAttempt | null = null
+  /** The copier's reaping was never proved: the slot stays taken until restart (D5). */
+  private unresolved = false
+  /** The `.partial` an interval attempt is writing; rotation never deletes it. */
   private writing: string | null = null
   private timer: ReturnType<typeof setInterval> | null = null
   private readonly failures: BackupStatus['failures'] = []
@@ -98,36 +116,35 @@ export class DatabaseBackups {
     return this.finish(reason, taken)
   }
 
-  /** Take one backup, writing the bytes asynchronously (the interval path). */
+  /**
+   * Take one backup out of process (the interval path). Resolves once the
+   * attempt has settled: published, or failed with the copier reaped. While an
+   * attempt is in flight it resolves with that attempt.
+   */
   snapshot(reason: BackupReason): Promise<BackupOutcome> {
-    const taken = this.take(reason)
-    if ('error' in taken) return Promise.resolve(this.fail(reason, null, taken.error))
-    this.writing = path.basename(taken.partial)
-    const run = (async (): Promise<BackupOutcome> => {
-      try {
-        const handle = await fs.promises.open(taken.partial, 'w', 0o600)
-        try {
-          await handle.writeFile(taken.bytes)
-          await handle.sync()
-        } finally {
-          await handle.close()
-        }
-        await fs.promises.rename(taken.partial, taken.final)
-      } catch (error) {
-        return this.fail(reason, taken.partial, errorText(error))
-      } finally {
-        this.writing = null
-      }
-      return this.finish(reason, taken)
-    })()
+    if (this.inFlight) return this.inFlight
+    if (this.unresolved) return Promise.resolve({ ok: false, reason, path: null, error: 'cleanup unresolved' })
+    const prepared = prepareInterval(this.host(), reason)
+    if ('error' in prepared) return Promise.resolve(this.fail(reason, null, prepared.error))
+    this.writing = path.basename(prepared.partial)
+    const request = this.options.testRequest?.(prepared.request) ?? prepared.request
+    const attempt = new IntervalAttempt(request, this.options.attempt)
+    this.attempt = attempt
+    const run = attempt.done.then(result => settleInterval(this.host(), reason, prepared, result))
     this.inFlight = run
-    void run.finally(() => { if (this.inFlight === run) this.inFlight = null })
+    void run.finally(() => {
+      if (this.inFlight !== run) return
+      this.attempt = null
+      if (this.unresolved) return
+      this.inFlight = null
+      this.writing = null
+    })
     return run
   }
 
-  /** One interval tick: null when skipped (unchanged, or a snapshot is still running). */
+  /** One interval tick: null when skipped (unchanged, a backup still in flight, or cleanup unresolved). */
   async tick(): Promise<BackupOutcome | null> {
-    if (this.inFlight) return null
+    if (this.inFlight || this.unresolved) return null
     if (this.lastChanges !== null && this.totalChanges() === this.lastChanges) return null
     return this.snapshot('interval')
   }
@@ -141,9 +158,11 @@ export class DatabaseBackups {
     this.timer.unref?.()
   }
 
+  /** Stop the schedule and cancel an attempt in flight; its promise settles once the supervisor exits. */
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.attempt?.cancel('stopped')
   }
 
   /** Every backup file of this database, parsed; unrelated files are ignored. */
@@ -219,22 +238,49 @@ export class DatabaseBackups {
     const { db } = this.options
     if (db.inTransaction) return { error: 'a transaction is open on the connection' }
     try {
-      fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
-      // mkdir's mode applies only to a directory it creates; tighten one that
-      // existed. A refusal here (an odd mount, an outside owner) must not fail
-      // a backup the directory can still hold: log it and go on.
-      try {
-        ;(this.options.chmod ?? fs.chmodSync)(this.dir, 0o700)
-      } catch (error) {
-        logger.warn('db_backup_chmod_skipped', { dir: this.dir, error: errorText(error) })
-      }
+      this.ensureDir()
       const changes = this.totalChanges()
       const bytes = this.copy()
-      const final = path.join(this.dir, backupFileName(this.stem, this.nextStamp(), reason))
-      const partial = `${final}.partial`
+      const { final, partial } = this.nextNames(reason)
       return { partial, final, bytes, changes }
     } catch (error) {
       return { error: errorText(error) }
+    }
+  }
+
+  /** Create `backups/` owner-only. */
+  private ensureDir(): void {
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+    // mkdir's mode applies only to a directory it creates; tighten one that
+    // existed. A refusal here (an odd mount, an outside owner) must not fail
+    // a backup the directory can still hold: log it and go on.
+    try {
+      ;(this.options.chmod ?? fs.chmodSync)(this.dir, 0o700)
+    } catch (error) {
+      logger.warn('db_backup_chmod_skipped', { dir: this.dir, error: errorText(error) })
+    }
+  }
+
+  private nextNames(reason: BackupReason): { final: string; partial: string } {
+    const final = path.join(this.dir, backupFileName(this.stem, this.nextStamp(), reason))
+    return { final, partial: `${final}.partial` }
+  }
+
+  /** The narrow surface `intervalBackup.ts` works through. */
+  private host(): IntervalHost {
+    return {
+      db: this.options.db,
+      dbPath: this.options.dbPath,
+      dir: this.dir,
+      cancelled: () => this.attempt?.cancelled ?? null,
+      stagingMaxBytes: this.options.stagingMaxBytes,
+      ensureDir: () => this.ensureDir(),
+      totalChanges: () => this.totalChanges(),
+      nextNames: reason => this.nextNames(reason),
+      setAside: (file, target) => this.setAside(file, target),
+      fail: (reason, file, error) => this.fail(reason, file, error),
+      published: changes => { this.lastChanges = changes; this.rotate() },
+      unresolved: () => { this.unresolved = true },
     }
   }
 
@@ -257,9 +303,8 @@ export class DatabaseBackups {
    * (kept for diagnosis), else removed, else remembered as known-bad so
    * `files()`, `newestGood`, and `status()` never count it.
    */
-  private setAside(file: string): { path: string | null; note: string } {
+  private setAside(file: string, corrupt = `${file}.corrupt`): { path: string | null; note: string } {
     const ops = this.options.fileOps ?? fs
-    const corrupt = `${file}.corrupt`
     let renameError: string
     try {
       ops.renameSync(file, corrupt)

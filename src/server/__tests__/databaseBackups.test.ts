@@ -71,10 +71,18 @@ describe('a snapshot', () => {
     const stderr = await new Response(writer.stderr).text()
     expect({ exit, stderr }).toEqual({ exit: 0, stderr: '' })
     expect(outcomes.length).toBeGreaterThan(0)
-    expect(outcomes.every(outcome => outcome.ok)).toBe(true)
+    // The interval copier gives up acquiring the read lock after 500 ms
+    // (background-interval-backups D2 step 3.3), so a back-to-back outside
+    // writer can make an attempt fail visibly at `acquire`; nothing else may fail.
+    expect(outcomes.filter(outcome => !outcome.ok && !outcome.error.startsWith('acquire: '))).toEqual([])
+    const after = await backups.snapshot('interval')
     const count = (session.db.prepare("SELECT count(*) AS n FROM app_settings WHERE key LIKE 'k%'").get() as { n: number }).n
     session.close()
     expect(count).toBe(writes)
+    expect(after.ok).toBe(true)
+    const copy = new Database((after as { path: string }).path, { readonly: true })
+    expect((copy.prepare("SELECT count(*) AS n FROM app_settings WHERE key LIKE 'k%'").get() as { n: number }).n).toBe(writes)
+    copy.close()
   }, 60_000)
 
   test('a torn copy is renamed corrupt, logged in the status, and kept out of rotation', async () => {
@@ -85,7 +93,8 @@ describe('a snapshot', () => {
       db: session.db, dbPath, now: steppingClock(Date.parse('2026-02-01T00:00:00.000Z')),
       serialize: () => session.db.serialize().slice(0, 1500),
     })
-    const outcome = await torn.snapshot('interval')
+    // The serialize seam reaches only the synchronous path; the interval path's copier is covered by intervalBackupProcess.test.ts.
+    const outcome = torn.snapshotSync('interval')
     session.close()
     expect(outcome.ok).toBe(false)
     if (outcome.ok || !first.ok) throw new Error('unexpected outcomes')
