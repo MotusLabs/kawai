@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import { Database } from 'bun:sqlite'
 import {
   ARM_WAIT_MS,
+  HOLD_AFTER_LOCK_MS,
   PAUSE_BEFORE_ACQUIRE_MS,
   parseCopierRequest,
   type CopierLine,
@@ -177,6 +178,8 @@ async function copyWal(request: CopierRequest, lines: StdinLines): Promise<{ ima
       const pages = db.prepare('PRAGMA page_count').get() as { page_count: number }
       const pageSize = db.prepare('PRAGMA page_size').get() as { page_size: number }
       withinStagingBound(request, pages.page_count * pageSize.page_size)
+      // A WAL reader blocks no commit; the test hold lets commits land during the capture (P10).
+      if (request.stall === 'hold-after-lock') await Bun.sleep(HOLD_AFTER_LOCK_MS)
       for (;;) {
         try {
           image = Buffer.from(db.serialize())

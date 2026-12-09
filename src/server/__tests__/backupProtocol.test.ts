@@ -177,6 +177,8 @@ describe('the fixture-only interval cadence (D9)', () => {
 
   test('the pause stall is a known copier stall, and the builder still sets none', () => {
     expect(parseCopierRequest(JSON.stringify({ ...built.copier, stall: 'pause-before-acquire' }))).not.toBeNull()
+    expect(parseCopierRequest(JSON.stringify({ ...built.copier, stall: 'hold-after-lock' }))).not.toBeNull()
+    expect(parseCopierRequest(JSON.stringify({ ...built.copier, stall: 'hold-after-lock-ish' }))).toBeNull()
     expect('stall' in built.copier).toBe(false)
   })
 })
