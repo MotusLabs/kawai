@@ -1731,44 +1731,46 @@ describe('ChatSessionDriver', () => {
   // Table R rows R1–R3 (quiet-tool-rows D4): a policy grant names its call by
   // the card's tool call id, never with an empty id, and a user's decision
   // carries no id.
-  const R_ROWS: Array<{ row: string; policy: 'auto' | 'manual'; toolUseID: string; toolCallId: string | undefined }> = [
-    { row: 'R1', policy: 'auto', toolUseID: 'toolu_1', toolCallId: 'toolu_1' },
-    { row: 'R2', policy: 'auto', toolUseID: '', toolCallId: undefined },
-    { row: 'R3', policy: 'manual', toolUseID: 'toolu_1', toolCallId: undefined },
-  ]
-  for (const { row, policy, toolUseID, toolCallId } of R_ROWS) {
-    test(`${row}: a Claude ${policy === 'auto' ? 'policy grant' : 'user decision'} with card id ${JSON.stringify(toolUseID)} names ${toolCallId ?? 'no'} tool call`, async () => {
-      const harness = createHarness({ getApprovalPolicy: () => policy })
-      harness.driver.send('go')
-      await harness.nextWrite()
-      const fake = harness.fakes[0]!
-      if (toolUseID) {
-        fake.push({
-          type: 'assistant',
-          message: { id: 'msg_r', role: 'assistant', content: [{ type: 'tool_use', id: toolUseID, name: 'Bash', input: { ...DEFAULT_INPUT } }] },
-          parent_tool_use_id: null,
-          session_id: 'sdk-session-1',
-        } as unknown as SDKMessage)
-        await flush()
-      }
-      const approval = fake.options.canUseTool!('Bash', { ...DEFAULT_INPUT }, { signal: new AbortController().signal, toolUseID, requestId: 'sdk-req-r' })
+  type RRow = { policy: 'auto' | 'manual'; toolUseID: string; toolCallId: string | undefined }
+  const R_ROWS = {
+    R1: { policy: 'auto', toolUseID: 'toolu_1', toolCallId: 'toolu_1' },
+    R2: { policy: 'auto', toolUseID: '', toolCallId: undefined },
+    R3: { policy: 'manual', toolUseID: 'toolu_1', toolCallId: undefined },
+  } satisfies Record<string, RRow>
+  const grantRow = async ({ policy, toolUseID, toolCallId }: RRow) => {
+    const harness = createHarness({ getApprovalPolicy: () => policy })
+    harness.driver.send('go')
+    await harness.nextWrite()
+    const fake = harness.fakes[0]!
+    if (toolUseID) {
+      fake.push({
+        type: 'assistant',
+        message: { id: 'msg_r', role: 'assistant', content: [{ type: 'tool_use', id: toolUseID, name: 'Bash', input: { ...DEFAULT_INPUT } }] },
+        parent_tool_use_id: null,
+        session_id: 'sdk-session-1',
+      } as unknown as SDKMessage)
       await flush()
-      if (policy === 'manual') {
-        const card = harness.events.find((e) => e.type === 'approval_request') as Extract<ChatEvent, { type: 'approval_request' }>
-        expect(harness.driver.resolveApproval(card.requestId, 'allow')).toEqual({ ok: true })
-      }
-      await expect(approval).resolves.toMatchObject({ behavior: 'allow' })
-      await flush()
-      const calls = harness.events.filter((e) => e.type === 'tool_call') as Array<Extract<ChatEvent, { type: 'tool_call' }>>
-      expect(calls.map((call) => call.toolCallId)).toEqual(toolUseID ? [toolUseID] : [])
-      const resolved = harness.events.find((e) => e.type === 'request_resolved') as Extract<ChatEvent, { type: 'request_resolved' }>
-      expect(resolved).toMatchObject({ outcome: 'allowed', decidedBy: policy === 'auto' ? 'policy' : 'user' })
-      if (toolCallId === undefined) expect(Object.hasOwn(resolved, 'toolCallId')).toBe(false)
-      else expect(resolved.toolCallId).toBe(calls[0]!.toolCallId)
-      expect(resolved.toolCallId).toBe(toolCallId)
-      harness.driver.kill()
-    })
+    }
+    const approval = fake.options.canUseTool!('Bash', { ...DEFAULT_INPUT }, { signal: new AbortController().signal, toolUseID, requestId: 'sdk-req-r' })
+    await flush()
+    if (policy === 'manual') {
+      const card = harness.events.find((e) => e.type === 'approval_request') as Extract<ChatEvent, { type: 'approval_request' }>
+      expect(harness.driver.resolveApproval(card.requestId, 'allow')).toEqual({ ok: true })
+    }
+    await expect(approval).resolves.toMatchObject({ behavior: 'allow' })
+    await flush()
+    const calls = harness.events.filter((e) => e.type === 'tool_call') as Array<Extract<ChatEvent, { type: 'tool_call' }>>
+    expect(calls.map((call) => call.toolCallId)).toEqual(toolUseID ? [toolUseID] : [])
+    const resolved = harness.events.find((e) => e.type === 'request_resolved') as Extract<ChatEvent, { type: 'request_resolved' }>
+    expect(resolved).toMatchObject({ outcome: 'allowed', decidedBy: policy === 'auto' ? 'policy' : 'user' })
+    if (toolCallId === undefined) expect(Object.hasOwn(resolved, 'toolCallId')).toBe(false)
+    else expect(resolved.toolCallId).toBe(calls[0]!.toolCallId)
+    expect(resolved.toolCallId).toBe(toolCallId)
+    harness.driver.kill()
   }
+  test('R1: a Claude policy grant with card id "toolu_1" names tool call toolu_1', () => grantRow(R_ROWS.R1))
+  test('R2: a Claude policy grant with an empty card id names no tool call', () => grantRow(R_ROWS.R2))
+  test('R3: a Claude user decision with card id "toolu_1" names no tool call', () => grantRow(R_ROWS.R3))
 
   test('auto policy still routes AskUserQuestion to the user', async () => {
     const harness = createHarness({ getApprovalPolicy: () => 'auto' })
