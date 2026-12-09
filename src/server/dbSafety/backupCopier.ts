@@ -17,7 +17,7 @@ import {
   type FailStage,
   type FileIdentity,
 } from './backupProtocol'
-import { integrityCheck } from './snapshotWrite'
+import { integrityCheck, prefetchFile } from './snapshotWrite'
 
 const CHUNK = 8 << 20
 const SQLITE_FCNTL_HAS_MOVED = 20
@@ -105,16 +105,6 @@ function acquire(request: CopierRequest): Database {
   }
 }
 
-function prefetch(src: string): void {
-  const fd = fs.openSync(src, 'r')
-  try {
-    const scratch = Buffer.allocUnsafe(CHUNK)
-    while (fs.readSync(fd, scratch, 0, CHUNK, null) > 0) { /* warm the page cache; no lock is held */ }
-  } finally {
-    fs.closeSync(fd)
-  }
-}
-
 /** Rollback modes (step 3): parallel reads of the locked file, ended by the lock budget. */
 async function copyRollback(request: CopierRequest, lines: StdinLines): Promise<{ image: Buffer; holdMs: number }> {
   const fd = fs.openSync(request.src, 'r')
@@ -134,7 +124,9 @@ async function copyRollback(request: CopierRequest, lines: StdinLines): Promise<
       fs.readSync(fd, header, 0, 2, 18)
       if (header[0] !== 1 || header[1] !== 1) throw new StageError('identity', 'journal mode changed')
       if (request.stall === 'stop-after-lock') process.kill(process.pid, 'SIGSTOP')
+      // The locked file's own size, not the preflight's: it may have grown in between.
       const size = Number(fs.fstatSync(fd).size)
+      withinStagingBound(request, size)
       image = Buffer.allocUnsafe(size)
       const winner = await Promise.race([readAll(fd, image, request.stall === 'last-read'), budget])
       if (winner === 'budget') throw new StageError('copy', 'read lock budget exceeded')
@@ -181,6 +173,10 @@ async function copyWal(request: CopierRequest, lines: StdinLines): Promise<{ ima
     let retries = 0
     try {
       checkIdentity(request, db, null)
+      // The snapshot's logical size, WAL frames included; the main file's size says nothing of them.
+      const pages = db.prepare('PRAGMA page_count').get() as { page_count: number }
+      const pageSize = db.prepare('PRAGMA page_size').get() as { page_size: number }
+      withinStagingBound(request, pages.page_count * pageSize.page_size)
       for (;;) {
         try {
           image = Buffer.from(db.serialize())
@@ -204,6 +200,11 @@ async function copyWal(request: CopierRequest, lines: StdinLines): Promise<{ ima
   } finally {
     db.close()
   }
+}
+
+/** D8: the locked image must fit the staging bound before any buffer for it exists. */
+function withinStagingBound(request: CopierRequest, bytes: number): void {
+  if (bytes > request.stagingMaxBytes) throw new StageError('copy', 'database larger than staging bound')
 }
 
 async function waitForArmed(lines: StdinLines): Promise<void> {
@@ -262,7 +263,8 @@ async function run(request: CopierRequest, lines: StdinLines): Promise<void> {
     const source = fs.statSync(request.src, { bigint: true })
     if (!sameIdentity(identityOf(source), request.expect)) throw new StageError('identity', 'the database file was replaced at its path')
     if (source.size > BigInt(request.stagingMaxBytes)) throw new StageError('copy', 'database larger than staging bound')
-    prefetch(request.src)
+    // Warms the page cache without a lock, no further than the size just approved.
+    prefetchFile(request.src, Number(source.size))
     const copied = request.mode === 'wal'
       ? await copyWal(request, lines)
       : { ...(await copyRollback(request, lines)), retries: 0 }

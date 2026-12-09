@@ -29,8 +29,8 @@ after the Lead releases sections 2–6. Oracle ids refer to design.md,
   - Verify: C3–C6. Mutants M10 and M11 are killed by C4 and by C3/C6.
 - [ ] 3.2 The WAL path: `serialize()` in one read transaction, then header normalization.
   - Verify: P6. Mutant M12 is killed by P6.
-- [ ] 3.3 The staging bound, enforced before the prefetch.
-  - Verify: C7.
+- [ ] 3.3 The staging bound, enforced before the prefetch, on the locked rollback descriptor, and on the WAL snapshot's logical size.
+  - Verify: C7, C9, C10.
 
 ## 4. Lock release, lifecycle, and freshness (D3, D5)
 

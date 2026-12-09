@@ -4,7 +4,8 @@
 // serialized bytes go to `<name>.partial`, are fsynced, and are renamed into
 // place; the copy is then integrity-checked over a separate read-only
 // connection. It imports no logger (and so no config): the migration runs
-// before config.ts evaluates.
+// before config.ts evaluates. The interval copier's bounded prefetch lives here
+// too (background-interval-backups D2 step 2, D7).
 import fs from 'node:fs'
 import { Database } from 'bun:sqlite'
 
@@ -33,5 +34,28 @@ export function integrityCheck(file: string): string | null {
     return error instanceof Error ? error.message : String(error)
   } finally {
     copy?.close()
+  }
+}
+
+const PREFETCH_CHUNK = 8 << 20
+
+/**
+ * Reads `file` sequentially through one 8 MiB buffer, discarding the bytes,
+ * and stops at `limit` bytes even when the file has grown past it. Returns the
+ * bytes read.
+ */
+export function prefetchFile(file: string, limit: number): number {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const scratch = Buffer.allocUnsafe(PREFETCH_CHUNK)
+    let offset = 0
+    while (offset < limit) {
+      const read = fs.readSync(fd, scratch, 0, Math.min(PREFETCH_CHUNK, limit - offset), offset)
+      if (read === 0) break
+      offset += read
+    }
+    return offset
+  } finally {
+    fs.closeSync(fd)
   }
 }

@@ -216,8 +216,9 @@ from the server, D5), `mode` (the serving connection's journal mode, D5),
    did not create.
 2. `stat(src)` must equal `expect`, and its size must be at most
    `stagingMaxBytes`; otherwise fail before any read. Then prefetch: read
-   `src` once sequentially into an 8 MiB buffer and discard the bytes. No
-   lock is held, and the cost is bounded by the file size.
+   `src` once sequentially into an 8 MiB buffer and discard the bytes, up
+   to the size this `stat` approved and no further. No lock is held, and a
+   file that grows meanwhile adds no prefetch reads.
 3. Rollback modes (`delete`, `truncate`, `persist`):
    1. Open the raw descriptor `fd` on `src`. It stays open until after the
       SQLite connection closes, because closing any descriptor on a file
@@ -244,7 +245,12 @@ from the server, D5), `mode` (the serving connection's journal mode, D5),
       stage `identity`.
    6. Header bytes 18–19 from `fd` must be 1/1. A WAL-format file here
       fails with stage `identity` ("journal mode changed").
-   7. Read `fstat(fd).size` bytes into one buffer with parallel
+   7. `fstat(fd).size` of the identity-checked descriptor is the locked
+      image's size; the preflight `stat` is not, since the file may have
+      grown before the lock. Larger than `stagingMaxBytes`: `ROLLBACK` and
+      fail with stage `copy` ("database larger than staging bound") before
+      any buffer for it exists (D8).
+      Read that many bytes into one buffer with parallel
       asynchronous 8 MiB reads on `fd`. Arm a `lockBudgetMs` timer at
       `locked`. The window ends with the first of:
       - all reads complete: `COMMIT`;
@@ -255,7 +261,10 @@ from the server, D5), `mode` (the serving connection's journal mode, D5),
 4. WAL mode: arm the supervisor as in step 3.2, open read-only, acquire as
    in step 3.3, and report `locked`.
    Check identity as in step 3.5, with no raw descriptor: both stats must
-   equal `expect`, and `HAS_MOVED` must be 0. Then `serialize()` (the same
+   equal `expect`, and `HAS_MOVED` must be 0. In the same read
+   transaction, `PRAGMA page_count` × `PRAGMA page_size` is the snapshot's
+   logical size, WAL frames included. Larger than `stagingMaxBytes`: fail
+   as in step 3.7 before `serialize()`. Then `serialize()` (the same
    three tries on "Out of memory"), `COMMIT`, report `released`, close, and
    set header bytes 18–19 to 1/1. A WAL reader never blocks commits. The
    supervisor's bound (D3) still applies, so a long serialize is killed as
@@ -502,7 +511,14 @@ Before the prefetch and before any allocation, the server sets
 `stagingMaxBytes` to half the available memory. Available memory is the
 cgroup's `memory.max − memory.current` when those files are readable, else
 `os.freemem()`. The copier refuses a larger file with stage `copy`
-("database larger than staging bound"), which is visible in the status. At
+("database larger than staging bound"), which is visible in the status.
+The bound is checked three times: on the preflight `stat` before any read,
+on the locked descriptor's size (rollback) before allocating, and on the
+snapshot's page count times page size (WAL) before `serialize()`. The
+prefetch never reads past the preflight's size. A refusal under the lock
+releases it as any other copy failure does: `ROLLBACK`, `released`, the
+`fail` line, and the owned partial is removed with the last-good marker and
+earlier backups unchanged. At
 459 MB this is far inside the 12 GiB cgroup. Today's path holds the same
 image in the server heap with no bound. The WAL path uses the same bound.
 
@@ -639,6 +655,8 @@ disarmed.
 | C5 | A hot journal beside the live file (a writer killed mid-commit in a child) | Failure, stage `acquire`. Both files are byte-identical before and after. |
 | C6 | The serving connection's `journal_mode` is `memory` or `off` | Pre-spawn failure, stage `mode`. |
 | C7 | A database larger than `stagingMaxBytes` (test bound) | Failure, stage `copy`, before any prefetch read (read counter at 0). |
+| C9 | WAL: the main file fits `stagingMaxBytes` but the snapshot, with its WAL-only frames, does not | Failure, stage `copy`, in the read transaction before `serialize()`; marker and earlier backups unchanged, the serving commit succeeds. A fitting WAL snapshot publishes a checked copy. |
+| C10 | Rollback: the file fits at the preflight `stat` and grows past `stagingMaxBytes` before the lock (pause after `armed`) | Failure, stage `copy`, under the lock before allocation; the lock is released and the serving commit succeeds. Growth that still fits publishes a checked copy. |
 | C8 | A serving commit, then an outside process holds `EXCLUSIVE` across scheduled ticks of the real `start(intervalMs)` timer, then commits and exits | Each tick during the hold fails at `acquire`, shown in the status. No `.partial` is left, earlier good backups are byte-identical, and no good name appears. With no further serving write, the next scheduled tick after the release publishes a checked copy holding the serving row and the holder's row. |
 
 ### L — lock release and lifecycle
