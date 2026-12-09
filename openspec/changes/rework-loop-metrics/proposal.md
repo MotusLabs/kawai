@@ -12,13 +12,14 @@ The Metrics tab did not surface the review rework loop that a manual read of the
 
 ## What Changes
 
-- **The bottleneck rules read active work.** The rules take their shares from tasks that had activity in the window: a status change, an assignment's creation or start, a result, an acceptance, a finding submission, or a completed turn recorded for the task. Mail alone is not activity. Tasks with none are left out of the shares and reported beside them as idle backlog, with their count and age. The stage metrics themselves keep their definitions and values.
+- **The bottleneck rules read active work.** The assessment reads its own population, the tasks with elapsed time inside the window judged from records dated before the window's end, and takes its shares from those that had activity in the window: a status change, an assignment's creation, claim, or delivery, a result, an acceptance, a finding submission, or a completed turn recorded for the task. Mail alone is not activity. Tasks with none are left out of the shares and reported beside them as idle backlog, with their count and age. The stage metrics keep their cohort, definitions, and values, for live and past windows.
 - **A rework rule.** A new bottleneck assessment fires when fix time is at least as large as first-time execution time in accumulated agent hours, on a sufficient sample of tasks. It names first-pass yield and fix iterations as the figures to read beside it and gives no faster-model advice. When the execution side is below the sample floor it reads fix time as a share of all accumulated agent time instead, and says which form it used.
-- **Three loop metrics** in the quality family, over the existing windows, baselines, sample floor, and drill lists:
-  - repeat findings: of blocking findings raised in the window on a second or later reviewed result of a task, among those citing a contract clause, the share whose clause a finding on an earlier result of that task already cited, whether or not the ledger reopened the earlier finding;
-  - sessions per reviewed task: for tasks with a counted review submitted in the window, the mean number of distinct sessions that submitted its results, and the mean number that submitted its counted reviews;
-  - unreviewed results: of results submitted in the window, the share replaced by a newer result of the same task before any counted review, split by what the records show between them (a failed check, else a new task revision), and otherwise unknown. Results with neither a review nor a successor are pending and left out.
-- The daily system digest and `team_metrics` carry the new assessment and the idle-backlog line through the fields they already have for bottlenecks.
+- **Four loop metrics** (three figures, one of them on two sides) in the quality family, over the existing windows, baselines, sample floor, and drill lists:
+  - repeat findings: of the blocking items the ledger accepted, and the dispositions keeping a finding open, in counted failing reviews recorded in the window on a second or later reviewed result of a task, among those citing a contract clause, the share whose clause such an item on an earlier reviewed result of that task already cited, whether or not the ledger reopened the earlier finding. Its sample counts tasks, not items;
+  - sessions per reviewed task: for tasks with a counted review submitted in the window, the mean number of distinct sessions that submitted its results, and the mean number that submitted its counted reviews, over records dated before the window's end;
+  - unreviewed results: of results submitted in the window, the share replaced by their recorded successor before any counted review, as of the window's end, split into a new task revision and unknown. Result checks are not read as a cause: they store separate facts and no failed verdict. Results with neither a review nor a successor are pending and left out. Both shares are attributed to the task's author-side owner, the first result's author.
+- `team_metrics` and the Metrics tab carry the new entries with their values. The daily digest keeps its change detection and view: it lists the new entries by rule and sufficiency, and a change in their size alone does not make a new digest.
+- The four new metric ids are refused as a process proposal's expected effect for now, so a report written after this change can still be read by the previous build.
 - Not in this change: owner-set absolute floors, a proposal kind for code or OpenSpec changes, the Lead's report instructions (user-level configuration), and any change to `delivery-outcome-metrics`.
 
 ## Capabilities
@@ -29,16 +30,16 @@ The Metrics tab did not surface the review rework loop that a manual read of the
 
 ### Modified Capabilities
 
-- `process-observations`: the bottleneck assessment reads tasks active in the window and reports idle backlog apart; a rework assessment is added over accumulated agent time.
-- `team-process-metrics`: three metrics are added (repeat findings, sessions per reviewed task, unreviewed results) with their cohorts, attribution sides, guards, and drill lists.
+- `process-observations`: the bottleneck assessment reads its own population as of the window's end and takes its shares from active tasks, reporting idle backlog apart; a rework assessment is added over accumulated agent time; the stage metrics and the digest's change detection are stated as unchanged.
+- `team-process-metrics`: four metrics are added (repeat findings, writer and reviewer sessions per reviewed task, unreviewed results) with their as-of rules, cohorts, attribution, samples, and tool reads, and they are refused as proposal effects for now.
 
 ## Impact
 
-- `src/server/metrics/stages/bottlenecks.ts` and the stage facts it reads; `src/shared/processMetrics.ts` (metric registry, the assessment's rule names); the quality-family computations; the Metrics tab's bottleneck and quality sections; `team_metrics` compact and full reads; the digest content.
+- `src/server/metrics/stages/bottlenecks.ts` and the stage facts it reads; `src/shared/processMetrics.ts` (metric registry, the assessment's rule names); the quality-family computations; the Metrics tab's bottleneck and quality sections; `team_metrics` compact and full reads; the expected-effect check in `reportService.ts`. The digest's code is not changed.
 - The metric definition version rises, and reports frozen before it read the new metrics as absent.
-- Reads only durable records that exist today: task histories, assignments, results, the findings ledger with its clause citations, round and attempt rows for plan changes, and turn ends. No new table is expected; design confirms it.
+- Reads only durable records that exist today: task histories, assignments, results with their successor links and task revisions, the findings ledger with its counted flags, replacements, and clause citations, and turn ends. No table or column is added.
 - `docs/architecture/metrics.md` and `docs/operations/process-observability.md`.
-- Settled in design:
+- Settled in design (the four choices below are the author's proposals; the owner asked to move the draft forward and has not ruled on them):
   - mail alone is not activity; a completed turn recorded for the task is (D1);
   - a finding with no contract clause cannot count as a repeat and is reported as uncited (D5);
   - the rework rule is one constant, a share of one half, in two forms, with boundary fixtures declared before it is read (D4);

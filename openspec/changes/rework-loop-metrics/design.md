@@ -1,136 +1,174 @@
 # Design
 
+The four definitions marked "proposed by the author" below (D1's treatment of mail, D4's threshold, D5's clause match, D7's unchanged export) were chosen by the proposal's writer when the owner asked to move the draft forward; the owner has not ruled on them.
+
 ## Context
 
-Facts read from the base (master a48c7c7d); task 1.1 pins each as a test before any other edit.
+Facts read from the base (master a48c7c7d), none run; task 1.1 pins each as a test before any other edit.
 
-- `assessBottlenecks` (`src/server/metrics/stages/bottlenecks.ts`) takes one value, `stage_elapsed_hours`, and reads its breakdown by primary cause. Shares are over known time; the unknown share is over all time. Thresholds: queue 25%, wait 25%, execution 50%, unknown 50%. The task count is the metric's drill total, and fewer than `MIN_SAMPLE` (10) marks an entry insufficient.
-- `stageObservations` (`stages/workflowFamilies.ts`) emits `stage_elapsed_hours` for every loaded task created before the window's end, clipped to the window, and `agent_execution_hours` per running cause (`review-running`, `fix`, `execution`) from raw running intervals, which may overlap.
-- A `dependency` interval is a task's `blocked` status span (`stages/stageFacts.ts`), so a task blocked for a month contributes the whole window.
+- `assessBottlenecks` (`src/server/metrics/stages/bottlenecks.ts`) takes one value, `stage_elapsed_hours`, and reads its breakdown by primary cause. The four rules are judged independently, so more than one can fire: queue at 25% of known time, wait at 25%, execution at 50%, unknown at 50% of all time. The task count is the metric's drill total, and fewer than `MIN_SAMPLE` (10) marks an entry insufficient.
+- The stage metrics load a task cohort in `loadMetricsInputs` (`metricsQuery.ts`): tasks with a status event, result, finding, or acceptance in `[loadFrom, end)`, plus every task whose status is open now. A task that was open during a past window and has since been closed, with no event in range, is not loaded.
+- `taskPartition` (`stages/workflowFamilies.ts`) runs a task's elapsed time from creation to its first acceptance, else its last close before the read's end, else that end, and `stageObservations` emits only positive overlap with the window. A `dependency` interval is a `blocked` status span.
+- `loadStageRows` (`stages/stageFacts.ts`) reads an assignment's start as `COALESCE(delivered_at, claimed_at)` with no cutoff, so a past window can see a delivery made after it.
 - The assessment has two readers: `computeMetrics.ts` (the Metrics tab and `team_metrics`) and `workflow/processWorkflow.ts` (the daily digest, over the 1d read).
-- `BottleneckAssessment` (`src/shared/processMetrics.ts`) has `rule`, `causes`, `share`, `hours`, `tasks`, `insufficient`, `advice`, `fasterModel`. `METRIC_DEFINITION_VERSION` is 2; a snapshot without the field reads as 1.
-- The metrics query loads results (`submitterSession`, `createdAt`, `acceptedAt`) and findings (`resultId`, `verdict`, `authorSession`) but not a finding submission's `counted` flag, its items, a result's `supersedes_result_id` or `task_revision`, or result checks.
-- A finding item has `item_kind` (`finding` or `disposition`), `clause`, `clause_id`, and `disposition`. On a task with no contract, items carry the revision identity in `clause` and a null `clause_id`.
-- A turn usage row carries `taskId` and `endedAt`.
-- Result checks live in `team_task_result_checks` with a status and versioned facts (`src/server/verification/`).
+- `composeDigest` (`workflow/digestContent.ts`) hashes each entry's rule and `insufficient` flag only, and stores no entries when the hash equals the previous digest's; the digest view renders the same two fields.
+- Findings: a structured submission's row has `structured`, `counted`, `ledger_seq`, and `replaced_by` (`findingSchema.ts`); `countedSubmissionsEver` (`findingStore.ts`) reads the rows counted when recorded, replaced ones included. `TaskResultService` counts a plan task's submission only from its review or QA handoff's claimant and every structured submission elsewhere. A text review has no counted flag. Each item has a class from `classifyFinding` (`src/shared/reviewFindings.ts`): accepted, advisory, unsupported, or out-of-contract; a `clause_id` only when the citation resolves to a contract clause; dispositions carry their finding's clause.
+- Results: `insert` (`taskResultStore.ts`) writes `supersedes_result_id` and `task_revision` in the submitting transaction.
+- Result checks (`src/server/verification/`): a row is pending, done, or unavailable; a done row stores versioned facts, each with its own status. `recorded` is pass, warn, or unknown; `branches` compares peer branches. No row status or fact is a failed verdict on the result.
+- `aggregate` (`slices.ts`) takes a ratio's sample from its denominator. The main spec gives each task one author-side owner, the first result's author (`taskOwner`).
+- `reportService.ts` accepts any registry metric id as a proposal's expected effect; `reportOutcomes.ts` reads `METRIC_DEF_BY_ID.get(metric)!` for each stored effect of an accepted, linked proposal.
+- `compactMetrics` (`metricsProjection.ts`) cuts `tasks`, `messages`, `breakdown`, `slices`, and `entries` lists to 50 and then until the read is under 32,000 bytes, marking totals and `projectionTruncated`.
+- A turn usage row carries `taskId` and `endedAt`. `METRIC_DEFINITION_VERSION` is 2.
 
 ## Goals / Non-Goals
 
 **Goals**
 
-- The bottleneck entries describe the work that moved in the window.
+- The bottleneck entries describe the work that moved in the window, and a past window reads the same whenever it is read.
 - Fix work shows against first-time execution without a manual read.
-- The three loop figures read by hand on 2026-12-08 become metrics with samples, baselines, and drill lists.
+- The loop figures read by hand on 2026-12-08 become metrics with samples, baselines, and drill lists.
 
 **Non-Goals**
 
-- Owner-set thresholds or absolute floors.
-- New recommendation kinds, proposal kinds, or changes to the Lead's report instructions.
-- The Prometheus export: it gains none of the new values here (D7).
-- Any change to `delivery-outcome-metrics` or to existing metric definitions.
+- Owner-set thresholds or absolute floors; new recommendation or proposal kinds; the Lead's report instructions.
+- Any change to the stage metrics' cohort, values, or historical behaviour, to the digest's change detection or view, to the Prometheus export, or to `delivery-outcome-metrics`.
+- New tables, columns, or telemetry.
 
 ## Decisions
 
-### D1. Activity is a stored fact with a time in the window
+### D1. The assessment has its own population, read as of the window's end
 
-A task is active in `[from, to)` when one of these has its time there: a status event; an assignment's creation or its start (delivery, else claim); a result's submission; a result's acceptance; a finding submission; the end of a turn whose usage row names the task. Everything else, mail included, does not count.
+Population P of a window `[from, to)`: tasks created before `to` whose elapsed interval, by `taskPartition`'s rule computed from records dated before `to`, overlaps the window by more than zero. A task's status at `to` comes from its status events before `to`, never from its present status. P is loaded beside the stage metrics' inputs and adds no task id to them: the legacy cohort misses tasks that were open then and are closed now, and widening it would change the values the stage metrics report for past windows.
 
-Mail was the open question. It is excluded because reminder and stall mail is sent to exactly the tasks this change wants out of the shares, and a message that leads to work produces a turn end, which counts. An open running interval alone does not count either: a stale claimed assignment on a blocked task has one for as long as it stays open.
+A task of P is active when one of these is dated in `[from, to)`: a status event; an assignment's creation, its claim, or its instruction's delivery, each as its own event; a result's submission; a result's acceptance; a finding submission, counted or not; the end of a turn whose usage row names the task. Otherwise it is idle.
 
-Alternative considered: activity as "accumulated agent time above zero in the window". Rejected for the stale-assignment case above.
+Proposed by the author: mail does not count, because reminder and stall mail goes to exactly the tasks this change wants out of the shares, and mail that leads to work produces a turn end. An open running interval does not count: a stale claimed assignment on a blocked task has one for as long as it stays open.
 
-### D2. The rules read a second view of the same observations
+For elapsed hours by cause inside P the assessment uses the same partition as the stage metrics, with one difference that keeps past windows stable: an assignment starts running at its delivery if that is before `to`, else at its claim if that is before `to`, else not yet. For a live read this is the stage metrics' own rule.
 
-`stage_elapsed_hours` and `agent_execution_hours` keep their observations, values, and drill lists. The assessment takes a prepared input instead of one metric value:
+### D2. One prepared input, two readers
 
-- elapsed hours by primary cause over active tasks, with their count;
-- elapsed hours, count, and ages of the idle tasks (tasks with elapsed time in the window that are not active);
-- accumulated agent hours by running cause over active tasks, with the count of tasks contributing fix time, execution time, and either.
+The assessment takes a prepared input built by one function from P:
 
-Both readers build that input from the same function, so the digest and the Metrics tab cannot disagree. The four existing rules keep their thresholds and wording and read the active view. With no active task they produce nothing.
+- elapsed hours by primary cause over active tasks, and their count;
+- the idle tasks' count, elapsed hours in the window, and ages at `to`;
+- accumulated agent hours by running cause over active tasks, with nF (tasks contributing fix time), nE (tasks contributing execution time), and their union.
+
+The four existing rules keep their thresholds, independence, and wording and read the active view. With no active task they produce nothing.
 
 ### D3. Idle backlog is one more entry
 
-Rule `idle-backlog`: `tasks` is the idle count, `hours` their elapsed hours in the window, `share` those hours over all elapsed hours in the window (active and idle), `fasterModel` `none`, `insufficient` false, and a new optional field `ageP50Hours` with the nearest-rank median age at the window's end. It is absent when no task is idle. Carrying it as an entry is what lets the digest and `team_metrics` show it through the list they already carry.
+Rule `idle-backlog`: `tasks` the idle count, `hours` their elapsed hours in the window, `share` those hours over P's elapsed hours, `fasterModel` `none`, `insufficient` false, and an optional field `ageP50Hours`, the nearest-rank median age at `to`. Absent when no task is idle.
 
 ### D4. The rework rule
 
-Let F, E, and R be accumulated `fix`, `execution`, and `review-running` hours over active tasks, and nF, nE the tasks contributing each.
+Let F, E, and R be accumulated `fix`, `execution`, and `review-running` hours over active tasks.
 
-- Execution form, when nE ≥ `MIN_SAMPLE`, or when nF < `MIN_SAMPLE` as well: fires when F > 0 and F ≥ E. `share` = F / (F + E). `tasks` is the count contributing F or E, and `insufficient` is `tasks < MIN_SAMPLE`.
-- All-agent-time form, when nE < `MIN_SAMPLE` and nF ≥ `MIN_SAMPLE`: fires when F / (F + E + R) ≥ 0.5. `share` is that quotient, `tasks` is nF.
+- Execution form, when nE ≥ `MIN_SAMPLE`, or when nF < `MIN_SAMPLE`: fires when F > 0 and F / (F + E) ≥ 1/2. `tasks` is the union count, `insufficient` is `tasks < MIN_SAMPLE`. R is not read.
+- All-agent-time form, when nE < `MIN_SAMPLE` and nF ≥ `MIN_SAMPLE`: fires when F > 0 and F / (F + E + R) ≥ 1/2. `tasks` is nF.
 
-Both forms are one constant, a share of one half, over two denominators. A new optional field `form` (`execution` or `all-agent-time`) says which. `causes` is `['fix']`, `hours` is F, `fasterModel` is `none`, and the advice names first-pass review yield and fix iterations. The execution rule is unchanged and can fire beside it: one reads elapsed time, the other agent time.
+An optional field `form` (`execution` or `all-agent-time`) says which. `causes` is `['fix']`, `hours` is F, `share` the quotient, `fasterModel` `none`. Proposed by the author: the threshold of one half, taken from the rule's meaning (fixing costs at least as much as writing), not from the one observed week. The existing execution rule is unchanged and can fire beside this one.
 
-The threshold is a starting point taken from the rule's meaning (fixing costs at least as much as writing), not from the one observed week. Fixture cases for both sides of each boundary are declared in the tasks before the constant is read.
+### D5. Counted reviews, and repeat findings
 
-### D5. Repeat findings
+A submission enters the loop metrics when `structured = 1` and `counted = 1`, whichever handoff kind it answered. At cutoff T it is effective when its `created_at` is before T and it has no replacement whose `created_at` is before T. Order within a task is `ledger_seq`; results order by `created_at`, then id. A reviewed result has an effective submission; its first review is the lowest `ledger_seq`.
 
-Cohort: items of counted failing submissions made in the window, on a result that is not the task's first reviewed result, whose `item_kind` is `finding`, or `disposition` with a disposition other than resolved, and whose `clause_id` is not null. The item is a repeat when an item of a counted submission on an earlier result of the same task has the same `clause_id`. Items with a null `clause_id` are counted as uncited in the metric's coverage and never match: on a task without a contract every item names the revision identity, and matching on it would call every second-round item a repeat. Tasks without contracts therefore contribute nothing, which the coverage count makes visible.
+Eligible item: in an effective failing submission recorded in the window, on a reviewed result that is not the task's first reviewed result in result order; of kind `finding` with class accepted, or a disposition that keeps its finding open; with a non-null `clause_id`. It is a repeat when an eligible-kind item (accepted finding or still-open disposition, non-null `clause_id`) in a submission effective at T, on an earlier reviewed result of the task, has the same `clause_id`. Advisory, unsupported, out-of-contract, and resolved items are never eligible and never earlier citations. An otherwise eligible item with a null `clause_id` is counted as uncited in coverage.
 
-Metric id `repeat_finding_share`, unit share, author side (the task's owner), lower is better, guard `first_pass_yield`.
+Proposed by the author: matching on `clause_id` only. A task without a contract cites the revision identity on every item, so matching on clause text would call every second-round item a repeat; such tasks contribute nothing and the uncited count shows it.
+
+`repeat_finding_share`: one observation per task with `num` repeats and `den` eligible items. The value is Σnum / Σden. The sample is the number of tasks with `den > 0`, in the whole read and in each slice, through a new aggregation that counts observations instead of the denominator; the drill list is those tasks. Attribution is `taskOwner`, the guard `first_pass_yield`, lower is better.
 
 ### D6. Sessions per reviewed task, and unreviewed results
 
-`writer_sessions_per_reviewed_task` and `reviewer_sessions_per_reviewed_task`: cohort is tasks with a counted submission in the window, once each; the values are distinct result submitters and distinct counted-submission authors over the task's history up to the window's end; a human is one identity. Team side, context role, no guard.
+`writer_sessions_per_reviewed_task` and `reviewer_sessions_per_reviewed_task`: cohort is tasks with a submission effective at `to` and recorded in the window, once each; values are distinct result submitters and distinct authors of effective submissions, over records before `to`; a human is one identity. Team side, context role, no guard.
 
-`unreviewed_result_share`: results submitted in the window. Denominator: those with a counted submission or a successor (`supersedes_result_id` naming them). Numerator: those with a successor and no counted submission. A result with neither is pending and left out, so the newest result of every open task does not depress the figure. Breakdown `replacedAfter`: `check-failed` when a settled check of the replaced result failed, else `task-revision` when the successor's `task_revision` is higher, else `unknown`. A base update has no durable record of its own today and reads as `unknown`. Author side (the replaced result's submitter), lower is better, guard `first_pass_yield`.
+`unreviewed_result_share`, for a result X submitted in the window, with S its successor (the result whose `supersedes_result_id` is X) and T = `to`:
 
-### D7. Version, surfaces, export
+1. reviewed, when a submission on X is effective at T and, if S exists with `created_at` before T, was recorded strictly before S's `created_at`;
+2. else unreviewed, when S's `created_at` is before T;
+3. else pending, left out.
 
-`METRIC_DEFINITION_VERSION` becomes 3. Stored snapshots keep their version and values; the new metric ids and entry rules are absent from them, and readers treat absence as not measured. The Metrics tab shows the new entries in the bottleneck section and the four metrics in the quality section through the registry. `team_metrics` and the digest carry them through existing fields. The Prometheus export is unchanged: its gauges are a fixed bounded list, and adding to it is a separate decision.
+A review recorded at or after S, or at or after T, changes nothing; a review and a successor with equal times read as unreviewed. One observation per reviewed or unreviewed result, the existing ratio aggregation, sample the denominator. Breakdown `replacedAfter`: `task-revision` when S's `task_revision` is higher than X's, else `unknown`. Checks are not read: no stored fact is a failed verdict on the exact result, a missing or warning `recorded` fact is not a failure, and `branches` describes peers. This is a stated limit, not new telemetry. Attribution is `taskOwner` (the first result's author, also when a later writer submitted X), guard `first_pass_yield`, lower is better.
 
-The metrics query gains the columns D5 and D6 need (`counted`, items with `clause_id`, `supersedes_result_id`, `task_revision`, check outcomes), loaded in the read's existing transaction for the loaded tasks only. No table or migration is added.
+### D7. Version, surfaces, rollback
+
+`METRIC_DEFINITION_VERSION` becomes 3. Stored snapshots keep their version and values.
+
+- Metrics tab and `team_metrics` detail full: the whole read. Compact: the same value, sample, baseline, and flags; lists cut by the existing projection with totals and `projectionTruncated`; the 32,000-byte budget unchanged. Cut lists are reached with `team_metrics_drill`, live at the issuing read's end and from a frozen report.
+- Digest: unchanged. It hashes and shows rule and sufficiency; the new entries appear there by rule only, and a change in count, age, share, or form alone does not make a new digest.
+- Reports: the four new ids are refused as a proposal's expected effect at the server write (`reportService.ts`), before any row is written, while the version-2 reader is a supported rollback target. That reader dereferences every stored effect's registry entry, so a stored effect on an id it does not know would throw; snapshots are safe only if it ignores unknown ids and rules, which task 1.1 pins on the base. Lifting the refusal is a later change.
+- Proposed by the author: the Prometheus export gains nothing.
+
+Other active changes, compared against the base: `bounded-metrics-and-task-get` replaces the compact default (no drill lists, named-metric expansion with cursors) and `process-observability` adds requirements to the same two capabilities. Neither shares a requirement with this change and neither is a prerequisite. If `bounded-metrics-and-task-get` lands first, the compact scenario here is read under its default (no lists) and the new ids must expand by name; task 3.6 runs whichever form the base then has.
+
+The metrics query gains what D1, D5, and D6 need (P's task ids and rows, `structured`, `counted`, `ledger_seq`, `replaced_by`, items, `supersedes_result_id`, `task_revision`, assignment claim and delivery times), in the read's transaction. No table or column is added.
 
 ## Acceptance oracles
 
-Table B, bottleneck entries (active tasks unless stated; floor 10):
+Table B, bottleneck entries (floor 10; shares of active known time unless stated):
 
 | # | State | Entries |
 |---|---|---|
-| B1 | 43 idle blocked tasks; 12 active, known time 60% execution and fix | `execution` over 12; `idle-backlog` 43 |
-| B2 | the same window read by the old rule | (control) `intentional-wait` only |
-| B3 | a task blocked inside the window | its dependency time in the shares |
+| B1 | 43 idle blocked; 12 active: execution+fix 60%, review-queued 15%, dependency 15%, review-running 10%; unknown 20% of active time | `execution` over 12; `idle-backlog` 43; no other |
+| B2 | B1's records through the base rule | (control) `intentional-wait` only |
+| B3 | B1 with dependency 25% and execution+fix 50% | `execution` and `intentional-wait`, both over 12 |
 | B4 | only idle tasks | `idle-backlog` only |
 | B5 | no idle task | no `idle-backlog` |
-| B6 | mail only | idle |
-| B7 | turn end only | active |
-| B8 | F 474, E 89, 20 tasks | `rework`, form `execution`, share 474/563 |
-| B9 | F 40, E 90 | no `rework` |
-| B10 | F 30, E 30, 12 tasks | `rework`, share 1/2 |
-| B11 | F 30, E 10, 4 tasks | `rework`, insufficient |
-| B12 | F 100, R 60, E 5 on 2 tasks, nF 15 | `rework`, form `all-agent-time`, share 100/165 |
-| B13 | F 40, R 100, E 0, nF 15 | no `rework` |
-| B14 | F 0, E 0 | no `rework` |
+| B6 | mail only; stale running assignment only | idle |
+| B7 | turn end only; claim only | active |
+| B8 | acceptance exactly at `from`, zero overlap | outside P |
+| B9 | past window; task blocked throughout, closed after `to` | idle in P; stage metrics as the base |
+| B10 | claim at `to` − 1 min, delivery at `to` + 1 min | active; running from the claim |
+
+Table R, rework (F, E, R in hours; nF, nE, union in tasks):
+
+| # | F | E | R | nF | nE | union | Entry |
+|---|---|---|---|---|---|---|---|
+| R1 | 474 | 89 | 0 | 20 | 14 | 20 | execution form, 474/563 |
+| R2 | 474 | 89 | 400 | 20 | 14 | 20 | execution form, 474/563 (control: R in the denominator gives 474/963 and no entry) |
+| R3 | 40 | 90 | 0 | 12 | 12 | 12 | none |
+| R4 | 30 | 30 | 0 | 12 | 12 | 12 | execution form, 1/2 |
+| R5 | 30 | 10 | 0 | 4 | 4 | 4 | execution form, insufficient |
+| R6 | 100 | 20 | 300 | 15 | 10 | 15 | execution form, 100/120 |
+| R7 | 100 | 20 | 300 | 15 | 9 | 15 | all-agent-time form applies, 100/420, none |
+| R8 | 100 | 5 | 60 | 15 | 2 | 15 | all-agent-time form, 100/165 |
+| R9 | 80 | 0 | 80 | 15 | 0 | 15 | all-agent-time form, 1/2 |
+| R10 | 40 | 0 | 100 | 15 | 0 | 15 | none |
+| R11 | 0 | 0 | 0 | 0 | 0 | 0 | none |
 
 Properties:
 
-- PM1 (the stage metrics are untouched): for any seeded task history, `stage_elapsed_hours` and `agent_execution_hours` have the values, breakdowns, and drill lists of the base. Seed `0x524c4d31`, 200 cases.
-- PM2 (partition): for any seeded history and window, active and idle tasks are disjoint, their union is the tasks with elapsed time in the window, and the active hours plus the idle hours equal the metric's total. Seed `0x524c4d32`, 200 cases.
-- PM3 (one assessment): for any seeded history, the digest's reader and the Metrics reader return the same entries for the same team, window, and end. Seed `0x524c4d33`, 100 cases.
-- PM4 (repeat bound): the repeat share's numerator never exceeds its denominator, a task's first reviewed result contributes nothing, and removing every uncounted submission changes nothing. Seed `0x524c4d34`, 200 cases.
+- PM1 (the stage metrics are untouched): for any seeded history and any window, live or past, `stage_elapsed_hours` and `agent_execution_hours` have the base's values, breakdowns, and drill lists. Seed `0x524c4d31`, 200 cases.
+- PM2 (partition, as of the end): active and idle are disjoint and their union is P; and appending any records dated at or after `to` leaves P, the active set, and every entry of that window unchanged. Seed `0x524c4d32`, 200 cases.
+- PM3 (one assessment): for any seeded history, team, window, and end, the digest's reader and the Metrics reader receive equal prepared inputs and return equal entries. Seed `0x524c4d33`, 100 cases.
+- PM4 (loop metrics as of the end): the repeat share's numerator never exceeds its denominator; a task's first reviewed result contributes nothing; and appending any submissions, replacements, results, or checks dated at or after `to` leaves all four loop metrics of that window unchanged. Seed `0x524c4d34`, 200 cases.
 
 ## Risks / Trade-offs
 
-- [A long task with one event a week drops out of the 1d digest on quiet days] → Its turn ends keep it active while an agent works; when nothing happens it is idle by this definition, and the idle entry reports it.
-- [Tasks without contracts are invisible to the repeat share] → Stated in D5 and shown as the uncited count; matching on free text was rejected as unfalsifiable.
-- [The rework threshold comes from one argument, not from data] → It is one named constant with boundary fixtures; changing it later is a definition-version change.
-- [More columns in the metrics read] → Loaded for the loaded tasks in the same transaction; task 3.4 measures the read against the base on the largest fixture.
+- [The assessment counts tasks the stage metrics do not show for a past window] → Stated in the spec; the alternative changes historical stage values.
+- [A long task with no event on a quiet day is idle in the 1d digest] → Its turn ends keep it active while an agent works; otherwise the idle entry reports it.
+- [Tasks without contracts are invisible to the repeat share] → Shown as the uncited count.
+- [Unreviewed results mostly read `unknown` as a cause] → No durable record says more today; the breakdown stays honest.
+- [The digest does not show backlog size] → Kept as it is on purpose; the values are one click away in Metrics.
+- [More rows in the metrics read] → Task 3.1 records statement count and duration against the base on the largest fixture.
 
 ## Migration Plan
 
-No schema change. Deploying the build raises the definition version; reports frozen earlier keep theirs. Rolling back to the earlier build reads later snapshots with entries and metric ids it does not know: task 1.1 pins that the earlier readers ignore unknown rules and ids, and if they do not, that becomes a task of this change before anything else.
+No schema change. Deploying raises the definition version; reports frozen earlier keep theirs. Rolling back to the version-2 build is supported under two conditions this change enforces or pins: no stored proposal effect names a new id (D7's refusal), and that build's snapshot readers ignore unknown metric ids and bottleneck rules (task 1.1, on the unchanged base). If the second does not hold, the change stops there and the Lead decides the scope; the old build cannot be patched after the fact.
 
 ## Implementation contract
 
-- A1: The four existing bottleneck rules read active tasks only, with unchanged thresholds (Table B1–B7).
-- A2: `idle-backlog` is present exactly when an idle task has elapsed time in the window, with count, hours, share, and median age (B1, B4, B5).
-- A3: `rework` fires as D4 gives, in the stated form (B8–B14).
-- A4: The four loop metrics have the cohorts, sides, guards, and breakdown of D5 and D6.
-- I1: `stage_elapsed_hours` and `agent_execution_hours` are unchanged (PM1).
-- I2: Active and idle partition the window's tasks and hours (PM2).
-- I3: Both readers produce the same assessment (PM3).
-- I4: No table, migration, or Prometheus series is added.
+- A1: The four existing rules read P's active tasks, independently and with unchanged thresholds (B1–B3, B6, B7).
+- A2: P and activity are judged from records before `to` (B8–B10, PM2).
+- A3: `idle-backlog` is present exactly when P has an idle task (B1, B4, B5).
+- A4: `rework` fires as Table R gives, in the stated form.
+- A5: The loop metrics have D5's and D6's cohorts, ordering, attribution, samples, and breakdown, as of `to` (PM4).
+- A6: The four new ids are refused as proposal effects with nothing written; earlier ids are accepted as before.
+- I1: The stage metrics are unchanged, live and past (PM1).
+- I2: Both readers produce the same assessment (PM3).
+- I3: The digest's hash, stored content, and view are unchanged.
+- I4: No table, column, or Prometheus series is added.
 - Scope: `src/server/metrics/**`, `src/shared/processMetrics.ts`, the Metrics tab's bottleneck and quality sections under `src/client/components/team/`, `docs/architecture/metrics.md`, `docs/operations/process-observability.md`, and this change's directory.
 - V1: `bun run check --full-properties` on the clean committed tree.
 - V2: every scenario of both deltas has a `// @covers` test.
