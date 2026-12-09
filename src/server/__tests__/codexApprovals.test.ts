@@ -62,6 +62,36 @@ test('auto: Kawai accepts at once with a policy grant and shows no card', async 
   expect(harness.statuses).not.toContain('permission')
 })
 
+// Table R rows R4–R5 (quiet-tool-rows D4): an auto grant names the call it
+// grants by the card's itemId, which is the emitted tool_call's id, and never
+// carries an empty id.
+const grantScript = (itemId: string) => {
+  const item = { ...COMMAND, id: 'item_1' }
+  return new Script().boot().turn('ct-1')
+    .item('started', 'ct-1', item)
+    .serverRequest(100, 'item/commandExecution/requestApproval', { threadId: THREAD_ID, turnId: 'ct-1', itemId, command: 'git push origin', reason: 'network' })
+    .item('completed', 'ct-1', { ...item, status: 'completed', exitCode: 0 })
+    .completed('ct-1')
+}
+const R_ROWS = {
+  R4: { itemId: 'item_1', toolCallId: 'item_1' },
+  R5: { itemId: '', toolCallId: undefined },
+} satisfies Record<string, { itemId: string; toolCallId: string | undefined }>
+const grantRow = async ({ itemId, toolCallId }: { itemId: string; toolCallId: string | undefined }) => {
+  harness = startHarness(grantScript(itemId), { getApprovalPolicy: () => 'auto' })
+  harness.driver.send('push it')
+  await until(() => turnDone(harness!))
+  const calls = ofType(harness, 'tool_call')
+  expect(calls.map(call => call.toolCallId)).toEqual(['item_1'])
+  const [resolved] = ofType(harness, 'request_resolved')
+  expect(resolved).toMatchObject({ outcome: 'allowed', decidedBy: 'policy', tool: 'Bash' })
+  if (toolCallId === undefined) expect(Object.hasOwn(resolved!, 'toolCallId')).toBe(false)
+  else expect(resolved!.toolCallId).toBe(calls[0]!.toolCallId)
+  expect(resolved!.toolCallId).toBe(toolCallId)
+}
+test('R4: a Codex auto grant with card itemId "item_1" names tool call item_1', () => grantRow(R_ROWS.R4))
+test('R5: a Codex auto grant with an empty card itemId names no tool call', () => grantRow(R_ROWS.R5))
+
 test('a live switch to auto grants the pending card; later requests read the new policy', async () => {
   let policy: ChatApprovalPolicy = 'manual'
   harness = startHarness(approvalScript('completed'), { getApprovalPolicy: () => policy })

@@ -7,8 +7,8 @@ import type { ChatEvent } from '../../shared/chat'
 import type { ClientMessage, ServerMessage } from '../../shared/types'
 import type { SessionSearchResponse } from '../../shared/sessionSearch'
 import {
-  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_SIZE, burstInput, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, ESCAPED_PREVIEW,
-  INPUT_CHAT, LIVE_CHAT, LONG_INPUT, MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, WORKSPACE_CHAT,
+  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_INPUT, BURST_OUTPUT, BURST_SIZE, BURST_TEXT, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT,
+  INPUT_CHAT, LIVE_CHAT, LONG_INPUT, MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, T12_CHAT, T2_OUTPUT, WORKSPACE_CHAT,
 } from './helpers/boundedChatFixtures'
 
 type Message<K extends ServerMessage['type']> = Extract<ServerMessage, { type: K }>
@@ -108,14 +108,17 @@ async function expectOutput(sessionId: string, eventId: string, original: string
   expect(body.equals(expected), eventId).toBe(true)
 }
 
-// @covers: chat-sessions › Large tool outputs are elided from delivered events › A large result opens as a preview
+// The I1 check: no frame carries a run of 2,049 bytes of a withheld payload.
+const carriesPayload = (frames: Frame[]) => frames.some(frame => frame.raw.includes('a'.repeat(2_049)))
+const withheldWrite = { input: null, inputElided: { totalBytes: Buffer.byteLength(JSON.stringify(BURST_INPUT)) }, handle: { text: '/p/a.txt', path: true } }
+
+// @covers: chat-sessions › Large tool outputs are elided from delivered events › A large result is delivered without its output
 // @covers: chat-sessions › Large tool outputs are elided from delivered events › A live result is elided like history
 // @covers: chat-sessions › Large tool outputs are elided from delivered events › Search still finds elided text
 // @covers: chat-sessions › The full tool output is served byte for byte › Expanding keeps the WebSocket free
 // @covers: chat-sessions › The full tool output is served byte for byte › Another chat's result is not served
-// @covers: chat-sessions › Live chat event batches are bounded in size › A burst of large results is split
 // @covers: chat-sessions › Large tool call inputs are elided from delivered events › A large input keeps its header
-test('OW4, E6, E9: real bootstrap delivers the same output and input previews on overflow, flush, attach and history page, with full payloads only on HTTP', async () => {
+test('T4: real bootstrap withholds the same outputs and inputs on overflow, flush, attach and history page, with full payloads only on HTTP', async () => {
   const watcher = await openPeer()
   watcher.send({ type: 'chat-attach', sessionId: LIVE_CHAT })
   await watcher.wait('chat-snapshot', message => message.sessionId === LIVE_CHAT)
@@ -125,56 +128,39 @@ test('OW4, E6, E9: real bootstrap delivers the same output and input previews on
     message.events.some(event => event.type === 'turn_completed'), start)
   const liveFrames = watcher.frames.slice(start).filter(({ message }) => message.type === 'chat-events')
   const batches = liveFrames.map(frame => (frame.message as Message<'chat-events'>).events)
+  // The overflow send (first message) and the scheduled flush (last message) both carry pairs.
   expect(batches.length).toBeGreaterThan(1)
-  expect(toolResults(batches[0]!).length).toBeGreaterThan(0)
-  expect(toolResults(batches.at(-1)!).length).toBeGreaterThan(0)
-  const delivered = toolResults(batches.flat())
-  expect(delivered.map(event => event.toolCallId)).toEqual(Array.from({ length: BURST_SIZE }, (_, i) => `live-read-${i}`))
-  for (const event of delivered) {
-    expect(event.output).toBe(ESCAPED_PREVIEW)
-    expect(event.outputElided).toEqual({ totalBytes: 2_000_000 })
+  for (const batch of [batches[0]!, batches.at(-1)!]) {
+    expect(toolResults(batch).some(event => event.toolCallId.startsWith('live-write-'))).toBe(true)
+    expect(toolCalls(batch).some(event => event.toolCallId.startsWith('live-write-'))).toBe(true)
   }
-  expect(liveFrames.every(frame => Buffer.byteLength(frame.raw) <= 262_144)).toBe(true)
-  // Long call inputs are cut on both live send sites: the overflow send
-  // (first message) and the scheduled flush (last message).
+  const delivered = toolResults(batches.flat())
+  const burst = delivered
+  expect(burst.map(event => event.toolCallId)).toEqual(Array.from({ length: BURST_SIZE }, (_, i) => `live-write-${i}`))
+  for (const event of burst) {
+    expect(event.output).toBe('')
+    expect(event.outputElided).toEqual({ totalBytes: 2_097_152 })
+  }
   const liveCalls = toolCalls(batches.flat())
   expect(liveCalls.map(event => event.toolCallId)).toEqual(delivered.map(event => event.toolCallId))
-  for (const batch of [batches[0]!, batches.at(-1)!]) expect(toolCalls(batch).length).toBeGreaterThan(0)
-  for (const [i, event] of liveCalls.entries()) {
-    expect(event.input).toEqual({ item: i, content: 'q'.repeat(254) })
-    expect(event.inputElided).toEqual({ totalBytes: Buffer.byteLength(JSON.stringify(burstInput(i))) })
-  }
-  // The raw call inputs alone exceed the window budget; their previews fit.
-  expect(liveCalls.reduce((sum, event) => sum + event.inputElided!.totalBytes, 0)).toBeGreaterThan(512 * 1024)
+  for (const event of liveCalls) expect(event).toMatchObject(withheldWrite)
+  expect(liveFrames.every(frame => Buffer.byteLength(frame.raw) <= 262_144)).toBe(true)
 
   const fresh = await openPeer()
   fresh.send({ type: 'chat-attach', sessionId: LIVE_CHAT })
   const snapshot = await fresh.wait('chat-snapshot', message => message.sessionId === LIVE_CHAT)
-  const seen = toolResults(snapshot.events)
-  // Ordinary attach prices the delivered projection, so the whole burst
-  // turn (raw: 800 KB of inputs, 16 MB of escaped outputs) is selected.
-  expect(seen.map(event => event.id)).toEqual(delivered.map(event => event.id))
+  expect(toolResults(snapshot.events)).toEqual(delivered)
   expect(toolCalls(snapshot.events)).toEqual(liveCalls)
-  expect(snapshot.events.some(event => event.type === 'assistant_text' && event.text.length === 250_000)).toBe(true)
-  expect(Buffer.byteLength(JSON.stringify(snapshot.events))).toBeLessThanOrEqual(512 * 1024)
-  for (const batch of [batches[0]!, batches.at(-1)!]) {
-    expect(toolResults(batch).some(event => seen.some(item => item.id === event.id))).toBe(true)
-  }
-  for (const event of seen) {
-    const live = delivered.find(item => item.id === event.id)
-    if (!live) throw new Error(`Snapshot event ${event.id} was absent from live delivery`)
-    expect(event).toEqual(live)
-  }
+  expect(snapshot.events.some(event => event.type === 'assistant_text' && event.text === BURST_TEXT)).toBe(true)
 
   const fromHttp = [watcher.frames.length, fresh.frames.length]
-  await expectOutput(LIVE_CHAT, delivered.at(-1)!.id, ESCAPED_OUTPUT)
+  await expectOutput(LIVE_CHAT, burst.at(-1)!.id, BURST_OUTPUT)
   expect((await fetch(outputUrl(LIVE_CHAT, 'unknown-result'))).status).toBe(404)
-  expect((await fetch(outputUrl(BUSY_CHAT, delivered.at(-1)!.id))).status).toBe(404)
+  expect((await fetch(outputUrl(BUSY_CHAT, burst.at(-1)!.id))).status).toBe(404)
   for (const [i, peer] of [watcher, fresh].entries()) {
     peer.send({ type: 'ping', seq: 40 + i })
     await peer.wait('pong', message => message.seq === 40 + i, fromHttp[i])
     expect(peer.frames.slice(fromHttp[i]).filter(({ message }) => message.type !== 'pong')).toEqual([])
-    expect(peer.frames.every(frame => !frame.raw.includes('\\u0001'.repeat(ESCAPED_PREVIEW.length + 1)))).toBe(true)
   }
 
   const searchStart = watcher.frames.length
@@ -184,8 +170,7 @@ test('OW4, E6, E9: real bootstrap delivers the same output and input previews on
   const nextTurn = watcher.frames.slice(searchStart).flatMap(({ message }) =>
     message.type === 'chat-events' ? message.events : [])
   const boundary = nextTurn.find(event => event.type === 'turn_started')!
-  const preview = toolResults(nextTurn)[0]!
-  expect(preview.output).not.toContain(SEARCH_TAIL)
+  expect(toolResults(nextTurn)[0]!.output).toBe('')
   const response = await fetch(url(`/api/chat/search?q=${encodeURIComponent(SEARCH_TAIL)}`))
   expect(response.status).toBe(200)
   const body = await response.json() as SessionSearchResponse
@@ -194,10 +179,29 @@ test('OW4, E6, E9: real bootstrap delivers the same output and input previews on
   fresh.send({ type: 'chat-history-page', sessionId: LIVE_CHAT, beforeId: boundary.id })
   const page = await fresh.wait('chat-history-page', message => message.beforeId === boundary.id)
   expect(page.stale).toBeUndefined()
-  expect(toolResults(page.events)).toEqual(seen)
+  expect(toolResults(page.events)).toEqual(delivered)
   expect(toolCalls(page.events)).toEqual(liveCalls)
   expect(page.events.map(event => event.id)).toEqual(snapshot.events.map(event => event.id))
+  expect(carriesPayload(watcher.frames)).toBe(false)
+  expect(carriesPayload(fresh.frames)).toBe(false)
 }, 10_000)
+
+test('T12: the route serves the stored output and input byte for byte, as text and as JSON', async () => {
+  const peer = await openPeer()
+  peer.send({ type: 'chat-attach', sessionId: T12_CHAT })
+  const snapshot = await peer.wait('chat-snapshot', message => message.sessionId === T12_CHAT)
+  const result = toolResults(snapshot.events).find(event => event.toolCallId === 't12-write')
+  const call = toolCalls(snapshot.events).find(event => event.toolCallId === 't12-write')
+  expect(result).toMatchObject({ output: '', outputElided: { totalBytes: 2_047 } })
+  expect(call).toMatchObject(withheldWrite)
+  await expectOutput(T12_CHAT, result!.id, T2_OUTPUT)
+  const input = Buffer.from(JSON.stringify(BURST_INPUT))
+  const response = await fetch(outputUrl(T12_CHAT, call!.id))
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8')
+  expect(response.headers.get('content-length')).toBe(String(call!.inputElided!.totalBytes))
+  expect(Buffer.from(await response.arrayBuffer()).equals(input)).toBe(true)
+})
 
 // @covers: chat-sessions › The full tool output is served byte for byte › Reading an archived chat changes nothing
 test('E19: cold archived recovery reads each replay without adopting its workspace path or caching the memo', async () => {
@@ -252,7 +256,7 @@ test('an explicit Debug subscription still receives the unprojected protocol fra
   const delivery = await peer.wait('chat-events', message =>
     message.sessionId === DEBUG_CHAT && toolResults(message.events).length > 0, since)
   const [result] = toolResults(delivery.events)
-  expect(result?.output).toBe('x'.repeat(2_046))
+  expect(result).toMatchObject({ output: '', outputElided: { totalBytes: 70_000 + SEARCH_TAIL.length } })
 })
 
 test('W18 and W22 wiring: a replayed cross-turn result stays bounded and paging or reveal can recover its call', async () => {
@@ -295,7 +299,7 @@ test('E10–E12: real HTTP serves canonical bytes after cold archived replay and
   peer.send({ type: 'chat-attach', sessionId: ARCHIVED_CHAT })
   const snapshot = await peer.wait('chat-snapshot', message => message.sessionId === ARCHIVED_CHAT)
   const escaped = toolResults(snapshot.events).find(event => event.id === 'hist-result-4-1')!
-  expect(escaped.output).toBe(ESCAPED_PREVIEW)
+  expect(escaped.output).toBe('')
   expect(escaped.outputElided).toEqual({ totalBytes: 2_000_000 })
   await expectOutput(ARCHIVED_CHAT, escaped.id, ESCAPED_OUTPUT)
 }, 10_000)
@@ -335,7 +339,7 @@ test('W2 and W17 wiring: real attach and page cap the delivered array with its p
 // @covers: chat-sessions › Large tool call inputs are elided from delivered events › A large input keeps its header
 // @covers: chat-sessions › Large tool call inputs are elided from delivered events › An approval shows its whole input
 // @covers: chat-sessions › The full tool output is served byte for byte › Another chat's result is not served
-test('E22, E25, E26 wiring: cold replay serves a call input as JSON, attach and pages elide it, and the approval keeps its whole input', async () => {
+test('E22, E25, E26 wiring: cold replay serves a call input as JSON, attach and pages withhold it with its handle, and the approval keeps its whole input', async () => {
   const longCall = 'hist-long-call-1'
   const approval = 'hist-ask-approval-write'
   const fullInput = Buffer.from(JSON.stringify(LONG_INPUT))
@@ -357,14 +361,13 @@ test('E22, E25, E26 wiring: cold replay serves a call input as JSON, attach and 
     expect(response.headers.get('cache-control'), eventId).toBe('no-store')
   }
   const cutCall = {
-    type: 'tool_call', id: longCall, tool: 'Bash', toolCallId: 'long-bash',
-    input: { command: LONG_INPUT.command, content: 'a'.repeat(254) },
-    inputElided: { totalBytes: fullInput.byteLength },
+    type: 'tool_call', id: longCall, tool: 'Bash', toolCallId: 'long-bash', input: null,
+    inputElided: { totalBytes: fullInput.byteLength }, handle: { text: LONG_INPUT.command, path: false },
   }
   const cutWrite = {
-    type: 'tool_call', toolCallId: 'approval-write',
-    input: { file_path: APPROVAL_INPUT.file_path, content: 'x'.repeat(254) },
+    type: 'tool_call', toolCallId: 'approval-write', input: null,
     inputElided: { totalBytes: Buffer.byteLength(JSON.stringify(APPROVAL_INPUT)) },
+    handle: { text: APPROVAL_INPUT.file_path, path: true },
   }
   const wholeApproval = { type: 'approval_request', id: approval, tool: 'Write', input: APPROVAL_INPUT }
 

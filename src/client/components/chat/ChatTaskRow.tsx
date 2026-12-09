@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import { useChatStore } from '../../stores/chatStore'
 import { formatElapsed, useTickingClock } from './chatElapsed'
+import { AutoApprovedMark } from './ToolResultCard'
 
 /** Settled-state labels; running renders live instead of a pill. */
 const STATUS_LABEL = {
@@ -23,12 +24,14 @@ const STATUS_LABEL = {
 /** ANSI escape sequences (CSI and OSC): shown as plain text, never interpreted. */
 const ANSI_ESCAPE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g
 
-export default function ChatTaskRow({ sessionId, toolCallId, tool, fallback, sendMessage, connected, archived }: {
+export default function ChatTaskRow({ sessionId, toolCallId, tool, fallback, sendMessage, connected, archived, autoApproved = false }: {
   sessionId: string
   toolCallId: string
   tool: string
   /** The plain tool card, shown while no roster entry exists. */
   fallback: ReactNode
+  /** A policy grant named this call: the body's first line says so (quiet-tool-rows D6). */
+  autoApproved?: boolean
   sendMessage?: SendClientMessage
   connected?: boolean
   archived?: boolean
@@ -146,6 +149,7 @@ export default function ChatTaskRow({ sessionId, toolCallId, tool, fallback, sen
       )}
     </summary>
     <div className="mt-2">
+      {autoApproved && <AutoApprovedMark />}
       {task.summary !== undefined && (
         <p className="text-chat-body text-secondary" data-testid="chat-task-summary">{task.summary}</p>
       )}

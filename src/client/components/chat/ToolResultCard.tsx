@@ -1,15 +1,18 @@
-// A tool row whose elided payloads download over HTTP on expand
-// (bounded-chat-snapshot D3): a call's input (JSON) and a result's output
-// (text). Each download has its own AbortController, adopts only a whole,
-// current body of the expected length, and keeps the preview with Retry
-// otherwise; collapse, re-expand, chat switch and unmount abort it.
+// A tool row whose withheld payloads download over HTTP on expand
+// (bounded-chat-snapshot D3, quiet-tool-rows D3): a call's input (JSON) and a
+// result's output (text). A payload delivered whole shows at once with no
+// request. A withheld one shows only its whole body: a loading line naming
+// its size, then the body, or Retry, or "Full output unavailable", never a
+// part. Each download has its own AbortController and adopts only a whole,
+// current body of the expected length; collapse, re-expand, chat switch and
+// unmount abort it.
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ChatEvent } from '@shared/chat'
 
 type ToolCall = Extract<ChatEvent, { type: 'tool_call' }>
 type ToolResult = Extract<ChatEvent, { type: 'tool_result' }>
 type Download =
-  | { state: 'preview' | 'loading' | 'unavailable' | 'retry' }
+  | { state: 'idle' | 'loading' | 'unavailable' | 'retry' }
   | { state: 'complete'; text: string }
 
 const PRE = 'mt-2 overflow-auto whitespace-pre-wrap'
@@ -24,50 +27,62 @@ function adoptInput(body: string): string | null {
   }
 }
 
-export function ToolResultCard({ anchor, className, summary, call, result, sessionId }: {
+/** The first line of a policy-granted call's expanded body (quiet-tool-rows D5). */
+export function AutoApprovedMark() {
+  return <p className="mt-2 text-chat-meta text-secondary" data-testid="tool-auto-approved">Auto-approved</p>
+}
+
+export function ToolResultCard({ anchor, className, summary, call, result, sessionId, autoApproved = false }: {
   anchor: string
   className: string
   summary: ReactNode
   call?: ToolCall
   result?: ToolResult
   sessionId?: string
+  autoApproved?: boolean
 }) {
   const details = useRef<HTMLDetailsElement>(null)
   const [expanded, setExpanded] = useState(false)
   return <details ref={details} data-anchor-id={anchor} className={className}
     onToggle={event => setExpanded(event.currentTarget.open)}>
     {summary}
-    {call && (sessionId && call.inputElided
+    {autoApproved && <AutoApprovedMark />}
+    {call && (call.inputElided
       ? <FullToolPayload key={JSON.stringify([sessionId, call.id, call.inputElided.totalBytes])}
-        sessionId={sessionId} eventId={call.id} preview={inputText(call.input)} adopt={adoptInput}
+        kind="input" sessionId={sessionId} eventId={call.id} adopt={adoptInput}
         totalBytes={call.inputElided.totalBytes} expanded={expanded} details={details} />
       : <pre className={PRE}>{inputText(call.input)}</pre>)}
-    {result && (sessionId && result.outputElided
+    {result && (result.outputElided
       ? <FullToolPayload key={JSON.stringify([sessionId, result.id, result.outputElided.totalBytes])}
-        sessionId={sessionId} eventId={result.id} preview={result.output}
+        kind="output" sessionId={sessionId} eventId={result.id}
         totalBytes={result.outputElided.totalBytes} expanded={expanded} details={details} />
       : <pre className={PRE}>{result.output}</pre>)}
   </details>
 }
 
-function FullToolPayload({ sessionId, eventId, preview, totalBytes, expanded, details, adopt = text => text }: {
-  sessionId: string
+function FullToolPayload({ kind, sessionId, eventId, totalBytes, expanded, details, adopt = text => text }: {
+  kind: 'input' | 'output'
+  /** Absent in a transcript with no session (nothing to download from). */
+  sessionId: string | undefined
   eventId: string
-  preview: string
   totalBytes: number
   expanded: boolean
   details: RefObject<HTMLDetailsElement>
-  /** The text to show for a whole body, or null to keep the preview with Retry. */
+  /** The text to show for a whole body, or null for Retry. */
   adopt?: (body: string) => string | null
 }) {
-  const [download, setDownload] = useState<Download>({ state: 'preview' })
+  const [download, setDownload] = useState<Download>({ state: 'idle' })
   const [attempt, setAttempt] = useState(0)
   const adoptRef = useRef(adopt)
   adoptRef.current = adopt
 
   useLayoutEffect(() => {
     if (!expanded) {
-      setDownload(previous => previous.state === 'preview' ? previous : { state: 'preview' })
+      setDownload(previous => previous.state === 'idle' ? previous : { state: 'idle' })
+      return
+    }
+    if (sessionId === undefined) {
+      setDownload({ state: 'unavailable' })
       return
     }
     const controller = new AbortController()
@@ -100,9 +115,12 @@ function FullToolPayload({ sessionId, eventId, preview, totalBytes, expanded, de
     return () => controller.abort()
   }, [sessionId, eventId, totalBytes, expanded, details, attempt])
 
+  // Whole or nothing (quiet-tool-rows D3): the size shows only while loading.
   return <>
-    <pre className={PRE}>{download.state === 'complete' ? download.text : preview}</pre>
-    {download.state === 'loading' && <p role="status" className="mt-2">Loading full output…</p>}
+    {download.state === 'complete' && <pre className={PRE}>{download.text}</pre>}
+    {download.state === 'loading' && <p role="status" className="mt-2">
+      Loading {kind} — {Math.ceil(totalBytes / 1024)} KB…
+    </p>}
     {download.state === 'unavailable' && <p role="status" className="mt-2">Full output unavailable</p>}
     {download.state === 'retry' && <button type="button" className="btn btn-secondary mt-2"
       onClick={() => setAttempt(previous => previous + 1)}>Retry</button>}

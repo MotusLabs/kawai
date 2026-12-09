@@ -472,7 +472,7 @@ class CodexChatDriver implements ChatAgentDriver {
           auditDeniedCard(this.options.outbound, { tool: card.tool, itemId: card.itemId, input: card.input, ...(event.outcome === 'cancelled' ? { reason: 'interrupted' } : {}) }, { spawnId: this.spawnId, cwd: this.projectPath })
         }
         const decidedBy = granted || event.decidedBy === 'policy' ? 'policy' : event.decidedBy === 'caller' ? 'user' : undefined
-        this.emit({ type: 'request_resolved', requestId: event.requestId, outcome: event.outcome, ...(decidedBy ? { decidedBy } : {}), ...(decidedBy === 'policy' && card ? { tool: card.tool } : {}) }, event.at)
+        this.emit({ type: 'request_resolved', requestId: event.requestId, outcome: event.outcome, ...(decidedBy ? { decidedBy } : {}), ...(decidedBy === 'policy' && card ? { tool: card.tool } : {}), ...(decidedBy === 'policy' && card?.itemId ? { toolCallId: card.itemId } : {}) }, event.at)
         break
       }
       case 'user_message': {

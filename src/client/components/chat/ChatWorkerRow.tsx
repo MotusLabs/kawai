@@ -13,6 +13,7 @@ import type { ChatEvent } from '@shared/chat'
 import type { SendClientMessage } from '@shared/types'
 import { useChatStore } from '../../stores/chatStore'
 import { formatElapsed, useTickingClock } from './chatElapsed'
+import { AutoApprovedMark } from './ToolResultCard'
 
 /** Settled-state labels; running renders live instead of a pill. */
 const STATUS_LABEL = {
@@ -21,12 +22,14 @@ const STATUS_LABEL = {
   stopped: 'stopped',
 } as const
 
-export default function ChatWorkerRow({ sessionId, workerId, tool, fallback, renderBody, sendMessage, connected }: {
+export default function ChatWorkerRow({ sessionId, workerId, tool, fallback, renderBody, sendMessage, connected, autoApproved = false }: {
   sessionId: string
   workerId: string
   tool: string
   /** The plain tool card, shown while no roster entry exists. */
   fallback: ReactNode
+  /** A policy grant named this call: the body's first line says so (quiet-tool-rows D6). */
+  autoApproved?: boolean
   /** Renders the worker's own transcript once its body arrives. */
   renderBody: (events: ChatEvent[]) => ReactNode
   sendMessage?: SendClientMessage
@@ -103,6 +106,7 @@ export default function ChatWorkerRow({ sessionId, workerId, tool, fallback, ren
       )}
     </summary>
     <div className="mt-2">
+      {autoApproved && <AutoApprovedMark />}
       {worker.summary !== undefined && (
         <p className="text-chat-body text-secondary" data-testid="chat-worker-summary">{worker.summary}</p>
       )}
