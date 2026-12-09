@@ -50,32 +50,35 @@ P is loaded beside the stage metrics' inputs and adds no task id to them: the le
 
 Coverage of older task histories. A task with the migration's synthetic close row (null `from_status`) was closed before status changes were recorded. The row is immutable and is read as a coverage bound whatever the window: `[created_at, at)` is an unplaced prefix, no span is derived from it, and the task is counted in `unplaced.tasks` for every window that prefix overlaps. A later recorded move out of `done` or `cancelled` opens a span as usual, so the same task can be counted as unplaced and hold a proved span in P. A task with no status event is open since creation. An acceptance that changes no status leaves no dated durable record and is not read.
 
-Assignment attempts. For an assignment of a task of P, the events of its `message_id` in `team_message_events`, in `seq` order, with `created_at` before `to`, are read as follows.
+Assignment states. For an assignment of a task of P, the events of its `message_id` in `team_message_events`, in `seq` order, with `created_at` before `to`, are read as a sequence of proved mailbox states. Each event proves the state the store's transition leaves:
 
-| Event | Effect |
-|---|---|
-| `sent`, `reserved`, `held-for-request`, `pushed` | none |
-| `claimed` | opens an attempt; no running time |
-| `delivered` | running starts, in the open attempt; with no open attempt (partial history) it opens one |
-| `held-uncertain` | the attempt stays open; no running time |
-| `parked` | the open attempt pauses |
-| `unparked` | a still-open paused attempt resumes; otherwise nothing |
-| `requeued`, `released`, `retried` | closes the open attempt, if any |
-| `forwarded`, `dead-lettered`, `cancelled`, `discarded` | closes the open attempt, if any, whatever claim the row keeps |
+| Event | State it proves | Class |
+|---|---|---|
+| `sent`, `requeued`, `released`, `retried` | queued (a scheduled message is queued) | waiting |
+| `reserved` | spawning | waiting |
+| `held-for-request` | awaiting-request | waiting |
+| `claimed`, `pushed` | claimed | waiting |
+| `held-uncertain` | uncertain | none |
+| `delivered` | delivered | running |
+| `parked` | parked | paused |
+| `unparked` | delivered | running, only as below |
+| `forwarded`, `dead-lettered`, `cancelled`, `discarded` | forwarded, dead, cancelled, discarded | terminal |
 
-An attempt's running interval is `[its first delivered event, end)`, where `end` is the earliest of: the event that closes the attempt; the semantic stop the stage metrics use for that kind of assignment, read before `to` (review: the handoff's first findings, the assignment's supersession, the reviewed result's supersession; fix and execution: the next result after the interval's start, the assignment's supersession); the close of the task's open span; and `to`. An attempt never delivered has no running interval, and an uncertain span, which the store allows only before a delivery, has none either. A second claim of the same message after a reset is a second attempt.
+An event is coherent with its predecessor when its `seq` is the predecessor's plus one and its `prev_state` is the state the predecessor proved; the first event is coherent when its `seq` is 1 and it is the send (`sent`, or `dead-lettered` for a message over the hop limit, both with a null `prev_state`). A state is proved from its event's time to the time of the next coherent event. The last visible event proves its state onward, up to the stops below. A break is a visible event that is not coherent with its predecessor (a missing `seq`, a `prev_state` that does not match, or a first event that is not the send).
 
-Coverage of message histories. A history is complete when its first visible event has `seq` 1 and is the send, `seq` rises by one, and each event's `prev_state` is the state its predecessor left. A complete history with no claim is a queued instruction: no attempt, zero running, full coverage. Any other history is partial, and an assignment with no `message_id` or no visible event has no history. Both are counted in `unplaced.assignments`. A partial history still contributes what its visible events prove: each `claimed` or `delivered` event is activity, and a `delivered` event anchors a running interval from that event on. Nothing before the first visible event is inferred, and no current column of the message or assignment row is read.
+At a break, every proved segment ends at the time of the last coherent event before it: that event's own state is proved for no time, and nothing between it and the breaking event is given to the assignment. The supported prefix is kept. After a break, the breaking event and those coherent with it prove states again only from sufficient evidence: an event whose kind and `prev_state` are a transition the store can write, and that proves a waiting state, proves waiting from its own time; a `delivered` event proves running from its own time. A `parked` or `unparked` event after a break proves neither: an unpark resumes running only when the delivery, the park, and the unpark are one coherent run, and it never carries a delivery from before a break forward. A terminal event after a break proves terminal.
 
-Activity. A task of P is active when one of these is dated in `[from, to)`: a status event; an assignment's creation; a `claimed` or `delivered` event of an assignment's instruction message; a result's submission; a finding submission, counted or not; the end of a turn whose usage row names the task. Otherwise it is idle.
+An attempt is one coherent run that begins at a `claimed` event, or at a `delivered` event that follows a break, and ends at the next `requeued`, `released`, `retried`, or terminal event, or at a break. A park and its unpark stay inside one attempt. A terminal event ends the attempt and the waiting whatever claimant the row keeps, and a later real `retried` starts waiting again from its own time.
 
-Proposed by the author: mail does not count unless it is an assignment's instruction being claimed or delivered, because reminder and stall mail goes to exactly the tasks this change wants out of the shares, and mail that leads to work produces a turn end. An open running interval does not count: a stale delivered assignment on a blocked task has one for as long as it stays open.
+Stops. Every proved running, paused, or waiting segment of an assignment is cut at the earliest of: the semantic stop the stage metrics use for that kind of assignment, read before `to` (review: the handoff's first findings, the assignment's supersession, the reviewed result's supersession; fix and execution: the next result after the segment's attempt began running, the assignment's supersession); the close of the task's open span; and `to`. Waiting is also cut to begin no earlier than the assignment's creation.
 
-Cause hours inside P use the stage metrics' partition and priorities over these inputs: `dependency` from `blocked` status spans; holds from the plan hold and pause rows with their own start and end times before `to`; and each attempt's running interval, with the assignment's cause (fix, execution, or review-running). A review handoff is `review-queued` from its creation to its semantic stop, inside the task's span and before `to`, wherever no running interval of it lies; a fix or execution assignment gives no cause outside its running intervals.
+Coverage of message histories. A history with no break is complete. A complete history may hold no claim at all (a queued instruction, or one that went terminal while queued, such as the over-limit dead-letter at the send, which has no waiting): zero running, full coverage. An assignment whose visible history has a break, at its start or inside it, is partial, and an assignment with no `message_id` or no visible event has no history. Both are counted in `unplaced.assignments`. A partial history contributes exactly the segments proved above; each visible `claimed` or `delivered` event is still activity. Nothing is inferred across a break, and no current column of the message or assignment row is read.
 
-Elapsed time and agent time differ on a pause. A parked subinterval of a running interval keeps the assignment's cause in elapsed time, under the ordinary cause priorities, and is left out of accumulated agent hours: those count only time with running evidence, delivered and not parked. So a fix delivered at 09:00, parked from 10:00 to 13:00, with its result at 14:00, has five elapsed fix hours and two accumulated ones.
+Cause hours inside P use the stage metrics' partition and priorities over these inputs: `dependency` from `blocked` status spans; holds from the plan hold and pause rows with their own start and end times before `to`; and the assignment's proved segments. Running and paused segments carry the assignment's cause (fix, execution, or review-running). Waiting segments of a review handoff are `review-queued`; waiting segments of a fix or execution assignment carry no cause. Uncertain and terminal states, and time no event proves, carry no assignment cause: that time goes to an independent hold or dependency when one covers it, and is unknown otherwise.
 
-The mutable copies a later transition rewrites are never read, so a claim inside a window that is requeued after `to` stays a claim in that window, and a delivery released after `to` keeps running to `to`.
+Elapsed time and agent time differ on a pause. A paused segment keeps the assignment's cause in elapsed time, under the ordinary cause priorities, and is left out of accumulated agent hours: those count only proved running segments. So a fix delivered at 09:00, parked from 10:00 to 13:00, with its result at 14:00, has five elapsed fix hours and two accumulated ones.
+
+The mutable copies a later transition rewrites are never read, and only events before `to` are walked, so the same retained events give the same segments whatever is written later: a claim inside a window that is requeued after `to` stays a claim in that window, and a delivery released after `to` keeps running to `to`.
 
 ### D2. One prepared input, two readers
 
@@ -175,9 +178,15 @@ Sums over the 12: elapsed 1,000 h; unknown 200; known 800 = execution 400, fix 8
 | B22 | fix `delivered` 09:00, `parked` 10:00, `unparked` 13:00, result 14:00 | one attempt; elapsed fix 5 h; accumulated fix 2 h |
 | B22b | fix `delivered` 09:00, `parked` 10:00, `cancelled` 12:00, no result | elapsed fix 3 h; accumulated fix 1 h |
 | B22c | (pure) an `unparked` event with no open attempt | no attempt, no running |
-| B23 | a complete history of `sent` only | no attempt, zero running, not unplaced |
+| B23 | a complete history of `sent` only; a complete history of the over-limit `dead-lettered` send only | no attempt, zero running, not unplaced; a review waits from the `sent` in the first and not at all in the second |
 | B24 | first visible event `delivered` at 09:00 with `seq` 3, result 11:00 | 2 h running; counted in `unplaced.assignments` |
 | B25 | an assignment with no `message_id` | no running; counted in `unplaced.assignments` |
+| B26 | review `sent` 08:00, `delivered` 09:00, `dead-lettered` 10:00 with the claimant kept; task and reviewed result open at 17:00, no findings | review-queued 1 h, review-running 1 h; no assignment cause in [10:00, 17:00) (control: the complement of running gives 7 queued hours) |
+| B27 | B26, then really `retried` 13:00 and `delivered` 14:00; also read with `to` 12:00 before and after the retry | review-queued [08:00, 09:00) and [13:00, 14:00), review-running [09:00, 10:00) and from 14:00; [10:00, 13:00) never queued; the 12:00 read equals B26's both times |
+| B28 | B22's production-written history with only its `parked` row removed | counted in `unplaced.assignments`; elapsed fix 0 h and accumulated 0 h (the delivery is the last coherent event; the unmatched `unparked` revives nothing); the intact history gives 5 h and 2 h |
+| B29 | production-written `delivered` 09:00, `parked` 10:00, `unparked` 13:00, `parked` 14:00, `unparked` 15:00, result 16:00, with the first park and unpark rows removed, so the second `parked` row's `prev_state` matches the delivery | the missing `seq` alone is a break: unplaced, 0 h running (intact: elapsed 7 h, accumulated 3 h) |
+| B30 | review `sent` 08:00, `delivered` 09:00, `parked` 10:00, `released` 12:00, `claimed` 12:30, `delivered` 13:00, findings 14:00, with the `parked` row removed | unplaced; review-queued [08:00, 09:00) and [12:00, 13:00) (the release is a valid transition proving queued); review-running [13:00, 14:00) only; nothing in [09:00, 12:00) |
+
 
 Table R, rework (F, E, R in hours; nF, nE, union in tasks):
 
@@ -198,7 +207,7 @@ Table R, rework (F, E, R in hours; nF, nE, union in tasks):
 Properties:
 
 - PM1 (the stage metrics are untouched): for any seeded history and any window, live or past, `stage_elapsed_hours` and `agent_execution_hours` have the base's values, breakdowns, and drill lists. Seed `0x524c4d31`, 200 cases.
-- PM2 (partition, as of the end): active and idle are disjoint and their union is P; and appending any records dated at or after `to` (status changes, re-acceptances, mailbox transitions including requeue, release, and retry, results, submissions, turns) leaves P, the active set, the attempts, their running intervals, both `unplaced` counts, and every entry of that window unchanged; and accumulated hours of a cause never exceed its attempts' running intervals less their parked time. Seed `0x524c4d32`, 200 cases.
+- PM2 (partition, as of the end): active and idle are disjoint and their union is P; and appending any records dated at or after `to` (status changes, re-acceptances, mailbox transitions including requeue, release, and retry, results, submissions, turns) leaves P, the active set, the attempts, their running intervals, both `unplaced` counts, and every entry of that window unchanged; accumulated hours of a cause never exceed its proved running segments; no assignment cause lies after a terminal event and before a later `retried`; and removing any interior event rows from a history never raises any assignment hour. Seed `0x524c4d32`, 200 cases.
 - PM3 (one assessment): for any seeded history, team, window, and end, the digest's reader and the Metrics reader receive equal prepared inputs and return equal entries. Seed `0x524c4d33`, 100 cases.
 - PM4 (loop metrics as of the end): the repeat share's numerator never exceeds its denominator; a result with no proven-earlier reviewed result contributes nothing to it; repeat-citation order never contradicts a stored link; attribution of both shares equals `taskOwner`'s; and appending any submissions, replacements, results, or checks dated at or after `to` leaves all four loop metrics of that window unchanged. Seed `0x524c4d34`, 200 cases.
 
@@ -221,7 +230,7 @@ No schema change. Deploying raises the definition version; reports frozen earlie
 
 - A1: The four existing rules read P's active tasks, independently and with unchanged thresholds (B1–B3, B6, B7).
 - A2: P, attempts, and activity are judged from append-only records before `to`: status events and message events, never `accepted_at`, `claimed_at`, or `delivered_at` (B8–B14, PM2).
-- A2b: Running starts at a recorded delivery and ends at the earliest of the attempt's close, the semantic stop, the span's close, and `to`; parked time is elapsed cause and not agent time; synthetic closes and partial or missing histories are counted as unplaced (B10–B13, B15–B25).
+- A2b: Running starts at a recorded delivery and ends at the earliest of the attempt's close, the semantic stop, the span's close, and `to`; review queue is proved waiting only; parked time is elapsed cause and not agent time; a break ends proved segments at the last coherent event and only a valid waiting event or a delivery proves anything after it; synthetic closes and partial or missing histories are counted as unplaced (B10–B13, B15–B30).
 - A3: `idle-backlog` is present exactly when P has an idle task (B1, B4, B5).
 - A4: `rework` fires as Table R gives, in the stated form.
 - A5: The loop metrics have D5's and D6's cohorts, ordering, attribution, samples, and breakdown, as of `to` (PM4).

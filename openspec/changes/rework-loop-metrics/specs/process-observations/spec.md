@@ -82,6 +82,25 @@ An attempt's work SHALL run from its recorded delivery to the earliest of: the e
 - **WHEN** an execution instruction is delivered at 09:00, its task is cancelled at 11:00, and the instruction is dead-lettered at 12:00
 - **THEN** the execution runs for two hours
 
+### Requirement: Review queue time is proved waiting before delivery
+A review's queued time SHALL be only the time its instruction's history proves it waiting: queued, held for a request, reserved for a spawn, or claimed, from the event that proves the state. Uncertain, delivered, parked, and terminal states SHALL NOT be queue time. A requeue, release, or retry SHALL start waiting again at its own time. Waiting SHALL end at the same stops as running, and time no event proves SHALL carry no assignment cause.
+
+#### Scenario: A dead-lettered review does not queue
+- **WHEN** a review instruction is sent at 08:00, delivered at 09:00, and dead-lettered at 10:00 with its claimant kept, and its task and reviewed result are still open at 17:00 with no findings
+- **THEN** the review has one queued hour and one running hour, and no review cause after 10:00
+
+#### Scenario: A dead review retried
+- **WHEN** that instruction is retried at 13:00 and delivered again at 14:00
+- **THEN** queueing resumes at 13:00 and running at 14:00, and the time from 10:00 to 13:00 is never queued
+
+#### Scenario: A cutoff before the retry
+- **WHEN** that history is read with a window ending at 12:00, before and after the retry is written
+- **THEN** both reads give one queued hour, one running hour, and nothing after 10:00
+
+#### Scenario: An instruction dead-lettered at its send
+- **WHEN** a review instruction is dead-lettered as it is sent
+- **THEN** its history is complete, it has no queued or running time, and it is not counted as unplaced
+
 ### Requirement: A parked attempt keeps its cause and adds no agent time
 While an attempt is parked it SHALL stay one attempt, and its time SHALL keep the assignment's cause in elapsed task time under the ordinary cause order. Accumulated agent time, which the rework assessment reads, SHALL count only time with running evidence: after a recorded delivery and not parked. An unpark SHALL resume only an attempt that is still open.
 
@@ -119,6 +138,21 @@ A task closed before status changes were recorded carries one backfilled close w
 #### Scenario: An assignment with no instruction history
 - **WHEN** an assignment names no instruction message
 - **THEN** it has no running time and is counted as unplaced
+
+### Requirement: A gap in an instruction's history ends what was proved
+Where a recorded event does not follow its predecessor (a missing sequence number, or a previous state that does not match), the proved time SHALL end at the last event before the gap and the time across it SHALL carry no assignment cause and no agent time. After a gap only a valid event proving a waiting state SHALL start waiting, and only a recorded delivery SHALL start running; an unpark SHALL NOT.
+
+#### Scenario: A missing park row
+- **WHEN** a fix's history of delivery at 09:00, park at 10:00, unpark at 13:00, and result at 14:00 is read with its park row missing
+- **THEN** the assignment is counted as unplaced and has no elapsed fix time and no agent time, where the whole history gives five elapsed hours and two agent hours
+
+#### Scenario: A gap whose next row matches
+- **WHEN** a history of delivery, park, unpark, a second park, and a second unpark is read with the first park and unpark rows missing, so the second park's previous state matches the delivery
+- **THEN** the missing sequence numbers alone mark the gap, and the assignment is unplaced with no running time
+
+#### Scenario: A later release proves only what follows it
+- **WHEN** a review sent at 08:00, delivered at 09:00, parked at 10:00, released at 12:00, delivered again at 13:00, with findings at 14:00, is read with its park row missing
+- **THEN** it is queued from 08:00 to 09:00 and from 12:00 to 13:00, runs from 13:00 to 14:00, has no review cause from 09:00 to 12:00, and is counted as unplaced
 
 ### Requirement: The stage metrics keep their cohort and values
 Elapsed task time by primary cause and accumulated agent time SHALL keep their task cohort, attribution, values, breakdowns, and drill lists. The bottleneck population SHALL be read beside them and SHALL add no task to them, so a task the stage metrics do not load can still be counted by the assessment.
