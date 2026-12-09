@@ -80,13 +80,13 @@ When no rule decides and the preferred session is neither picked nor held for, r
 - **WHEN** no rule decides, the preferred session's profile is cooling with nothing but a turn also stopping it, no member is idle, and ordinary routing admits a spawn for the message
 - **THEN** the spawned member receives the message as today, and its claim clears the preferred session with one journaled outcome
 
-#### Scenario: A pick that goes stale before the deadline is held
-- **WHEN** no rule decides, built-in routing picks the idle preferred session on the first attempt of a pass, a human turn starts in that session before the claim, nothing else stops it, and the claim is refused before the message's due time plus the affinity wait
-- **THEN** on the next attempt of the same pass the message is held for that session until that deadline
+#### Scenario: A stale pick is held when its retry reads a time before the deadline
+- **WHEN** no rule decides, built-in routing picks the idle preferred session on the first attempt of a pass, a human turn starts in that session before the claim, nothing else stops it, the claim is refused with the message still queued, and the next attempt's routing decision reads a time before the message's due time plus the affinity wait
+- **THEN** that attempt holds the message for that session until that deadline, with no outcome journaled
 
-#### Scenario: A pick that goes stale after the deadline is routed ordinarily
-- **WHEN** no rule decides, built-in routing picks the idle preferred session on the first attempt of a pass, a human turn starts in that session before the claim, nothing else stops it, and the claim is refused at or after the message's due time plus the affinity wait
-- **THEN** on the next attempt of the same pass the message loses its preferred session and is routed ordinarily
+#### Scenario: A stale pick is routed ordinarily when its retry reads the deadline
+- **WHEN** no rule decides, built-in routing picks the idle preferred session on the first attempt of a pass, a human turn starts in that session before the claim, nothing else stops it, the claim is refused 1 ms before the message's due time plus the affinity wait with the message still queued, and the next attempt's routing decision reads exactly that deadline
+- **THEN** that attempt clears the preferred session once, journaled as the wait being over, and routes the message ordinarily
 
 #### Scenario: A refusal on the last attempt waits for a later pass
 - **WHEN** a rule's valid picks on the first two attempts of a pass each become busy and fail to claim, the last attempt, which consults no rule, picks the idle preferred session, and a human turn starts in it before the claim
