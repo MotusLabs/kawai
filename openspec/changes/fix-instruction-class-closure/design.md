@@ -4,7 +4,7 @@
 
 See proposal.md for the motivation. `fixInstruction` in `src/server/plans/execution/instructions.ts` builds every plan-execution fix handoff: the implement instruction, the round count, an optional diagnosis rationale, the failing checks, the blocking findings rendered by `fixFindings`, the count of other findings, and one closing sentence, "Fix only the listed ids with minimal changes. If you can refute one with evidence, dispute it with task_dispute_findings instead of changing code." The sentence is emitted only when at least one finding blocks. No test asserts its wording today.
 
-Two base facts bound the new wording. The findings block (`blockingLines` in `src/server/plans/execution/fixFindings.ts`) inserts each blocking finding's evidence and reproduction verbatim, each cut at a fixed length, and renders no repro suffix when a finding carries no reproduction; `reviewAsk` tells reviewers a reproduction is optional, so a supported blocking finding can carry evidence and impact only. Rendered text can therefore quote any words — including the words the new directive drops — and a reproducer cannot always be quoted from the handoff; the writer must be able to derive one from the evidence.
+Two base facts bound the new wording. The findings block (`blockingLines` in `src/server/plans/execution/fixFindings.ts`) renders each blocking finding's evidence and reproduction through the base's limits — 600 characters per field, the whole block 4,000, an ellipsis at each cut — and renders no repro suffix when a finding carries no reproduction; `reviewAsk` tells reviewers a reproduction is optional, so a supported blocking finding can carry evidence and impact only. Rendered evidence can therefore carry the words the new directive drops within those limits, and a reproducer cannot always be quoted from the handoff; the writer must be able to derive one from the evidence.
 
 The same rule appears as "Fix only the finding ids the fix instruction lists as blocking, minimally" in the junior, middle, and senior dev group files. Those files are user-level configuration under `~/.kawai/groups/` since the role groups moved out of the repository (commit 55adb121); this change cannot edit them.
 
@@ -31,7 +31,7 @@ The closing sentence becomes three sentences, still emitted only when a finding 
 Fix only the listed ids. For each, name the invariant it violates and commit a reproducer as a test — the finding's reproduction when it carries one, otherwise a reproducer you derive from its evidence — with variants and boundaries of the same class, as one table or property test where that fits. If you can refute one with evidence, dispute it with task_dispute_findings instead of changing code.
 ```
 
-The ban on the dropped words covers the sentences the builder emits, not the whole handoff: the findings block and every other rendered part keep today's content, so reviewer evidence may quote "minimal changes" and a finding without a reproduction still renders without a repro suffix. A reproducer is always available because the writer derives one from the finding's evidence when the reviewer attached none; the existing renderer and finding classifier are untouched.
+The ban on the dropped words covers the sentences the builder emits, not the whole handoff: the findings block and every other rendered part keep today's rendering, existing truncation included, so reviewer evidence may quote "minimal changes" as far as the base's limits show it and a finding without a reproduction still renders without a repro suffix. A reproducer is always available because the writer derives one from the finding's evidence when the reviewer attached none; the existing renderer and finding classifier are untouched.
 
 Alternative considered: keep "minimal changes" and add the class request after it. Rejected: the two pull in opposite directions, and the short imperative wins when a reader skims.
 
@@ -39,7 +39,7 @@ Alternative considered: render the class request per finding, beside each id. Re
 
 ### D2. The wording is pinned by tests, not by a constant shared with docs
 
-Tests pin the wording the spec names: scope limit present; class request present, including the derived reproducer for a finding without a reproduction; the emitted sentences free of "minimal changes" even when a finding's evidence quotes those words; the dispute route present; none of this text when no finding blocks. The findings block, failing checks, others count, diagnosis line, and continue-from line are asserted unchanged (evidence verbatim; a missing reproduction renders as today). No test compares the handoff with the group files, because the user-level files cannot be read by a test.
+Tests pin the wording the spec names: scope limit present; class request present, including the derived reproducer for a finding without a reproduction; the emitted sentences free of "minimal changes" even when a finding's evidence quotes those words; the dispute route present; none of this text when no finding blocks. The findings block, failing checks, others count, diagnosis line, and continue-from line are asserted unchanged (evidence through the base's existing cuts; a missing reproduction renders as today). No test compares the handoff with the group files, because the user-level files cannot be read by a test.
 
 ### D3. Group file wording is an owner follow-up
 
@@ -54,7 +54,7 @@ The suggested bullet for the user-level dev group files is: "Fix only the findin
 ## Implementation contract
 
 ### Acceptance
-- A1: A fix instruction built with at least one blocking finding contains the scope limit ("Fix only the listed ids"), the class request (invariant named, a reproducer committed with variants and boundaries — the finding's reproduction when it carries one, else one derived from its evidence), and the dispute sentence. The sentences the builder itself emits never contain "minimal changes", even when a finding's evidence quotes those words; the findings block renders that evidence verbatim, and a finding without a reproduction renders as before.
+- A1: A fix instruction built with at least one blocking finding contains the scope limit ("Fix only the listed ids"), the class request (invariant named, a reproducer committed with variants and boundaries — the finding's reproduction when it carries one, else one derived from its evidence), and the dispute sentence. The sentences the builder itself emits never contain "minimal changes", even when a finding's evidence quotes those words; the findings block renders evidence exactly as the base renders it today, including its existing truncation (600 characters per finding, a 4,000-character block, an ellipsis at each cut), and a finding without a reproduction renders as before.
 - A2: A fix instruction built with no blocking finding contains none of those sentences and is otherwise unchanged.
 - A3: No line under `docs/` describes a plan-execution fix as minimal.
 
