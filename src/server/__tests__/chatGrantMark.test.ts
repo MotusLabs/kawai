@@ -3,17 +3,17 @@
 // its in-memory live events and the real historyWindow, with the SDK faked.
 // A warm grant is in the snapshot or a page once the window reaches it; a
 // restart replays the call with no grant, so nothing is marked. The client
-// side folds the delivered windows through the real store and renders them.
+// side folds the delivered windows through the real store into one transcript
+// that stays mounted, fed the store's events as ChatSurface feeds it.
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createElement } from 'react'
-import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
+import { act } from 'react-test-renderer'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ChatEvent } from '../../shared/chat'
-import ChatMessages from '../../client/components/chat/ChatMessages'
 import { useChatStore } from '../../client/stores/chatStore'
+import { mountTranscript } from '../../client/__tests__/support/mountedTranscript'
 import { initDatabase, type SessionDatabase } from '../db'
 import { closeDispatchers, createHarness, flush, initMessage, installManagerCleanup, resultWithWindow, spawned, writeTranscript, type ManagerHarness } from './helpers/chatSessionManagerHarness'
 import { freshTestDatabase } from './helpers/testDatabase'
@@ -29,23 +29,6 @@ const toolResult = (id: string): SDKMessage => ({
   parent_tool_use_id: null, session_id: 'sdk-grant',
 }) as unknown as SDKMessage
 const say = (id: string) => assistant(id, [{ type: 'text', text: `text ${id}` }])
-
-const textOf = (node: ReactTestInstance): string =>
-  node.children.map(child => typeof child === 'string' ? child : textOf(child)).join('')
-
-/** Render events as the app does and read call `id`'s rows and marks. */
-function observe(events: ChatEvent[], id: string) {
-  let renderer!: TestRenderer.ReactTestRenderer
-  act(() => { renderer = TestRenderer.create(createElement(ChatMessages, { events, sessionId: 'chat-view', connected: true })) })
-  const rows = renderer.root.findAll(node => node.type === 'details' && node.props['data-anchor-id'] === `tool:${id}`)
-  const state = {
-    rows: rows.length,
-    marked: rows.flatMap(row => row.findAll(node => typeof node.type === 'string' && node.props['data-testid'] === 'tool-auto-approved')).map(textOf),
-    standalone: renderer.root.findAll(node => typeof node.type === 'string' && node.props['data-testid'] === 'auto-approved').length,
-  }
-  act(() => renderer.unmount())
-  return state
-}
 
 const policyGrants = (events: ChatEvent[]) =>
   events.filter((event): event is Extract<ChatEvent, { type: 'request_resolved' }> => event.type === 'request_resolved' && event.decidedBy === 'policy')
@@ -64,7 +47,15 @@ describe('quiet-tool-rows: the grant through the real manager', () => {
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-oauth-token'
   })
 
+  let view: ReturnType<typeof mountTranscript> | undefined
+  /** The one transcript of chat `id`, mounted before the attach lands in the store. */
+  const mount = (id: string) => (view = mountTranscript(id))
+  const attach = (harness: ManagerHarness, id: string) =>
+    act(() => { useChatStore.getState().snapshot({ ...harness.manager.getSnapshot(id)!, sessionId: id }) })
+
   afterEach(() => {
+    view?.unmount()
+    view = undefined
     setSystemTime()
     for (const name of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'HOME']) {
       if (saved[name] === undefined) delete process.env[name]
@@ -110,7 +101,9 @@ describe('quiet-tool-rows: the grant through the real manager', () => {
     const grants = policyGrants(snapshot.events)
     expect(grants.map(grant => grant.toolCallId)).toEqual(['a'])
     expect(snapshot.events.filter(event => event.type === 'tool_call').map(event => event.type === 'tool_call' && event.toolCallId)).toEqual(['a'])
-    expect(observe(snapshot.events, 'a')).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
+    const transcript = mount(id)
+    attach(harness, id)
+    expect(transcript.read('a')).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
     harness.manager.kill(id)
   })
 
@@ -141,19 +134,25 @@ describe('quiet-tool-rows: the grant through the real manager', () => {
       const snapshot = harnessB.manager.getSnapshot(id)!
       expect(snapshot.events.filter(event => event.type === 'tool_call').map(event => event.type === 'tool_call' && event.toolCallId)).toEqual(['a'])
       expect(policyGrants(snapshot.events)).toEqual([])
-      expect(observe(snapshot.events, 'a')).toEqual({ rows: 1, marked: [], standalone: 0 })
+      const transcript = mount(id)
+      attach(harnessB, id)
+      expect(transcript.read('a')).toEqual({ rows: 1, marked: [], standalone: 0 })
     } finally {
       closeDispatchers()
       dbB.close()
     }
   })
 
-  /** Attach through the real store, then page back with the store's own requests until `done`. */
+  /**
+   * Attach through the real store under one mounted transcript, then page
+   * back with the store's own requests until `done`, reading the same
+   * transcript after each page.
+   */
   function attachAndPage(harness: ManagerHarness, id: string, done: (events: ChatEvent[]) => boolean) {
-    const store = useChatStore.getState()
-    act(() => { store.snapshot({ ...harness.manager.getSnapshot(id)!, sessionId: id }) })
+    const transcript = mount(id)
+    attach(harness, id)
     const loaded = () => useChatStore.getState().sessions[id]!.events
-    const states = [observe(loaded(), 'a')]
+    const states = [transcript.read('a')]
     const pages: ChatEvent[][] = []
     while (!done(loaded())) {
       const request = useChatStore.getState().requestOlder(id)
@@ -161,7 +160,7 @@ describe('quiet-tool-rows: the grant through the real manager', () => {
       const page = harness.manager.getHistoryPage(id, request.beforeId)!
       pages.push(page.events)
       act(() => { useChatStore.getState().applyHistoryPage({ type: 'chat-history-page', sessionId: id, beforeId: request.beforeId, events: page.events, hasOlder: page.hasOlder }) })
-      states.push(observe(loaded(), 'a'))
+      states.push(transcript.read('a'))
     }
     return { states, pages, loaded: loaded() }
   }

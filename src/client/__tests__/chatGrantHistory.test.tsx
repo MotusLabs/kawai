@@ -1,15 +1,17 @@
 // Table G rows G11 and G14 of quiet-tool-rows (design D5, "The mark and the
 // loaded history"): the mark is a property of the client's loaded set. The
 // client store merges a snapshot with an earlier page or a live batch, and
-// the rendered transcript marks the call once both halves are loaded, in
-// either order. G14 cuts the history with the real `historyWindow`.
+// one transcript, mounted once and fed the store's events as ChatSurface
+// feeds it, marks the call once both halves are loaded, in either order: an
+// existing call keeps its one row and gains the mark. G14 cuts the history
+// with the real `historyWindow`.
 import { afterEach, describe, expect, test } from 'bun:test'
-import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
+import { act } from 'react-test-renderer'
 import type { ChatEvent } from '@shared/chat'
 import type { ServerMessage } from '@shared/types'
-import ChatMessages from '../components/chat/ChatMessages'
 import { useChatStore } from '../stores/chatStore'
 import { historyWindow } from '../../server/chat/historyWindow'
+import { mountTranscript } from './support/mountedTranscript'
 
 const SESSION = 'chat-grant-history'
 const AT = '2026-12-08T10:00:00.000Z'
@@ -46,54 +48,43 @@ const loadPage = (events: ChatEvent[], hasOlder = false) => {
   return request!.beforeId
 }
 
-const textOf = (node: ReactTestInstance): string =>
-  node.children.map(child => typeof child === 'string' ? child : textOf(child)).join('')
-const testIds = (root: ReactTestInstance, id: string) =>
-  root.findAll(node => typeof node.type === 'string' && node.props['data-testid'] === id)
-const rowsFor = (root: ReactTestInstance, toolCallId: string) =>
-  root.findAll(node => node.type === 'details' && node.props['data-anchor-id'] === `tool:${toolCallId}`)
+let view: ReturnType<typeof mountTranscript> | undefined
+/** The one transcript of SESSION, mounted before the first store change. */
+const mount = () => (view = mountTranscript(SESSION))
 
-/** Render the store's loaded events and read the mark state of call `a`. */
-const observe = () => {
-  const events = useChatStore.getState().sessions[SESSION]?.events ?? []
-  let renderer!: TestRenderer.ReactTestRenderer
-  act(() => { renderer = TestRenderer.create(<ChatMessages events={events} sessionId={SESSION} connected />) })
-  const rows = rowsFor(renderer.root, 'a')
-  const state = {
-    rows: rows.length,
-    marked: rows.flatMap(row => row.findAll(node => typeof node.type === 'string' && node.props['data-testid'] === 'tool-auto-approved')).map(textOf),
-    standalone: testIds(renderer.root, 'auto-approved').length,
-  }
-  act(() => renderer.unmount())
-  return state
-}
-
-afterEach(() => useChatStore.setState({ sessions: {}, closedAccountNotices: {} }))
+afterEach(() => {
+  view?.unmount()
+  view = undefined
+  useChatStore.setState({ sessions: {}, closedAccountNotices: {} })
+})
 
 describe('table G: the mark follows the loaded history (client store)', () => {
   // @covers: chat-sessions › Auto-approved activity is visible › Loading the missing half completes the mark
   test('G11 (a): a snapshot holds call a, then a page delivers its grant', () => {
+    const transcript = mount()
     act(() => { useChatStore.getState().snapshot(snapshotOf([call('a'), result('a')])) })
-    expect(observe()).toEqual({ rows: 1, marked: [], standalone: 0 })
+    expect(transcript.read('a')).toEqual({ rows: 1, marked: [], standalone: 0 })
     loadPage([turnStarted('t1'), grant('a')])
-    expect(observe()).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
+    expect(transcript.read('a')).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
   })
 
   // @covers: chat-sessions › Auto-approved activity is visible › Loading the missing half completes the mark
   // @covers: chat-sessions › Auto-approved activity is visible › A grant arriving before its call is still marked
   test('G11 (b): a snapshot holds the grant, then a page delivers call a', () => {
+    const transcript = mount()
     act(() => { useChatStore.getState().snapshot(snapshotOf([grant('a'), text(1)])) })
-    expect(observe()).toEqual({ rows: 0, marked: [], standalone: 0 })
+    expect(transcript.read('a')).toEqual({ rows: 0, marked: [], standalone: 0 })
     loadPage([turnStarted('t1'), call('a')])
-    expect(observe()).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
+    expect(transcript.read('a')).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
   })
 
   // @covers: chat-sessions › Auto-approved activity is visible › Loading the missing half completes the mark
   test('G11 (c): a snapshot holds call a, then a live batch delivers its grant', () => {
+    const transcript = mount()
     act(() => { useChatStore.getState().snapshot(snapshotOf([call('a', 4)], 4)) })
-    expect(observe()).toEqual({ rows: 1, marked: [], standalone: 0 })
+    expect(transcript.read('a')).toEqual({ rows: 1, marked: [], standalone: 0 })
     act(() => { useChatStore.getState().apply(SESSION, [grant('a', 5), result('a', 6)]) })
-    expect(observe()).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
+    expect(transcript.read('a')).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
   })
 
   // @covers: chat-sessions › Auto-approved activity is visible › A grant arriving before its call is still marked
@@ -103,13 +94,14 @@ describe('table G: the mark follows the loaded history (client store)', () => {
     expect(attach.events[0]!.id).toBe('call-a')
     expect(attach.events.map(event => event.id)).not.toContain('grant-a')
     expect(attach.hasOlder).toBe(true)
+    const transcript = mount()
     act(() => { useChatStore.getState().snapshot(snapshotOf(attach.events, 0, attach.startId ?? undefined)) })
-    expect(observe()).toEqual({ rows: 1, marked: [], standalone: 0 })
+    expect(transcript.read('a')).toEqual({ rows: 1, marked: [], standalone: 0 })
     const request = useChatStore.getState().requestOlder(SESSION)
     expect(request?.beforeId).toBe('call-a')
     const page = historyWindow(history, { beforeId: request!.beforeId })
     expect(page.events.map(event => event.id)).toContain('grant-a')
     act(() => { useChatStore.getState().applyHistoryPage(pageOf(request!.beforeId, page.events, page.hasOlder)) })
-    expect(observe()).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
+    expect(transcript.read('a')).toEqual({ rows: 1, marked: ['Auto-approved'], standalone: 0 })
   })
 })
