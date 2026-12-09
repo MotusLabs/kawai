@@ -79,29 +79,30 @@ async function runCopier(request: CopierRequest, home: string): Promise<Array<Re
 }
 
 describe('the compiled binary', () => {
-  for (const mode of ['delete', 'wal'] as const) {
-    test(`runs the copier role on a ${mode} database with an empty HOME, and the copy restores alone`, async () => {
-      const dir = path.join(root, `b1-${mode}`)
-      const { file, writer } = generated(dir, mode)
-      const home = path.join(dir, 'home')
-      fs.mkdirSync(home)
-      const partial = path.join(dir, 'backups', 'kawai-20260101T000000000Z-interval.db.partial')
-      const request = buildSupervisorRequest({ src: file, partial, expect: identity(file), mode, stagingMaxBytes: 1 << 30 }).copier
-      let lines
-      try { lines = await runCopier(request, home) } finally { writer.close() }
-      expect(lines.map(line => line.ev)).toEqual(['created', 'acquiring', 'locked', 'released', 'report'])
-      expect(lines.at(-1)).toMatchObject({ ev: 'report', ok: true, mode })
-      expect(fs.readdirSync(home)).toEqual([])
-      const alone = path.join(dir, 'restored', 'kawai.db')
-      fs.mkdirSync(path.dirname(alone))
-      fs.copyFileSync(partial, alone)
-      expect(integrityCheck(alone)).toBeNull()
-      const copy = new Database(alone, { readonly: true })
-      expect(copy.prepare('SELECT count(*) AS n FROM app_settings').get()).toEqual({ n: 20 })
-      copy.close()
-      expect(fs.readdirSync(path.dirname(alone))).toEqual(['kawai.db'])
-    }, 60_000)
+  async function copiesAlone(mode: JournalMode) {
+    const dir = path.join(root, `b1-${mode}`)
+    const { file, writer } = generated(dir, mode)
+    const home = path.join(dir, 'home')
+    fs.mkdirSync(home)
+    const partial = path.join(dir, 'backups', 'kawai-20260101T000000000Z-interval.db.partial')
+    const request = buildSupervisorRequest({ src: file, partial, expect: identity(file), mode, stagingMaxBytes: 1 << 30 }).copier
+    let lines
+    try { lines = await runCopier(request, home) } finally { writer.close() }
+    expect(lines.map(line => line.ev)).toEqual(['created', 'acquiring', 'locked', 'released', 'report'])
+    expect(lines.at(-1)).toMatchObject({ ev: 'report', ok: true, mode })
+    expect(fs.readdirSync(home)).toEqual([])
+    const alone = path.join(dir, 'restored', 'kawai.db')
+    fs.mkdirSync(path.dirname(alone))
+    fs.copyFileSync(partial, alone)
+    expect(integrityCheck(alone)).toBeNull()
+    const copy = new Database(alone, { readonly: true })
+    expect(copy.prepare('SELECT count(*) AS n FROM app_settings').get()).toEqual({ n: 20 })
+    copy.close()
+    expect(fs.readdirSync(path.dirname(alone))).toEqual(['kawai.db'])
   }
+
+  test('runs the copier role on a delete database with an empty HOME, and the copy restores alone', () => copiesAlone('delete'), 60_000)
+  test('runs the copier role on a wal database with an empty HOME, and the copy restores alone', () => copiesAlone('wal'), 60_000)
 
   test('runs the supervisor role, which starts its copier from the same binary and kills it when it stops under the lock', async () => {
     const dir = path.join(root, 'b2')

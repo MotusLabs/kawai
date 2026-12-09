@@ -50,23 +50,24 @@ describe('the serving connection refuses before any spawn', () => {
 
   // Bun's SQLite refuses `journal_mode = off` (it stays `delete`), so for `off`
   // the serving connection's answer to the mode query is stubbed.
-  for (const mode of ['memory', 'off']) {
-    test(`when the journal mode is ${mode}, with stage mode and no supervisor`, async () => {
-      const live = fx.session()
-      setting(live.db, 'unsupported-mode')
-      if (mode === 'memory') live.db.exec('PRAGMA journal_mode = memory')
-      const realQuery = live.db.query.bind(live.db)
-      const query = spyOn(live.db, 'query').mockImplementation(((sql: string) => sql === 'PRAGMA journal_mode' && mode === 'off'
-        ? { get: () => ({ journal_mode: 'off' }) }
-        : realQuery(sql)) as never)
-      const tap = tapLines()
-      let outcome
-      try { outcome = await quietly(() => live.backups!.snapshot('interval')) } finally { tap.restore(); query.mockRestore() }
-      expect(outcome).toEqual({ ok: false, reason: 'interval', path: null, error: `mode: journal mode ${mode} is not supported by interval backups` })
-      expect(tap.lines).toEqual([])
-      expect(intervals()).toEqual([])
-    }, 30_000)
+  async function refusesMode(mode: 'memory' | 'off') {
+    const live = fx.session()
+    setting(live.db, 'unsupported-mode')
+    if (mode === 'memory') live.db.exec('PRAGMA journal_mode = memory')
+    const realQuery = live.db.query.bind(live.db)
+    const query = spyOn(live.db, 'query').mockImplementation(((sql: string) => sql === 'PRAGMA journal_mode' && mode === 'off'
+      ? { get: () => ({ journal_mode: 'off' }) }
+      : realQuery(sql)) as never)
+    const tap = tapLines()
+    let outcome
+    try { outcome = await quietly(() => live.backups!.snapshot('interval')) } finally { tap.restore(); query.mockRestore() }
+    expect(outcome).toEqual({ ok: false, reason: 'interval', path: null, error: `mode: journal mode ${mode} is not supported by interval backups` })
+    expect(tap.lines).toEqual([])
+    expect(intervals()).toEqual([])
   }
+
+  test('when the journal mode is memory, with stage mode and no supervisor', () => refusesMode('memory'), 30_000)
+  test('when the journal mode is off, with stage mode and no supervisor', () => refusesMode('off'), 30_000)
 })
 
 // @covers: database-safety › Backups are online, verified, and never fail a live commit › The database file is replaced at its path
