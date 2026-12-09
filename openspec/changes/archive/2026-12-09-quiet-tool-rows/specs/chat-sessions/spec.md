@@ -123,12 +123,11 @@ the entry is expanded, never over the WebSocket. Stored history, search, and the
 ### Requirement: Large tool call inputs are elided from delivered events
 Every tool call delivered in a snapshot, a history page, or live chat events
 whose input serializes to more than 2,048 UTF-8 bytes SHALL be delivered
-without its input, with `inputElided` giving the full input's serialized
-UTF-8 size and the handle derived from the full input, cut to at most 256
-serialized bytes on a character boundary. The handle SHALL be the only part
-of such an input that is delivered. A smaller input SHALL be delivered
-whole. Approval requests SHALL never be elided. Stored history and the agent
-SHALL keep the full input.
+without its input except its handle, derived from the full input and cut to
+at most 256 serialized bytes on a character boundary, with `inputElided`
+giving the full input's serialized UTF-8 size. A smaller input SHALL be
+delivered whole. Approval requests SHALL never be elided. Stored history and
+the agent SHALL keep the full input.
 
 #### Scenario: A large input keeps its header
 - **WHEN** a client attaches to a chat holding a tool call whose input has a 12-byte `command` and a 10,000-character `content`

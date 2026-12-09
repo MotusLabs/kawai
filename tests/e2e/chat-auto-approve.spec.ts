@@ -2,8 +2,10 @@
 // the header toggle switches the policy live, a pending approval resolves
 // when auto turns on, later tool uses run without cards, questions still
 // ask under auto, a second tab sees the switch, and the archived read-only
-// view hides the control.
-import { expect, test, type Page } from '@playwright/test'
+// view hides the control. A grant names its tool call, so the mark is the
+// first line of the expanded tool entry and no "Auto-approved" row is drawn
+// (quiet-tool-rows D5, tasks 4.4).
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { killChat, archiveChat } from './support/chatHeader'
 
 // Serial: the app selects every newly created session on every client
@@ -31,6 +33,20 @@ async function send(page: Page, text: string) {
 
 const toggle = (page: Page) => page.getByTestId('chat-approval-policy')
 const transcript = (page: Page) => page.getByTestId('chat-transcript')
+/** The plain tool entries (a call drawn as one row per tool use). */
+const toolEntries = (page: Page) => transcript(page).locator('details[data-anchor-id^="tool:"]')
+
+/** Expand a tool entry and read its mark: the body's first line, never the summary. */
+async function expectAutoApproved(entry: Locator) {
+  await expect(entry.locator('summary')).toContainText('Bash')
+  await expect(entry.locator('summary')).not.toContainText('Auto-approved')
+  await expect(entry.getByTestId('tool-auto-approved')).toBeHidden()
+  await entry.locator('summary').click()
+  const mark = entry.getByTestId('tool-auto-approved')
+  await expect(mark).toBeVisible()
+  await expect(mark).toHaveText('Auto-approved')
+  await expect(entry.locator(':scope > :nth-child(2)')).toHaveAttribute('data-testid', 'tool-auto-approved')
+}
 
 test('switching to auto resolves a pending approval and skips later cards', async ({ page }, info) => {
   await createChat(page, 'auto-policy')
@@ -41,20 +57,25 @@ test('switching to auto resolves a pending approval and skips later cards', asyn
   await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeVisible()
   await page.screenshot({ path: info.outputPath('1-manual-approval-card.png') })
 
-  // Flip the switch: the card resolves, the notice and auto-approved mark
-  // appear, and the fixture's tool use proceeds ("Request accepted.").
+  // Flip the switch: the card resolves, the notice appears, and the
+  // fixture's tool use proceeds ("Request accepted."). The grant names its
+  // call: the tool entry carries the mark and no auto-approved row appears.
   await toggle(page).click()
   await expect(toggle(page)).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0)
   await expect(transcript(page)).toContainText('Auto-approve on')
-  await expect(transcript(page)).toContainText('Auto-approved Bash')
   await expect(transcript(page)).toContainText('Request accepted.')
+  await expect(toolEntries(page)).toHaveCount(1)
+  await expectAutoApproved(toolEntries(page).first())
+  await expect(page.getByTestId('auto-approved')).toHaveCount(0)
 
-  // The next tool use never shows a card.
+  // The next tool use never shows a card and is marked the same way.
   await send(page, 'approval')
-  await expect(transcript(page)).toContainText('Request accepted.')
+  await expect(transcript(page).getByText('Request accepted.')).toHaveCount(2)
   await expect(page.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0)
-  await expect(transcript(page).getByText('Auto-approved Bash')).toHaveCount(2)
+  await expect(toolEntries(page)).toHaveCount(2)
+  await expectAutoApproved(toolEntries(page).nth(1))
+  await expect(page.getByTestId('auto-approved')).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('2-auto-no-cards.png') })
 
   await killChat(page)

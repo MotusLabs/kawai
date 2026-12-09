@@ -11,7 +11,8 @@ import type { AgentType } from '@shared/types'
 import { chatDayKey, chatDayLabel } from '../../utils/chatTimeFormat'
 
 type ToolResult = Extract<ChatEvent, { type: 'tool_result' }>
-export type TranscriptEntry = { event: ChatEvent; result?: ToolResult }
+/** `autoApproved`: a policy grant named this call (quiet-tool-rows D5). */
+export type TranscriptEntry = { event: ChatEvent; result?: ToolResult; autoApproved?: boolean }
 
 export interface RowLayout {
   /** Author key of a message row (`user`, `agent`, `peer:<id>`); null for asides. */
@@ -24,11 +25,22 @@ export interface RowLayout {
   dayBreak: string | null
 }
 
-/** Attach later results to the earlier call while preserving transcript order. */
+/**
+ * Attach later results to the earlier call while preserving transcript order.
+ * A policy grant that names its call draws no row: it marks that call
+ * `autoApproved` wherever the two sit in the loaded events, before or after
+ * (quiet-tool-rows D5), and marks nothing while its call is not loaded. A
+ * grant with no id keeps its own row.
+ */
 export function toolEntries(events: ChatEvent[]): TranscriptEntry[] {
   const entries: TranscriptEntry[] = []
   const calls = new Map<string, TranscriptEntry>()
+  const granted = new Set<string>()
   for (const event of events) {
+    if (isNamedPolicyGrant(event)) {
+      granted.add(event.toolCallId)
+      continue
+    }
     if (event.type === 'tool_result') {
       const call = calls.get(event.toolCallId)
       if (call) {
@@ -40,7 +52,15 @@ export function toolEntries(events: ChatEvent[]): TranscriptEntry[] {
     entries.push(entry)
     if (event.type === 'tool_call') calls.set(event.toolCallId, entry)
   }
+  for (const id of granted) {
+    const call = calls.get(id)
+    if (call) call.autoApproved = true
+  }
   return entries
+}
+
+function isNamedPolicyGrant(event: ChatEvent): event is Extract<ChatEvent, { type: 'request_resolved' }> & { toolCallId: string } {
+  return event.type === 'request_resolved' && event.decidedBy === 'policy' && typeof event.toolCallId === 'string' && event.toolCallId !== ''
 }
 
 /**

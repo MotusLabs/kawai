@@ -88,3 +88,21 @@ None.
   history, search, and what the agent receives are unchanged. A policy
   grant's mark lives as long as today's "Auto-approved" row: while the
   server holds the session's live events, and not after a restart.
+
+## Archive record
+
+Archived on 2026-12-09 with its implementation, after `bounded-chat-snapshot`'s
+archive landed on master. This change supersedes `fast-chat-switching`'s
+65,536-byte prefix behaviour (design D8): an over-limit output is delivered
+empty and an expanded entry shows its whole body or none of it, never a kept
+preview. The scenarios "A large result opens as a preview" and "Non-ASCII
+output is cut on a character boundary" left the main spec with this archive.
+Nothing here edits `fast-chat-switching`'s delta, which stays under its
+owner's hold.
+
+At archive, the requirement text of "Large tool call inputs are elided from
+delivered events" was reworded, with the same meaning, from 547 to 484
+characters, so that `openspec validate --specs --strict` passes its
+500-character limit. The Team Lead approved the wording. The reword is
+identical in this delta and in the main spec, and the scenarios are
+unchanged.

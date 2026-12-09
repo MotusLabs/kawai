@@ -9,8 +9,8 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ChatQueryFactory } from '../../chat/provider/claudeDriverTypes'
 import type { TerminalProxyOptions } from '../../terminal'
 import {
-  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_SIZE, BURST_TEXT, burstInput, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT, INPUT_CHAT,
-  LIVE_CHAT, LONG_INPUT, MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, WORKSPACE_CHAT,
+  APPROVAL_INPUT, ARCHIVED_CHAT, BURST_INPUT, BURST_OUTPUT, BURST_SIZE, BURST_TEXT, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, INPUT_CHAT,
+  LIVE_CHAT, LONG_INPUT, MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, T12_CHAT, T2_OUTPUT, WORKSPACE_CHAT,
 } from './boundedChatFixtures'
 
 const root = process.argv[2]
@@ -42,6 +42,7 @@ seed(BUSY_CHAT, 'Busy fixture', 'busy-fixture', true)
 seed(COLD_CWD_CHAT, 'Cold cwd fixture', 'cold-cwd-fixture', true)
 seed(PAIRED_CHAT, 'Cross-turn pair fixture', 'paired-fixture', true)
 seed(INPUT_CHAT, 'Tool input fixture', 'input-fixture', true)
+seed(T12_CHAT, 'Route fixture', 't12-fixture', true)
 writeFileSync(path.join(transcripts, 'archive-fixture.jsonl'), REPLAY_OUTPUTS.flatMap((output, index) => [
   { type: 'user', uuid: `prompt-${index}`, timestamp: now, message: { role: 'user', content: 'fixture prompt' } },
   { type: 'assistant', uuid: `call-${index}`, timestamp: now, message: {
@@ -111,6 +112,14 @@ writeFileSync(path.join(transcripts, 'input-fixture.jsonl'), [
   assistantCall('approval-call', 'approval-write', 'Write', APPROVAL_INPUT),
   { type: 'user', uuid: 'prompt-c', timestamp: now, message: { role: 'user', content: 'turn c' } },
 ].map(event => JSON.stringify(event)).join('\n') + '\n')
+// T12: one stored Write pair, withheld on attach and served whole over the route.
+writeFileSync(path.join(transcripts, 't12-fixture.jsonl'), [
+  { type: 'user', uuid: 't12-prompt', timestamp: now, message: { role: 'user', content: 'route fixture' } },
+  assistantCall('t12-call', 't12-write', 'Write', BURST_INPUT),
+  { type: 'user', uuid: 't12-result', timestamp: now, message: {
+    role: 'user', content: [{ type: 'tool_result', tool_use_id: 't12-write', content: T2_OUTPUT }],
+  } },
+].map(event => JSON.stringify(event)).join('\n') + '\n')
 db.close()
 
 const query: ChatQueryFactory = ({ prompt, options, wire }) => {
@@ -131,16 +140,16 @@ const query: ChatQueryFactory = ({ prompt, options, wire }) => {
       const text = Array.isArray(sent) ? sent.map(block => 'text' in block ? block.text : '').join('') : sent
       assert(text === 'large fixture burst' || text === 'search fixture tail')
       const burst = text === 'large fixture burst'
-      for (let i = 0; i < (burst ? BURST_SIZE : 1); i++) {
-        const toolCallId = burst ? `live-read-${i}` : 'search-read'
+      // The burst's pairs; the search turn has one Read.
+      const pairs = burst
+        ? Array.from({ length: BURST_SIZE }, (_, i) => ({ id: `live-write-${i}`, name: 'Write', input: BURST_INPUT, output: BURST_OUTPUT }))
+        : [{ id: 'search-read', name: 'Read', input: { item: 0 }, output: 'x'.repeat(70_000) + SEARCH_TAIL }]
+      for (const [i, pair] of pairs.entries()) {
         yield emit({ type: 'assistant', message: {
-          id: `assistant-${i}`, content: [{ type: 'tool_use', id: toolCallId, name: 'Read', input: burst ? burstInput(i) : { item: i } }],
+          id: `assistant-${i}`, content: [{ type: 'tool_use', id: pair.id, name: pair.name, input: pair.input }],
         } })
         yield emit({ type: 'user', message: {
-          role: 'user', content: [{
-            type: 'tool_result', tool_use_id: toolCallId,
-            content: burst ? ESCAPED_OUTPUT : 'x'.repeat(70_000) + SEARCH_TAIL,
-          }],
+          role: 'user', content: [{ type: 'tool_result', tool_use_id: pair.id, content: pair.output }],
         } })
         if (burst && i === BURST_SIZE / 2 - 1) {
           yield emit({ type: 'assistant', message: { id: 'assistant-text', content: [{ type: 'text', text: BURST_TEXT }] } })

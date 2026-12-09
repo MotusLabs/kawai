@@ -443,7 +443,7 @@ class ClaudeChatDriver implements ChatAgentDriver {
         this.deadlines.clear(event.requestId)
         if (how === 'silent') break
         if (card && (event.outcome === 'denied' || event.outcome === 'cancelled')) auditDeniedCard(this.options.outbound, card, { spawnId: this.spawnId, cwd: this.projectPath, interrupted: event.outcome === 'cancelled' })
-        this.emit(resolvedDraft(event, how === 'policy', card?.tool, deadline?.answers), event.at)
+        this.emit(resolvedDraft(event, how === 'policy', card, deadline?.answers), event.at)
         break
       }
       case 'user_message': {

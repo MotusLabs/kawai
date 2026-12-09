@@ -24,7 +24,7 @@ import { AsideRow, DaySeparator, MessageRow, rowSpacing } from './ChatRow'
 import ChatTaskRow from './ChatTaskRow'
 import ChatWorkerRow from './ChatWorkerRow'
 import ParticipantName from './ParticipantName'
-import { toolCallDetail } from './toolCallLabel'
+import { deliveredCallDetail, toolCallDetail } from './toolCallLabel'
 import { timeoutAnswerLabels } from './autoAnswerLabels'
 import { isVisibleEntry, layoutRows, toolEntries } from './transcriptLayout'
 import { chatDayKey } from '../../utils/chatTimeFormat'
@@ -38,9 +38,8 @@ type ToolResult = Extract<ChatEvent, { type: 'tool_result' }>
  * The chevron and label share one line (see `.chat-summary`); only the detail
  * ellipsizes, with the full value on hover.
  */
-function SummaryLabel({ label, detail, failed = false, shortenedBytes, inputShortenedBytes, missingCall }: {
-  label: string; detail: string | null; failed?: boolean; shortenedBytes?: number
-  inputShortenedBytes?: number; missingCall?: boolean
+function SummaryLabel({ label, detail, failed = false, missingCall }: {
+  label: string; detail: string | null; failed?: boolean; missingCall?: boolean
 }) {
   return <summary className="chat-summary">
     <span className="shrink-0">{label}</span>
@@ -51,12 +50,6 @@ function SummaryLabel({ label, detail, failed = false, shortenedBytes, inputShor
     </>}
     {failed && <span className="shrink-0 text-chat-danger" aria-label="Tool failed">✗</span>}
     {missingCall && <span className="ml-2 text-muted">Call not loaded</span>}
-    {inputShortenedBytes !== undefined && <span className="ml-2 text-muted">
-      Input shortened — {Math.ceil(inputShortenedBytes / 1024)} KB total
-    </span>}
-    {shortenedBytes !== undefined && <span className="ml-2 text-muted">
-      Output shortened — {Math.ceil(shortenedBytes / 1024)} KB total
-    </span>}
   </summary>
 }
 
@@ -163,7 +156,7 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
           : <p className="py-1 text-chat-meta text-muted" data-testid="chat-history-start">Beginning of conversation</p>}
       </div>
     )}
-    {entries.map(({ event, result }, index) => {
+    {entries.map(({ event, result, autoApproved }, index) => {
       if (!isVisibleEntry({ event })) return null
       const layout = layouts[index]!
       const spacing = rowSpacing(index === firstVisibleIndex, layout.turnStart, layout.authorStart)
@@ -176,34 +169,32 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
             role={row.role} anchorId={event.id} bodyClassName={row.bodyClassName} copyText={row.copyText}>{row.body}</MessageRow>
         </Fragment>
       }
-      const node = aside(event, result)
+      const node = aside(event, result, autoApproved === true)
       return node === null ? null : <AsideRow key={key} spacing={spacing}>{node}</AsideRow>
     })}
   </div>
 
   /** An aside row's content (tools, notices, turn lines); null draws nothing. */
-  function aside(event: ChatEvent, result: ToolResult | undefined): ReactNode {
+  function aside(event: ChatEvent, result: ToolResult | undefined, autoApproved: boolean): ReactNode {
     switch (event.type) {
       case 'tool_call': {
-        const detail = toolCallDetail(event.tool, event.input, projectPath)
+        const detail = deliveredCallDetail(event, projectPath)
         const card = <ToolResultCard key={JSON.stringify([sessionId, event.id])}
           anchor={`tool:${event.toolCallId}`} sessionId={sessionId} call={event} result={result}
-          className="border-l-2 border-border px-3 text-chat-meta text-secondary"
-          summary={<SummaryLabel label={event.tool} detail={detail} failed={result?.isError}
-            inputShortenedBytes={event.inputElided?.totalBytes}
-            shortenedBytes={result?.outputElided?.totalBytes} />} />
+          autoApproved={autoApproved} className="border-l-2 border-border px-3 text-chat-meta text-secondary"
+          summary={<SummaryLabel label={event.tool} detail={detail} failed={result?.isError} />} />
         if (sessionId === undefined || (event.tool !== 'Agent' && event.tool !== 'Task')) {
           // A backgrounded Bash or Monitor joins the task roster by its call
           // id (background tasks D2); everything else stays the plain card.
           if (sessionId !== undefined && (event.tool === 'Bash' || event.tool === 'Monitor')) {
             return <ChatTaskRow key={`tool:${event.toolCallId}`} sessionId={sessionId}
-              toolCallId={event.toolCallId} tool={event.tool} fallback={card}
+              toolCallId={event.toolCallId} tool={event.tool} fallback={card} autoApproved={autoApproved}
               sendMessage={sendMessage} connected={connected} archived={archived} />
           }
           return card
         }
         return <ChatWorkerRow key={`tool:${event.toolCallId}`} sessionId={sessionId}
-          workerId={event.toolCallId} tool={event.tool} fallback={card}
+          workerId={event.toolCallId} tool={event.tool} fallback={card} autoApproved={autoApproved}
           renderBody={body => <ChatMessages events={body} projectPath={projectPath} agentLabel={agentLabel}
             sessions={sessions} directory={directory} onOpenParticipant={onOpenParticipant} />}
           sendMessage={sendMessage} connected={connected} />
@@ -213,7 +204,7 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
           anchor={`tool:${event.toolCallId}`} sessionId={sessionId} result={event}
           className="px-3 text-chat-meta text-secondary"
           summary={<SummaryLabel label="Tool result" detail={null} failed={event.isError}
-            missingCall={sessionId !== undefined} shortenedBytes={event.outputElided?.totalBytes} />} />
+            missingCall={sessionId !== undefined} />} />
       }
       case 'approval_request':
         // The searchable approval entry (tool plus input, chat-session-search
@@ -251,7 +242,9 @@ function ChatMessagesView({ events, projectPath, sessionId, sendMessage, connect
       case 'turn_interrupted': return <p key={event.id} className="text-chat-meta text-secondary">Turn stopped</p>
       case 'request_resolved': {
         // Who decided: policy grants, the auto-answer deadline, and the
-        // user's own calls each render apart (question-auto-answer D6).
+        // user's own calls each render apart (question-auto-answer D6). A
+        // policy grant that names its call never reaches here: toolEntries
+        // folds it into that call's mark (quiet-tool-rows D5).
         if (event.decidedBy === 'policy') {
           return <p key={event.id} className="text-chat-meta text-secondary" data-testid="auto-approved">
             Auto-approved {event.tool ?? 'tool'}
