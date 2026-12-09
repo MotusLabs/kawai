@@ -45,6 +45,20 @@ export { integrityCheck }
 
 export const BACKUP_INTERVAL_MS = 60 * 60 * 1000
 
+/** Fixture-only cadence for the compiled-server witness (background-interval-backups D9). */
+export const FIXTURE_INTERVAL_ENV = 'KAWAI_DB_BACKUP_FIXTURE_INTERVAL_MS'
+
+/**
+ * The interval a test fixture asks for: a whole number of milliseconds from
+ * 1,000 to 600,000, else undefined (the hourly default). Not an operator setting.
+ */
+export function fixtureBackupIntervalMs(env: Record<string, string | undefined>): number | undefined {
+  const raw = env[FIXTURE_INTERVAL_ENV]
+  if (raw === undefined || !/^[0-9]+$/.test(raw)) return undefined
+  const ms = Number(raw)
+  return ms >= 1_000 && ms <= 600_000 ? ms : undefined
+}
+
 export type BackupOutcome =
   | { ok: true; reason: BackupReason; path: string; bytes: number; changes: number }
   | { ok: false; reason: BackupReason; path: string | null; error: string }

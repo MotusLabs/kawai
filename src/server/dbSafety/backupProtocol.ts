@@ -27,9 +27,14 @@ const JOURNAL_MODES: readonly string[] = ['delete', 'truncate', 'persist', 'wal'
 
 export interface FileIdentity { dev: string; ino: string }
 
-/** Test-only pauses (design, oracles F2, L1, L2, L8). The request builder never sets one. */
-export type CopierStall = 'before-acquire' | 'after-acquire' | 'stop-after-lock' | 'last-read'
-const COPIER_STALLS: readonly string[] = ['before-acquire', 'after-acquire', 'stop-after-lock', 'last-read']
+/**
+ * Test-only pauses (design, oracles F2, C4, L1, L2, L8). The request builder
+ * never sets one. `pause-before-acquire` waits `PAUSE_BEFORE_ACQUIRE_MS` after
+ * `armed`, inside the kill bound, so a test can replace the path before the lock.
+ */
+export type CopierStall = 'before-acquire' | 'pause-before-acquire' | 'after-acquire' | 'stop-after-lock' | 'last-read'
+const COPIER_STALLS: readonly string[] = ['before-acquire', 'pause-before-acquire', 'after-acquire', 'stop-after-lock', 'last-read']
+export const PAUSE_BEFORE_ACQUIRE_MS = 1_000
 /** Test-only supervisor faults (oracles L9, L10). */
 export type SupervisorStall = 'withhold-armed' | 'exit-before-reap'
 const SUPERVISOR_STALLS: readonly string[] = ['withhold-armed', 'exit-before-reap']

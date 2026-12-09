@@ -15,6 +15,7 @@ import {
   parseSupervisorRequest,
   supervisorKillMs,
 } from '../dbSafety/backupProtocol'
+import { FIXTURE_INTERVAL_ENV, fixtureBackupIntervalMs } from '../dbSafety/backups'
 
 const src = '/data/kawai.db'
 const partial = '/data/backups/kawai-20260101T000000000Z-interval.db.partial'
@@ -159,5 +160,23 @@ describe('the line collector', () => {
     expect(collector.push(bytes.encode('x'.repeat(32)))).toEqual([])
     expect(collector.overflow).toBe(true)
     expect(new LineCollector().push(new Uint8Array(MAX_STREAM_BYTES + 1))).toEqual([])
+  })
+})
+
+describe('the fixture-only interval cadence (D9)', () => {
+  test('accepts whole milliseconds from 1,000 to 600,000 and ignores anything else', () => {
+    const at = (value: string | undefined) => fixtureBackupIntervalMs({ [FIXTURE_INTERVAL_ENV]: value })
+    expect(fixtureBackupIntervalMs({})).toBeUndefined()
+    expect(at('1000')).toBe(1_000)
+    expect(at('2000')).toBe(2_000)
+    expect(at('600000')).toBe(600_000)
+    for (const ignored of ['999', '600001', '0', '-2000', '2000.5', '2e3', ' 2000', '2000ms', '', '0x7d0']) {
+      expect(at(ignored)).toBeUndefined()
+    }
+  })
+
+  test('the pause stall is a known copier stall, and the builder still sets none', () => {
+    expect(parseCopierRequest(JSON.stringify({ ...built.copier, stall: 'pause-before-acquire' }))).not.toBeNull()
+    expect('stall' in built.copier).toBe(false)
   })
 })

@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import { Database } from 'bun:sqlite'
 import {
   ARM_WAIT_MS,
+  PAUSE_BEFORE_ACQUIRE_MS,
   parseCopierRequest,
   type CopierLine,
   type CopierRequest,
@@ -120,7 +121,7 @@ async function copyRollback(request: CopierRequest, lines: StdinLines): Promise<
   let db: Database | null = null
   try {
     await waitForArmed(lines)
-    if (request.stall === 'before-acquire') await new Promise(() => {})
+    await stallBeforeAcquire(request)
     db = acquire(request)
     if (request.stall === 'after-acquire') Bun.sleepSync(60_000)
     emit({ ev: 'locked' })
@@ -170,7 +171,7 @@ function readAll(fd: number, image: Buffer, stallLast: boolean): Promise<'done'>
 /** WAL mode (step 4): one read transaction never blocks commits; serialize inside it. */
 async function copyWal(request: CopierRequest, lines: StdinLines): Promise<{ image: Buffer; holdMs: number; retries: number }> {
   await waitForArmed(lines)
-  if (request.stall === 'before-acquire') await new Promise(() => {})
+  await stallBeforeAcquire(request)
   const db = acquire(request)
   try {
     if (request.stall === 'after-acquire') Bun.sleepSync(60_000)
@@ -209,6 +210,13 @@ async function waitForArmed(lines: StdinLines): Promise<void> {
   emit({ ev: 'acquiring' })
   const line = await lines.next(ARM_WAIT_MS)
   if (line !== 'armed') throw new StageError('supervisor', 'the supervisor did not arm the lock bound')
+}
+
+/** Test-only waits after `armed`, before any SQLite call (oracles F2, L4, C4). */
+async function stallBeforeAcquire(request: CopierRequest): Promise<void> {
+  // The open stdin reader keeps the process alive while it waits.
+  if (request.stall === 'before-acquire') await new Promise(() => {})
+  if (request.stall === 'pause-before-acquire') await Bun.sleep(PAUSE_BEFORE_ACQUIRE_MS)
 }
 
 /** Step 5: the image is one whole SQLite file. */

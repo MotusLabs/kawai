@@ -22,6 +22,7 @@ import { checkPortAvailable, ensureManagedSessionAtStartup } from './startupPref
 import { initDatabase, resolveDataDir } from './db'
 import { currentDataHome, type DataHome } from './dbSafety/dataHomeResolve'
 import { DatabaseStartupError } from './dbSafety/migrations'
+import { fixtureBackupIntervalMs } from './dbSafety/backups'
 import { SessionManager } from './SessionManager'
 import { SessionRegistry } from './SessionRegistry'
 import { SessionRefreshWorkerClient } from './sessionRefreshWorkerClient'
@@ -88,8 +89,9 @@ export function startServer(): void {
   // 2. Storage, persisted settings, and the tmux session manager.
   const app = new Hono()
   const db = openDatabaseOrExit()
-  // Hourly online backups while the database changes (execution-safety-recovery D15).
-  db.backups?.start()
+  // Hourly online backups while the database changes (execution-safety-recovery D15);
+  // a test fixture may shorten the cadence (background-interval-backups D9).
+  db.backups?.start(fixtureBackupIntervalMs(process.env))
 
   // Persisted settings: mouse mode and history max age seed runtime state;
   // prefer-window-name and terminal colors fold into config (see routes/settings).
