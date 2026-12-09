@@ -17,6 +17,7 @@ import { initDatabase, type SessionDatabase } from '../db'
 import { logger } from '../logger'
 import { DatabaseBackups, integrityCheck } from '../dbSafety/backups'
 import type { SupervisorRequest } from '../dbSafety/backupProtocol'
+import { tapLines } from './helpers/intervalBackupFixture'
 
 let dir: string
 let dbPath: string
@@ -182,6 +183,7 @@ test('a copier that stalls after taking the read lock and before reporting it is
   const backups = new DatabaseBackups({ db: live.db, dbPath, testRequest: smallBudgets('after-acquire') })
   live.db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('before-stall', 'v')
   const errorLog = spyOn(logger, 'error').mockImplementation(() => {})
+  const tap = tapLines()
   try {
     const outcome = backups.snapshot('interval')
     const lockSeen = await waitForReadLock(dbPath)
@@ -194,7 +196,19 @@ test('a copier that stalls after taking the read lock and before reporting it is
     expect(lockSeen).toBeGreaterThan(0)
     expect(settled).toMatchObject({ ok: false, reason: 'interval' })
     expect(settled.ok === false && settled.error).toMatch(/^report: copier killed by the supervisor \(lock\), exit SIGKILL$/)
+    // The stall is before the notification: the copier never said `locked`,
+    // and the supervisor's bound, armed before the first SQLite call, killed it.
+    expect(tap.find('copier', 'locked')).toBeNull()
+    const armed = tap.find('supervisor', 'armed')!
+    const killed = tap.find('supervisor', 'supervisor-killed')!
+    const exit = tap.find('supervisor', 'copier-exit')!
+    expect(killed.line.phase).toBe('lock')
+    expect(killed.at - armed.at).toBeGreaterThanOrEqual(1_200 - 50)
+    expect(killed.at - armed.at).toBeLessThan(1_200 + 1_000)
+    expect(exit.line).toMatchObject({ code: null, signal: 'SIGKILL' })
+    expect(exit.at).toBeGreaterThanOrEqual(killed.at)
   } finally {
+    tap.restore()
     errorLog.mockRestore()
   }
   expect(live.db.prepare("SELECT value FROM app_settings WHERE key = 'serving-commit'").get()).toEqual({ value: 'v' })

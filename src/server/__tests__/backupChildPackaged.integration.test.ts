@@ -177,8 +177,11 @@ describe.skipIf(!serverRunnable)('the compiled server', () => {
       })
       expect(put.status).toBe(200)
       const backup = await waitForBackup(logFile, (file: string) => settingOf(file, 'inactive_max_age_hours') === '37', 30_000)
-      expect(backup.copierPid).not.toBe(server.pid)
-      expect(backup.supervisorPid).not.toBe(server.pid)
+      // Both children ran: real pids, distinct from each other and from the server
+      // (the synchronous path logs neither).
+      expect(Number.isInteger(backup.copierPid) && backup.copierPid! > 0).toBe(true)
+      expect(Number.isInteger(backup.supervisorPid) && backup.supervisorPid! > 0).toBe(true)
+      expect(new Set([backup.copierPid, backup.supervisorPid, server.pid]).size).toBe(3)
       const alone = path.join(root, 'b3', 'restored', 'kawai.db')
       fs.mkdirSync(path.dirname(alone))
       fs.copyFileSync(backup.path, alone)

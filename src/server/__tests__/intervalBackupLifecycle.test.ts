@@ -3,8 +3,9 @@
 // slot clears only once the supervisor has reported the copier's exit and has
 // exited itself; a server killed outright leaves its children to their parent
 // polls and only a `.partial` behind; a missing executable fails at spawn; and
-// a supervisor that exits without proving the copier reaped keeps the slot
-// until a restart. The startup backup stays synchronous and spawns nothing.
+// a supervisor that exits without proving the copier reaped, or is killed
+// while its copier waits, keeps the slot until a restart. The startup backup
+// stays synchronous, checks its copy before returning, and spawns nothing.
 import { expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -13,7 +14,8 @@ import { initDatabase } from '../db'
 import { logger } from '../logger'
 import { DatabaseBackups, integrityCheck } from '../dbSafety/backups'
 import { backupFileName, formatStamp } from '../dbSafety/backupFiles'
-import { setting, tapLines, testRequest, useIntervalFixture, waitFor } from './helpers/intervalBackupFixture'
+import { CHILD_ROLE_ENV } from '../dbSafety/backupProtocol'
+import { corruptIndexPage, seedIndexedTable, setting, settingIn, tapLines, testRequest, useIntervalFixture, waitFor } from './helpers/intervalBackupFixture'
 
 const fx = useIntervalFixture()
 const SRC = path.resolve(import.meta.dir, '..')
@@ -200,3 +202,93 @@ test('the startup backup is written and checked before initDatabase returns, and
   expect(startup).toHaveLength(1)
   expect(integrityCheck(path.join(fx.backupsDir, startup[0]!))).toBeNull()
 })
+
+test('a startup copy of a database with a corrupted index page fails its check before initDatabase returns, and spawns no process', () => {
+  initDatabase({ path: fx.dbPath }).close()
+  const seeded = new Database(fx.dbPath)
+  try {
+    seedIndexedTable(seeded)
+    corruptIndexPage(seeded, fx.dbPath, 'p2_k')
+  } finally {
+    seeded.close()
+  }
+  const before = fs.readdirSync(fx.backupsDir).filter(name => name.endsWith('-startup.db'))
+  const failed: Array<Record<string, unknown>> = []
+  const error = spyOn(logger, 'error').mockImplementation((event: string, fields?: Record<string, unknown>) => {
+    if (event === 'db_backup_failed') failed.push(fields ?? {})
+  })
+  const spawn = spyOn(Bun, 'spawn')
+  const spawnSync = spyOn(Bun, 'spawnSync')
+  let calls: number
+  try {
+    initDatabase({ path: fx.dbPath }).close()
+    calls = spawn.mock.calls.length + spawnSync.mock.calls.length
+  } finally {
+    spawn.mockRestore()
+    spawnSync.mockRestore()
+    error.mockRestore()
+  }
+  expect(calls).toBe(0)
+  // Recorded during the call: the check ran in the startup path, before initDatabase returned.
+  expect(failed).toHaveLength(1)
+  expect(failed[0]!.reason).toBe('startup')
+  expect(String(failed[0]!.error)).toMatch(/^integrity check failed: /)
+  expect(String(failed[0]!.path)).toMatch(/-startup\.db\.corrupt$/)
+  expect(fs.existsSync(String(failed[0]!.path))).toBe(true)
+  expect(fs.readdirSync(fx.backupsDir).filter(name => name.endsWith('-startup.db'))).toEqual(before)
+})
+
+/** Records the supervisors this process spawns. */
+function captureSupervisors() {
+  const real = Bun.spawn
+  const procs: Array<ReturnType<typeof Bun.spawn>> = []
+  const spy = spyOn(Bun, 'spawn').mockImplementation(((command: string[], options?: { env?: Record<string, string> }) => {
+    const proc = real(command, options as never)
+    if (options?.env?.[CHILD_ROLE_ENV] === 'supervisor') procs.push(proc)
+    return proc
+  }) as never)
+  return { procs, restore: () => spy.mockRestore() }
+}
+
+// @covers: database-safety › Interval backups run one at a time, stay fresh, and end › Cleanup that cannot be confirmed keeps the slot
+test('a supervisor killed while its armed copier waits before acquiring leaves no reap receipt, and the slot stays taken after the orphan exits until a restart', async () => {
+  const live = fx.session()
+  setting(live.db, 'changed')
+  const backups = new DatabaseBackups({ db: live.db, dbPath: fx.dbPath, testRequest: testRequest({ stall: 'before-acquire' }) })
+  const supervisors = captureSupervisors()
+  const tap = tapLines()
+  const error = spyOn(logger, 'error').mockImplementation(() => {})
+  let copierPid = 0
+  try {
+    const outcome = backups.snapshot('interval')
+    copierPid = (await waitFor(() => tap.find('supervisor', 'spawned'))).line.copierPid as number
+    await waitFor(() => tap.find('supervisor', 'armed'))
+    expect(supervisors.procs).toHaveLength(1)
+    const supervisor = supervisors.procs[0]!
+    expect(copierPid).toBeGreaterThan(0)
+    expect(copierPid).not.toBe(supervisor.pid)
+    expect(gone(copierPid)).toBe(false)
+    supervisor.kill('SIGKILL')
+    const settled = await outcome
+    expect(settled.ok === false && settled.error).toMatch(/^cleanup unresolved \(/)
+    expect(tap.find('supervisor', 'copier-exit')).toBeNull()
+    expect(tap.find('copier', 'locked')).toBeNull()
+    // The orphan sees its new parent and exits on its own; the slot stays taken.
+    await waitFor(() => gone(copierPid) || null, 10_000)
+    setting(live.db, 'later')
+    expect(await backups.tick()).toBeNull()
+    const again = await backups.snapshot('interval')
+    expect(again.ok === false && again.error).toMatch(/^cleanup unresolved \(report: no final line \(supervisor exit 137\)\)$/)
+    expect(backups.status().failures[0]!.error).toMatch(/^cleanup unresolved \(/)
+  } finally {
+    tap.restore()
+    supervisors.restore()
+    error.mockRestore()
+    if (copierPid > 0 && !gone(copierPid)) try { process.kill(copierPid, 'SIGKILL') } catch { /* already gone */ }
+  }
+  expect(intervals()).toEqual([])
+  // A restart: a new DatabaseBackups runs ticks again and takes the owed change.
+  const restarted = await new DatabaseBackups({ db: live.db, dbPath: fx.dbPath }).tick()
+  expect(restarted).toMatchObject({ ok: true, reason: 'interval' })
+  expect(settingIn((restarted as { path: string }).path, 'later')).toBe('v')
+}, 30_000)
