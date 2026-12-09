@@ -17,11 +17,16 @@ export const DIRTY_STATE_MAX_OUTPUT_BYTES = 64 * 1024
  * discovery pass would otherwise schedule another one.
  */
 export async function isWorktreeDirty(worktreePath: string): Promise<boolean> {
+  return (await probeWorktreeDirty(worktreePath)) ?? false
+}
+
+/** A failed check can provide the navigator fallback but cannot be reused. */
+export async function probeWorktreeDirty(worktreePath: string): Promise<boolean | null> {
   const result = await runGitAsync(
     ['--no-optional-locks', '-C', worktreePath, 'status', '--porcelain'],
-    { maxOutputBytes: DIRTY_STATE_MAX_OUTPUT_BYTES }
+    { maxOutputBytes: DIRTY_STATE_MAX_OUTPUT_BYTES, timeoutSignal: 'SIGKILL' }
   )
-  if (!result.ok) return false
+  if (!result.ok) return null
   return result.stdout.trim().length > 0
 }
 

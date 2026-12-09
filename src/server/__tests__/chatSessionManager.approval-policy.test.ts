@@ -67,6 +67,7 @@ describe('ChatSessionManager', () => {
   })
 
   // @covers: claude-session-profiles › Profiles preserve chat permissions and credential privacy › User-chosen policy sources
+  // @covers: chat-sessions › Auto-approved activity is visible › Policy change is recorded
   test('approval policy: starts manual, switches live, refuses invalid changes', async () => {
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-oauth-token'
     const { manager, registry, events } = await createHarness(db)

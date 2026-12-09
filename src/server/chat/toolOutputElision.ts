@@ -1,8 +1,12 @@
-// Delivery previews of large tool payloads (bounded-chat-snapshot D2). A
-// tool_result output, or each long string value of a tool_call input, is cut
-// to the longest prefix whose JSON string value fits its UTF-8 byte limit.
-// Stored events are never modified; other event types pass through as is.
+// Delivery of large tool payloads (bounded-chat-snapshot D2, quiet-tool-rows
+// D1, D2). A tool_result output or a tool_call input whose serialized size is
+// over its limit is withheld: the output is delivered as `''` with
+// `outputElided`, the input as `null` with `inputElided` and, when the tool
+// has one, its raw handle cut to 256 serialized bytes. The client loads the
+// whole payload over HTTP on expand. Stored events are never modified; other
+// event types (approval requests included) pass through as is.
 import type { ChatEvent } from '../../shared/chat'
+import { toolCallHandle } from '../../shared/toolCallHandle'
 
 /** One downloadable full payload (D3): result output as text, call input as JSON. */
 export interface ToolOutputDocument {
@@ -12,10 +16,10 @@ export interface ToolOutputDocument {
 
 /** Inclusive limit on a delivered output's serialized string value. */
 export const TOOL_OUTPUT_MAX_BYTES = 2_048
-/** Inclusive limit on a tool_call input's serialized size before its strings are cut. */
+/** Inclusive limit on a delivered tool_call input's serialized size. */
 export const TOOL_INPUT_MAX_BYTES = 2_048
-/** Inclusive limit on each serialized string value of an elided input. */
-export const TOOL_INPUT_STRING_MAX_BYTES = 256
+/** Inclusive limit on the serialized handle text of a withheld input. */
+export const TOOL_HANDLE_MAX_BYTES = 256
 
 function jsonCharacterBytes(code: number): number {
   switch (code) {
@@ -50,38 +54,24 @@ function cutString(value: string, limit: number): string | null {
 
 export function elideToolOutput(event: ChatEvent): ChatEvent {
   if (event.type !== 'tool_result') return event
-  const output = cutString(event.output, TOOL_OUTPUT_MAX_BYTES)
-  if (output === null) return event
-  return { ...event, output, outputElided: { totalBytes: Buffer.byteLength(event.output) } }
-}
-
-/** A copy with every long string value cut, or the same value when nothing needed a cut. */
-function cutInputStrings(value: unknown): unknown {
-  if (typeof value === 'string') return cutString(value, TOOL_INPUT_STRING_MAX_BYTES) ?? value
-  if (Array.isArray(value)) {
-    const items = value.map(cutInputStrings)
-    return items.some((item, index) => item !== value[index]) ? items : value
-  }
-  if (value === null || typeof value !== 'object') return value
-  let changed = false
-  const entries = Object.entries(value).map(([key, item]) => {
-    const cut = cutInputStrings(item)
-    if (cut !== item) changed = true
-    return [key, cut] as const
-  })
-  return changed ? Object.fromEntries(entries) : value
+  if (cutString(event.output, TOOL_OUTPUT_MAX_BYTES) === null) return event
+  return { ...event, output: '', outputElided: { totalBytes: Buffer.byteLength(event.output) } }
 }
 
 export function elideToolInput(event: ChatEvent): ChatEvent {
   if (event.type !== 'tool_call') return event
   const serialized = JSON.stringify(event.input) as string | undefined
   if (serialized === undefined || Buffer.byteLength(serialized) <= TOOL_INPUT_MAX_BYTES) return event
-  const input = cutInputStrings(event.input)
-  if (input === event.input) return event
-  return { ...event, input, inputElided: { totalBytes: Buffer.byteLength(serialized) } }
+  const handle = toolCallHandle(event.tool, event.input)
+  return {
+    ...event,
+    input: null,
+    inputElided: { totalBytes: Buffer.byteLength(serialized) },
+    ...(handle ? { handle: { text: cutString(handle.text, TOOL_HANDLE_MAX_BYTES) ?? handle.text, path: handle.path } } : {}),
+  }
 }
 
-/** Both previews, applied on every delivery route (snapshot, page, live). */
+/** Both withholdings, applied on every delivery route (snapshot, page, live). */
 export function elideToolEvent(event: ChatEvent): ChatEvent {
   return elideToolInput(elideToolOutput(event))
 }

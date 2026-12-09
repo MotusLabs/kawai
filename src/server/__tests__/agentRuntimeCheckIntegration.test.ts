@@ -8,6 +8,7 @@
 // disposable tree and removes it. The collector's exactly-once listing lives
 // in scripts/__tests__/packageCollection.test.ts.
 // @reads: packages/agent-runtime/**
+// @reads: package.json, scripts/typecheck.ts, scripts/lib/typecheckRoot.ts
 import { afterAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -118,7 +119,9 @@ describe('the agent-runtime package inside the root checks (6.4)', () => {
 
   test('the root typecheck command compiles the package project after the root one, and a package-only type error fails it', () => {
     const segments = SCRIPTS.typecheck!.split('&&').map((segment) => segment.trim())
-    expect(segments[0]).toBe('tsc --noEmit')
+    // The root half is the script package.json runs, the package half a
+    // plain compiler command after it.
+    expect(segments[0]).toBe('bun scripts/typecheck.ts')
     const packageSegment = segments.find((segment) => segment.includes(`${PACKAGE}/tsconfig.json`))
     expect(packageSegment).toBe(`tsc -p ${PACKAGE}/tsconfig.json`)
     // The package's own NodeNext project, whose include reaches its sources,
@@ -148,6 +151,10 @@ describe('the agent-runtime package inside the root checks (6.4)', () => {
     }
     fs.symlinkSync(path.join(REPO_ROOT, PACKAGE, 'node_modules'), path.join(copy, 'node_modules'))
     fs.symlinkSync(path.join(REPO_ROOT, 'node_modules'), path.join(tree, 'node_modules'))
+    // The root script and the module it imports, as the tree runs them.
+    for (const script of ['typecheck.ts', 'lib/typecheckRoot.ts']) {
+      write(tree, path.join('scripts', script), fs.readFileSync(path.join(REPO_ROOT, 'scripts', script), 'utf8'))
+    }
     const clean = runSegment(SCRIPTS.typecheck!, tree)
     expect([clean.code, clean.output]).toEqual([0, ''])
     write(tree, `${PACKAGE}/__tests__/typeProbe.test.ts`, "export const probe: number = 'not a number'\n")

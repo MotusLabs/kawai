@@ -135,6 +135,8 @@ describe('chat components', () => {
     renderer.unmount()
   })
 
+  // @covers: chat-sessions › Collapsed tool entries show a short handle › Label shows the tool name and its handle
+  // @covers: chat-sessions › Collapsed tool entries show a short handle › Multi-line value stays on one line
   test('tool-call summaries show a project-relative detail that truncates with the full value on hover', () => {
     const command = 'bun run lint && bun run typecheck && bun run test --coverage --reporter=junit'
     const renderer = TestRenderer.create(<ChatMessages projectPath="/tmp/project" events={[
@@ -158,6 +160,7 @@ describe('chat components', () => {
     renderer.unmount()
   })
 
+  // @covers: chat-sessions › Collapsed tool entries show a short handle › No usable handle keeps the bare name
   test('a tool with no usable detail field renders exactly the plain label', () => {
     const renderer = TestRenderer.create(<ChatMessages projectPath="/tmp/project" events={[
       { type: 'tool_call', id: 'm', sequence: 0, at: 'now', turnId: 't', toolCallId: 't1', tool: 'mcp__db__query',
@@ -314,6 +317,7 @@ describe('chat approval policy', () => {
     return { sent, renderer }
   }
 
+  // @covers: chat-sessions › Auto-approved activity is visible › Header indicates auto
   test('a manual session shows an unpressed toggle that switches to auto', () => {
     const { sent, renderer } = renderPolicyView(chatSession)
     const toggle = approvalSwitch(renderer)
@@ -325,6 +329,7 @@ describe('chat approval policy', () => {
     renderer.unmount()
   })
 
+  // @covers: chat-sessions › Auto-approved activity is visible › Header indicates auto
   test('an auto session shows a pressed, amber toggle that switches back', () => {
     const auto = { ...chatSession, approvalPolicy: 'auto' } as Session
     const { sent, renderer } = renderPolicyView(auto)

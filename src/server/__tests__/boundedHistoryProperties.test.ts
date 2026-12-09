@@ -66,16 +66,17 @@ function generate(draw: ReturnType<typeof seeded>, caseIndex: number) {
       const toolCallId = `tool-${turn}-${id}`
       const call: ChatEvent = { ...base(), type: 'tool_call', toolCallId, tool: 'Read', input }
       const output: ChatEvent = { ...base(), type: 'tool_result', toolCallId, output: scalar.repeat(count) }
+      // Over the limit, an output is delivered empty and an input as null
+      // (quiet-tool-rows D1, D2); a Read call here has no file_path, so no handle.
       const keep = Math.floor(2_046 / jsonBytes)
-      const preview = count <= keep ? output : {
-        ...output, output: scalar.repeat(keep), outputElided: { totalBytes: count * scalarBytes },
+      const shown = count <= keep ? output : {
+        ...output, output: '', outputElided: { totalBytes: count * scalarBytes },
       }
-      // A long ASCII string input is cut to 254 characters (256 serialized bytes).
       const inputBytes = Buffer.byteLength(JSON.stringify(input))
-      const shownCall = typeof input === 'string' && inputBytes > 2_048
-        ? { ...call, input: input.slice(0, 254), inputElided: { totalBytes: inputBytes } }
+      const shownCall = inputBytes > 2_048
+        ? { ...call, input: null, inputElided: { totalBytes: inputBytes } }
         : call
-      append([call, output], [shownCall, preview])
+      append([call, output], [shownCall, shown])
     }
     if (includeCrossTurnPair && turn === 0) {
       // At the end of this unit the call has no result yet. The later
@@ -85,8 +86,13 @@ function generate(draw: ReturnType<typeof seeded>, caseIndex: number) {
       append([{ ...base(), type: 'tool_result', toolCallId: 'cross-turn', output: 'late result' }])
       if (remaining > 0) text(remaining, 'recent')
     } else if (forcePairCut) {
-      // 60 KiB of short input values: no value needs a cut, so the call is priced whole.
-      pair(Object.fromEntries(Array.from({ length: 3_000 }, (_, key) => [`k${key}`, 'c'.repeat(12)])), 'a', 20 * KiB, 1, 1)
+      // A pending call holds 80 KiB of text with it in one part: elision
+      // leaves the call and result small, so the bulk sits between them.
+      const toolCallId = `held-${turn}`
+      const call: ChatEvent = { ...base(), type: 'tool_call', toolCallId, tool: 'Read', input: {} }
+      const held: ChatEvent = { ...base(), type: 'assistant_text', messageId: `held-${turn}`, text: 'h'.repeat(80 * KiB) }
+      const output: ChatEvent = { ...base(), type: 'tool_result', toolCallId, output: 'done' }
+      append([call, held, output])
       text(1, 't'.repeat(460 * KiB))
     } else if (forceDecoratedCut) {
       message('t'.repeat(300 * KiB), true)
@@ -178,6 +184,11 @@ function checkWindow(raw: ChatEvent[], window: ReturnType<typeof historyWindow>,
       expect(Buffer.byteLength(JSON.stringify(event.output)), label).toBeLessThanOrEqual(2_048)
       expect(event.outputElided, label).toEqual(event.output === stored.output
         ? undefined : { totalBytes: Buffer.byteLength(stored.output) })
+      // Withheld whole, never a part (quiet-tool-rows I1).
+      if (event.outputElided) expect(event.output, label).toBe('')
+    }
+    if (event.type === 'tool_call' && event.inputElided) {
+      expect(event.input, label).toBeNull()
     }
   }
 }

@@ -63,14 +63,14 @@ const table: Array<[id: string, fixture: string, build: () => Row[]]> = [
     ]
     return [{ events, start: 2 }]
   }],
-  ['W6', 'a 600 KiB result is priced as the delivered preview', () => {
+  ['W6', 'a 600 KiB result is priced as delivered, with its output withheld', () => {
     const output = 'x'.repeat(600 * KiB)
     return [{
       events: [...textRun('a', 500, 1), call('a'), result('a', output)], start: 2,
       project: elideToolOutput,
       check(delivered) {
         expect(delivered.at(-1)).toMatchObject({
-          output: 'x'.repeat(2_046), outputElided: { totalBytes: 600 * KiB },
+          output: '', outputElided: { totalBytes: 600 * KiB },
         })
         expect(bytesOf(delivered)).toBeLessThanOrEqual(BYTE_CAP)
       },
