@@ -98,13 +98,18 @@ export interface AffinityMail {
   close: () => Promise<void>
 }
 
-export async function createAffinityMail(repo: AffinityRepo, options: { start?: boolean } = {}): Promise<AffinityMail> {
+/**
+ * `db`: run over another bench's database (the real Apply's, for a race
+ * with Apply); the caller closes it. `keepGroups`: keep the repository's
+ * existing group files.
+ */
+export async function createAffinityMail(repo: AffinityRepo, options: { start?: boolean; db?: Pick<SessionDatabase, 'db' | 'close'>; keepGroups?: boolean } = {}): Promise<AffinityMail> {
   const dirCase = fs.mkdtempSync(path.join(repo.root, 'case-'))
   const home = path.join(dirCase, 'home')
   const transcript = path.join(dirCase, 'transcript.jsonl')
   fs.writeFileSync(transcript, '')
-  fs.rmSync(path.join(repo.repo, '.kawai'), { recursive: true, force: true })
-  const db = freshTestDatabase(path.join(dirCase, 'db.sqlite'))
+  if (!options.keepGroups) fs.rmSync(path.join(repo.repo, '.kawai'), { recursive: true, force: true })
+  const db = (options.db ?? freshTestDatabase(path.join(dirCase, 'db.sqlite'))) as SessionDatabase
   const records = new Map<string, ChatSessionRecord>()
   let catalog: GroupCatalog = (await loadTeamGroups(repo.repo, home)).catalog
   const drivers = new Map<string, ChatAgentDriver>()
@@ -245,7 +250,7 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
     close: async () => {
       for (let i = 0; i < 3; i++) { await harness.runtime.dispatcher.settled(); await Bun.sleep(2) }
       for (const runtime of runtimes) runtime.close()
-      db.close()
+      if (!options.db) db.close()
     },
   } satisfies Partial<AffinityMail>)
   harness.runtime = build()

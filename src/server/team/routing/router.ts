@@ -88,12 +88,12 @@ export interface ProfileRouterOptions {
   /**
    * A message's preferred session (fix-round-session-affinity D3), each fact
    * read fresh at the built-in decision: the stored preference, the session's
-   * record, its member causes for the message now, and the guarded clear.
+   * record, and the guarded clear. Its member causes come from the
+   * dispatcher's view (`RouteView.memberNow`), with this pass's start failures.
    */
   preference?: {
     current: (messageId: string) => string | null
     record: (sessionId: string) => { archived: boolean; teamId: string | null; groupId: string | null } | null
-    causes: (sessionId: string, message: TeamMessage, now: number) => MemberExclusion[]
     clear: (messageId: string, expected: string, reason: PreferenceReason) => boolean
   }
 }
@@ -138,11 +138,12 @@ export class ProfileRouter implements GroupRouter {
     const taskOwner = group.affinity && view.taskOwner ? view.taskOwner : null
     const causes = new Map<string, MemberExclusion[]>()
     for (const entry of view.memberCauses ?? view.exclusions ?? []) causes.set(entry.sessionId, [...(causes.get(entry.sessionId) ?? []), entry])
-    const { candidates, group: routeGroup, excluded, affinity } = evaluateEligibility({
+    // One eligibility input; the preference step re-evaluates the preferred member alone with it (D3).
+    const eligibilityOf = (states: ReturnType<typeof memberState>[], spawnAllowed: boolean, ownerAware: boolean) => evaluateEligibility({
       group,
-      members: members.map(member => memberState(member, eligible.get(member.sessionId), causes.get(member.sessionId))),
+      members: states,
       pendingSpawnProfiles: spawn?.pendingProfiles ?? [],
-      spawnAllowed: spawn?.allowed ?? false,
+      spawnAllowed,
       spawnCwd: spawn?.worktree ?? null,
       providerOf,
       ...(this.options.excludedProfile?.(message) ? { excludeProfile: this.options.excludedProfile(message)! } : {}),
@@ -161,9 +162,11 @@ export class ProfileRouter implements GroupRouter {
       // The owner's cooling decides affinity (D3); other cooling stays the strategy's.
       cooldowns: this.memberCooldowns(members),
       now,
-      taskOwner: taskOwner && group.affinity
+      taskOwner: ownerAware && taskOwner && group.affinity
         ? { sessionId: taskOwner, dueAt: Date.parse(message.deliverAt ?? message.createdAt), waitMs: group.affinity.waitMs } : null,
     })
+    const { candidates, group: routeGroup, excluded, affinity } = eligibilityOf(
+      members.map(member => memberState(member, eligible.get(member.sessionId), causes.get(member.sessionId))), spawn?.allowed ?? false, true)
     const ownerHold = affinity.kind === 'hold' ? ownerBusy(affinity.sessionId, affinity.until) : null
     // The preferred session's built-in step (fix-round-session-affinity D3,
     // Table P): run only where no rule decides, before the owner hold, with
@@ -174,14 +177,20 @@ export class ProfileRouter implements GroupRouter {
       const source = this.options.preference
       const preferred = source?.current(message.id) ?? null
       if (source === undefined || preferred === null) return null
+      // Every fact about X is read now, never from the arrays built before the rule's await: its
+      // membership, its member causes with this pass's real start failures, and its filters.
       const live = this.options.members(message.teamId, group.id).find(member => member.sessionId === preferred) ?? null
-      const filtered = excluded.some(entry => entry.alternative.kind === 'member' && entry.alternative.sessionId === preferred
-        && entry.reasons.some(reason => FILTER_KINDS.has(reason.kind)))
+      const memberCauses = live === null ? [] : view.memberNow?.(preferred, now) ?? [{ sessionId: preferred, kind: 'unavailable' as const }]
+      const blocking = memberCauses.filter(cause => cause.kind !== 'profile-cooling')
+      const fresh = live === null ? null
+        : eligibilityOf([memberState(live, blocking.length === 0 ? { idleForMs: 0 } as EligibleMember : undefined, memberCauses)], false, false)
+      const filtered = (fresh?.excluded.some(entry => entry.alternative.kind === 'member' && entry.alternative.sessionId === preferred
+        && entry.reasons.some(reason => FILTER_KINDS.has(reason.kind))) ?? false)
         || (live !== null && group.profiles.length > 0 && !group.profiles.some(entry => entry.profileId === live.profileId))
       const decision = preferenceDecision({
         record: source.record(preferred), teamId: message.teamId, groupId: group.id, live: live !== null,
-        candidate: candidates.some(candidate => candidate.kind === 'member' && candidate.sessionId === preferred),
-        filtered, causes: live === null ? [] : source.causes(preferred, message, now).map(cause => cause.kind),
+        candidate: fresh?.candidates.some(candidate => candidate.kind === 'member' && candidate.sessionId === preferred) ?? false,
+        filtered, causes: memberCauses.map(cause => cause.kind),
         cooling: live !== null && Date.parse(this.options.limits.cooldownFor(live.profileId, providerOf(live.profileId)).until ?? '') > now,
         dueAt: Date.parse(message.deliverAt ?? message.createdAt), waitMs: group.affinity?.waitMs ?? DEFAULT_AFFINITY_WAIT_MS, now,
       })

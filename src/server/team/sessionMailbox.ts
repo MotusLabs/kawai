@@ -17,7 +17,7 @@ import type { PendingSpawnRow } from './teamRoster'
 import { SessionTeams } from './sessionTeams'
 import { TeamMailbox } from './TeamMailbox'
 import { MailboxStore } from './mailboxStore'
-import { MailDispatcher, memberExclusions, type MailRecipient, type PassOutcome } from './dispatcher'
+import { MailDispatcher, type MailRecipient, type PassOutcome } from './dispatcher'
 import { urgentDirectDeliverable } from './routing/workerEligibility'
 import { reconcileMailbox, transcriptReceipt, type Receipt } from './receipt'
 import { TaskStore } from './taskStore'
@@ -322,10 +322,6 @@ export class SessionMailbox {
         record: sessionId => {
           const record = options.getRecord(sessionId)
           return record ? { archived: record.archivedAt != null, teamId: options.teams.teamOf(sessionId)?.teamId ?? null, groupId: record.groupId ?? null } : null
-        },
-        causes: (sessionId, message, now) => {
-          const recipient = this.recipient(sessionId)
-          return recipient ? memberExclusions(recipient, message, { targetWorktree: targetWorktree(message), now, startupFailed: false }) : [{ sessionId, kind: 'unavailable' }]
         },
         clear: (messageId, expected, reason) => store.clearPreference(messageId, expected, reason),
       },

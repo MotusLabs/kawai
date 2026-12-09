@@ -6,9 +6,11 @@
 // drop it, whether its profile cools, the message's due time, the group's
 // affinity wait, and the clock that `route()` call read. Causes are judged
 // in D3's order: a permanent cause clears the preference for good (P1, P2,
-// P4); else a cooling profile keeps it with no hold (P5); else an eligible
-// session is picked (P3); else busy or a pending card alone holds until the
-// due time plus the wait (P6) and clears at or after it (P7).
+// P4, a failed start this pass included); else a cooling profile keeps it
+// with no hold (P5); else a positive busy or pending-card cause holds until
+// the due time plus the wait (P6) and clears at or after it (P7); else a
+// session that is a candidate now is picked (P3). All facts are the ones
+// the router reads after any rule's await.
 import type { MemberExclusionKind } from './workerEligibility'
 import type { PreferenceReason } from '../preferenceSpend'
 
@@ -20,7 +22,7 @@ export interface PreferenceInput {
   groupId: string
   /** The session is a live (non-archived) member of the target group. */
   live: boolean
-  /** It is a routing candidate this pass (eligible, no message filter drops it). */
+  /** It is a routing candidate now (its causes and filters re-evaluated at this decision). */
   candidate: boolean
   /** A message filter, or the group's workers, drops its profile. */
   filtered: boolean
@@ -60,9 +62,11 @@ export function preferenceDecision(input: PreferenceInput): PreferenceDecision {
   if (permanent !== undefined) return { kind: 'clear', reason: permanent as PreferenceReason }
   // P5: cooling keeps the preference, before and after the deadline, with no hold.
   if (input.cooling || input.causes.includes('profile-cooling')) return { kind: 'keep' }
-  // P3: live and eligible.
-  if (input.candidate && input.causes.length === 0) return { kind: 'pick' }
-  // P6/P7: busy or a pending card alone, until the due time plus the wait.
-  const until = input.dueAt + input.waitMs
-  return input.now < until ? { kind: 'hold', until } : { kind: 'clear', reason: 'wait-over' }
+  // P6/P7: a positive busy or pending-card cause alone, until the due time plus the wait.
+  if (input.causes.includes('busy') || input.causes.includes('pending-card')) {
+    const until = input.dueAt + input.waitMs
+    return input.now < until ? { kind: 'hold', until } : { kind: 'clear', reason: 'wait-over' }
+  }
+  // P3: live, no cause, and a candidate now; with no cause yet no candidate, a filter dropped it.
+  return input.candidate ? { kind: 'pick' } : { kind: 'clear', reason: 'filtered' }
 }

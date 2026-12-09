@@ -94,6 +94,12 @@ export interface RouteView {
   taskOwner?: string | null
   /** Every cause of each member in `exclusions`, cooling included (group-mail-task-affinity D3). */
   memberCauses?: MemberExclusion[]
+  /**
+   * One session's member causes read at call time with the router's clock,
+   * this pass's start failures included; null when it is no recipient
+   * (fix-round-session-affinity D3: the preferred session after a rule's await).
+   */
+  memberNow?: (sessionId: string, now: number) => MemberExclusion[] | null
 }
 
 /** `byRule`: a configured rule chose it on this attempt; its claim journals a spent preference as `rule` (fix-round-session-affinity D4). */
@@ -459,6 +465,10 @@ export class MailDispatcher {
       if (this.store.get(message.id)?.state !== 'queued') return
       const result = await router.route(message, {
         eligible: this.eligibleFor(message), attempt, exclusions: this.exclusionsFor(message), ...this.ownerView(message),
+        memberNow: (sessionId, now) => {
+          const recipient = this.current(sessionId)
+          return recipient ? memberExclusions(recipient, message, { targetWorktree: this.targetOf(message), now, startupFailed: this.failedThisPass.has(sessionId) }) : null
+        },
       })
       if (result.kind === 'hold') {
         this.holds.set(message.id, result.retryAt)
