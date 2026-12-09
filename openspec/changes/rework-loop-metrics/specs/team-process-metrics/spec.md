@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Loop metrics read counted reviews as of the window's end
-The loop metrics SHALL read only structured review or QA submissions the findings ledger counted when it recorded them. At a window's end a submission SHALL be effective when it was recorded before that end and no replacement of it was recorded before that end. Submissions of a task SHALL be ordered by ledger sequence and results by submission time, then id. A reviewed result SHALL be one with an effective submission. Text reviews SHALL NOT enter.
+The loop metrics SHALL read only structured review or QA submissions the findings ledger counted when it recorded them. At a cutoff a submission SHALL be effective when it was recorded before the cutoff and no replacement of it was recorded before the cutoff. Submissions of a task SHALL be ordered by ledger sequence. A reviewed result SHALL be one with a submission effective at the window's end. Text reviews SHALL NOT enter.
 
 #### Scenario: A review replaced after the window still counts in it
 - **WHEN** a counted review recorded inside a past window is replaced by its author after that window's end
@@ -21,8 +21,23 @@ The loop metrics SHALL read only structured review or QA submissions the finding
 - **WHEN** two counted submissions of a task carry the same time
 - **THEN** the one with the lower ledger sequence is the earlier
 
+### Requirement: Result order follows the recorded successor link
+For the loop metrics a result SHALL be later than another of its task when the other is its ancestor through recorded successor links. Where no chain of links connects two results in either direction, the one with the strictly earlier submission time SHALL be the earlier. Two unlinked results with equal times SHALL be unordered, and neither SHALL count as earlier. A result's id SHALL NOT decide order.
+
+#### Scenario: A successor at the same instant whose id sorts first
+- **WHEN** a result and its recorded successor carry the same time, the successor's id sorts before its predecessor's, and both have counted reviews citing clause A3
+- **THEN** the successor is the later result and its A3 item is the repeat
+
+#### Scenario: Unlinked results at the same instant
+- **WHEN** two results of a task with no recorded link between them carry the same time and both have counted reviews citing clause A3
+- **THEN** neither is earlier and no repeat is counted between them
+
+#### Scenario: Unlinked results at different times
+- **WHEN** two results written before successor links were recorded carry different times
+- **THEN** the one submitted first is the earlier
+
 ### Requirement: Repeat findings are measured by contract clause
-Kawai SHALL report the repeat finding share over eligible items: items the ledger accepted as blocking, or dispositions keeping a finding open, in effective failing submissions recorded in the window on a task's second or later reviewed result, that cite a contract clause. An item is a repeat when an eligible item on an earlier reviewed result of that task cites the same clause; no ledger reopening is needed. Items citing no contract clause SHALL be counted as uncited in the metric's coverage.
+Kawai SHALL report the repeat finding share. An item is of eligible kind when it cites a contract clause and, in an effective failing submission, is a blocking item the ledger accepted or a disposition keeping a finding open. The share's items are those of eligible kind recorded in the window on a result with an earlier reviewed result. One is a repeat when an item of eligible kind on an earlier reviewed result cites its clause. Uncited items SHALL be counted apart.
 
 #### Scenario: The same clause fails twice
 - **WHEN** a task's first result gets an accepted blocking item on clause A3, and its second result gets a failing review with accepted blocking items on A3 and I2
@@ -34,7 +49,11 @@ Kawai SHALL report the repeat finding share over eligible items: items the ledge
 
 #### Scenario: The first reviewed result cannot repeat
 - **WHEN** a task's first reviewed result gets three accepted blocking items
-- **THEN** none of them enters the metric
+- **THEN** none of them enters the share's items
+
+#### Scenario: The first reviewed result supplies citations
+- **WHEN** a task's first reviewed result has an accepted blocking item on A3, recorded before the window, and its successor's review in the window has an accepted blocking item on A3
+- **THEN** the successor's item is a repeat, although the first result's item is not among the share's items
 
 #### Scenario: An advisory item beside a blocking one
 - **WHEN** a failing review of a second result has an accepted blocking item on I2 and an advisory item on A3, and an eligible item on the first result cited A3
@@ -79,7 +98,7 @@ For tasks with an effective counted submission recorded in the window, Kawai SHA
 - **THEN** that session is not counted among the task's writers in that window
 
 ### Requirement: Results replaced before review are measured
-Kawai SHALL report the unreviewed result share over results submitted in the window, as of its end. A result is reviewed when an effective counted submission on it was recorded before both the window's end and its successor's submission. Otherwise it is unreviewed when its successor, the result recorded as superseding it, was submitted before the window's end. Otherwise it is pending and left out. The share is unreviewed results over reviewed and unreviewed ones.
+Kawai SHALL report the unreviewed result share over results submitted in the window. When a result's recorded successor was submitted before the window's end, the result is reviewed if a counted submission on it was effective at the successor's submission time, and unreviewed otherwise. With no such successor it is reviewed if a counted submission on it is effective at the window's end, and otherwise pending and left out. The share is unreviewed results over reviewed and unreviewed ones.
 
 #### Scenario: A reviewed result
 - **WHEN** a result gets a counted review and is then replaced
@@ -88,6 +107,14 @@ Kawai SHALL report the unreviewed result share over results submitted in the win
 #### Scenario: A review after the replacement
 - **WHEN** a result is replaced, and a counted review of it is recorded afterwards
 - **THEN** it counts as unreviewed
+
+#### Scenario: A review replaced after the successor
+- **WHEN** a result gets a counted review, is then replaced by its successor, and afterwards, before the window's end, its reviewer replaces that review with a new one on the same result
+- **THEN** the result still counts as reviewed
+
+#### Scenario: A review at the successor's instant
+- **WHEN** a result's first counted review carries the same time as its successor's submission
+- **THEN** the result counts as unreviewed
 
 #### Scenario: A pending result
 - **WHEN** a result submitted in the window has no counted review and no successor before the window's end

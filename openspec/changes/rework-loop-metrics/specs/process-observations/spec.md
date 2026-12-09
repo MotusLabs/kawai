@@ -3,11 +3,11 @@
 ## ADDED Requirements
 
 ### Requirement: Bottleneck shares read tasks active in the window
-The bottleneck assessment SHALL take its elapsed-time shares, its coverage share, and its task count only from the active tasks of its population. A task is active when a status change, an assignment's creation, claim, or delivery, a result, an acceptance, a finding submission, or a completed turn recorded for the task is dated inside the window. Mail alone, and a running assignment alone, SHALL NOT make a task active.
+The bottleneck assessment SHALL take its elapsed-time shares, its coverage share, and its task count only from the active tasks of its population. A task is active when a status change, an assignment's creation, a recorded claim or delivery of its instruction, a result, a finding submission, or a completed turn recorded for the task is dated inside the window. Other mail, and a running assignment alone, SHALL NOT make a task active.
 
 #### Scenario: Old blocked tasks no longer decide the assessment
 - **WHEN** a 7-day window holds 43 tasks blocked before it began with no activity in it, and 12 active tasks whose known elapsed time is 60% execution and fixes, 15% queued review, 15% dependency, and 10% running review, with 20% of their elapsed time unknown
-- **THEN** the assessment names execution over 12 tasks and names neither intentional waiting, a review queue, nor insufficient coverage
+- **THEN** of the four existing rules the assessment names only execution, over 12 tasks
 
 #### Scenario: An active blocked task still counts as waiting
 - **WHEN** a task becomes blocked inside the window and stays blocked to its end
@@ -26,19 +26,42 @@ The bottleneck assessment SHALL take its elapsed-time shares, its coverage share
 - **THEN** the task is idle, although its assignment counts as running throughout the window
 
 ### Requirement: The assessment's population is read as of the window's end
-The assessment's population SHALL be the tasks with elapsed time above zero inside the window, where a task's elapsed time runs from its creation to its first acceptance, else its close, else the window's end. Membership, activity, and every time read for them SHALL be judged only from records dated before the window's end, so a past window reads the same whenever it is read while its records are retained.
+The assessment's population SHALL be the tasks whose open spans overlap the window by more than zero. A span opens at the task's creation or at a recorded move out of done or cancelled, and closes at a recorded move into them, else at the window's end. Only status changes recorded before the window's end SHALL be read. A result's stored acceptance time SHALL NOT be read. A task closed with no recorded status change SHALL be left out and counted as unplaced.
 
-#### Scenario: An acceptance at the window's start with no elapsed time
-- **WHEN** a task's first acceptance is recorded exactly at the window's start and nothing else is recorded for it in the window
+#### Scenario: A span that closes at the window's start
+- **WHEN** a task's only span closes exactly at the window's start and nothing else is recorded for it in the window
 - **THEN** the task is outside the population and is counted neither as active nor as idle
 
 #### Scenario: A task closed after the window is read as it stood
 - **WHEN** a window that ended last week is read today, and a task blocked since before that window was closed yesterday
-- **THEN** the task is idle backlog in that window with its whole window as dependency time
+- **THEN** the task is idle backlog in that window with its whole window as dependency time, as it was when read before the close
+
+#### Scenario: A reopened task has a second span
+- **WHEN** a task was accepted, then reopened before a past window's end, and the same result is accepted again after that end
+- **THEN** every read of that window keeps the reopened span running to the window's end
+
+#### Scenario: A task closed before status changes were recorded
+- **WHEN** a task is closed and has no recorded status change at all
+- **THEN** it is outside the population and counted as unplaced
+
+### Requirement: Assignment activity is read from the instruction's recorded history
+An assignment's claim and delivery SHALL be read from the recorded history of its instruction message, in that history's order and only up to the window's end. A claim opens an attempt, a delivery inside it is its start, and a recorded requeue, release, retry, forward, cancellation, discard, or dead-letter closes it. The assignment's current claim and delivery times SHALL NOT be read. An assignment with no such history SHALL be counted as unplaced.
 
 #### Scenario: A delivery after the window is not read
 - **WHEN** an assignment is claimed one minute before a past window's end and its instruction is delivered one minute after it
-- **THEN** the task is active in that window by the claim, and the delivery plays no part
+- **THEN** the task is active in that window by the claim, its work runs from the claim, and the delivery plays no part
+
+#### Scenario: A claim requeued after the window
+- **WHEN** an assignment's instruction is claimed inside a past window and requeued after its end, which clears the assignment's current claim
+- **THEN** every read of that window keeps the task active and its work running from the claim to the window's end
+
+#### Scenario: A delivered instruction released after the window
+- **WHEN** an assignment's instruction is delivered inside a past window and released after its end
+- **THEN** every read of that window keeps the task active and its work running from the delivery
+
+#### Scenario: A retry and a second claim
+- **WHEN** an assignment's instruction is claimed, retried, and claimed again inside the window
+- **THEN** the first attempt ends at the retry and the second starts at the second claim
 
 ### Requirement: The stage metrics keep their cohort and values
 Elapsed task time by primary cause and accumulated agent time SHALL keep their task cohort, attribution, values, breakdowns, and drill lists. The bottleneck population SHALL be read beside them and SHALL add no task to them, so a task the stage metrics do not load can still be counted by the assessment.
@@ -116,17 +139,17 @@ When fewer tasks than the sample floor contribute first-time execution time whil
 - **WHEN** 15 tasks contribute 40 agent hours of fix time, none contributes first-time execution, and reviewers accumulate 100 hours
 - **THEN** the assessment carries no rework entry
 
-### Requirement: The digest keeps its change detection
-The daily digest SHALL keep deciding whether anything changed from each bottleneck entry's rule and sufficiency alone, and SHALL show those two. An entry's hours, share, task count, form, and median age SHALL be read in the Metrics tab and through `team_metrics`, not in the digest.
+### Requirement: The digest's bottleneck evidence stays rule and sufficiency
+The new entries SHALL enter the daily digest under its existing contract (process-recommendations, "Each team receives one daily reassessment digest") with no change to it: an entry contributes its rule and sufficiency to the digest's evidence, beside the recommendation and experiment evidence; a changed digest stores its entries whole; the digest view shows each entry's rule and sufficiency. Hours, share, count, form, and age SHALL be read in the Metrics tab and `team_metrics`.
 
 #### Scenario: Only the backlog's size changed
-- **WHEN** two consecutive scheduled digests find the same entries by rule and sufficiency while the idle backlog grew from 43 to 45 tasks
-- **THEN** the second digest reports no change and refers to the first
+- **WHEN** two consecutive scheduled digests find the same recommendations and experiments and the same entries by rule and sufficiency, while the idle backlog grew from 43 to 45 tasks
+- **THEN** the second digest is stored as no change, with no entries and a reference to the first, and the Metrics read at the same instant shows 45
 
 #### Scenario: A new rule changes the digest
 - **WHEN** a scheduled digest finds a rework entry that the previous digest did not have
-- **THEN** the digest reports a change and lists the entries by rule and sufficiency
+- **THEN** the digest is stored as changed with its entries whole, the rework entry's hours, share, and form included, and the view lists each entry's rule and sufficiency
 
 #### Scenario: Sufficiency changes the digest
 - **WHEN** a rework entry that was insufficient in the previous digest is sufficient in the next
-- **THEN** the digest reports a change
+- **THEN** the digest is stored as changed
