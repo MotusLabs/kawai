@@ -631,6 +631,7 @@ disarmed.
 | P7 | A 25th interval backup | The oldest interval is deleted. Startup and pre-migration backups are untouched. |
 | P8 | `stop()` delivered in the same turn as an `ok` report, before the publication block | No rename, and the failure is `stopped`. A `stop()` after the rename leaves the backup published and the marker advanced. |
 | P9 | After the `ok` report, `partial` is replaced by a symbolic link to a valid copy with the same size (test hook before publication) | Failure at publication (not a regular file). No rename. The link and its target are untouched. Marker unchanged. |
+| P10 | WAL database through the real `start()` timer, rows only in the WAL, serving commits every 10 ms, and the copier holding its read transaction open after `locked` (test-only `stall: 'hold-after-lock'`) | Every serving commit succeeds, including those that finish between `locked` and `released`. The copy passes its check alone with no sidecar, has rollback header bytes, holds every WAL-only row, and holds a gap-free prefix of the rows written meanwhile that excludes every row committed during the hold. |
 
 ### F — freshness and single flight
 
@@ -697,7 +698,10 @@ of `KAWAI_DB_BACKUP_CHILD` starts the server (a source-mode probe sees
 ### S — synchronous paths (regressions)
 
 - S1. `initDatabase` takes a checked `startup` backup before returning and
-  spawns no process.
+  spawns no process. Given a live database with a corrupted index page, the
+  startup copy fails its check before `initDatabase` returns: the failure
+  is logged with reason `startup`, the copy is set aside as `.corrupt`, and
+  no good `startup` name exists.
 - S2. The pre-migration cases in `schemaMigrations.test.ts` pass unchanged.
 - S3. An in-memory database has no `DatabaseBackups`.
 
@@ -714,8 +718,9 @@ The test compiles with the entrypoint list read from `release.yml`
 - B3. The compiled server boots normally in the installed layout, with a
   disposable data home and `HOME`, an isolated tmux socket, a spare port,
   and `KAWAI_DB_BACKUP_FIXTURE_INTERVAL_MS=2000`. After a known persisted
-  mutation, its log shows `db_backup_written` with a copier pid other than
-  the server's, and the artifact restores alone with the mutation.
+  mutation, its log shows `db_backup_written` with supervisor and copier
+  pids that are positive integers, distinct from each other and from the
+  server's, and the artifact restores alone with the mutation.
 
 ### Controls (mutants each oracle must kill)
 
@@ -736,6 +741,10 @@ The test compiles with the entrypoint list read from `release.yml`
 | M12: the WAL header is not normalized | P6 (sidecars appear) |
 | M13: the cancellation check is not in the publication turn | P8 |
 | M14: the dispatch in `index.ts` is removed | B1, B3 |
+| M16: the staging bound checked on the preflight `stat` only (no locked rollback size, no WAL page count) | C10, C9 |
+| M17: the startup copy's check skipped | S1 |
+| M18: L8's stall moved after `locked` | L8 (a `locked` line appears) |
+| M19: the WAL copy taken from the main file, or not normalized | P10, P6 |
 
 ## Production witness
 

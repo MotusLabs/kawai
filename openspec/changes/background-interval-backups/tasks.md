@@ -28,14 +28,14 @@ after the Lead releases sections 2–6. Oracle ids refer to design.md,
 - [ ] 3.1 The serving `HAS_MOVED` and journal-mode guards, `expect`, and the copier's identity bracket and header check.
   - Verify: C3–C6. Mutants M10 and M11 are killed by C4 and by C3/C6.
 - [ ] 3.2 The WAL path: `serialize()` in one read transaction, then header normalization.
-  - Verify: P6. Mutant M12 is killed by P6.
+  - Verify: P6, P10. Mutant M12 is killed by P6; M19 by P10.
 - [ ] 3.3 The staging bound, enforced before the prefetch, on the locked rollback descriptor, and on the WAL snapshot's logical size.
-  - Verify: C7, C9, C10.
+  - Verify: C7, C9, C10. Mutant M16 is killed by C9 and C10.
 
 ## 4. Lock release, lifecycle, and freshness (D3, D5)
 
 - [ ] 4.1 The copier timer with asynchronous reads, the supervisor kill at `acquireBusyMs + lockBudgetMs + 500` ms from `armed`, and the acquisition busy bound.
-  - Verify: L1–L3, L8, L10, and C1–C2. Mutants M8, M9, and M15 are killed by L1, L2, and L8.
+  - Verify: L1–L3, L8, L10, and C1–C2. Mutants M8, M9, M15, and M18 are killed by L1, L2, and L8.
 - [ ] 4.2 The deadline, `stop()`, parent-death polls, and reap-before-clear on the supervisor's `copier-exit` evidence. Unresolved cleanup keeps the slot.
   - Verify: L4–L7 and L9. Mutant M7 is killed by L4, L5, and L9.
 - [ ] 4.3 The marker read before the spawn and stored at publication.
@@ -44,9 +44,9 @@ after the Lead releases sections 2–6. Oracle ids refer to design.md,
 ## 5. Packaged build and regressions (D7, D9)
 
 - [ ] 5.1 Add the slow-tier `src/server/__tests__/backupChildPackaged.integration.test.ts`. It compiles from `release.yml`'s entrypoint list, using the fixture-only cadence variable for B3 if that is needed.
-  - Verify: B1–B3. Mutant M14 is killed by B1 and B3.
+  - Verify: B1–B3. Mutant M14 is killed by B1 and B3; M1 by B3.
 - [ ] 5.2 Regressions on the synchronous paths.
-  - Verify: S1–S3, and the existing `databaseBackups.test.ts` and `schemaMigrations.test.ts` cases pass, moved to the new path where they exercised the interval.
+  - Verify: S1–S3 (M17 killed by S1), and the existing `databaseBackups.test.ts` and `schemaMigrations.test.ts` cases pass, moved to the new path where they exercised the interval.
 
 ## 6. Documentation, matrix, measurement
 
