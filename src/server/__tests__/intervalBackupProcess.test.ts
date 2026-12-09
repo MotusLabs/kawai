@@ -229,3 +229,33 @@ test('a stop after the supervisor exits and before publication names no copy and
   expect(copy.prepare("SELECT value FROM app_settings WHERE key = 'before-stop'").get()).toEqual({ value: 'v' })
   copy.close()
 }, 30_000)
+
+// @covers: database-safety › Backups are online, verified, and never fail a live commit › A failed check
+test('repeated interval check failures keep only the newest three corrupt copies and every earlier good backup', async () => {
+  const live = startSession()
+  live.db.exec('CREATE TABLE p2 (id INTEGER PRIMARY KEY, k TEXT)')
+  live.db.exec('CREATE INDEX p2_k ON p2 (k)')
+  const insert = live.db.prepare('INSERT INTO p2 (k) VALUES (?)')
+  live.db.transaction(() => { for (let i = 0; i < 400; i++) insert.run(`key-${String(i).padStart(5, '0')}`) })()
+  const backups = new DatabaseBackups({ db: live.db, dbPath })
+  const good = await backups.snapshot('interval')
+  expect(good).toMatchObject({ ok: true })
+  insert.run('after-good')
+  const goodNames = fs.readdirSync(backupsDir).filter(name => !name.endsWith('.corrupt') && !name.endsWith('.partial'))
+  corruptIndexPage(live.db, dbPath, 'p2_k')
+  const errorLog = spyOn(logger, 'error').mockImplementation(() => {})
+  const failures: string[] = []
+  try {
+    for (let i = 0; i < 5; i++) {
+      const outcome = await backups.tick()
+      failures.push(outcome && !outcome.ok ? outcome.error : 'unexpected')
+    }
+  } finally {
+    errorLog.mockRestore()
+  }
+  expect(failures.every(error => error.startsWith('check: integrity check failed: '))).toBe(true)
+  const names = fs.readdirSync(backupsDir)
+  expect(names.filter(name => name.endsWith('.corrupt'))).toHaveLength(3)
+  expect(names.filter(name => name.endsWith('.partial'))).toEqual([])
+  expect(names.filter(name => !name.endsWith('.corrupt')).sort()).toEqual(goodNames.sort())
+}, 60_000)

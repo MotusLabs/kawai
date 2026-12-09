@@ -32,6 +32,8 @@ export interface IntervalHost {
   fail: (reason: BackupReason, file: string | null, error: string) => BackupOutcome
   /** Publication happened: store the marker and rotate. */
   published: (changes: number) => void
+  /** Apply retention: leftover, corrupt, and per-reason caps. */
+  rotate: () => void
   /** Reaping is unproven: keep the single-flight slot until restart. */
   unresolved: () => void
 }
@@ -108,7 +110,14 @@ export async function settleInterval(
     const cause = judgement.outcome.ok ? 'no copier-exit' : `${judgement.outcome.stage}: ${judgement.outcome.error}`
     return host.fail(reason, null, `cleanup unresolved (${cause})`)
   }
+  // Every reaped failure ends with rotation, so repeated failures stay under
+  // the `.corrupt` and `.partial` caps (as `finish()` does for the synchronous path).
   const failed = (error: string, check = false): BackupOutcome => {
+    const outcome = cleanUp(error, check)
+    host.rotate()
+    return outcome
+  }
+  const cleanUp = (error: string, check: boolean): BackupOutcome => {
     if (result.stderr) logger.warn('db_backup_child_stderr', { reason, ...pids, stderr: result.stderr })
     const created = judgement.created
     if (!created || !ownedFile(prepared.partial, created)) return host.fail(reason, null, error)
@@ -137,7 +146,9 @@ export async function settleInterval(
     return failed('identity: the database file was replaced at its path')
   }
   if (!ownedFile(prepared.partial, judgement.created!, report.bytes)) {
-    return host.fail(reason, null, 'publication: the partial is no longer the file the copier created')
+    const outcome = host.fail(reason, null, 'publication: the partial is no longer the file the copier created')
+    host.rotate()
+    return outcome
   }
   try {
     fs.renameSync(prepared.partial, prepared.final)

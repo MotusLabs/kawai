@@ -285,6 +285,7 @@ export class DatabaseBackups {
       setAside: (file, target) => this.setAside(file, target),
       fail: (reason, file, error) => this.fail(reason, file, error),
       published: changes => { this.lastChanges = changes; this.rotate() },
+      rotate: () => this.rotate(),
       unresolved: () => { this.unresolved = true },
     }
   }
