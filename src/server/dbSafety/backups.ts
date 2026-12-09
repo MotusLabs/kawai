@@ -73,6 +73,8 @@ export interface DatabaseBackupsOptions {
   attempt?: AttemptOptions
   /** Test-only: rewrites the supervisor request (stall hooks, small budgets). The server never sets it. */
   testRequest?: (request: SupervisorRequest) => SupervisorRequest
+  /** Test-only: runs after the supervisor has exited and before settlement (the P8 window). */
+  testBeforeSettle?: () => void | Promise<void>
   /** The copier's staging bound; defaults to half the available memory (D8). */
   stagingMaxBytes?: () => number
 }
@@ -130,7 +132,10 @@ export class DatabaseBackups {
     const request = this.options.testRequest?.(prepared.request) ?? prepared.request
     const attempt = new IntervalAttempt(request, this.options.attempt)
     this.attempt = attempt
-    const run = attempt.done.then(result => settleInterval(this.host(), reason, prepared, result))
+    const run = attempt.done.then(async result => {
+      await this.options.testBeforeSettle?.()
+      return settleInterval(this.host(), reason, prepared, result)
+    })
     this.inFlight = run
     void run.finally(() => {
       if (this.inFlight !== run) return

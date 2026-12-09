@@ -27,7 +27,7 @@ export type CancelReason = 'stopped' | 'deadline exceeded'
 export interface AttemptResult {
   judgement: AttemptJudgement
   supervisorPid: number | null
-  /** Set when `cancel()` or the deadline ran before the supervisor exited. */
+  /** Set when `cancel()` or the deadline ran before the attempt finished; publication rechecks the live value. */
   cancelled: CancelReason | null
   stderr: string
 }
@@ -53,12 +53,17 @@ export class IntervalAttempt {
     return this.cancelReason
   }
 
-  /** Ask the supervisor to kill and reap the copier; SIGKILL it if it lingers. */
+  /**
+   * Record the cancellation, then ask a live supervisor to kill and reap the
+   * copier, SIGKILLing it if it lingers. The record is kept apart from the
+   * signal: a cancellation after the supervisor exits still stops publication,
+   * which reads `cancelled` in its synchronous block (D4).
+   */
   cancel(reason: CancelReason): void {
-    if (this.exited || this.cancelReason) return
+    if (this.cancelReason) return
     this.cancelReason = reason
     const proc = this.proc
-    if (!proc) return
+    if (!proc || this.exited) return
     try { proc.kill('SIGTERM') } catch { /* already gone */ }
     this.killTimer = setTimeout(() => {
       if (!this.exited) try { proc.kill('SIGKILL') } catch { /* already gone */ }

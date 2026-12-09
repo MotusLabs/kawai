@@ -200,3 +200,32 @@ test('a copier that stalls after taking the read lock and before reporting it is
   expect(live.db.prepare("SELECT value FROM app_settings WHERE key = 'serving-commit'").get()).toEqual({ value: 'v' })
   expect(intervalNames()).toEqual([])
 }, 30_000)
+
+// @covers: database-safety › Interval backups run one at a time, stay fresh, and end › The server stops during a backup
+test('a stop after the supervisor exits and before publication names no copy and keeps the marker', async () => {
+  const live = startSession()
+  let stopNext = false
+  let backups: DatabaseBackups
+  backups = new DatabaseBackups({ db: live.db, dbPath, testBeforeSettle: () => { if (stopNext) backups.stop() } })
+  live.db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('first', 'v')
+  expect(await backups.snapshot('interval')).toMatchObject({ ok: true })
+  live.db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('before-stop', 'v')
+  const errorLog = spyOn(logger, 'error').mockImplementation(() => {})
+  try {
+    const before = intervalNames()
+    stopNext = true
+    const outcome = await backups.snapshot('interval')
+    stopNext = false
+    expect(outcome).toEqual({ ok: false, reason: 'interval', path: null, error: 'stopped' })
+    expect(intervalNames()).toEqual(before)
+    expect(backups.status().failures.map(failure => failure.error)).toEqual(['stopped'])
+  } finally {
+    errorLog.mockRestore()
+  }
+  // The marker stayed at the first snapshot: with no further change, the next tick still runs.
+  const next = await backups.tick()
+  expect(next).toMatchObject({ ok: true, reason: 'interval' })
+  const copy = new Database((next as { path: string }).path, { readonly: true })
+  expect(copy.prepare("SELECT value FROM app_settings WHERE key = 'before-stop'").get()).toEqual({ value: 'v' })
+  copy.close()
+}, 30_000)
