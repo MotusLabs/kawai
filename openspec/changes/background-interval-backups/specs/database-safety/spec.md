@@ -65,6 +65,10 @@ Kawai SHALL run at most one interval backup at a time and skip a tick while one 
 - **WHEN** an interval backup fails
 - **THEN** the failure is logged and shown, and the next tick takes a backup even with no further change
 
+#### Scenario: The database is busy when an interval backup starts
+- **WHEN** another writer holds the database for longer than the interval backup's short acquisition wait
+- **THEN** that backup fails and the failure is shown, earlier backups and every commit are unaffected, and the next tick after the writer finishes takes the backup without a further change
+
 #### Scenario: A backup that exceeds its deadline
 - **WHEN** an interval backup runs past its deadline
 - **THEN** it is stopped, the failure is logged and shown, and no file gets a backup name

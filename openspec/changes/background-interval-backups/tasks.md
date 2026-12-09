@@ -15,6 +15,8 @@ after the Lead releases sections 2–6. Oracle ids refer to design.md,
   - Verify: P1 with the real processes from source.
 - [ ] 1.3 Route `snapshot('interval')` and `tick()` through D5's pre-spawn guards and D4's publication block. `snapshotSync` keeps `take()` and `finish()`.
   - Verify: the production witness passes. M1 and M2, applied through the same witness, fail it as targeted. The P2 control on the scheduled path names no good file. Record all runs in the task journal.
+- [ ] 1.4 Busy acquisition (r4): an attempt that cannot take the read lock within `acquireBusyMs` fails at `acquire`, visibly and without moving the marker, and the next tick after contention recovers.
+  - Verify: C1 and C8 with the real scheduler. Record the pacing comparison and its recommendation in the task journal.
 
 ## 2. Publication and ownership (D4)
 

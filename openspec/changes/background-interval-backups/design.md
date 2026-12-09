@@ -317,7 +317,13 @@ earlier, at `armed`, before any SQLite operation. Phases:
 
 **Rejecting timeouts** end the attempt without being a lock bound:
 
-- `acquireBusyMs`: the copier holds nothing while it waits.
+- `acquireBusyMs`: the copier holds nothing while it waits. A busy
+  database fails the attempt at stage `acquire` (r4, note-db467a36). The
+  failure appears in the status, earlier good backups and the marker stay
+  unchanged, and the copier is reaped as usual. Because the marker stays,
+  the next tick after the contention clears takes the owed backup without
+  another write. Nothing promises progress under sustained contention: the
+  budget is not extended and the watchdog is never re-armed.
 - Identity, mode, header, and size failures.
 - The server deadline (D5).
 
@@ -590,13 +596,14 @@ disarmed.
 
 | Id | Setup | Expected |
 | --- | --- | --- |
-| C1 | An outside process inserts `k0…k99` under `busy_timeout = 5000` while ticks loop | Every insert succeeds. Every copy is `ok`, passes its check, and holds a gap-free prefix. |
+| C1 | An outside process inserts `k0…k99` under `busy_timeout = 5000` while attempts loop | Every insert succeeds. Every published copy passes its check and holds a gap-free prefix. An attempt may fail only at `acquire` (the 500 ms busy bound): the failure is in the status, the earlier good backups and the marker are unchanged, and nothing is left behind. After the writer ends, the next attempt holds all 100 rows. |
 | C2 | The serving connection inserts every 10 ms during a tick on a database of at least 50 MB | Every insert succeeds, and the copy is a gap-free prefix. |
 | C3 | Path replaced before the spawn: the serving connection stays on the old inode | Pre-spawn failure, stage `identity`. No copier runs. |
 | C4 | Path replaced after `created` and before the lock (test hook in the copier) | Copier failure, stage `identity`. No good file. |
 | C5 | A hot journal beside the live file (a writer killed mid-commit in a child) | Failure, stage `acquire`. Both files are byte-identical before and after. |
 | C6 | The serving connection's `journal_mode` is `memory` or `off` | Pre-spawn failure, stage `mode`. |
 | C7 | A database larger than `stagingMaxBytes` (test bound) | Failure, stage `copy`, before any prefetch read (read counter at 0). |
+| C8 | A serving commit, then an outside process holds `EXCLUSIVE` across scheduled ticks of the real `start(intervalMs)` timer, then commits and exits | Each tick during the hold fails at `acquire`, shown in the status. No `.partial` is left, earlier good backups are byte-identical, and no good name appears. With no further serving write, the next scheduled tick after the release publishes a checked copy holding the serving row and the holder's row. |
 
 ### L — lock release and lifecycle
 
@@ -780,7 +787,7 @@ oracles that carry it.
 | --- | --- | --- |
 | A1 | D1, D2, D7 | the production witness, P1, P6, C1, C2, B1, B3; M1, M2, M14 |
 | A2 | D2 steps 1, 6–7; D4 | P1–P5, P8, P9, L5, L6; M3, M4, M5, M13 |
-| A3 | D4, D5 | F1–F7, C1, C2; M6, M7 |
+| A3 | D4, D5 | F1–F7, C1, C2, C8; M6, M7 |
 | A4 | D7, D8, D9 | S1–S3, B1–B3; M14 |
 | I1 | D2, D3, D5 | C1–C7, P6, L1–L3, L8, L10; M8–M12, M15 (under the operating model in D3) |
 | I2 | D4, D5 | F2, L4–L7, L9, S3; M7 |

@@ -21,7 +21,7 @@ The examples assume the default data directory, `~/.kawai/`. With `KAWAI_DB_PATH
 Each backup is named `kawai-<UTC time>-<reason>.db`. The time is the moment of the snapshot, to the millisecond. The reasons are:
 
 - `startup`: taken at every server start, after the version check and before any schema step.
-- `interval`: taken hourly, but only when the database changed since the last snapshot this server process took.
+- `interval`: taken hourly, but only when the database changed since the last snapshot this server process took. If another process holds the database for more than half a second when the backup starts, that hour's backup is listed as a failure, the earlier backups stay, and the next hourly tick tries again.
 - `pre-migration-<n>`: taken before schema migration `n` runs. The migration starts only after this backup is in place and has passed its integrity check.
 
 A backup is written to `<name>.partial`, flushed to disk, and then renamed, so a file without a suffix is always complete. Each copy is then checked with `PRAGMA integrity_check` over a separate read-only connection. A copy that fails the check is renamed `<name>.corrupt` (or removed, if it cannot be renamed; if both the rename and the removal fail, the file stays, is remembered as known-bad, and is never offered as a restore target), logged as `db_backup_failed`, and never counted as a backup. When the server names a backup to restore, it checks that file again first. A `.partial` file left over means the server stopped while writing it. Both kinds are kept only for diagnosis.
