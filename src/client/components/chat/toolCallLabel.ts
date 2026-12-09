@@ -1,6 +1,8 @@
 // Short tool handles for collapsed rows: the shared raw handle
-// (`toolCallHandle`) with path handles made relative to the project.
-// Unknown tools keep their bare name.
+// (`toolCallHandle`) with path handles made relative to the project, or the
+// handle the server delivered beside a withheld input. Unknown tools keep
+// their bare name.
+import type { ChatEvent } from '@shared/chat'
 import { toolCallHandle } from '../../../shared/toolCallHandle'
 
 /** First usable handle on one line; null keeps the bare tool name. */
@@ -8,6 +10,17 @@ export function toolCallDetail(tool: string, input: unknown, projectPath?: strin
   const handle = toolCallHandle(tool, input)
   if (handle === null) return null
   return handle.path ? relativeToProject(handle.text, projectPath) : handle.text
+}
+
+/**
+ * A delivered call's handle: from its input, or, when the server withheld
+ * the input (quiet-tool-rows D2), from the handle delivered beside it, made
+ * relative when it is a path. A withheld input with no handle reads null.
+ */
+export function deliveredCallDetail(call: Extract<ChatEvent, { type: 'tool_call' }>, projectPath?: string): string | null {
+  if (!call.inputElided) return toolCallDetail(call.tool, call.input, projectPath)
+  if (!call.handle) return null
+  return call.handle.path ? relativeToProject(call.handle.text, projectPath) : call.handle.text
 }
 
 /**

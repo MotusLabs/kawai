@@ -227,13 +227,27 @@ export type ChatEvent =
       type: 'tool_call'
       tool: string
       input: unknown
-      /** Delivery preview metadata: long string values were cut. Stored and replayed events keep the original input. */
+      /**
+       * Delivery metadata (quiet-tool-rows D2): the input was over the limit
+       * and is delivered as `null`; the client loads it whole on expand.
+       * Stored and replayed events keep the original input.
+       */
       inputElided?: { totalBytes: number }
+      /**
+       * The raw one-line handle of a withheld input (`toolCallHandle`), cut
+       * to 256 serialized bytes; `path` marks a path the client makes
+       * relative. Absent when the input is delivered or has no handle.
+       */
+      handle?: { text: string; path: boolean }
     })
   | (ChatToolEventBase & {
       type: 'tool_result'
       output: string
-      /** Delivery preview metadata. Stored and replayed events keep the original output. */
+      /**
+       * Delivery metadata (quiet-tool-rows D1): the output was over the
+       * limit and is delivered as `''`; the client loads it whole on
+       * expand. Stored and replayed events keep the original output.
+       */
       outputElided?: { totalBytes: number }
       isError?: boolean
     })

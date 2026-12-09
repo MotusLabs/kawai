@@ -1,66 +1,18 @@
+// Table T of quiet-tool-rows (design, "T — delivery"), rows T1–T3, T5–T11 and
+// T13 against `elideToolEvent`: an over-limit output is delivered empty, an
+// over-limit input as `null` with its raw handle, everything else whole and
+// as the same object. T4 and T12 run through the real bootstrap in
+// boundedChatProduction.test.ts.
 import { expect, test } from 'bun:test'
 import type { ChatEvent } from '../../shared/chat'
-import { toolCallDetail } from '../../client/components/chat/toolCallLabel'
-import { elideToolEvent, elideToolInput, elideToolOutput } from '../chat/toolOutputElision'
+import { elideToolEvent } from '../chat/toolOutputElision'
 
 type ToolResult = Extract<ChatEvent, { type: 'tool_result' }>
-const base = { id: 'output', sequence: 42, at: '2026-10-17T00:00:00Z', turnId: 'turn', toolCallId: 'call' }
-const result = (output: string): ToolResult => ({ ...base, type: 'tool_result', output, isError: true })
-const serializedBytes = (value: string) => Buffer.byteLength(JSON.stringify(value))
-
-const cases = [
-  { id: 'E1', output: 'a'.repeat(2_046), kept: 2_046, bytes: 2_048 },
-  { id: 'E2', output: 'a'.repeat(2_047), kept: 2_046, bytes: 2_048, total: 2_047 },
-  { id: 'E3', output: 'a'.repeat(2_045) + '€more', kept: 2_045, bytes: 2_047, total: 2_052 },
-  { id: 'E4', output: 'a'.repeat(2_042) + '😀b', kept: 2_044, bytes: 2_048, total: 2_047 },
-  { id: 'E7 U+0001', output: '\u0001'.repeat(2_000_000), kept: 341, bytes: 2_048, total: 2_000_000 },
-  ...['"', '\\', '\n'].map(character => ({
-    id: `E7 ${JSON.stringify(character)}`, output: character.repeat(40_000), kept: 1_023,
-    bytes: 2_048, total: 40_000,
-  })),
-  { id: 'E8 BOM', output: '\uFEFF' + 'a'.repeat(100_000), kept: 2_044, bytes: 2_048, total: 100_003 },
-  { id: 'E8 surrogate', output: '\uD800' + 'a'.repeat(70_000), kept: 2_041, bytes: 2_048, total: 70_003 },
-]
-
-// @covers: chat-sessions › Large tool outputs are elided from delivered events › An output at the limit is delivered whole
-// @covers: chat-sessions › Large tool outputs are elided from delivered events › Escaped characters count as sent
-// @covers: chat-sessions › Large tool outputs are elided from delivered events › Non-ASCII output is cut on a character boundary
-test('E1–E4, E7–E8: elision is the longest JSON UTF-8 prefix at a character boundary', () => {
-  for (const { id, output, kept, bytes, total } of cases) {
-    const stored = Object.freeze(result(output))
-    const delivered = elideToolOutput(stored)
-    expect(delivered.type, id).toBe('tool_result')
-    if (delivered.type !== 'tool_result') throw new Error(`${id}: result changed type`)
-    expect(delivered.output, id).toBe(output.slice(0, kept))
-    expect(serializedBytes(delivered.output), id).toBe(bytes)
-    if (total === undefined) {
-      expect(delivered, id).toBe(stored)
-      expect(delivered.outputElided, id).toBeUndefined()
-    } else {
-      expect(delivered, id).not.toBe(stored)
-      expect(delivered, id).toEqual({ ...stored, output: output.slice(0, kept), outputElided: { totalBytes: total } })
-      expect(stored.output, id).toBe(output)
-      expect(stored.outputElided, id).toBeUndefined()
-    }
-    if (id === 'E3') expect(new TextDecoder().decode(new TextEncoder().encode(delivered.output))).not.toContain('\uFFFD')
-  }
-})
-
-test('E5: a two-megabyte field on any other event is delivered unchanged', () => {
-  const large = 'x'.repeat(2_000_000)
-  const events: ChatEvent[] = [
-    { ...base, type: 'approval_request', requestId: 'approval', tool: 'Edit', input: { text: large } },
-    { ...base, type: 'assistant_text', messageId: 'answer', text: large },
-  ]
-  for (const event of events) {
-    expect(elideToolOutput(event)).toBe(event)
-    expect(elideToolInput(event)).toBe(event)
-    expect(elideToolEvent(event)).toBe(event)
-  }
-})
-
 type ToolCall = Extract<ChatEvent, { type: 'tool_call' }>
-const call = (input: unknown, tool = 'Bash'): ToolCall => ({ ...base, id: 'call-event', type: 'tool_call', tool, input })
+const base = { sequence: 42, at: '2026-10-17T00:00:00Z', turnId: 'turn', toolCallId: 'call' }
+const result = (output: string): ToolResult => ({ ...base, id: 'result-event', type: 'tool_result', output, isError: true })
+const call = (tool: string, input: unknown): ToolCall => ({ ...base, id: 'call-event', type: 'tool_call', tool, input })
+const serializedBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
 const deepFreeze = <T,>(value: T): T => {
   if (value && typeof value === 'object') {
     for (const item of Object.values(value)) deepFreeze(item)
@@ -68,77 +20,137 @@ const deepFreeze = <T,>(value: T): T => {
   }
   return value
 }
+const atLimitCommand = () => {
+  const prefix = serializedBytes({ command: '' })
+  return { command: 'a'.repeat(2_048 - prefix) }
+}
+const manyKeys = () => Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`k${String(index).padStart(3, '0')}`, 'v'.repeat(18)]))
+
+type Row = {
+  id: string
+  event: () => ChatEvent
+  /** The delivered event is the stored object itself. */
+  same?: true
+  check?: (delivered: ChatEvent, stored: ChatEvent) => void
+}
+
+const withheldOutput = (totalBytes: number) => (delivered: ChatEvent, stored: ChatEvent) => {
+  expect(delivered).toEqual({ ...stored, output: '', outputElided: { totalBytes } } as ChatEvent)
+}
+const withheldInput = (handle: ToolCall['handle']) => (delivered: ChatEvent, stored: ChatEvent) => {
+  const original = (stored as ToolCall).input
+  expect(delivered).toEqual({
+    ...stored, input: null, inputElided: { totalBytes: serializedBytes(original) }, ...(handle ? { handle } : {}),
+  } as ChatEvent)
+  expect(Object.hasOwn(delivered, 'handle')).toBe(handle !== undefined)
+}
+
+const T: Row[] = [
+  { id: 'T1', event: () => result('a'.repeat(2_046)), same: true },
+  { id: 'T2', event: () => result('a'.repeat(2_047)), check: withheldOutput(2_047) },
+  { id: 'T3', event: () => result('\u0001'.repeat(400)), check: withheldOutput(400) },
+  { id: 'T5', event: () => call('Bash', atLimitCommand()), same: true },
+  {
+    id: 'T6', event: () => call('Write', { file_path: '/p/a.txt', content: 'a'.repeat(10_000) }),
+    check: withheldInput({ text: '/p/a.txt', path: true }),
+  },
+  { id: 'T7', event: () => call('Bash', { command: 'a'.repeat(5_000) }), check: withheldInput({ text: 'a'.repeat(254), path: false }) },
+  {
+    id: 'T8', event: () => call('Bash', { command: '€'.repeat(1_000) }),
+    check(delivered, stored) {
+      withheldInput({ text: '€'.repeat(84), path: false })(delivered, stored)
+      const text = (delivered as ToolCall).handle!.text
+      expect(serializedBytes(text)).toBe(254)
+      expect(new TextDecoder().decode(new TextEncoder().encode(text))).not.toContain('�')
+    },
+  },
+  { id: 'T9', event: () => call('mcp__fixture__tool', manyKeys()), check: withheldInput(undefined) },
+  { id: 'T10', event: () => call('Read', { file_path: '   ', other: 'x'.repeat(10_000) }), check: withheldInput(undefined) },
+  {
+    id: 'T11 approval',
+    event: () => ({ ...base, id: 'approval', type: 'approval_request', requestId: 'approval', tool: 'Write', input: { file_path: '/p/a.txt', content: 'x'.repeat(2_000_000) } }),
+    same: true,
+  },
+  { id: 'T11 assistant', event: () => ({ ...base, id: 'answer', type: 'assistant_text', messageId: 'answer', text: 'x'.repeat(2_000_000) }), same: true },
+  ...['constructor', 'toString', '__proto__', 'hasOwnProperty'].flatMap((tool): Row[] => [
+    { id: `T13 ${tool} large`, event: () => call(tool, { file_path: '/p/a.txt', description: 'd', blob: 'x'.repeat(3_000) }), check: withheldInput(undefined) },
+    { id: `T13 ${tool} small`, event: () => call(tool, { a: 'b'.repeat(11) }), same: true },
+  ]),
+]
+
+const runRow = ({ id, event, same, check }: Row) => {
+  const stored = deepFreeze(event())
+  const copy = structuredClone(stored)
+  const delivered = elideToolEvent(stored)
+  if (same) expect(delivered, id).toBe(stored)
+  else {
+    expect(delivered, id).not.toBe(stored)
+    check!(delivered, stored)
+  }
+  // The stored event is never modified.
+  expect(stored, id).toEqual(copy)
+}
+
+// @covers: chat-sessions › Large tool outputs are elided from delivered events › An output at the limit is delivered whole
+test('T1: an output serialized to exactly 2,048 bytes is delivered whole as the same object', () => {
+  expect(serializedBytes('a'.repeat(2_046))).toBe(2_048)
+  runRow(T[0]!)
+})
+
+// @covers: chat-sessions › Large tool outputs are elided from delivered events › A large result is delivered without its output
+test('T2: an output one byte over the limit is delivered empty with its full size', () => runRow(T[1]!))
+
+// @covers: chat-sessions › Large tool outputs are elided from delivered events › Escaped characters count as sent
+test('T3: 400 control characters serialize over the limit and are withheld', () => {
+  expect(serializedBytes('\u0001'.repeat(400))).toBe(2_402)
+  runRow(T[2]!)
+})
 
 // @covers: chat-sessions › Large tool call inputs are elided from delivered events › An input at the limit is delivered whole
-test('E21, E24: an input at the limit, or one with no long string value, is delivered as the same object', () => {
-  const prefix = Buffer.byteLength(JSON.stringify({ command: '' }))
-  const atLimit = deepFreeze(call({ command: 'a'.repeat(2_048 - prefix) }))
-  expect(Buffer.byteLength(JSON.stringify(atLimit.input))).toBe(2_048)
-  expect(elideToolInput(atLimit)).toBe(atLimit)
-  expect(elideToolEvent(atLimit)).toBe(atLimit)
-  // One byte over the limit with a long value is cut: the limit is inclusive, not exclusive.
-  const over = call({ command: 'a'.repeat(2_049 - prefix) })
-  expect((elideToolInput(over) as ToolCall).inputElided).toEqual({ totalBytes: 2_049 })
-
-  const keys = Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`k${index}`, 'v'.repeat(18)]))
-  for (const value of Object.values(keys)) expect(Buffer.byteLength(JSON.stringify(value))).toBe(20)
-  const manyShort = deepFreeze(call(keys))
-  expect(Buffer.byteLength(JSON.stringify(manyShort.input))).toBeGreaterThan(2_048)
-  expect(elideToolInput(manyShort)).toBe(manyShort)
-  expect((elideToolInput(manyShort) as ToolCall).inputElided).toBeUndefined()
+test('T5: an input serialized to exactly 2,048 bytes is delivered whole with no handle', () => {
+  expect(serializedBytes(atLimitCommand())).toBe(2_048)
+  runRow(T[3]!)
 })
 
 // @covers: chat-sessions › Large tool call inputs are elided from delivered events › A large input keeps its header
-test('E22: a long value is cut to 256 serialized bytes while the short header field and the detail stay', () => {
-  const input = { command: 'ls -la /tmp/x', content: 'a'.repeat(10_000) }
-  const stored = deepFreeze(call(input))
-  const delivered = elideToolEvent(stored) as ToolCall
-  expect(delivered).not.toBe(stored)
-  expect(delivered.input).toEqual({ command: 'ls -la /tmp/x', content: 'a'.repeat(254) })
-  expect(Buffer.byteLength(JSON.stringify((delivered.input as { content: string }).content))).toBe(256)
-  expect(delivered.inputElided).toEqual({ totalBytes: Buffer.byteLength(JSON.stringify(input)) })
-  expect(stored.input).toEqual(input)
-  expect(stored.inputElided).toBeUndefined()
-  expect(Object.keys(delivered.input as object)).toEqual(['command', 'content'])
-  for (const tool of ['Bash', 'Write']) {
-    const full = toolCallDetail(tool, input, '/tmp')
-    expect(toolCallDetail(tool, delivered.input, '/tmp'), tool).toBe(full)
-  }
-  expect(toolCallDetail('Bash', delivered.input)).toBe('ls -la /tmp/x')
+test('T6: a withheld Write input carries its raw absolute path handle', () => runRow(T[4]!))
+
+test('T7: a long Bash command handle is cut to 256 serialized bytes', () => runRow(T[5]!))
+
+test('T8: a multi-byte handle is cut on a character boundary', () => runRow(T[6]!))
+
+// T7 and T8 hold for a cut by raw UTF-8 bytes too; escaped characters do not.
+// Each tab serializes to two bytes, so 126 of them after "x" fill the budget.
+test('T7/T8 boundary: an escaped handle is cut by its serialized bytes, not its raw ones', () => {
+  const command = 'x' + '\t'.repeat(400) + 'z'
+  runRow({
+    id: 'escaped handle',
+    event: () => call('Bash', { command, other: 'y'.repeat(3_000) }),
+    check(delivered, stored) {
+      withheldInput({ text: 'x' + '\t'.repeat(126), path: false })(delivered, stored)
+      expect(serializedBytes((delivered as ToolCall).handle!.text)).toBe(255)
+    },
+  })
 })
 
-test('E23: every nested string value is cut on a character boundary; other values, arrays and key order stay', () => {
-  const edit = () => ({ old: 'é'.repeat(1_000), new: '€'.repeat(1_000) })
-  const input = { edits: [edit(), edit(), edit()], n: 7, flag: true, x: null }
-  const stored = deepFreeze(call(input, 'MultiEdit'))
-  const delivered = elideToolInput(stored) as ToolCall
-  const cut = delivered.input as typeof input
-  expect(Object.keys(cut)).toEqual(['edits', 'n', 'flag', 'x'])
-  expect(cut.edits).toHaveLength(3)
-  for (const item of cut.edits) {
-    expect(Object.keys(item)).toEqual(['old', 'new'])
-    expect(item.old).toBe('é'.repeat(127))
-    expect(Buffer.byteLength(JSON.stringify(item.old))).toBe(256)
-    expect(item.new).toBe('€'.repeat(84))
-    expect(Buffer.byteLength(JSON.stringify(item.new))).toBe(254)
-  }
-  expect([cut.n, cut.flag, cut.x]).toEqual([7, true, null])
-  expect(delivered.inputElided).toEqual({ totalBytes: Buffer.byteLength(JSON.stringify(input)) })
-  expect(stored.input).toEqual(input)
-  // A string input is one such value; an escape or a surrogate pair is never split.
-  const text = deepFreeze(call('😀'.repeat(1_000)))
-  expect((elideToolInput(text) as ToolCall).input).toBe('😀'.repeat(63))
-  const escapes = deepFreeze(call({ a: '\u0001'.repeat(1_000), b: [['"'.repeat(1_000)]] }))
-  const escaped = (elideToolInput(escapes) as ToolCall).input as { a: string; b: string[][] }
-  expect(escaped.a).toBe('\u0001'.repeat(42))
-  expect(escaped.b[0]![0]).toBe('"'.repeat(127))
+// @covers: chat-sessions › Large tool call inputs are elided from delivered events › An input of many short values is withheld
+// @covers: chat-sessions › Large tool call inputs are elided from delivered events › A large input with no usable handle
+test('T9: an unknown tool input of 300 short values is withheld with no handle', () => {
+  expect(serializedBytes(manyKeys())).toBeGreaterThan(2_048)
+  runRow(T[7]!)
 })
+
+test('T10: a blank designated field gives no handle, whatever other fields hold', () => runRow(T[8]!))
 
 // @covers: chat-sessions › Large tool call inputs are elided from delivered events › An approval shows its whole input
-test('E25: an approval request with a two-megabyte input is never elided', () => {
-  const approval: ChatEvent = deepFreeze({
-    ...base, type: 'approval_request', requestId: 'approval', tool: 'Write',
-    input: { file_path: '/tmp/x', content: 'x'.repeat(2_000_000) },
-  })
-  expect(elideToolEvent(approval)).toBe(approval)
+test('T11: an approval request and an assistant message of 2 MB pass through as the same object', () => {
+  runRow(T[9]!)
+  runRow(T[10]!)
+})
+
+// @covers: chat-sessions › Collapsed tool entries show a short handle › A tool name that matches a built-in property is unknown
+test('T13: inherited property names are unknown tools: no throw, no handle, small inputs whole', () => {
+  const rows = T.slice(11)
+  expect(rows).toHaveLength(8)
+  for (const row of rows) runRow(row)
 })
