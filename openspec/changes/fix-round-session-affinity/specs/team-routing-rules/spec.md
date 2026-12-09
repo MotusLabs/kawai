@@ -56,29 +56,41 @@ When no rule decides and the preferred session is neither picked nor held for, r
 - **WHEN** no rule decides, a message's preferred session `X` is context-exhausted, and the message's task owner `O` is an idle member of the group
 - **THEN** `O` receives the message
 
-#### Scenario: A cooling profile keeps the preference
-- **WHEN** no rule decides, the live preferred session's profile is cooling on a limit, nothing but a turn also stops it, and no other member can take the message on this pass
-- **THEN** the message stays queued naming its preferred session, and the session receives it once the cooldown ends and it is idle
+#### Scenario: A cooling profile keeps the preference while nobody claims
+- **WHEN** no rule decides, the live preferred session's profile is cooling, nothing but a turn or a pending card also stops it, no other member is eligible for the message, and no spawn is admissible
+- **THEN** the message stays queued naming its preferred session and no outcome is journaled
 
-#### Scenario: Cooling at the end of the wait keeps the preference
-- **WHEN** no rule decides, and the preferred session is working and its profile is cooling at the message's due time plus the affinity wait
-- **THEN** the message keeps its preferred session, is not held for it, and is routed ordinarily on that pass
+#### Scenario: The preferred session is picked once its cooldown ended
+- **WHEN** that message is still queued on a later pass, the cooldown has ended, the preferred session is idle and eligible, and no rule decides on that pass
+- **THEN** the preferred session receives the message
 
-#### Scenario: A permanent cause wins over cooling
-- **WHEN** no rule decides, and the live preferred session is context-exhausted and its profile is cooling
-- **THEN** the message loses its preferred session and is routed ordinarily
+#### Scenario: Cooling at the end of the wait is not cleared by the routing decision
+- **WHEN** no rule decides, and at the message's due time plus the affinity wait the preferred session is working, its profile is cooling, and nothing else stops it
+- **THEN** that routing decision leaves the message naming its preferred session, adds no hold for it, and is the decision ordinary routing makes for that state
 
-#### Scenario: A busy and cooling preferred session is not waited for
-- **WHEN** no rule decides, a message's preferred session is working and its profile is cooling before the affinity deadline, member `B` is idle and eligible for the message, and the message has no task owner that ordinary routing would hold for
-- **THEN** `B` receives the message now and the message is not held
+#### Scenario: A permanent cause wins over cooling and a running turn
+- **WHEN** no rule decides, and at the message's due time plus the affinity wait the live preferred session is context-exhausted, working, and its profile is cooling
+- **THEN** the message loses its preferred session with one journaled outcome and is routed ordinarily
+
+#### Scenario: An idle member's claim spends a cooling session's preference
+- **WHEN** no rule decides, a message's preferred session is working and its profile is cooling before the affinity deadline with nothing else stopping it, member `B` is idle and eligible for the message, and the message has no task owner that ordinary routing would hold for
+- **THEN** `B` receives the message now, and `B`'s claim clears the preferred session with one journaled outcome
+
+#### Scenario: A spawned member's claim spends a cooling session's preference
+- **WHEN** no rule decides, the preferred session's profile is cooling with nothing but a turn also stopping it, no member is idle, and ordinary routing admits a spawn for the message
+- **THEN** the spawned member receives the message as today, and its claim clears the preferred session with one journaled outcome
 
 #### Scenario: A pick that goes stale before the deadline is held
-- **WHEN** no rule decides, built-in routing picks the idle preferred session, a human turn starts in that session before the claim, nothing else stops it, and the claim is refused before the message's due time plus the affinity wait
-- **THEN** in the same pass the message is held for that session until that deadline
+- **WHEN** no rule decides, built-in routing picks the idle preferred session on the first attempt of a pass, a human turn starts in that session before the claim, nothing else stops it, and the claim is refused before the message's due time plus the affinity wait
+- **THEN** on the next attempt of the same pass the message is held for that session until that deadline
 
 #### Scenario: A pick that goes stale after the deadline is routed ordinarily
-- **WHEN** no rule decides, built-in routing picks the idle preferred session, a human turn starts in that session before the claim, nothing else stops it, and the claim is refused at or after the message's due time plus the affinity wait
-- **THEN** in the same pass the message loses its preferred session and is routed ordinarily
+- **WHEN** no rule decides, built-in routing picks the idle preferred session on the first attempt of a pass, a human turn starts in that session before the claim, nothing else stops it, and the claim is refused at or after the message's due time plus the affinity wait
+- **THEN** on the next attempt of the same pass the message loses its preferred session and is routed ordinarily
+
+#### Scenario: A refusal on the last attempt waits for a later pass
+- **WHEN** a rule's valid picks on the first two attempts of a pass each become busy and fail to claim, the last attempt, which consults no rule, picks the idle preferred session, and a human turn starts in it before the claim
+- **THEN** no further attempt is made in that pass, the message stays queued naming its preferred session with no outcome journaled, and the next pass decides from the state and the clock it reads then
 
 #### Scenario: A roster above a cap is handled as without a preference
 - **WHEN** a profile's cap is one, the human has created a second chat on that profile so two are live, and a message naming one of them as preferred is routed with no rule deciding

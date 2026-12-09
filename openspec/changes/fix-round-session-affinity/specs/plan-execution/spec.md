@@ -147,7 +147,7 @@ Neither Kawai's execution nor routing SHALL restore, release, or hold back the r
 
 #### Scenario: A context-exhausted writer is not preferred
 - **WHEN** a round fails, its result's author is live and flagged context-exhausted, and no rule of the implementing group decides
-- **THEN** another member receives the fix and the task journal says the preferred session was not used because it is context-exhausted
+- **THEN** the fix is routed as a handoff without a preference and the task journal says the preferred session was not used because it is context-exhausted
 
 #### Scenario: A claim repeated after a restart adds no entry
 - **WHEN** no rule decides, the preferred session's claim is committed and journaled, the server restarts before the message is pushed, and the message is claimed again
