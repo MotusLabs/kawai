@@ -577,19 +577,26 @@ two rows are added: "Interval copier stalled while holding the read lock"
    run, and the cold maximum reached 209 ms (136 ms in an earlier run). The
    no-backup control itself reached 153 ms once, so part of the tail is host
    variance. No general 100 ms bound is claimed. The final V2 on the
-   delivery head (d6e673db against base 094851f0, five runs per cell, all
-   60 backups valid, 0 of 1,250 serving commits failed, 934 of them on the
-   candidate) gave a lag maximum,
-   median (max), of:
+   corrected runtime (cb62080a, with the locked-image staging checks,
+   against base 094851f0, five runs per cell, 14:43–14:48Z on 2026-12-09,
+   load 2.2–4.9, all 60 backups valid, 0 of 1,308 serving commits failed,
+   1,004 of them on the candidate) gave, median (max) over the runs, in ms:
 
-   | Profile | Warm | Cold | Base, warm / cold |
-   | --- | --- | --- | --- |
-   | No writes | 1 (1) ms, met | 1 (2) ms, met | 704 (993) / 724 (786) ms |
-   | Every 250 ms | 21 (42) ms, met | 26 (151) ms, unmet | 706 (716) / 702 (1,002) ms |
-   | Every 25 ms | 63 (73) ms, met | 75 (257) ms, unmet | 662 (680) / 642 (657) ms |
+   | Profile | Temp | Lag p99 | Lag max | Commit p99 | Commit max | Base lag max | Label |
+   | --- | --- | --- | --- | --- | --- | --- | --- |
+   | No writes | warm | 1 (1) | 1 (4) | — | — | 639 (664) | met |
+   | Every 250 ms | warm | 17 (19) | 32 (80) | 35 (81) | 35 (81) | 636 (805) | met |
+   | Every 25 ms | warm | 28 (87) | 78 (123) | 83 (123) | 83 (123) | 653 (1,020) | unmet |
+   | No writes | cold | 1 (10) | 1 (79) | — | — | 647 (667) | met |
+   | Every 250 ms | cold | 19 (21) | 37 (99) | 38 (99) | 38 (99) | 669 (700) | met |
+   | Every 25 ms | cold | 68 (79) | 97 (289) | 73 (100) | 101 (294) | 1,265 (1,316) | unmet |
 
-   The cold maxima are single runs whose serving commits waited on the disk
-   (commit max 93 and 259 ms). Any serving commit that fails because of a
+   The unmet maxima are three single runs whose serving commits waited on
+   the disk (commit max 123, 102 and 294 ms); the previous final V2 on
+   d6e673db had warm dense at 73 ms and cold sparse at 151 ms, so the
+   labels of the dense and sparse cells move with host variance. A run's
+   commit p99 equals its maximum when it has under 100 commits. Any serving
+   commit that fails because of a
    backup fails the contract.
 4. **Continuous serving writes starve the acquisition.** The copier yields
    to writers: when commits follow each other with no idle gap for 500 ms
