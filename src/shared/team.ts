@@ -117,6 +117,12 @@ export interface TeamMessage {
    * current owner from it. Absent when the message has none.
    */
   affinityTask?: string | null
+  /**
+   * The session one of Kawai's group handoffs prefers (fix-round-session-affinity
+   * D1): built-in routing considers it first while it is set; the first claim
+   * or a permanent clear spends it (D4). Absent when the message has none.
+   */
+  preferredSession?: string | null
   /** A revision notice (task-revision-publication D3): the revision it announces; absent = not a notice. */
   revisionNotice?: RevisionNotice | null
 }

@@ -147,14 +147,17 @@ export class MailboxStore {
     // The choice is written at call time, never in the eagerly prepared
     // insert, so a store opened on a database before migration 18 (`worker-choice`) still
     // prepares (D1); with the insert in one transaction.
-    // The affinity task likewise (migration 27, `task-affinity`).
-    if (input.workerChoice || input.affinityTask) {
+    // The affinity task likewise (migration 27, `task-affinity`), and the
+    // preferred session (migration 35, `preferred-session`).
+    if (input.workerChoice || input.affinityTask || input.preferredSession) {
       const choice = input.workerChoice
       const affinityTask = input.affinityTask
+      const preferred = input.toKind === 'group' ? input.preferredSession : null
       this.db.transaction(() => {
         insert()
         if (choice) this.cachedStatement('UPDATE team_messages SET worker_choice = $choice WHERE id = $id').run({ $choice: choice, $id: id })
         if (affinityTask) this.cachedStatement('UPDATE team_messages SET affinity_task = $task WHERE id = $id').run({ $task: affinityTask, $id: id })
+        if (preferred) this.cachedStatement('UPDATE team_messages SET preferred_session = $session WHERE id = $id').run({ $session: preferred, $id: id })
       }).immediate()
     } else insert()
     this.changed(id, true)

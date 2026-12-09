@@ -67,6 +67,8 @@ export interface HandoffRequest {
   tags?: string[]
   /** The worker choice (dispatch-worker-choice D7): a group target only; never Kawai's. */
   worker?: string
+  /** The preferred session, derived inside the dispatch transaction (fix-round-session-affinity D2); the system caller only. */
+  preferredSession?: () => string | null
 }
 
 export interface HandoffOutcome {
@@ -500,7 +502,7 @@ export class TaskResultService {
       handoff: { kind: request.kind, resultId: result.id, expectedResponse },
       ...(request.allowedProfiles ? { allowedProfiles: request.allowedProfiles } : {}),
       ...(request.tags ? { tags: request.tags } : {}),
-      ...(request.worker !== undefined ? { worker: request.worker } : {}),
+      ...(request.worker !== undefined ? { worker: request.worker } : {}), ...(request.preferredSession ? { preferredSession: request.preferredSession } : {}),
     })
     return { assignment: outcome.assignment, duplicate: outcome.replay,
       notice: outcome.replay ? 'This request was already dispatched; the earlier handoff is returned.' : null }
