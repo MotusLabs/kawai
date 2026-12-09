@@ -42,14 +42,14 @@ A group message SHALL be able to carry one preferred session, set only by Kawai.
 - **THEN** the stored message carries no preferred session
 
 ### Requirement: An unusable preference returns the message to ordinary routing
-When no rule decides and the preferred session cannot take the message, routing SHALL continue as for a message without one, including the task owner's affinity. An archived preferred session SHALL NOT be restored. A cooling profile, with or without a running turn, SHALL cause no hold and SHALL leave the preference in place. Any other cause, an archived session and the end of the wait included, SHALL clear it for good. The preference SHALL add no reservation and no spawn.
+When no rule decides and the preferred session is neither picked nor held for, routing SHALL continue as for a message without one, adding no reservation or spawn. Causes SHALL be judged in this order. A cause other than a turn, a pending card, or a cooling profile, an archived session included, SHALL clear the preference for good; none is restored. Else a cooling profile SHALL keep it, before and after the wait. Else the end of the wait SHALL clear it.
 
 #### Scenario: An archived preferred session is not restored
 - **WHEN** no rule decides and a queued message names an archived session as preferred
 - **THEN** that session stays archived, the message loses its preferred session, and the group routes it as a message without one
 
 #### Scenario: The wait ends
-- **WHEN** no rule decides and the preferred session is still busy at the message's due time plus the affinity wait
+- **WHEN** no rule decides, the preferred session is still busy at the message's due time plus the affinity wait, and nothing else stops it
 - **THEN** the message loses its preferred session and is routed ordinarily
 
 #### Scenario: The ordinary task owner takes over
@@ -57,19 +57,27 @@ When no rule decides and the preferred session cannot take the message, routing 
 - **THEN** `O` receives the message
 
 #### Scenario: A cooling profile keeps the preference
-- **WHEN** no rule decides, the live preferred session's profile is cooling on a limit, and no other member can take the message on this pass
+- **WHEN** no rule decides, the live preferred session's profile is cooling on a limit, nothing but a turn also stops it, and no other member can take the message on this pass
 - **THEN** the message stays queued naming its preferred session, and the session receives it once the cooldown ends and it is idle
 
+#### Scenario: Cooling at the end of the wait keeps the preference
+- **WHEN** no rule decides, and the preferred session is working and its profile is cooling at the message's due time plus the affinity wait
+- **THEN** the message keeps its preferred session, is not held for it, and is routed ordinarily on that pass
+
+#### Scenario: A permanent cause wins over cooling
+- **WHEN** no rule decides, and the live preferred session is context-exhausted and its profile is cooling
+- **THEN** the message loses its preferred session and is routed ordinarily
+
 #### Scenario: A busy and cooling preferred session is not waited for
-- **WHEN** no rule decides, a message's preferred session is working and its profile is cooling before the affinity deadline, and member `B` is idle
+- **WHEN** no rule decides, a message's preferred session is working and its profile is cooling before the affinity deadline, member `B` is idle and eligible for the message, and the message has no task owner that ordinary routing would hold for
 - **THEN** `B` receives the message now and the message is not held
 
 #### Scenario: A pick that goes stale before the deadline is held
-- **WHEN** no rule decides, built-in routing picks the idle preferred session, a human turn starts in that session before the claim, and the claim is refused before the message's due time plus the affinity wait
+- **WHEN** no rule decides, built-in routing picks the idle preferred session, a human turn starts in that session before the claim, nothing else stops it, and the claim is refused before the message's due time plus the affinity wait
 - **THEN** in the same pass the message is held for that session until that deadline
 
 #### Scenario: A pick that goes stale after the deadline is routed ordinarily
-- **WHEN** no rule decides, built-in routing picks the idle preferred session, a human turn starts in that session before the claim, and the claim is refused at or after the message's due time plus the affinity wait
+- **WHEN** no rule decides, built-in routing picks the idle preferred session, a human turn starts in that session before the claim, nothing else stops it, and the claim is refused at or after the message's due time plus the affinity wait
 - **THEN** in the same pass the message loses its preferred session and is routed ordinarily
 
 #### Scenario: A roster above a cap is handled as without a preference

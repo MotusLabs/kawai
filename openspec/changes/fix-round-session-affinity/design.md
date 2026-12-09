@@ -75,14 +75,14 @@ When the group has no rule, or the rule returns nothing, fails, or picks an unkn
 
 - live and eligible for the message: it is picked;
 - live with busy or a pending card as its only causes, and nothing else, before the message's due time plus the group's `affinityWait` (default 30 minutes): the message is held until that deadline, with the reason `owner-busy` naming it. The deadline is the one the existing owner hold uses, measured from the due time, never from now;
-- transient, the preference stays: the session is live and its profile is cooling, alone or together with busy or a pending card, with no permanent cause. Nothing is held for it: routing continues as ordinary routing on this pass, so an idle member receives the message now and that member's claim spends the preference;
-- permanent, the preference is cleared with its one outcome (D4): the session has no record, is of another team or group, is archived, is context-exhausted, is unavailable, is in another worktree, has a profile outside the group's workers or the message's filters, or has only busy or a pending card at or after the deadline. Routing continues as ordinary routing in the same call.
+- transient, the preference stays: the session is live and its profile is cooling, alone or together with busy or a pending card, with no permanent cause, before the deadline and after it. Nothing is held for it: routing continues as ordinary routing on this pass, so an idle member receives the message now and that member's claim spends the preference;
+- permanent, the preference is cleared with its one outcome (D4): the session has no record, is of another team or group, is archived, is context-exhausted, is unavailable, is in another worktree, has a profile outside the group's workers or the message's filters; or, with no such cause and no cooling profile, has only busy or a pending card at or after the deadline. The causes are judged in that order: a permanent cause wins over cooling, and cooling wins over the end of the wait. Routing continues as ordinary routing in the same call.
 
 An archived preferred session is never restored: it is a permanent cause, and the group routes the message as it does today, by an idle member or a spawn.
 
 Ordinary routing is today's: the task owner's hold and the built-in pick with the owner first. A preference that produces no decision therefore falls back to the actual task owner.
 
-A pick that goes stale before its claim uses the existing retry, which is a transition and not a row of Table P. The claim's guards are unchanged. A refused claim returns the message to `route()` in the same pass, as today, and that call starts from the top: the rule is consulted as on any call, and when it does not decide, Table P is applied to the session's state and the clock as they are then. So a human turn that started inside the awaited `prepare` gives a hold when the refusal comes before the deadline, and a `wait-over` clear with ordinary routing when it comes at or after the deadline.
+A pick that goes stale before its claim uses the existing retry, which is a transition and not a row of Table P. The claim's guards are unchanged. A refused claim returns the message to `route()` in the same pass, as today, on the base's own decision path: the dispatcher makes attempts 0 to 2 and the router selects a configured rule only on attempts below 2, so the last attempt is built-in only, exactly as without a preference. Whenever that path reaches the built-in decision, Table P is applied to the session's state and the clock as they are then. So a human turn that started inside the awaited `prepare`, with nothing else stopping the session, gives a hold when the refusal comes before the deadline, and a `wait-over` clear with ordinary routing when it comes at or after the deadline.
 
 Every outcome in this section, the hold and its deadline included, exists only when no valid rule decision exists. With a valid pick the picked member receives the message while the preferred session is busy, idle, or archived, and the preference stays until that member's claim spends it. With a valid hold the message stays held as the rule decided, past the affinity deadline too, and the preference stays.
 
@@ -129,11 +129,11 @@ A fix minted by the planner's `revision` stage after a review Restart on a revis
 | P2 | archived | ordinary routing; X stays archived | cleared, `archived` |
 | P3 | live and eligible | X picked | kept until the first claim |
 | P4 | live, a cause other than busy, pending card, and profile cooling | ordinary routing | cleared, that cause |
-| P5 | live, profile cooling, with or without busy or pending card | ordinary routing, no hold | kept |
+| P5 | live, profile cooling, with or without busy or pending card, before or after the deadline | ordinary routing, no hold | kept |
 | P6 | live, only busy or pending card, before due time plus the wait | held to that deadline, `owner-busy` | kept |
 | P7 | live, only busy or pending card, at or after that deadline | ordinary routing | cleared, `wait-over` |
 
-Retry (not a state row): when X was picked by P3 and its claim is refused, the existing retry calls `route()` again in the same pass, and the rows above, or P8 and P9, apply to the state and the clock read then.
+Retry (not a state row): when X was picked by P3 and its claim is refused, the existing retry calls `route()` again in the same pass on the base's decision path (a configured rule on attempts below 2, built-in only on the last), and the rows above, or P8 and P9 where a rule is selected and decides, apply to the state and the clock read then.
 
 With a valid rule decision no row above applies:
 
