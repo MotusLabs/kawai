@@ -74,15 +74,15 @@ Apply's and the pause's writes, the manifests, their hashes, and the request key
 When the group has no rule, or the rule returns nothing, fails, or picks an unknown candidate, built-in routing considers the preferred session before the ordinary owner hold, whether or not the group sets `affinity`:
 
 - live and eligible for the message: it is picked;
-- live with only the causes busy or pending card, before the message's due time plus the group's `affinityWait` (default 30 minutes): the message is held until that deadline, with the reason `owner-busy` naming it. The deadline is the one the existing owner hold uses, measured from the due time, never from now;
-- transient, the preference stays: the session is live and its profile is cooling. Routing continues as ordinary routing on this pass;
-- permanent, the preference is cleared with its one outcome (D4): the session has no record, is of another team or group, is archived, is context-exhausted, is unavailable, is in another worktree, has a profile outside the group's workers or the message's filters, or is still busy at the deadline. Routing continues as ordinary routing in the same call.
+- live with busy or a pending card as its only causes, and nothing else, before the message's due time plus the group's `affinityWait` (default 30 minutes): the message is held until that deadline, with the reason `owner-busy` naming it. The deadline is the one the existing owner hold uses, measured from the due time, never from now;
+- transient, the preference stays: the session is live and its profile is cooling, alone or together with busy or a pending card, with no permanent cause. Nothing is held for it: routing continues as ordinary routing on this pass, so an idle member receives the message now and that member's claim spends the preference;
+- permanent, the preference is cleared with its one outcome (D4): the session has no record, is of another team or group, is archived, is context-exhausted, is unavailable, is in another worktree, has a profile outside the group's workers or the message's filters, or has only busy or a pending card at or after the deadline. Routing continues as ordinary routing in the same call.
 
 An archived preferred session is never restored: it is a permanent cause, and the group routes the message as it does today, by an idle member or a spawn.
 
 Ordinary routing is today's: the task owner's hold and the built-in pick with the owner first. A preference that produces no decision therefore falls back to the actual task owner.
 
-A pick that goes stale before its claim uses the existing path. The claim's guards are unchanged; a refused claim returns the message to `route()` in the same pass, and the preference step reads the session's current state again: busy within the wait holds, a permanent cause clears, anything else routes ordinarily.
+A pick that goes stale before its claim uses the existing retry, which is a transition and not a row of Table P. The claim's guards are unchanged. A refused claim returns the message to `route()` in the same pass, as today, and that call starts from the top: the rule is consulted as on any call, and when it does not decide, Table P is applied to the session's state and the clock as they are then. So a human turn that started inside the awaited `prepare` gives a hold when the refusal comes before the deadline, and a `wait-over` clear with ordinary routing when it comes at or after the deadline.
 
 Every outcome in this section, the hold and its deadline included, exists only when no valid rule decision exists. With a valid pick the picked member receives the message while the preferred session is busy, idle, or archived, and the preference stays until that member's claim spends it. With a valid hold the message stays held as the rule decided, past the affinity deadline too, and the preference stays.
 
@@ -128,24 +128,25 @@ A fix minted by the planner's `revision` stage after a review Restart on a revis
 | P1 | no record, or not of the message's team and target group | ordinary routing | cleared, `not used` |
 | P2 | archived | ordinary routing; X stays archived | cleared, `archived` |
 | P3 | live and eligible | X picked | kept until the first claim |
-| P4 | live, only causes busy or pending card, before due time plus the wait | held to that deadline, `owner-busy` | kept |
-| P5 | live, only causes busy or pending card, at or after that deadline | ordinary routing | cleared, `wait-over` |
-| P6 | live, profile cooling | ordinary routing | kept |
-| P7 | live, any other cause | ordinary routing | cleared, that cause |
-| P8 | X was picked and its claim was refused | routed again in the same pass from X's current state, by the rows above | as that row says |
+| P4 | live, a cause other than busy, pending card, and profile cooling | ordinary routing | cleared, that cause |
+| P5 | live, profile cooling, with or without busy or pending card | ordinary routing, no hold | kept |
+| P6 | live, only busy or pending card, before due time plus the wait | held to that deadline, `owner-busy` | kept |
+| P7 | live, only busy or pending card, at or after that deadline | ordinary routing | cleared, `wait-over` |
+
+Retry (not a state row): when X was picked by P3 and its claim is refused, the existing retry calls `route()` again in the same pass, and the rows above, or P8 and P9, apply to the state and the clock read then.
 
 With a valid rule decision no row above applies:
 
 | id | rule | X | outcome | preference |
 |---|---|---|---|---|
-| P9 | picks member B | any state, busy within the wait included | B receives the message now | kept until B's claim spends it |
-| P10 | holds, with or without a retry time | any state | held as the rule decided, past the affinity deadline too | kept |
+| P8 | picks member B | any state, busy within the wait included | B receives the message now | kept until B's claim spends it |
+| P9 | holds, with or without a retry time | any state | held as the rule decided, past the affinity deadline too | kept |
 
-Completeness claim: every fix, update, and review dispatch matches exactly one row of Table N; every state of a preferred session matches one row of Table P, P9 or P10 when a valid rule decision exists and P1–P8 otherwise.
+Completeness claim: every fix, update, and review dispatch matches exactly one row of Table N; every state of a preferred session matches exactly one row of Table P, P8 or P9 when a valid rule decision exists and P1–P7 otherwise.
 
 **Properties.**
 
-- PA1 (one dispatch, one writer): for any seeded sequence of ticks, routing passes, releases, spawns, stale picks, and restarts before and after `markPushed`, each dispatch step has exactly one assignment and one message, no worktree ever has two live spawned members, and no session's archived state is changed by routing. Seams: the real executor composition with fixture adapters, the real router and staffing. Seed `0x46525341`, 200 cases.
+- PA1 (one dispatch, and the preference adds nothing to staffing): for any seeded sequence of ticks, routing passes, releases, spawns, stale picks, human-created chats above a cap, human restores into an occupied worktree, and restarts before and after `markPushed`, run twice from the same state, once with the preferred session set and once unset: each dispatch step has exactly one assignment and one message; a pass that picks or holds for the preferred session writes no `team_spawns` row and changes no session's archived state; and every pass that does not pick or hold for it makes the decision, the reservations, and the spawns of the run without the preference. The property asserts no absolute cap or occupancy bound: a roster the base allows above a cap, or with two live members in a worktree, is handled as the base handles it. Seams: the real executor composition with fixture adapters, the real router and staffing. Seed `0x46525341`, 200 cases.
 - PA2 (the built-in hold is bounded): for any state and message with no rule decision, the decision with a preferred session is that session picked, a hold ending no later than the message's due time plus the group's affinity wait, or the decision of the same state without the preference. States with a valid rule decision belong to PA3 and are bounded by nothing here. Generator with a clock. Seed `0x46525343`, 200 cases.
 - PA3 (a rule decides as before): for any state, message, and rule that picks or holds, the rule's context and the route decision are equal with the preferred session set and unset, with that session idle, busy before and after the affinity deadline, and archived. Seed `0x46525345`, 200 cases.
 - PA4 (lineage): for any seeded history of ordinary fixes, re-sends, Apply and pause Adapts and Restarts, re-pins, and forwards, built through the real entry points, Table N names a session only when the last dispatched attempt's work continues, and that session is the author of its result or the claimant of the lineage assignment an Adapt of the run superseded under its own key; it never names the claimant of a review handoff or of an assignment another decision superseded; and after any Restart with no later dispatch it names nobody, in either order of a Restart and an Adapt. Seed `0x46525346`, 200 cases.
@@ -157,6 +158,7 @@ Completeness claim: every fix, update, and review dispatch matches exactly one r
 - [Lineage names nobody where a human would say the same developer should continue, for example an Adapt after a Restart that was never sent] → Chosen for exactness; the group routes it.
 - [A session carried across rounds exhausts its context sooner] → Table P falls back; read from `tokens_per_task` against `fix_iterations`.
 - [A reviewer who saw earlier rounds anchors on them] → The cross-model filter and independent claimant stay; read from the reopen rate.
+- [A preferred session that is busy and cooling is not waited for, and an idle member takes its handoff] → Chosen so that one state has one outcome; a hold needs busy or a pending card as the only causes.
 - [Groups without `affinity` hold a Kawai handoff up to 30 minutes for a busy live session] → Only messages with a preferred session; shown as `owner-busy`.
 - [A preference cleared because its session was archived is not offered again if the human restores that session later] → One rule, no retry state; the session can still be picked as an ordinary idle member.
 
@@ -176,7 +178,7 @@ The upgrade test runs on a file-backed database (backups are disabled for `:memo
 
 ### Acceptance
 - A1: Fix, update, review, and implement dispatches name the preferred session Table N gives (N1–N14), derived in the sending transaction; a Restart in the owed run names nobody in either order with an Adapt.
-- A2: With no valid rule decision a message's preferred session routes as Table P gives (P1–P8); with a rule's valid pick or hold the outcome and the rule's context are those without a preference (P9, P10).
+- A2: With no valid rule decision a message's preferred session routes as Table P gives (P1–P7), and a refused claim of a preferred pick is routed again from the state and clock read then; with a rule's valid pick or hold the outcome and the rule's context are those without a preference (P8, P9).
 - A3: Routing restores no session, and no execution step restores, releases, or holds a session for a preference; the releases before and after a review behave as on the base.
 - A4: No agent or human send stores a preferred session.
 - A5: The transaction that first claims a message naming a preferred session, or clears the preference, sets the column to NULL and writes the one journal entry; no other transaction writes one.
@@ -184,7 +186,7 @@ The upgrade test runs on a file-backed database (backups are disabled for `:memo
 
 ### Invariants
 - I1: A dispatch step has exactly one assignment and one message under its request key across replays and crashes (PA1).
-- I2: No worktree has two live spawned members, no cap is exceeded, and no session's archived state changes because a message names it (PA1).
+- I2: The preference adds nothing to staffing: picking or holding for a preferred live session writes no reservation, spawns nobody, and changes no session's archived state, and every other decision uses the staffing checks, reservations, and spawns of the same state without a preference, also on a roster that is already above a cap or has an occupied worktree (PA1).
 - I3: With no rule decision the router's decision is the preferred session, a hold within the wait, or the decision without it (PA2); with a rule decision it is the rule's (PA3).
 - I4: Attempt manifests, manifest hashes, and request keys are byte-identical to those of the same dispatch without a preference.
 - I5: What Apply and a pause resolution commit is unchanged.
