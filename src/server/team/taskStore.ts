@@ -39,6 +39,7 @@ import type { ImplementationContract } from '../../shared/implementationContract
 import { contractColumns, contractFields, nextContract } from './taskContractRows'
 import { FindingStore } from './findingStore'
 import { foldLedger, type LedgerRow } from '../../shared/findingsLedger'
+import { preferenceLine } from './preferenceSpend'
 
 const CREATE_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS team_tasks (
@@ -191,6 +192,12 @@ export class TaskStore {
     // views of an owned change re-push (plan-execution D17).
     this.mail?.subscribe((_teamId, message) => {
       if (message?.taskId && (message.state === 'claimed' || message.state === 'queued')) this.changed(message.taskId)
+    })
+    // A spent preference journals on this handle, in the spending transaction (fix-round-session-affinity D4).
+    this.mail?.setPreferenceJournal((message, outcome) => {
+      if (message.taskId === null) return
+      const kind = (db.prepare('SELECT handoff_kind FROM team_task_assignments WHERE message_id = ?').get(message.id) as { handoff_kind: string | null } | null)?.handoff_kind
+      this.appendJournal(message.taskId, { kind: 'system', sessionId: null }, preferenceLine(outcome, kind ?? 'dispatch'))
     })
     this.drafts = new TaskDraftStore(db)
     this.acknowledgements = new TaskAcknowledgements(db)

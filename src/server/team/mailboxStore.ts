@@ -13,6 +13,7 @@ import { MessageEventLog, storeActor, type StoreActor } from './messageEvents'
 import { retryMessage } from './mailboxRetry'
 import { ParkedCancel, actionReason, type CancelResult } from './parkedCancel'
 import { MailboxCommitObservers } from './mailboxCommitObservers'
+import { claimOutcome, spendPreference, type PreferenceJournal, type PreferenceReason } from './preferenceSpend'
 export type { CancelResult } from './parkedCancel'
 
 import type {
@@ -208,11 +209,36 @@ export class MailboxStore {
     return (this.statements.dueGroupMail.all({ $now: now }) as Record<string, unknown>[]).map(mapRow)
   }
 
-  /** Claim a row reserved for a spawn by the session spawned for it. */
-  claimSpawned(id: string, sessionId: string, now = nowIso()): boolean {
-    return this.logged(id, () => this.changed(id, this.statements.claimSpawned.run({
+  /** Claim a row reserved for a spawn by the session spawned for it; `byRule` when a rule chose the slot (D4). */
+  claimSpawned(id: string, sessionId: string, now = nowIso(), byRule = false): boolean {
+    return this.logged(id, () => this.spentOnClaim(id, sessionId, byRule, this.changed(id, this.statements.claimSpawned.run({
       $id: id, $sessionId: sessionId, $now: now,
-    }).changes === 1), 'claimed', SYSTEM, now)
+    }).changes === 1)), 'claimed', SYSTEM, now)
+  }
+
+  /** The preference's journal writer (fix-round-session-affinity D4), registered by the task store on this handle. */
+  private preferenceJournal: PreferenceJournal | undefined
+  setPreferenceJournal(journal: PreferenceJournal): void { this.preferenceJournal = journal }
+
+  /** A won claim spends whatever preference is still stored, in its own transaction (D4); mail without one reads nothing more. */
+  private spentOnClaim(id: string, sessionId: string, byRule: boolean, claimed: boolean): boolean {
+    if (!claimed) return false
+    const message = this.get(id)
+    if (message?.preferredSession != null) spendPreference(this.db, message, claimOutcome(sessionId, byRule), this.preferenceJournal)
+    return true
+  }
+
+  /**
+   * Routing's permanent clear (D3/D4): NULL the preference and journal its
+   * reason, only while the message is queued and still names `expected`.
+   */
+  clearPreference(id: string, expected: string, reason: PreferenceReason): boolean {
+    const cleared = this.db.transaction(() => {
+      const message = this.get(id)
+      if (message?.state !== 'queued') return false
+      return spendPreference(this.db, message, session => ({ session, took: false, reason }), this.preferenceJournal, expected)
+    }).immediate()
+    return this.changed(id, cleared)
   }
 
   /** Reserve queued mail for a spawn (inside the cap transaction). */
@@ -235,18 +261,18 @@ export class MailboxStore {
   }
 
   /** Atomic claim: true for exactly one caller per queued (or held) message. */
-  claim(id: string, sessionId: string, now = nowIso()): boolean {
-    return this.logged(id, () => this.changed(id, this.statements.claim.run({
+  claim(id: string, sessionId: string, now = nowIso(), byRule = false): boolean {
+    return this.logged(id, () => this.spentOnClaim(id, sessionId, byRule, this.changed(id, this.statements.claim.run({
       $id: id, $sessionId: sessionId, $now: now,
-    }).changes === 1), 'claimed', SYSTEM, now)
+    }).changes === 1)), 'claimed', SYSTEM, now)
   }
 
   /** Re-check recipient availability inside the transaction that wins the claim. */
-  claimWhen(id: string, sessionId: string, isEligible: () => boolean, reserved = false): boolean {
+  claimWhen(id: string, sessionId: string, isEligible: () => boolean, reserved = false, byRule = false): boolean {
     // IMMEDIATE: the eligibility read must not take SHARED before the claim's
     // write lock, or the upgrade would bypass the busy handler (see above).
     return this.db.transaction(() => isEligible() &&
-      (reserved ? this.claimSpawned(id, sessionId) : this.claim(id, sessionId))).immediate()
+      (reserved ? this.claimSpawned(id, sessionId, undefined, byRule) : this.claim(id, sessionId, undefined, byRule))).immediate()
   }
 
   /** Urgent direct mail held while the recipient's card awaits the human. */

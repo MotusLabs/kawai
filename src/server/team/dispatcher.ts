@@ -96,9 +96,10 @@ export interface RouteView {
   memberCauses?: MemberExclusion[]
 }
 
+/** `byRule`: a configured rule chose it on this attempt; its claim journals a spent preference as `rule` (fix-round-session-affinity D4). */
 export type RouteResult =
-  | { kind: 'member'; sessionId: string }
-  | { kind: 'spawned'; assignment: SpawnAssignment }
+  | { kind: 'member'; sessionId: string; byRule?: boolean }
+  | { kind: 'spawned'; assignment: SpawnAssignment; byRule?: boolean }
   /** Leave it queued; `retryAt` (epoch ms) re-arms the timer. */
   | { kind: 'hold'; retryAt: number | null; diagnosis?: WaitingConstraint[] }
   | { kind: 'none'; diagnosis?: WaitingConstraint[] }
@@ -473,7 +474,7 @@ export class MailDispatcher {
       if (result.kind === 'spawned') {
         const { assignment } = result
         const recipient = this.current(assignment.sessionId)
-        if (recipient) await this.push(assignment.message, recipient, false, true)
+        if (recipient) await this.push(assignment.message, recipient, false, true, result.byRule === true)
         // Not delivered as the first turn (the member was not ready or went
         // away): back to the queue, where the member can still pick it up.
         if (this.store.get(assignment.message.id)?.state === 'spawning') this.store.requeue(assignment.message.id)
@@ -481,12 +482,12 @@ export class MailDispatcher {
       }
       const recipient = this.current(result.sessionId)
       // A stale pick (busy, gone, parked, moved) is routed again.
-      if (recipient && await this.push(message, recipient, false)) return
+      if (recipient && await this.push(message, recipient, false, false, result.byRule === true)) return
     }
   }
 
   /** Claim and deliver; false when the claim was refused (the pick went stale). */
-  private async push(message: TeamMessage, recipient: MailRecipient, interrupt: boolean, reserved = false): Promise<boolean> {
+  private async push(message: TeamMessage, recipient: MailRecipient, interrupt: boolean, reserved = false, byRule = false): Promise<boolean> {
     try {
       await this.options.prepare(recipient.sessionId)
       if (this.closed) return true
@@ -507,7 +508,7 @@ export class MailDispatcher {
         if (message.toKind === 'group' && (current.groupId !== message.toId || (!reserved && has('parked')))) return false
         return true
       }
-      if (!this.store.claimWhen(message.id, recipient.sessionId, eligible, reserved)) return false
+      if (!this.store.claimWhen(message.id, recipient.sessionId, eligible, reserved, byRule)) return false
       this.idleSince.delete(recipient.sessionId)
       this.options.claimed?.(message, recipient.sessionId)
       if (interrupt) await this.options.interrupt(recipient.sessionId)

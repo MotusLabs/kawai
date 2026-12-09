@@ -17,7 +17,7 @@ import type { PendingSpawnRow } from './teamRoster'
 import { SessionTeams } from './sessionTeams'
 import { TeamMailbox } from './TeamMailbox'
 import { MailboxStore } from './mailboxStore'
-import { MailDispatcher, type MailRecipient, type PassOutcome } from './dispatcher'
+import { MailDispatcher, memberExclusions, type MailRecipient, type PassOutcome } from './dispatcher'
 import { urgentDirectDeliverable } from './routing/workerEligibility'
 import { reconcileMailbox, transcriptReceipt, type Receipt } from './receipt'
 import { TaskStore } from './taskStore'
@@ -316,6 +316,19 @@ export class SessionMailbox {
       ...(options.onRouteDecision ? { onDecision: options.onRouteDecision } : {}),
       // The owner hold's wait reads the mailbox's clock too, so a test can hold it (production: wall clock).
       ...(options.now ? { now: options.now } : {}),
+      // fix-round-session-affinity D3: each fact read fresh at the built-in decision.
+      preference: {
+        current: messageId => store.get(messageId)?.preferredSession ?? null,
+        record: sessionId => {
+          const record = options.getRecord(sessionId)
+          return record ? { archived: record.archivedAt != null, teamId: options.teams.teamOf(sessionId)?.teamId ?? null, groupId: record.groupId ?? null } : null
+        },
+        causes: (sessionId, message, now) => {
+          const recipient = this.recipient(sessionId)
+          return recipient ? memberExclusions(recipient, message, { targetWorktree: targetWorktree(message), now, startupFailed: false }) : [{ sessionId, kind: 'unavailable' }]
+        },
+        clear: (messageId, expected, reason) => store.clearPreference(messageId, expected, reason),
+      },
     })
     this.outcomes = new LimitOutcomes(db, {
       store, limits: this.limits, rules: this.rules, homeDir: options.homeDir,

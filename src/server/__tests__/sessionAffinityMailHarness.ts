@@ -22,6 +22,7 @@ import { SessionMailbox } from '../team/sessionMailbox'
 import { loadTeamGroups } from '../team/teamGroups'
 import { clearTeamCache, resolveTeam, type TeamIdentity } from '../team/teamIdentity'
 import type { SpawnRequest, SpawnResult } from '../team/staffing'
+import type { RouteResult } from '../team/dispatcher'
 import type { RouteContext, RouteDecision, RouteDecisionLogEntry } from '../../shared/routing'
 import type { ChatPeerMessage } from '../../shared/chat'
 import { NULL_OWNERSHIP } from '../plans/execution/executionOwnership'
@@ -63,12 +64,14 @@ export interface AffinityMail {
   decisions: RouteDecisionLogEntry[]
   errors: unknown[]
   /** Every router call in order: the attempt, the clock it read, and the message's stored preference then. */
-  routeCalls: Array<{ messageId: string; attempt: number; at: number }>
+  routeCalls: Array<{ messageId: string; attempt: number; at: number; result?: RouteResult }>
   /** The order of prepare and route events (the retry's await). */
   events: string[]
   clock: { now: number }
   /** Runs inside the dispatcher's awaited prepare, before the claim. */
   onPrepare: ((sessionId: string) => void | Promise<void>) | null
+  /** Runs before each route() call reads the clock (a clock moving between a refusal and its retry). */
+  beforeRoute: ((attempt: number) => void) | null
   /** A configured rule for a group; null = none. */
   rule: ((ctx: RouteContext) => RouteDecision | Promise<RouteDecision>) | null
   /** Every context the rule was called with. */
@@ -79,7 +82,17 @@ export interface AffinityMail {
   /** Notify and drain chained passes. */
   settle: () => Promise<void>
   task: (input?: { worktree?: string | null; owner?: string | null }) => string
-  enqueue: (input: { taskId?: string | null; toId?: string; deliverAt?: string | null; createdAt?: string; affinityTask?: string | null }) => string
+  enqueue: (input: { taskId?: string | null; toId?: string; deliverAt?: string | null; createdAt?: string; affinityTask?: string | null; preferredSession?: string | null }) => string
+  /** A final limit event cooling `profileId` until `untilMs` (the real limit store). */
+  cool: (profileId: string, untilMs: number) => void
+  /** The task's journal lines about a preferred session. */
+  preferenceLines: (taskId: string) => string[]
+  /**
+   * Between property runs on one composition: dead-letter every unsettled
+   * message, forget every member, clear the rule, the cached holds, and the
+   * recorded calls, and set the clock.
+   */
+  reset: (now: number) => Promise<void>
   /** A second SessionMailbox over the same database (a server restart), started. */
   restart: () => SessionMailbox
   close: () => Promise<void>
@@ -166,9 +179,12 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
     // Every route() call, in order, with the attempt and the clock it read.
     const route = runtime.router.route.bind(runtime.router)
     runtime.router.route = async (message, view) => {
+      harness.beforeRoute?.(view.attempt)
       state.events.push(`route:${view.attempt}`)
-      state.routeCalls.push({ messageId: message.id, attempt: view.attempt, at: harness.clock.now })
-      return route(message, view)
+      const call: AffinityMail['routeCalls'][number] = { messageId: message.id, attempt: view.attempt, at: harness.clock.now }
+      state.routeCalls.push(call)
+      call.result = await route(message, view)
+      return call.result
     }
     runtimes.push(runtime)
     return runtime
@@ -176,7 +192,7 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
   Object.assign(harness, {
     db, records, ...state,
     clock: { now: Date.parse('2026-12-09T12:00:00.000Z') },
-    onPrepare: null, rule: null, ruleCalls: [], spawnMode: 'ok' as const,
+    onPrepare: null, beforeRoute: null, rule: null, ruleCalls: [], spawnMode: 'ok' as const,
     member,
     writeGroup: async (id: string, frontmatter: string) => {
       fs.mkdirSync(path.join(repo.repo, '.kawai', 'groups'), { recursive: true })
@@ -197,7 +213,29 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
       teamId: repo.team.teamId, toKind: 'group', toId: input.toId ?? 'devs', fromSession: null, fromKind: 'system', fromGroup: null,
       originPath: repo.repo, body: 'Work', taskId: input.taskId ?? null, deliverAt: input.deliverAt ?? null,
       ...(input.affinityTask ? { affinityTask: input.affinityTask } : {}),
+      ...(input.preferredSession ? { preferredSession: input.preferredSession } : {}),
     }, input.createdAt ?? new Date(harness.clock.now).toISOString()).id,
+    cool: (profileId: string, untilMs: number) => {
+      harness.runtime.limits.record({
+        profileId, sessionId: 'limit-source', groupId: 'devs', kind: 'rate_limit', final: true, status: 429,
+        message: 'rate limited', resetsAt: new Date(untilMs).toISOString(), providerId: null, window: null,
+      })
+    },
+    preferenceLines: (taskId: string) => harness.runtime.tasks.store.journal(taskId).map(entry => entry.text).filter(text => text.startsWith('preferred session ')),
+    reset: async (now: number) => {
+      await harness.runtime.dispatcher.settled()
+      const open = db.db.prepare(`SELECT id FROM team_messages WHERE state IN ('queued', 'claimed', 'awaiting-request', 'spawning')`).all() as Array<{ id: string }>
+      for (const row of open) harness.runtime.mailbox.store.deadLetter(row.id, 'property run ended')
+      records.clear()
+      harness.rule = null
+      harness.onPrepare = null
+      harness.beforeRoute = null
+      harness.spawnMode = 'ok'
+      for (const list of [harness.ruleCalls, state.deliveries, state.spawnCalls, state.restores, state.decisions, state.routeCalls, state.events, state.errors]) (list as unknown[]).length = 0
+      harness.clock.now = now
+      for (const runtime of runtimes) runtime.router.invalidateHolds()
+      await harness.runtime.dispatcher.settled()
+    },
     restart: () => {
       harness.runtime.close()
       harness.runtime = build()
