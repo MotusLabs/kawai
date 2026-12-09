@@ -285,8 +285,12 @@ form still works, but it never enters the ledger.
   findings is disputed, a newer result's review counts, or its round is
   decided.
 - **Fixing.** The fix instruction lists only the blocking finding ids.
-  Fix those, minimally, and nothing else. Other findings in `task_get` are
-  not required.
+  Fix those, and close each as a class: name the violated invariant and
+  commit a reproducer as a test — the finding's reproduction when it
+  carries one, otherwise a reproducer you derive from its evidence — with
+  variants and boundaries of the same class, as one table or property test
+  where that fits. Other findings in `task_get` (advisory, unsupported, out
+  of contract) are not required.
 - **Disputes.** A developer who can refute a finding disputes it with
   `task_dispute_findings`, giving counter-evidence, instead of changing
   code. A finding can be disputed once in each state it enters. On a plan
