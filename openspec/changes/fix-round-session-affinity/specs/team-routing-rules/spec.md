@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A group message may carry a preferred session
-A group message SHALL be able to carry one preferred session, set only by Kawai's dispatches. A rule SHALL see the same context as without it, and its valid pick or hold SHALL be the outcome. Only when no rule decides, built-in routing SHALL consider that session before the task owner, whatever the group's `affinity`, when it is a live member of the target group: pick it when eligible, and hold until the message's due time plus the affinity wait while a turn or a pending card is all that stops it.
+A group message SHALL be able to carry one preferred session, set only by Kawai. A rule SHALL see the same context as without it, and its valid pick or hold SHALL be the outcome. Only when no rule decides, built-in routing SHALL consider that session before the task owner, whatever the group's `affinity`, when it is a live member of the target group: pick it when eligible, and hold until the message's due time plus the affinity wait while a turn or a pending card is all that stops it.
 
 #### Scenario: The preferred session is picked first
 - **WHEN** a group without `affinity` and without a rule has two idle members and a message naming the less idle one as its preferred session
