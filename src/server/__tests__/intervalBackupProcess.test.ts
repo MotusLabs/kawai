@@ -176,6 +176,18 @@ async function waitForReadLock(file: string, timeoutMs = 10_000): Promise<number
   }
 }
 
+/** L8's protocol evidence: no `locked`, the lock-phase kill, and the copier's SIGKILL exit after it. */
+function expectKilledBeforeLocked(tap: ReturnType<typeof tapLines>) {
+  expect(tap.find('copier', 'locked')).toBeNull()
+  const armed = tap.find('supervisor', 'armed')!
+  const killed = tap.find('supervisor', 'supervisor-killed')!
+  const exit = tap.find('supervisor', 'copier-exit')!
+  expect(killed.line.phase).toBe('lock')
+  expect(exit.line).toMatchObject({ code: null, signal: 'SIGKILL' })
+  expect(exit.at).toBeGreaterThanOrEqual(killed.at)
+  return { armed, killed }
+}
+
 // @covers: database-safety › Interval backup locks are released under the supported operating model › A stall right after the lock is taken
 test('a copier that stalls after taking the read lock and before reporting it is killed, and a serving commit succeeds', async () => {
   const live = startSession()
@@ -191,27 +203,43 @@ test('a copier that stalls after taking the read lock and before reporting it is
     live.db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('serving-commit', 'v')
     const waited = performance.now() - commitStarted
     const settled = await outcome
-    // acquireBusyMs + lockBudgetMs + 500 = 1,200 ms from `armed`, plus exit and one busy step.
+    // The commit waits inside its busy timeout for the kill: 1,200 ms from `armed`, plus exit and one busy step.
     expect(waited).toBeLessThan(1_200 + 1_000)
     expect(lockSeen).toBeGreaterThan(0)
     expect(settled).toMatchObject({ ok: false, reason: 'interval' })
     expect(settled.ok === false && settled.error).toMatch(/^report: copier killed by the supervisor \(lock\), exit SIGKILL$/)
-    // The stall is before the notification: the copier never said `locked`,
-    // and the supervisor's bound, armed before the first SQLite call, killed it.
-    expect(tap.find('copier', 'locked')).toBeNull()
-    const armed = tap.find('supervisor', 'armed')!
-    const killed = tap.find('supervisor', 'supervisor-killed')!
-    const exit = tap.find('supervisor', 'copier-exit')!
-    expect(killed.line.phase).toBe('lock')
-    expect(killed.at - armed.at).toBeGreaterThanOrEqual(1_200 - 50)
-    expect(killed.at - armed.at).toBeLessThan(1_200 + 1_000)
-    expect(exit.line).toMatchObject({ code: null, signal: 'SIGKILL' })
-    expect(exit.at).toBeGreaterThanOrEqual(killed.at)
+    // This thread was blocked in the commit, so line receipt times here are not the supervisor's clock;
+    // the timing is the next test's.
+    expectKilledBeforeLocked(tap)
   } finally {
     tap.restore()
     errorLog.mockRestore()
   }
   expect(live.db.prepare("SELECT value FROM app_settings WHERE key = 'serving-commit'").get()).toEqual({ value: 'v' })
+  expect(intervalNames()).toEqual([])
+}, 30_000)
+
+test('a copier that stalls after taking the read lock is killed 1,200 ms after armed, within 100 ms, with no locked line', async () => {
+  const live = startSession()
+  const backups = new DatabaseBackups({ db: live.db, dbPath, testRequest: smallBudgets('after-acquire') })
+  live.db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('before-stall', 'v')
+  const errorLog = spyOn(logger, 'error').mockImplementation(() => {})
+  const tap = tapLines()
+  try {
+    // No serving commit and no synchronous work here: this thread stays idle, so each line's
+    // receipt time is its arrival time, and the gap between two lines is the supervisor's gap.
+    const outcome = backups.snapshot('interval')
+    await waitForReadLock(dbPath)
+    const settled = await outcome
+    expect(settled.ok === false && settled.error).toMatch(/^report: copier killed by the supervisor \(lock\), exit SIGKILL$/)
+    const { armed, killed } = expectKilledBeforeLocked(tap)
+    // acquireBusyMs + lockBudgetMs + 500 = 1,200 ms from `armed`, plus 100 ms (L8).
+    expect(killed.at - armed.at).toBeGreaterThanOrEqual(1_200 - 20)
+    expect(killed.at - armed.at).toBeLessThan(1_200 + 100)
+  } finally {
+    tap.restore()
+    errorLog.mockRestore()
+  }
   expect(intervalNames()).toEqual([])
 }, 30_000)
 

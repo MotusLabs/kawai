@@ -238,6 +238,20 @@ test('a startup copy of a database with a corrupted index page fails its check b
   expect(fs.readdirSync(fx.backupsDir).filter(name => name.endsWith('-startup.db'))).toEqual(before)
 })
 
+/** Kills each supervisor and its copier (the one seen, and any child still listed) and waits until all are gone. */
+async function settleChildren(procs: Array<ReturnType<typeof Bun.spawn>>, seenCopier: number): Promise<void> {
+  const copiers = new Set(seenCopier > 0 ? [seenCopier] : [])
+  for (const proc of procs) for (const child of childrenOf(proc.pid)) copiers.add(child)
+  for (const proc of procs) {
+    try { proc.kill('SIGKILL') } catch { /* already gone */ }
+    await proc.exited
+  }
+  for (const pid of copiers) {
+    if (!gone(pid)) try { process.kill(pid, 'SIGKILL') } catch { /* already gone */ }
+    await waitFor(() => gone(pid) || null, 10_000)
+  }
+}
+
 /** Records the supervisors this process spawns. */
 function captureSupervisors() {
   const real = Bun.spawn
@@ -284,7 +298,8 @@ test('a supervisor killed while its armed copier waits before acquiring leaves n
     tap.restore()
     supervisors.restore()
     error.mockRestore()
-    if (copierPid > 0 && !gone(copierPid)) try { process.kill(copierPid, 'SIGKILL') } catch { /* already gone */ }
+    // On every path, an early assertion included: kill and wait for both owned children before the fixture goes.
+    await settleChildren(supervisors.procs, copierPid)
   }
   expect(intervals()).toEqual([])
   // A restart: a new DatabaseBackups runs ticks again and takes the owed change.
