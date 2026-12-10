@@ -206,3 +206,49 @@ test('pin: a close ends the proof it cuts; a real redelivery after the reopen ru
   fresh.w.close()
   stale.w.close()
 })
+
+/** A fix delivered 09:00 and parked 10:00 on a task created 07:00, closed 11:00, reopened 12:00; the mail unparked 13:00 (review F1). */
+function parkedAcrossReopen() {
+  const w = new ReworkWorld()
+  const t = w.task('07:00')
+  const r0 = w.result(t.id, '07:30')
+  const a = w.dispatch(t.id, '08:00', 'fix', r0.id)
+  w.claimDeliver(a.messageId, '09:00')
+  w.park(a.messageId, '10:00')
+  w.status(t.id, 'done', '11:00')
+  w.status(t.id, 'open', '12:00')
+  return { w, t, a }
+}
+
+test('pin: an unpark after a close and reopen revives no delivery from before the close; a fresh delivery in the new span runs', () => {
+  const stale = parkedAcrossReopen()
+  stale.w.unpark(stale.a.messageId, '13:00')
+  expect(stale.w.events(stale.a.messageId)).toEqual(['1:sent', '2:claimed', '3:delivered', '4:parked', '5:unparked'])
+  const p = read(stale.w, '15:00')
+  expect(p.assignments.find(x => x.id === stale.a.id)).toMatchObject({ attempts: 1, coverage: 'complete' })
+  expect(segments(p, stale.a.id, 'running')).toEqual([[iso('09:00'), iso('10:00')]])
+  expect(segments(p, stale.a.id, 'paused')).toEqual([[iso('10:00'), iso('11:00')]])
+  const rework = stale.w.read('1d', '15:00').metrics.bottlenecks!.find(e => e.rule === 'rework')!
+  expect([p.agent.fix, p.elapsed.fix, rework.hours]).toEqual([1, 2, 1])
+  // Control: released after the unpark and delivered afresh at 14:00, the new delivery runs inside the reopened span.
+  const fresh = parkedAcrossReopen()
+  fresh.w.unpark(fresh.a.messageId, '13:00')
+  fresh.w.release(fresh.a.messageId, '13:30')
+  fresh.w.claimDeliver(fresh.a.messageId, '14:00')
+  const q = read(fresh.w, '15:00')
+  expect(q.assignments.find(x => x.id === fresh.a.id)!.attempts).toBe(2)
+  expect(segments(q, fresh.a.id, 'running')).toEqual([[iso('09:00'), iso('10:00')], [iso('14:00'), iso('15:00')]])
+  expect([q.agent.fix, q.elapsed.fix]).toEqual([2, 3])
+  // Control: with no close the same park and unpark keep running from 13:00 (B22's rule).
+  const intact = new ReworkWorld()
+  const it = intact.task('07:00')
+  const ir = intact.result(it.id, '07:30')
+  const ia = intact.dispatch(it.id, '08:00', 'fix', ir.id)
+  intact.claimDeliver(ia.messageId, '09:00')
+  intact.park(ia.messageId, '10:00')
+  intact.unpark(ia.messageId, '13:00')
+  const i = read(intact, '15:00')
+  expect(segments(i, ia.id, 'running')).toEqual([[iso('09:00'), iso('10:00')], [iso('13:00'), iso('15:00')]])
+  expect([i.agent.fix, i.elapsed.fix]).toEqual([3, 6])
+  for (const w of [stale.w, fresh.w, intact]) w.close()
+})

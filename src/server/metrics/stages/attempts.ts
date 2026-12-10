@@ -28,6 +28,9 @@ export interface ProvedSegment {
   end: number
   /** The attempt the segment belongs to (index into `attempts`), or null for waiting before any claim. */
   attempt: number | null
+  /** The event whose open span bounds the segment: its own start when waiting; the delivery that began the run
+   * (through any park and unpark) when running or paused. */
+  proof: number
 }
 
 export interface AttemptInfo {
@@ -83,12 +86,20 @@ export function walkHistory(history: readonly HistoryEvent[], to: number): Histo
   let since = 0
   let attempt: number | null = null
   let previous: HistoryEvent | null = null
+  // The delivery that began the current running run; a park and unpark keep it.
+  let deliveredAt = 0
 
   const close = (at: number) => {
     const kind = state === null ? undefined : SEGMENT_OF[state]
-    if (kind && at > since) segments.push({ state: kind, start: since, end: at, attempt: kind === 'waiting' && state !== 'claimed' ? null : attempt })
+    if (kind && at > since) {
+      segments.push({ state: kind, start: since, end: at, attempt: kind === 'waiting' && state !== 'claimed' ? null : attempt, proof: kind === 'waiting' ? since : deliveredAt })
+    }
   }
-  const enter = (next: string | null, at: number) => { state = next; since = at }
+  const enter = (next: string | null, at: number) => {
+    if (next === 'delivered' && state !== 'parked') deliveredAt = at
+    state = next
+    since = at
+  }
 
   for (const event of events) {
     if (event.kind === 'claimed' || event.kind === 'delivered') activity.push(event.at)

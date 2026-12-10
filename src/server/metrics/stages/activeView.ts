@@ -14,8 +14,9 @@
 //   visible result linked to it by `supersedes_result_id`, equal time
 //   included, else the first strictly later result; fix and execution: the
 //   next result after the attempt first ran, its supersession), the close of
-//   the open span holding the segment's own proving event (a reopen alone
-//   revives nothing), and `to`; waiting starts no earlier than creation;
+//   the open span holding the segment's proving event (a waiting segment's
+//   own event; a running or paused segment's run-starting delivery, through
+//   any park and unpark — a reopen alone revives nothing), and `to`; waiting starts no earlier than creation;
 // - elapsed hours by primary cause over active tasks (the Table P partition
 //   inside each open span), the idle tasks' count, hours and ages, both
 //   unplaced counts, and accumulated agent hours over active tasks, from
@@ -101,8 +102,9 @@ function prepareAssignment(facts: PopulationFacts, a: PopulationAssignment, span
   const walk = walkHistory(events, to)
   const review = REVIEW_KINDS.has(a.handoffKind ?? '')
   const common = Math.min(a.supersededAt !== null && a.supersededAt < to ? a.supersededAt : Infinity, to)
-  // Each segment is bounded by the open span its own proving event lies in: a close ends that proof, and a reopen
-  // alone revives nothing; a later event inside the reopened span proves its own segment.
+  // Each segment is bounded by the open span its proving event lies in: a close ends that proof, and a reopen
+  // alone (or an unpark of mail delivered before the close) revives nothing; a fresh delivery inside the reopened
+  // span proves its own run.
   const spanEnd = (at: number) => spans.find(([s, e]) => at >= s && at < e)?.[1] ?? at
   const reviewStop = review ? Math.min(
     ...facts.findings.filter(f => f.handoffId === a.id && f.at < to).map(f => f.at),
@@ -117,7 +119,9 @@ function prepareAssignment(facts: PopulationFacts, a: PopulationAssignment, span
       if (ran !== null) stop = Math.min(stop, ...results.filter(t => t > ran))
     }
     const start = segment.state === 'waiting' ? Math.max(segment.start, a.createdAt) : segment.start
-    const end = Math.min(segment.end, stop, spanEnd(start))
+    // Waiting is proved by its own event; running and paused time by the delivery that began the run, so a close
+    // ends it even when a park and unpark carry the same mail across a reopen.
+    const end = Math.min(segment.end, stop, spanEnd(segment.state === 'waiting' ? start : segment.proof))
     if (!(end > start)) continue
     // Queued then claimed is one waiting stretch.
     const last = segments[segments.length - 1]
