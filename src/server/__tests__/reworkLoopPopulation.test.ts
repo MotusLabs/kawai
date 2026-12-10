@@ -64,9 +64,8 @@ test('B14: accepted and reopened before the end, re-accepted after it: the reope
   expect(before.tasks).toEqual([{ id: t.id, active: true, spans: [[iso('01:00'), iso('03:00')], [iso('05:00'), iso('12:00')]] }])
   w.at('14:00', () => { w.tasks.results.markAccepted(r.id, human, iso('14:00')); w.tasks.setStatus(t.id, 'done', undefined, undefined, iso('14:00')) })
   expect(w.tasks.results.get(r.id)!.acceptedAt).toBe(iso('14:00'))
-  // P, spans and unplaced counts; the entries join this comparison when the rules read the active view (task 2.1).
-  const { entries: _entries, ...after } = population(w, '1d', '12:00')
-  expect(after).toEqual({ tasks: before.tasks, unplaced: before.unplaced })
+  // P, spans, unplaced counts and entries (since task 2.1 the assessment of this prepared input) are unchanged.
+  expect(population(w, '1d', '12:00')).toEqual(before)
   w.close()
 })
 

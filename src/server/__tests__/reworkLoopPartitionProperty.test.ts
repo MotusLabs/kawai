@@ -11,9 +11,9 @@
 //   event and before a later `retried` (or a break, after which D1 lets a
 //   valid waiting event prove again);
 // - never gains any assignment hour when interior event rows are removed.
-// The bottleneck entries join the unchanged-after-C comparison once the rules
-// read the active view (task 2.1); until then they are the stage metrics'
-// rules, which read `accepted_at`.
+// The bottleneck entries of the window ending at C, as the production read
+// returns them, join the unchanged-after-C comparison (since task 2.1 they
+// are the assessment of this prepared input).
 import { afterAll, expect, test } from 'bun:test'
 import { prepareBottlenecks, type PreparedBottlenecks } from '../metrics/stages/activeView'
 import { PROVES } from '../metrics/stages/attempts'
@@ -136,9 +136,12 @@ test(`PM2: the partition as of the end (seed 0x524c4d32, ${CASES} cases)`, () =>
       })
     }
 
-    // Records at or after C change nothing as of C.
+    // Records at or after C change nothing as of C, the entries included.
+    const entries = w.read('1d', C).metrics.bottlenecks
     write(w, rand, ids, rand() < 0.5 ? C : C + MIN, ms('18:00'), true)
-    expect(asOf(prepareBottlenecks(w.read('1d', C).inputs, C - DAY, C)), label).toEqual(asOf(before))
+    const later = w.read('1d', C)
+    expect(later.metrics.bottlenecks, label).toEqual(entries)
+    expect(asOf(prepareBottlenecks(later.inputs, C - DAY, C)), label).toEqual(asOf(before))
     expect(asOf(prepareBottlenecks(w.read('1d', ms('18:00')).inputs, C - DAY, C)), label).toEqual(asOf(before))
 
     // Removing interior event rows never raises an assignment hour.

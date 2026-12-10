@@ -31,7 +31,8 @@ function read(b: TableB): { metrics: ProcessMetrics; prepared: PreparedBottlenec
 const round = (record: Record<string, number>) => Object.fromEntries(Object.entries(record).map(([k, v]) => [k, Math.round(v * 1e6) / 1e6]))
 
 // @covers: process-observations › Bottleneck shares read tasks active in the window › Old blocked tasks no longer decide the assessment
-test('B1: the fixture names execution (560/800) over 12 of the four existing rules; queue, wait and coverage stay silent', () => {
+// @covers: process-observations › Idle backlog is reported beside the bottlenecks › Idle backlog beside an execution bottleneck
+test('B1: execution (560/800) over 12 of the four existing rules, and idle backlog of 43 tasks (7,224 h, 33-day median age)', () => {
   const b = tableB()
   const { prepared, entries } = read(b)
   // The table's figures first: 12 active, 43 idle at 7,224 h; each cause's accumulated hours equal its primary elapsed hours.
@@ -49,6 +50,10 @@ test('B1: the fixture names execution (560/800) over 12 of the four existing rul
   const known = 800
   expect([prepared.elapsed['review-queued'] / known, (prepared.elapsed.hold + prepared.elapsed.dependency) / known, prepared.elapsed.unknown / 1000])
     .toEqual([120 / 800, 120 / 800, 200 / 1000])
+  // Beside them, idle backlog: 43 tasks, 7,224 h of the population's 8,224, a median age of 33 days at the end.
+  expect(entries.map(e => e.rule)).toEqual(['execution', 'idle-backlog'])
+  expect(entries[1]).toEqual({ rule: 'idle-backlog', causes: [], share: 7224 / 8224, hours: 7224, tasks: 43, insufficient: false,
+    fasterModel: 'none', ageP50Hours: 33 * 24, advice: expect.stringContaining('no faster-model advice') })
   b.w.close()
 })
 
@@ -94,18 +99,31 @@ test('one overlapping interval: accumulated hours are never below primary elapse
   b.w.close()
 })
 
-test('B4: only idle tasks: no existing rule fires (nothing is active)', () => {
+// @covers: process-observations › Idle backlog is reported beside the bottlenecks › Only idle tasks
+test('B4: only idle tasks: the idle-backlog entry alone, its share the whole population\'s time', () => {
   const b = tableB('B1', { typeA: 0, typeB: 0 })
   const { prepared, entries } = read(b)
   expect([prepared.activeCount, prepared.idle.count]).toEqual([0, 43])
-  expect(existing(entries)).toEqual([])
+  expect(entries.map(e => [e.rule, e.tasks, e.hours, e.share, e.insufficient])).toEqual([['idle-backlog', 43, 7224, 1, false]])
   b.w.close()
 })
 
-test('B5: no idle task: the active view alone, the same existing entries as B1', () => {
+// @covers: process-observations › Idle backlog is reported beside the bottlenecks › No idle tasks
+test('B5: no idle task: no idle-backlog entry; the active view alone gives B1\'s existing entries', () => {
   const b = tableB('B1', { idle: 0 })
   const { prepared, entries } = read(b)
   expect([prepared.activeCount, prepared.idle.count]).toEqual([12, 0])
-  expect(existing(entries).map(e => [e.rule, e.share, e.tasks])).toEqual([['execution', 560 / 800, 12]])
+  expect(entries.map(e => [e.rule, e.share, e.tasks])).toEqual([['execution', 560 / 800, 12]])
+  b.w.close()
+})
+
+test('idle backlog below the floor is never insufficient; its age is the nearest-rank median (three idle tasks of 10, 20 and 60 days)', () => {
+  const b = tableB('B1', { idle: 0 })
+  for (const days of [60, 10, 20]) {
+    const task = b.w.task(END - days * DAY, `idle-${days}`)
+    b.w.status(task.id, 'blocked', END - (days - 1) * DAY)
+  }
+  const { entries } = read(b)
+  expect(entries.find(e => e.rule === 'idle-backlog')).toMatchObject({ tasks: 3, hours: 504, share: 504 / 1504, insufficient: false, ageP50Hours: 20 * 24 })
   b.w.close()
 })

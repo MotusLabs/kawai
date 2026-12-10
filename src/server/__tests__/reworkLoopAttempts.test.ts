@@ -32,6 +32,8 @@ test('B6: a task whose only event in the window is a reminder delivered to its o
   const p = prepared(w, '12:00')
   expect(activeOf(p, t.id)).toBe(false)
   expect(p.idle.count).toBe(1)
+  // Left out of the shares, counted as idle backlog (task 2.2).
+  expect(w.read('1d', '12:00').metrics.bottlenecks!.map(e => [e.rule, e.tasks, e.hours])).toEqual([['idle-backlog', 1, 24]])
   w.close()
 })
 

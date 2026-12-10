@@ -12,13 +12,17 @@
 // Below `MIN_SAMPLE` tasks an assessment is marked insufficient. The rules
 // read the prepared input's active tasks (rework-loop-metrics D2,
 // `activeView.ts`): their elapsed hours by primary cause and their count; with
-// no active task they produce nothing. `assessStageBottlenecks` keeps the
+// no active task they produce nothing. Beside them, `idle-backlog` (D3)
+// names the population's idle tasks: their count, elapsed hours in the
+// window, that time's share of the population's, and their nearest-rank
+// median age at the window's end; never insufficient, never faster-model
+// advice, absent with no idle task. `assessStageBottlenecks` keeps the
 // base's reading of the stage metric's breakdown and drill total, for the
 // control that compares the two; no reader calls it. A model
 // comparison (`compareModels`) calls an alternative an improvement only when
 // it accepts sooner without worse fix iterations or first-pass yield
 // ("Fast model causes rework"). Pure.
-import { MIN_SAMPLE, type BottleneckAssessment, type MetricValue, type ModelComparison } from '../../../shared/processMetrics'
+import { MIN_SAMPLE, nearestRank, type BottleneckAssessment, type MetricValue, type ModelComparison } from '../../../shared/processMetrics'
 import type { PreparedBottlenecks } from './activeView'
 
 export const BOTTLENECK_SHARE = { queue: 0.25, wait: 0.25, execution: 0.5, unknown: 0.5 } as const
@@ -27,8 +31,17 @@ const sum = (rows: Map<string, number>, keys: string[]) => keys.reduce((a, k) =>
 
 /** The assessment of the prepared input: the four rules over P's active tasks, judged independently. */
 export function assessBottlenecks(prepared: PreparedBottlenecks): BottleneckAssessment[] {
-  if (prepared.activeCount === 0) return []
-  return judge(new Map(Object.entries(prepared.elapsed)), prepared.activeCount)
+  const out = prepared.activeCount === 0 ? [] : judge(new Map(Object.entries(prepared.elapsed)), prepared.activeCount)
+  const { idle } = prepared
+  if (idle.count > 0) {
+    const population = Object.values(prepared.elapsed).reduce((a, b) => a + b, 0) + idle.hours
+    out.push({
+      rule: 'idle-backlog', causes: [], share: population > 0 ? idle.hours / population : 0, hours: idle.hours, tasks: idle.count,
+      insufficient: false, fasterModel: 'none', ageP50Hours: nearestRank(idle.ageHours, 50)!,
+      advice: 'Open tasks with no activity in the window: close, unblock, or reassign them. They are not slow execution, so no faster-model advice follows.',
+    })
+  }
+  return out
 }
 
 /** The base rule: the stage metric's breakdown by primary cause and its drill total (the B2 control only). */
