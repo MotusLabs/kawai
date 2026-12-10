@@ -1,6 +1,9 @@
+// @reads: index.html
 import { describe, expect, test } from 'bun:test'
 import {
+  applyAndroidViewport,
   getNavShortcutMod,
+  isAndroidDevice,
   isIOSDevice,
   isIOSPWA,
   isMacOS,
@@ -9,6 +12,7 @@ import {
 
 const globalAny = globalThis as typeof globalThis & {
   navigator?: any
+  document?: Document
 }
 
 describe('isIOSDevice', () => {
@@ -126,5 +130,175 @@ describe('device helpers', () => {
     } finally {
       globalAny.navigator = originalNavigator
     }
+  })
+})
+
+const SERVED_VIEWPORT = 'width=device-width, initial-scale=1.0, viewport-fit=cover'
+const ANDROID_TOKEN = 'interactive-widget=resizes-content'
+
+const USER_AGENTS = {
+  androidPhone:
+    'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+  androidTablet:
+    'Mozilla/5.0 (Linux; Android 13; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+  iPhone:
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+  iPad:
+    'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+  desktopChrome:
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+  mac:
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+}
+const OTHER_USER_AGENTS = [
+  USER_AGENTS.iPhone,
+  USER_AGENTS.iPad,
+  USER_AGENTS.desktopChrome,
+  USER_AGENTS.mac,
+]
+
+// Runs `run` with the given user agent as the whole navigator (undefined:
+// no navigator at all).
+function withUserAgent(userAgent: string | undefined, run: () => void): void {
+  const originalNavigator = globalAny.navigator
+  try {
+    globalAny.navigator = userAgent === undefined ? undefined : { userAgent }
+    run()
+  } finally {
+    globalAny.navigator = originalNavigator
+  }
+}
+
+// What applyAndroidViewport did to a page: the selectors it asked the
+// document for and every attribute it wrote on the viewport meta.
+type ViewportRecord = {
+  queries: string[]
+  writes: Array<{ name: string; value: string }>
+}
+
+// A page for applyAndroidViewport. It holds one viewport meta whose content
+// attribute starts as `content` (null: no content attribute), or none at all
+// (`absent`). The meta answers only the viewport selector and the content
+// attribute, and each read returns what was written last.
+function withViewportMeta(
+  content: string | null | 'absent',
+  run: (record: ViewportRecord) => void
+): void {
+  const originalDocument = globalAny.document
+  const record: ViewportRecord = { queries: [], writes: [] }
+  let current = content
+  const meta = {
+    getAttribute: (name: string) => {
+      if (name !== 'content') throw new Error(`unexpected attribute read: ${name}`)
+      return current === 'absent' ? null : current
+    },
+    setAttribute: (name: string, value: string) => {
+      record.writes.push({ name, value })
+      current = value
+    },
+  }
+  try {
+    globalAny.document = {
+      querySelector: (selector: string) => {
+        record.queries.push(selector)
+        return selector === 'meta[name="viewport"]' && content !== 'absent' ? meta : null
+      },
+    } as unknown as Document
+    run(record)
+  } finally {
+    globalAny.document = originalDocument
+  }
+}
+
+describe('isAndroidDevice', () => {
+  test('isAndroidDevice returns false without navigator', () => {
+    withUserAgent(undefined, () => expect(isAndroidDevice()).toBe(false))
+  })
+
+  test('isAndroidDevice is true for Android phone and tablet user agents', () => {
+    for (const userAgent of [USER_AGENTS.androidPhone, USER_AGENTS.androidTablet]) {
+      withUserAgent(userAgent, () => expect(isAndroidDevice(), userAgent).toBe(true))
+    }
+  })
+
+  test('isAndroidDevice is false for iPhone, iPad, desktop Chrome and Mac user agents', () => {
+    for (const userAgent of OTHER_USER_AGENTS) {
+      withUserAgent(userAgent, () => expect(isAndroidDevice(), userAgent).toBe(false))
+    }
+  })
+})
+
+describe('applyAndroidViewport', () => {
+  // @covers: mobile-viewport › The layout follows the Android soft keyboard › Android opts in
+  test('applyAndroidViewport appends the keyboard token to the existing viewport meta', () => {
+    withUserAgent(USER_AGENTS.androidPhone, () =>
+      withViewportMeta(SERVED_VIEWPORT, (record) => {
+        applyAndroidViewport()
+        expect(record.queries).toEqual(['meta[name="viewport"]'])
+        expect(record.writes).toEqual([
+          { name: 'content', value: `${SERVED_VIEWPORT}, ${ANDROID_TOKEN}` },
+        ])
+      })
+    )
+  })
+
+  // @covers: mobile-viewport › The layout follows the Android soft keyboard › Android opts in
+  test('applyAndroidViewport keeps the keyboard token once when called twice', () => {
+    withUserAgent(USER_AGENTS.androidTablet, () =>
+      withViewportMeta(SERVED_VIEWPORT, (record) => {
+        applyAndroidViewport()
+        applyAndroidViewport()
+        expect(record.writes).toEqual([
+          { name: 'content', value: `${SERVED_VIEWPORT}, ${ANDROID_TOKEN}` },
+        ])
+      })
+    )
+  })
+
+  // @covers: mobile-viewport › The layout follows the Android soft keyboard › Other platforms keep the meta
+  test('applyAndroidViewport leaves the viewport meta untouched on iPhone, iPad, desktop Chrome and Mac user agents', () => {
+    for (const userAgent of OTHER_USER_AGENTS) {
+      withUserAgent(userAgent, () =>
+        withViewportMeta(SERVED_VIEWPORT, (record) => {
+          applyAndroidViewport()
+          expect(record.queries, userAgent).toEqual([])
+          expect(record.writes, userAgent).toEqual([])
+        })
+      )
+    }
+  })
+
+  test('applyAndroidViewport does nothing when the page has no viewport meta', () => {
+    withUserAgent(USER_AGENTS.androidPhone, () =>
+      withViewportMeta('absent', (record) => {
+        applyAndroidViewport()
+        expect(record.queries).toEqual(['meta[name="viewport"]'])
+        expect(record.writes).toEqual([])
+      })
+    )
+  })
+
+  test('applyAndroidViewport writes the keyboard token alone when the meta has no content', () => {
+    withUserAgent(USER_AGENTS.androidPhone, () =>
+      withViewportMeta(null, (record) => {
+        applyAndroidViewport()
+        expect(record.writes).toEqual([{ name: 'content', value: ANDROID_TOKEN }])
+      })
+    )
+  })
+
+  // @covers: mobile-viewport › The layout follows the Android soft keyboard › Other platforms keep the meta
+  test('applyAndroidViewport extends the viewport meta that index.html serves', async () => {
+    const html = await Bun.file(new URL('../../../index.html', import.meta.url)).text()
+    const served = /<meta name="viewport" content="([^"]*)"/.exec(html)?.[1]
+    expect(served).toBe(SERVED_VIEWPORT)
+    withUserAgent(USER_AGENTS.androidPhone, () =>
+      withViewportMeta(served ?? '', (record) => {
+        applyAndroidViewport()
+        expect(record.writes).toEqual([
+          { name: 'content', value: `${SERVED_VIEWPORT}, ${ANDROID_TOKEN}` },
+        ])
+      })
+    )
   })
 })

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import './styles/index.css'
 import '@xterm/xterm/css/xterm.css'
-import { isIOSDevice, isIOSPWA } from './utils/device'
+import { applyAndroidViewport, isIOSDevice, isIOSPWA } from './utils/device'
 import { registerSW } from 'virtual:pwa-register'
 
 // Add class for iOS safe area handling
@@ -14,6 +14,8 @@ if (isIOSDevice()) {
 if (isIOSPWA()) {
   document.documentElement.classList.add('ios-pwa')
 }
+// Before the mount, so the first layout already sees the final viewport meta
+applyAndroidViewport()
 
 if (import.meta.env.PROD) {
   registerSW({

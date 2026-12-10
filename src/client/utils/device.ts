@@ -13,6 +13,34 @@ export function isIOSPWA(): boolean {
   return isIOSDevice() && (navigator as { standalone?: boolean }).standalone === true
 }
 
+// Android phones and tablets carry "Android" in the user agent; an iOS or
+// desktop user agent never does.
+export function isAndroidDevice(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return navigator.userAgent.includes('Android')
+}
+
+// Chrome's default (resizes-visual) shrinks only the visual viewport, so the
+// bottom-pinned composer stays under the keyboard.
+const ANDROID_KEYBOARD_TOKEN = 'interactive-widget=resizes-content'
+
+// Makes the layout viewport, and with it 100dvh and #root, follow the Android
+// soft keyboard. The token is added at runtime for Android only: in
+// index.html it would reach iOS too, whose keyboard handling relies on the
+// layout and visual viewport staying apart.
+export function applyAndroidViewport(): void {
+  if (!isAndroidDevice()) return
+  const meta = document.querySelector('meta[name="viewport"]')
+  if (!meta) return
+  const content = meta.getAttribute('content') ?? ''
+  const tokens = content.split(',').map((token) => token.trim())
+  if (tokens.includes(ANDROID_KEYBOARD_TOKEN)) return
+  meta.setAttribute(
+    'content',
+    content ? `${content}, ${ANDROID_KEYBOARD_TOKEN}` : ANDROID_KEYBOARD_TOKEN
+  )
+}
+
 export function isSafari(): boolean {
   if (typeof navigator === 'undefined') return false
   const ua = navigator.userAgent
