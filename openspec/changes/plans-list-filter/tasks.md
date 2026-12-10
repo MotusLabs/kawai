@@ -2,8 +2,8 @@
 
 ## 1. Filter model
 
-- [ ] 1.1 Add `src/client/components/team/planListFilter.ts` with `filterPlanList(plans, { showClosed, query })` returning `{ listed, closedCount }` per design D1–D2, with a current header comment; verify with `bun run typecheck`.
-- [ ] 1.2 Add `src/client/__tests__/planListFilter.test.ts`: table T (T1–T5, function-level outputs) committed verbatim as a table-driven test, and property P1 (seed 1210, mulberry32, `propertyCases(200)`); verify V1 and V2 by running `bun run test src/client/__tests__/planListFilter.test.ts` green and confirming mutants M1 (cancelled counted as open), M2 (no `.trim()`), M3 (title-only match), and M4 (`closedCount` after the query) each fail it.
+- [x] 1.1 Add `src/client/components/team/planListFilter.ts` with `filterPlanList(plans, { showClosed, query })` returning `{ listed, closedCount }` per design D1–D2, with a current header comment; verify with `bun run typecheck`.
+- [x] 1.2 Add `src/client/__tests__/planListFilter.test.ts`: table T (T1–T5, function-level outputs) committed verbatim as a table-driven test, and property P1 (seed 1210, mulberry32, `propertyCases(200)`); verify V1 and V2 by running `bun run test src/client/__tests__/planListFilter.test.ts` green and confirming mutants M1 (cancelled counted as open), M2 (no `.trim()`), M3 (title-only match), and M4 (`closedCount` after the query) each fail it.
 
 ## 2. Plans list UI
 
