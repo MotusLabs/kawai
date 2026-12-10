@@ -39,8 +39,8 @@ const CONTRACT = ['## Implementation contract', '### Acceptance', '- A1: One', '
   '### Invariants', '- I1: Never', '- I2: Always', '### Scope', '- `src/**`', '### Verification', '- V1: check passes',
   '### Excluded', '- X1: Nothing else'].join('\n')
 
-/** A cited item: its level and clause id (`null` cites the revision alone). */
-export type Item = { level: 'P0' | 'P1' | 'P2'; clause: string | null }
+/** A cited item: its level, clause id (`null` cites the revision alone), and evidence file (its locus; `src/a.ts` by default). */
+export type Item = { level: 'P0' | 'P1' | 'P2'; clause: string | null; file?: string }
 export type Disposition = { id: string; disposition: 'resolved' | 'still-open' | 'regressed'; evidence?: string }
 
 const roots: string[] = []
@@ -53,8 +53,8 @@ function git(args: string[], cwd: string) {
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
 }
 
-/** A version-4 UUID whose first hex digit is `lead`, so forced ids sort as a fixture needs. */
-export const uuidStarting = (lead: string) => `${lead}0000000-0000-4000-8000-000000000000`
+/** A version-4 UUID whose first hex digit is `lead`, so forced ids sort as a fixture needs; `n` keeps several apart. */
+export const uuidStarting = (lead: string, n = 0) => `${lead}${n.toString(16).padStart(7, '0')}-0000-4000-8000-000000000000`
 
 export class LedgerWorld {
   private constructor(readonly db: SessionDatabase, readonly team: TeamIdentity, readonly store: TaskStore,
@@ -133,7 +133,7 @@ export class LedgerWorld {
       try {
         return await this.results.submitFindings({ kind: 'agent', sessionId: options.session ?? 'rev-1' }, taskId, {
           resultId, kind: options.kind ?? 'review',
-          items: items.map((item, n) => ({ level: item.level, clause: this.clauseText(result, item.clause), evidence: `src/a.ts:${n + 1} wrong`, impact: 'breaks' })),
+          items: items.map((item, n) => ({ level: item.level, clause: this.clauseText(result, item.clause), evidence: `${item.file ?? 'src/a.ts'}:${n + 1} wrong`, impact: 'breaks' })),
           dispositions: (options.dispositions ?? []).map(d => ({ evidence: 'src/a.ts:1 still', ...d })),
         })
       } finally { spy?.mockRestore() }
