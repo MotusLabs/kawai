@@ -5,7 +5,9 @@
 // (and the migration's synthetic close rows, null `from_status`, whatever
 // their time), assignments by creation with their instruction message's
 // events, results with their `supersedes_result_id` link, findings, turn ends
-// for the task, and plan holds and pauses with their own times. The mutable
+// for the task, and the team's plan holds (changes-scoped by their change
+// rows, whole-plan ones for every change of the plan) and pause targets with
+// their own times (`withdrawn` is fixed when the pause is placed). The mutable
 // copies (`accepted_at`, `claimed_at`, `delivered_at`, a message's state) are
 // never read. Every consumer still clips to its own `to`, so one load serves
 // any earlier cutoff (`activeView.ts`). Tasks whose open spans and unplaced
@@ -146,13 +148,18 @@ export function loadPopulation(db: Database, teamId: string, loadFrom: number, e
   for (const key of changes) {
     const [planId, change] = key.split('\0') as [string, string]
     const spans: Array<{ start: number; end: number | null }> = []
+    // A changes-scoped hold covers the change through its row; a whole-plan hold has no change rows and covers every
+    // change of the plan (holdGate), from its creation to its whole release.
     for (const row of db.prepare(`SELECT h.created_at AS start, COALESCE(c.released_at, h.released_at) AS end
-      FROM plan_hold_changes c JOIN plan_holds h ON h.id = c.hold_id WHERE h.plan_id = ? AND c.change = ? AND h.created_at < ?`)
-      .all(planId, change, to) as Record<string, unknown>[]) spans.push({ start: ms(row.start), end: until(row.end) })
+      FROM plan_hold_changes c JOIN plan_holds h ON h.id = c.hold_id WHERE h.team_id = ? AND h.plan_id = ? AND c.change = ? AND h.created_at < ?`)
+      .all(teamId, planId, change, to) as Record<string, unknown>[]) spans.push({ start: ms(row.start), end: until(row.end) })
+    for (const row of db.prepare(`SELECT created_at AS start, released_at AS end FROM plan_holds
+      WHERE team_id = ? AND plan_id = ? AND scope = 'plan' AND created_at < ?`)
+      .all(teamId, planId, to) as Record<string, unknown>[]) spans.push({ start: ms(row.start), end: until(row.end) })
     for (const row of db.prepare(`SELECT p.created_at AS start,
         CASE WHEN t.decided_at IS NULL THEN p.closed_at WHEN p.closed_at IS NULL OR t.decided_at < p.closed_at THEN t.decided_at ELSE p.closed_at END AS end
-      FROM plan_pause_targets t JOIN plan_pauses p ON p.id = t.pause_id WHERE p.plan_id = ? AND t.change = ? AND t.withdrawn = 0 AND p.created_at < ?`)
-      .all(planId, change, to) as Record<string, unknown>[]) spans.push({ start: ms(row.start), end: until(row.end) })
+      FROM plan_pause_targets t JOIN plan_pauses p ON p.id = t.pause_id WHERE p.team_id = ? AND p.plan_id = ? AND t.change = ? AND t.withdrawn = 0 AND p.created_at < ?`)
+      .all(teamId, planId, change, to) as Record<string, unknown>[]) spans.push({ start: ms(row.start), end: until(row.end) })
     holds.set(key, spans)
   }
   return { end, tasks, statusEvents, assignments, messageEvents, results, findings, turns, holds }

@@ -14,7 +14,8 @@
 //   visible result linked to it by `supersedes_result_id`, equal time
 //   included, else the first strictly later result; fix and execution: the
 //   next result after the attempt first ran, its supersession), the close of
-//   the task's open span, and `to`; waiting starts no earlier than creation;
+//   the open span holding the segment's own proving event (a reopen alone
+//   revives nothing), and `to`; waiting starts no earlier than creation;
 // - elapsed hours by primary cause over active tasks (the Table P partition
 //   inside each open span), the idle tasks' count, hours and ages, both
 //   unplaced counts, and accumulated agent hours over active tasks, from
@@ -99,8 +100,10 @@ function prepareAssignment(facts: PopulationFacts, a: PopulationAssignment, span
   const events = a.messageId ? facts.messageEvents.get(a.messageId) ?? [] : []
   const walk = walkHistory(events, to)
   const review = REVIEW_KINDS.has(a.handoffKind ?? '')
-  const spanClose = spans.find(([s, e]) => a.createdAt >= s && a.createdAt < e)?.[1] ?? spans.find(([s]) => s > a.createdAt)?.[1] ?? a.createdAt
-  const common = Math.min(a.supersededAt !== null && a.supersededAt < to ? a.supersededAt : Infinity, spanClose, to)
+  const common = Math.min(a.supersededAt !== null && a.supersededAt < to ? a.supersededAt : Infinity, to)
+  // Each segment is bounded by the open span its own proving event lies in: a close ends that proof, and a reopen
+  // alone revives nothing; a later event inside the reopened span proves its own segment.
+  const spanEnd = (at: number) => spans.find(([s, e]) => at >= s && at < e)?.[1] ?? at
   const reviewStop = review ? Math.min(
     ...facts.findings.filter(f => f.handoffId === a.id && f.at < to).map(f => f.at),
     replacementOf(facts, a.resultId, to),
@@ -114,7 +117,7 @@ function prepareAssignment(facts: PopulationFacts, a: PopulationAssignment, span
       if (ran !== null) stop = Math.min(stop, ...results.filter(t => t > ran))
     }
     const start = segment.state === 'waiting' ? Math.max(segment.start, a.createdAt) : segment.start
-    const end = Math.min(segment.end, stop)
+    const end = Math.min(segment.end, stop, spanEnd(start))
     if (!(end > start)) continue
     // Queued then claimed is one waiting stretch.
     const last = segments[segments.length - 1]
@@ -122,7 +125,9 @@ function prepareAssignment(facts: PopulationFacts, a: PopulationAssignment, span
     else segments.push({ state: segment.state, start, end })
   }
   const coverage = a.messageId === null ? 'none' as const : walk.coverage
-  return { prepared: { id: a.id, taskId: a.taskId, attempts: walk.attempts.length, coverage, segments }, activity: walk.activity, stop: Math.min(common, reviewStop) }
+  // The assignment's own extent, for the unplaced count: from its creation to its stops, within its task's spans.
+  const stop = Math.min(common, reviewStop, Math.max(...spans.map(([, e]) => e), a.createdAt))
+  return { prepared: { id: a.id, taskId: a.taskId, attempts: walk.attempts.length, coverage, segments }, activity: walk.activity, stop }
 }
 
 function causeOf(a: PopulationAssignment, state: SegmentState): CauseInterval['cause'] | null {

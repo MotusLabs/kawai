@@ -75,12 +75,15 @@ function beforeCutoff(w: ReworkWorld) {
   const closing = w.task('06:00', 'closing')
   const late = w.dispatch(closing.id, '09:00')
   w.claimDeliver(late.messageId, '09:30')
-  return { t: t.id, fix: fix.messageId, review: review.messageId, closing: closing.id, late: late.messageId }
+  // An instruction no one has claimed before C; its first claim lands exactly at C.
+  const fresh = w.dispatch(t.id, '11:45')
+  return { t: t.id, fix: fix.messageId, review: review.messageId, closing: closing.id, late: late.messageId, fresh }
 }
 
 /** Records exactly at C (a delivery, an unpark, a close, a result, a turn end), then after it (a release, a claim, a result, a block). */
 function atAndAfterCutoff(w: ReworkWorld, ids: ReturnType<typeof beforeCutoff>) {
   w.deliver(ids.review, '12:00')
+  w.claim(ids.fresh.messageId, '12:00')
   w.unpark(ids.fix, '12:00')
   w.status(ids.closing, 'done', '12:00')
   w.result(ids.t, '12:00')
@@ -110,17 +113,24 @@ test('pin: a shared read projected to an earlier cutoff equals an independent re
     .toEqual([[[iso('06:00'), iso('12:00')]], [[iso('06:00'), iso('12:00')]]])
   // Control: the shared read at its own end does see the records at C.
   expect(prepareBottlenecks(shared, ms('23:00') - DAY, ms('23:00'))).not.toEqual(independent)
+  // The first claim exactly at C opens no attempt in either read ending at C, and one in a read ending a minute later.
+  const fresh = (p: Prepared) => p.assignments.find(a => a.id === ids.fresh.id)!.attempts
+  expect([fresh(independent), fresh(prepareBottlenecks(shared, C - DAY, C))]).toEqual([0, 0])
+  expect(fresh(prepareBottlenecks(shared, C + 60_000 - DAY, C + 60_000))).toBe(1)
   w.close()
 })
 
-/** A review of X (07:30) dispatched 08:00 and delivered 08:30, with X's successor S written at X's own instant. */
+/**
+ * A review of X with X's successor S at one recorded instant, written in causal order with a monotone clock: X, the
+ * review's dispatch, its claim and delivery, then S — all at 08:00.
+ */
 function equalTimeReplacement(link: boolean) {
   const w = new ReworkWorld()
   const t = w.task('07:00')
-  const x = w.result(t.id, '07:30')
+  const x = w.result(t.id, '08:00')
   const review = w.dispatch(t.id, '08:00', 'review', x.id)
-  w.claimDeliver(review.messageId, '08:30')
-  const s = w.result(t.id, '07:30')
+  w.claimDeliver(review.messageId, '08:00')
+  const s = w.result(t.id, '08:00')
   expect(w.tasks.results.get(s.id)!.supersedesResultId).toBe(x.id)
   // A result written before the link existed: the same rows with the link column empty.
   if (!link) w.db.db.prepare('UPDATE team_task_results SET supersedes_result_id = NULL WHERE id = ?').run(s.id)
@@ -130,7 +140,7 @@ function equalTimeReplacement(link: boolean) {
 test('pin: a review stops at its result\'s visible linked replacement at equal time, while the stage metrics keep the strict-later stop', () => {
   const linked = equalTimeReplacement(true)
   const p = read(linked.w, '23:00')
-  // The replacement at 07:30 precedes the review: no queued or running time at all.
+  // The replacement at the review's own instant stops it there: no queued or running time at all.
   expect(segments(p, linked.review.id, 'waiting')).toEqual([])
   expect(segments(p, linked.review.id, 'running')).toEqual([])
   expect([p.elapsed['review-queued'], p.elapsed['review-running']]).toEqual([0, 0])
@@ -138,16 +148,16 @@ test('pin: a review stops at its result\'s visible linked replacement at equal t
   const { inputs } = linked.w.read('1d', '23:00')
   const history = { statusEvents: inputs.statusEvents.filter(e => e.taskId === linked.t.id), results: inputs.results.filter(r => r.taskId === linked.t.id) }
   expect(stageIntervals(inputs.stageRows!, linked.t.id, history, ms('23:00')).map(i => [i.cause, iso(i.start), iso(i.end)]))
-    .toEqual([['review-queued', iso('08:00'), iso('08:30')], ['review-running', iso('08:30'), iso('23:00')]])
+    .toEqual([['review-running', iso('08:00'), iso('23:00')]])
 
   // Unlinked results at equal time are unordered: no stop, the review runs to the end here too.
   const unlinked = equalTimeReplacement(false)
   const u = read(unlinked.w, '23:00')
-  expect(segments(u, unlinked.review.id, 'running')).toEqual([[iso('08:30'), iso('23:00')]])
+  expect(segments(u, unlinked.review.id, 'running')).toEqual([[iso('08:00'), iso('23:00')]])
   // An unlinked strictly later result stops it, as in the stage metrics.
   unlinked.w.result(unlinked.t.id, '10:00')
   unlinked.w.db.db.prepare("UPDATE team_task_results SET supersedes_result_id = NULL WHERE created_at = ?").run(iso('10:00'))
-  expect(segments(read(unlinked.w, '23:00'), unlinked.review.id, 'running')).toEqual([[iso('08:30'), iso('10:00')]])
+  expect(segments(read(unlinked.w, '23:00'), unlinked.review.id, 'running')).toEqual([[iso('08:00'), iso('10:00')]])
   linked.w.close()
   unlinked.w.close()
 })
@@ -164,4 +174,35 @@ test('pin: a linked replacement written after the end is not read; once visible 
   expect(segments(early, review.id, 'running')).toEqual([[iso('08:30'), iso('11:00')]])
   expect(segments(read(w, '23:00'), review.id, 'running')).toEqual([[iso('08:30'), iso('12:00')]])
   w.close()
+})
+
+/** An ordinary instruction delivered 09:00 on a task created 07:00, closed 10:00 and reopened 11:00. */
+function reopened(redeliver: boolean) {
+  const w = new ReworkWorld()
+  const t = w.task('07:00')
+  const a = w.dispatch(t.id, '08:00')
+  w.claimDeliver(a.messageId, '09:00')
+  w.status(t.id, 'done', '10:00')
+  w.status(t.id, 'open', '11:00')
+  if (redeliver) {
+    w.release(a.messageId, '11:15')
+    w.claimDeliver(a.messageId, '12:00')
+  }
+  return { w, t, a }
+}
+
+test('pin: a close ends the proof it cuts; a real redelivery after the reopen runs in the new span, and a reopen alone revives nothing', () => {
+  const fresh = reopened(true)
+  expect(fresh.w.events(fresh.a.messageId)).toEqual(['1:sent', '2:claimed', '3:delivered', '4:released', '5:claimed', '6:delivered'])
+  const p = read(fresh.w, '14:00')
+  expect(p.assignments.find(x => x.id === fresh.a.id)!.attempts).toBe(2)
+  expect(segments(p, fresh.a.id, 'running')).toEqual([[iso('09:00'), iso('10:00')], [iso('12:00'), iso('14:00')]])
+  expect([p.elapsed.execution, p.agent.execution]).toEqual([3, 3])
+  // Control: the same delivery left standing across the close and reopen gains nothing after 10:00.
+  const stale = reopened(false)
+  const q = read(stale.w, '14:00')
+  expect(segments(q, stale.a.id, 'running')).toEqual([[iso('09:00'), iso('10:00')]])
+  expect([q.elapsed.execution, q.agent.execution]).toEqual([1, 1])
+  fresh.w.close()
+  stale.w.close()
 })
