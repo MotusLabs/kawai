@@ -12,7 +12,9 @@
 // snapshot carries it even when it is older than the newest listed. The
 // daily system digests (process-workflow-observability 7.3) sit beside the
 // agent reports, labeled as Kawai's; the opened advice carries the human's
-// decision panel (6.4); the schedule and retention form closes the tab.
+// decision panel (6.4); the schedule and retention form closes the tab. The
+// read's bottleneck entries (rework-loop-metrics D7) form one section ahead
+// of the families.
 import { useEffect, useMemo, useState } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import {
@@ -22,6 +24,7 @@ import {
 import { useMetricsStore, type MetricsView as MetricsViewData } from '../../../stores/metricsStore'
 import { emptyTabViewState, useTeamWorkspaceStore } from '../../../stores/teamWorkspaceStore'
 import ToolDrill,{ToolMeasurement} from './ToolDrill'
+import Bottlenecks from './Bottlenecks'
 import MetricFamily from './MetricFamily'
 import MetricsReports from './MetricsReports'
 import IncidentAdvice from './IncidentAdvice'
@@ -174,6 +177,7 @@ export default function MetricsView({
       {view && <IncidentAdvice recommendations={view.recommendations} reveal={revealedAdvice ?? null}
         onRevealed={() => useMetricsStore.getState().clearRevealedAdvice(teamPath)}
         decisions={view.workflow ? { teamPath, workflows: view.workflow.workflows, sendMessage, connected } : undefined} />}
+      <Bottlenecks entries={snapshot.bottlenecks ?? []} />
       <ToolMeasurement status={snapshot.toolMeasurement}/>
       {view&&byId.get('tool_abandoned_streaks')?.drill.toolStreaks&&<ToolDrill key={teamPath+chosen+sliceKey+snapshot.computedAt}
         teamPath={teamPath} view={view} inline={byId.get('tool_abandoned_streaks')!.drill.toolStreaks!}

@@ -1,0 +1,3239 @@
+{
+ "base": "6f9a7aca4cd7eecdd4f465a511c8e763693f86b9",
+ "rows": {
+  "process_advice_decisions": [],
+  "process_assessment_evidence": [],
+  "process_assessments": [],
+  "process_collection_checkpoints": [],
+  "process_commands": [
+   {
+    "team_id": "/repo/.git",
+    "command_id": "d",
+    "kind": "decide",
+    "payload": {
+     "proposal": "uuid-1",
+     "decision": "accepted",
+     "reason": null
+    },
+    "outcome": {
+     "decision": "accepted",
+     "reason": null,
+     "targetHashAtDecision": "h-a",
+     "decidedAt": "2026-10-12T08:00:00.000Z"
+    },
+    "at": "2026-10-12T08:00:00.000Z"
+   },
+   {
+    "team_id": "/repo/.git",
+    "command_id": "l",
+    "kind": "link",
+    "payload": {
+     "proposal": "uuid-1",
+     "version change": "rev-b"
+    },
+    "outcome": {
+     "action": "link",
+     "changeStartId": "rev-b",
+     "changeHash": "h-b",
+     "changeAt": "2026-10-14T12:00:00.000Z",
+     "actor": {
+      "kind": "human",
+      "sessionId": null
+     },
+     "at": "2026-10-16T12:00:00.000Z"
+    },
+    "at": "2026-10-16T12:00:00.000Z"
+   }
+  ],
+  "process_digest_misses": [],
+  "process_digests": [],
+  "process_episode_admissions": [],
+  "process_episode_members": [],
+  "process_experiment_members": [],
+  "process_experiments": [],
+  "process_export_aliases": [],
+  "process_export_totals": [],
+  "process_interventions": [],
+  "process_live_observations": [],
+  "process_observation_keys": [],
+  "process_proposal_decisions": [
+   {
+    "proposal_id": "uuid-1",
+    "team_id": "/repo/.git",
+    "decision": "accepted",
+    "reason": null,
+    "target_hash_at_decision": "h-a",
+    "decided_at": "2026-10-12T08:00:00.000Z"
+   }
+  ],
+  "process_proposal_link_events": [
+   {
+    "id": 1,
+    "proposal_id": "uuid-1",
+    "team_id": "/repo/.git",
+    "action": "link",
+    "change_start_id": "rev-b",
+    "change_hash": "h-b",
+    "change_at": "2026-10-14T12:00:00.000Z",
+    "actor_kind": "human",
+    "actor_session": null,
+    "at": "2026-10-16T12:00:00.000Z"
+   }
+  ],
+  "process_proposals": [
+   {
+    "id": "uuid-1",
+    "report_id": "uuid-2",
+    "team_id": "/repo/.git",
+    "position": 0,
+    "kind": "change",
+    "target_kind": "group",
+    "target": "reviewers",
+    "edit": "E.",
+    "rationale": "R.",
+    "expected": [
+     {
+      "metric": "first_pass_yield",
+      "direction": "up"
+     }
+    ],
+    "revert_to_hash": null
+   }
+  ],
+  "process_quota_observations": [],
+  "process_recommendation_gaps": [],
+  "process_recommendations": [],
+  "process_report_references": [],
+  "process_reports": [
+   {
+    "id": "uuid-2",
+    "team_id": "/repo/.git",
+    "author_session": "chat-lead",
+    "window": "7d",
+    "period_start": "2026-10-05T08:00:00.000Z",
+    "period_end": "2026-10-12T08:00:00.000Z",
+    "summary": "Loop metrics, later build.",
+    "snapshot": {
+     "toolMeasurement": {
+      "export": {
+       "state": "unknown",
+       "reason": null,
+       "availableSince": null
+      },
+      "recovery": {
+       "status": "unknown",
+       "quarantinedCount": null,
+       "pendingCount": null,
+       "checkedAt": null
+      }
+     },
+     "teamId": "/repo/.git",
+     "window": "7d",
+     "slice": null,
+     "periodStart": "2026-10-05T08:00:00.000Z",
+     "periodEnd": "2026-10-12T08:00:00.000Z",
+     "baselineStart": "2026-09-28T08:00:00.000Z",
+     "computedAt": "2026-10-12T08:00:00.000Z",
+     "minSample": 10,
+     "metrics": [
+      {
+       "id": "lead_time_p50",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "lead_time_p90",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "mail_wait_normal_p50",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "mail_wait_normal_p90",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "mail_wait_urgent_p50",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "mail_wait_urgent_p90",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "first_pass_yield",
+       "value": 0,
+       "n": 1,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         }
+        ],
+        "messages": []
+       }
+      },
+      {
+       "id": "finding_fail_rate",
+       "value": 1,
+       "n": 2,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         }
+        ],
+        "messages": []
+       }
+      },
+      {
+       "id": "fix_iterations",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "reopen_rate",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "coverage_result",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "coverage_findings",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "accepted_result_share",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "mail_share",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "task_mail_per_task",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "friction_total",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "friction_per_task",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "limit_tax_hours",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "tokens_total",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "tokens_per_task",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "tool_failure_rate",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": true,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "tool_first_attempt_success",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": true,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": [],
+       "toolCoverage": {
+        "pending": 0,
+        "tainted": 0,
+        "unrecorded": 0,
+        "unavailable": 0
+       }
+      },
+      {
+       "id": "tool_abandoned_streaks",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": true,
+       "drill": {
+        "tasks": [],
+        "messages": [],
+        "toolStreaks": {
+         "entries": [],
+         "total": 0,
+         "longestRecovered": []
+        }
+       },
+       "breakdown": []
+      },
+      {
+       "id": "tool_mean_failures_before_recovery",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": true,
+       "drill": {
+        "tasks": [],
+        "messages": [],
+        "toolStreaks": {
+         "entries": [],
+         "total": 0,
+         "longestRecovered": []
+        }
+       },
+       "breakdown": []
+      },
+      {
+       "id": "acceptance_time_p50",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "acceptance_time_p90",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "accepted_first_pass_yield",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "accepted_fix_iterations",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "tokens_per_accepted_task",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "post_acceptance_rework",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "closed_without_acceptance",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "stage_elapsed_hours",
+       "value": 564,
+       "n": 4,
+       "insufficient": true,
+       "baseline": {
+        "value": 504,
+        "n": 3,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         },
+         {
+          "id": "idle-0",
+          "title": "idle-0"
+         },
+         {
+          "id": "idle-1",
+          "title": "idle-1"
+         },
+         {
+          "id": "idle-2",
+          "title": "idle-2"
+         }
+        ],
+        "messages": []
+       },
+       "breakdown": [
+        {
+         "key": "dependency",
+         "value": 504,
+         "n": 3,
+         "insufficient": true,
+         "baseline": {
+          "value": 504,
+          "n": 3,
+          "insufficient": true
+         }
+        },
+        {
+         "key": "unknown",
+         "value": 60,
+         "n": 1,
+         "insufficient": true,
+         "baseline": {
+          "value": null,
+          "n": 0,
+          "insufficient": true
+         }
+        }
+       ]
+      },
+      {
+       "id": "agent_execution_hours",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       },
+       "breakdown": []
+      },
+      {
+       "id": "unfinished_tasks",
+       "value": 4,
+       "n": 4,
+       "insufficient": true,
+       "baseline": {
+        "value": 3,
+        "n": 3,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         },
+         {
+          "id": "idle-0",
+          "title": "idle-0"
+         },
+         {
+          "id": "idle-1",
+          "title": "idle-1"
+         },
+         {
+          "id": "idle-2",
+          "title": "idle-2"
+         }
+        ],
+        "messages": []
+       },
+       "breakdown": [
+        {
+         "key": "dependency",
+         "value": 3,
+         "n": 3,
+         "insufficient": true,
+         "baseline": {
+          "value": 3,
+          "n": 3,
+          "insufficient": true
+         }
+        },
+        {
+         "key": "unknown",
+         "value": 1,
+         "n": 1,
+         "insufficient": true,
+         "baseline": {
+          "value": null,
+          "n": 0,
+          "insufficient": true
+         }
+        }
+       ]
+      },
+      {
+       "id": "unfinished_age_p50",
+       "value": 400,
+       "n": 4,
+       "insufficient": true,
+       "baseline": {
+        "value": 232,
+        "n": 3,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         },
+         {
+          "id": "idle-0",
+          "title": "idle-0"
+         },
+         {
+          "id": "idle-1",
+          "title": "idle-1"
+         },
+         {
+          "id": "idle-2",
+          "title": "idle-2"
+         }
+        ],
+        "messages": []
+       }
+      },
+      {
+       "id": "unfinished_age_p90",
+       "value": 400,
+       "n": 4,
+       "insufficient": true,
+       "baseline": {
+        "value": 232,
+        "n": 3,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         },
+         {
+          "id": "idle-0",
+          "title": "idle-0"
+         },
+         {
+          "id": "idle-1",
+          "title": "idle-1"
+         },
+         {
+          "id": "idle-2",
+          "title": "idle-2"
+         }
+        ],
+        "messages": []
+       }
+      },
+      {
+       "id": "plan_stall_episodes",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "plan_revisions_applied",
+       "value": null,
+       "n": 0,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [],
+        "messages": []
+       }
+      },
+      {
+       "id": "repeat_finding_share",
+       "value": 1,
+       "n": 1,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         }
+        ],
+        "messages": []
+       },
+       "uncited": 0
+      },
+      {
+       "id": "writer_sessions_per_reviewed_task",
+       "value": 1,
+       "n": 1,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         }
+        ],
+        "messages": []
+       }
+      },
+      {
+       "id": "reviewer_sessions_per_reviewed_task",
+       "value": 1,
+       "n": 1,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         }
+        ],
+        "messages": []
+       }
+      },
+      {
+       "id": "unreviewed_result_share",
+       "value": 0,
+       "n": 2,
+       "insufficient": true,
+       "baseline": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "approximate": false,
+       "partial": false,
+       "drill": {
+        "tasks": [
+         {
+          "id": "loop-task",
+          "title": "loop-task"
+         }
+        ],
+        "messages": []
+       },
+       "breakdown": []
+      }
+     ],
+     "usageCaveat": "Token counts cover completed chat turns only: usage spent by Task subagents and by turns that never completed is not counted. Tokens only, never currency.",
+     "coverageCaveat": "Quality metrics count submitted results and findings only; work reviewed only by mail is not counted.",
+     "definitionVersion": 3,
+     "bottlenecks": [
+      {
+       "rule": "insufficient-coverage",
+       "causes": [
+        "unknown"
+       ],
+       "share": 1,
+       "hours": 60,
+       "tasks": 1,
+       "insufficient": true,
+       "advice": "Most elapsed time has no known stage or wait; record more canonical facts before acting.",
+       "fasterModel": "none"
+      },
+      {
+       "rule": "idle-backlog",
+       "causes": [],
+       "share": 0.8936170212765957,
+       "hours": 504,
+       "tasks": 3,
+       "insufficient": false,
+       "fasterModel": "none",
+       "ageP50Hours": 400,
+       "advice": "Open tasks with no activity in the window: close, unblock, or reassign them. They are not slow execution, so no faster-model advice follows."
+      }
+     ],
+     "planCapabilities": {
+      "holds": "available",
+      "pauses": "available",
+      "checkpoints": "available",
+      "stalls": "available",
+      "landings": "available",
+      "integration": "available",
+      "revisionApply": "available"
+     }
+    },
+    "created_at": "2026-10-12T08:00:00.000Z"
+   }
+  ],
+  "process_workflow_settings": [],
+  "process_workflow_state": [],
+  "agent_starts": [
+   {
+    "id": "start-1",
+    "session_id": "chat-r1",
+    "team_id": "/repo/.git",
+    "group_id": "reviewers",
+    "profile_id": "default",
+    "model": null,
+    "effort": null,
+    "cwd": "/repo",
+    "group_file_hash": "h-a",
+    "prompt_append_hash": null,
+    "memory_hash": null,
+    "memory_files": null,
+    "instructions_hash": null,
+    "unavailable": null,
+    "started_at": "2026-10-08T04:00:00.000Z"
+   },
+   {
+    "id": "start-2",
+    "session_id": "chat-dev",
+    "team_id": "/repo/.git",
+    "group_id": "devs",
+    "profile_id": "default",
+    "model": null,
+    "effort": null,
+    "cwd": "/repo",
+    "group_file_hash": null,
+    "prompt_append_hash": null,
+    "memory_hash": null,
+    "memory_files": null,
+    "instructions_hash": null,
+    "unavailable": null,
+    "started_at": "2026-10-08T04:00:00.000Z"
+   },
+   {
+    "id": "rev-b",
+    "session_id": "chat-r2",
+    "team_id": "/repo/.git",
+    "group_id": "reviewers",
+    "profile_id": "default",
+    "model": null,
+    "effort": null,
+    "cwd": "/repo",
+    "group_file_hash": "h-b",
+    "prompt_append_hash": null,
+    "memory_hash": null,
+    "memory_files": null,
+    "instructions_hash": null,
+    "unavailable": null,
+    "started_at": "2026-10-14T12:00:00.000Z"
+   }
+  ]
+ },
+ "baseRead": {
+  "report": {
+   "id": "uuid-2",
+   "teamId": "/repo/.git",
+   "authorSession": "chat-lead",
+   "window": "7d",
+   "periodStart": "2026-10-05T08:00:00.000Z",
+   "periodEnd": "2026-10-12T08:00:00.000Z",
+   "summary": "Loop metrics, later build.",
+   "snapshot": {
+    "toolMeasurement": {
+     "export": {
+      "state": "unknown",
+      "reason": null,
+      "availableSince": null
+     },
+     "recovery": {
+      "status": "unknown",
+      "quarantinedCount": null,
+      "pendingCount": null,
+      "checkedAt": null
+     }
+    },
+    "teamId": "/repo/.git",
+    "window": "7d",
+    "slice": null,
+    "periodStart": "2026-10-05T08:00:00.000Z",
+    "periodEnd": "2026-10-12T08:00:00.000Z",
+    "baselineStart": "2026-09-28T08:00:00.000Z",
+    "computedAt": "2026-10-12T08:00:00.000Z",
+    "minSample": 10,
+    "metrics": [
+     {
+      "id": "lead_time_p50",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "lead_time_p90",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "mail_wait_normal_p50",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "mail_wait_normal_p90",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "mail_wait_urgent_p50",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "mail_wait_urgent_p90",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "first_pass_yield",
+      "value": 0,
+      "n": 1,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        }
+       ],
+       "messages": []
+      }
+     },
+     {
+      "id": "finding_fail_rate",
+      "value": 1,
+      "n": 2,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        }
+       ],
+       "messages": []
+      }
+     },
+     {
+      "id": "fix_iterations",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "reopen_rate",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "coverage_result",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "coverage_findings",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "accepted_result_share",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "mail_share",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "task_mail_per_task",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "friction_total",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "friction_per_task",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "limit_tax_hours",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "tokens_total",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "tokens_per_task",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "tool_failure_rate",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": true,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "tool_first_attempt_success",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": true,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": [],
+      "toolCoverage": {
+       "pending": 0,
+       "tainted": 0,
+       "unrecorded": 0,
+       "unavailable": 0
+      }
+     },
+     {
+      "id": "tool_abandoned_streaks",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": true,
+      "drill": {
+       "tasks": [],
+       "messages": [],
+       "toolStreaks": {
+        "entries": [],
+        "total": 0,
+        "longestRecovered": []
+       }
+      },
+      "breakdown": []
+     },
+     {
+      "id": "tool_mean_failures_before_recovery",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": true,
+      "drill": {
+       "tasks": [],
+       "messages": [],
+       "toolStreaks": {
+        "entries": [],
+        "total": 0,
+        "longestRecovered": []
+       }
+      },
+      "breakdown": []
+     },
+     {
+      "id": "acceptance_time_p50",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "acceptance_time_p90",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "accepted_first_pass_yield",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "accepted_fix_iterations",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "tokens_per_accepted_task",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "post_acceptance_rework",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "closed_without_acceptance",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "stage_elapsed_hours",
+      "value": 564,
+      "n": 4,
+      "insufficient": true,
+      "baseline": {
+       "value": 504,
+       "n": 3,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        },
+        {
+         "id": "idle-0",
+         "title": "idle-0"
+        },
+        {
+         "id": "idle-1",
+         "title": "idle-1"
+        },
+        {
+         "id": "idle-2",
+         "title": "idle-2"
+        }
+       ],
+       "messages": []
+      },
+      "breakdown": [
+       {
+        "key": "dependency",
+        "value": 504,
+        "n": 3,
+        "insufficient": true,
+        "baseline": {
+         "value": 504,
+         "n": 3,
+         "insufficient": true
+        }
+       },
+       {
+        "key": "unknown",
+        "value": 60,
+        "n": 1,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        }
+       }
+      ]
+     },
+     {
+      "id": "agent_execution_hours",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      },
+      "breakdown": []
+     },
+     {
+      "id": "unfinished_tasks",
+      "value": 4,
+      "n": 4,
+      "insufficient": true,
+      "baseline": {
+       "value": 3,
+       "n": 3,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        },
+        {
+         "id": "idle-0",
+         "title": "idle-0"
+        },
+        {
+         "id": "idle-1",
+         "title": "idle-1"
+        },
+        {
+         "id": "idle-2",
+         "title": "idle-2"
+        }
+       ],
+       "messages": []
+      },
+      "breakdown": [
+       {
+        "key": "dependency",
+        "value": 3,
+        "n": 3,
+        "insufficient": true,
+        "baseline": {
+         "value": 3,
+         "n": 3,
+         "insufficient": true
+        }
+       },
+       {
+        "key": "unknown",
+        "value": 1,
+        "n": 1,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        }
+       }
+      ]
+     },
+     {
+      "id": "unfinished_age_p50",
+      "value": 400,
+      "n": 4,
+      "insufficient": true,
+      "baseline": {
+       "value": 232,
+       "n": 3,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        },
+        {
+         "id": "idle-0",
+         "title": "idle-0"
+        },
+        {
+         "id": "idle-1",
+         "title": "idle-1"
+        },
+        {
+         "id": "idle-2",
+         "title": "idle-2"
+        }
+       ],
+       "messages": []
+      }
+     },
+     {
+      "id": "unfinished_age_p90",
+      "value": 400,
+      "n": 4,
+      "insufficient": true,
+      "baseline": {
+       "value": 232,
+       "n": 3,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        },
+        {
+         "id": "idle-0",
+         "title": "idle-0"
+        },
+        {
+         "id": "idle-1",
+         "title": "idle-1"
+        },
+        {
+         "id": "idle-2",
+         "title": "idle-2"
+        }
+       ],
+       "messages": []
+      }
+     },
+     {
+      "id": "plan_stall_episodes",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "plan_revisions_applied",
+      "value": null,
+      "n": 0,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [],
+       "messages": []
+      }
+     },
+     {
+      "id": "repeat_finding_share",
+      "value": 1,
+      "n": 1,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        }
+       ],
+       "messages": []
+      },
+      "uncited": 0
+     },
+     {
+      "id": "writer_sessions_per_reviewed_task",
+      "value": 1,
+      "n": 1,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        }
+       ],
+       "messages": []
+      }
+     },
+     {
+      "id": "reviewer_sessions_per_reviewed_task",
+      "value": 1,
+      "n": 1,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        }
+       ],
+       "messages": []
+      }
+     },
+     {
+      "id": "unreviewed_result_share",
+      "value": 0,
+      "n": 2,
+      "insufficient": true,
+      "baseline": {
+       "value": null,
+       "n": 0,
+       "insufficient": true
+      },
+      "approximate": false,
+      "partial": false,
+      "drill": {
+       "tasks": [
+        {
+         "id": "loop-task",
+         "title": "loop-task"
+        }
+       ],
+       "messages": []
+      },
+      "breakdown": []
+     }
+    ],
+    "usageCaveat": "Token counts cover completed chat turns only: usage spent by Task subagents and by turns that never completed is not counted. Tokens only, never currency.",
+    "coverageCaveat": "Quality metrics count submitted results and findings only; work reviewed only by mail is not counted.",
+    "definitionVersion": 3,
+    "bottlenecks": [
+     {
+      "rule": "insufficient-coverage",
+      "causes": [
+       "unknown"
+      ],
+      "share": 1,
+      "hours": 60,
+      "tasks": 1,
+      "insufficient": true,
+      "advice": "Most elapsed time has no known stage or wait; record more canonical facts before acting.",
+      "fasterModel": "none"
+     },
+     {
+      "rule": "idle-backlog",
+      "causes": [],
+      "share": 0.8936170212765957,
+      "hours": 504,
+      "tasks": 3,
+      "insufficient": false,
+      "fasterModel": "none",
+      "ageP50Hours": 400,
+      "advice": "Open tasks with no activity in the window: close, unblock, or reassign them. They are not slow execution, so no faster-model advice follows."
+     }
+    ],
+    "planCapabilities": {
+     "holds": "available",
+     "pauses": "available",
+     "checkpoints": "available",
+     "stalls": "available",
+     "landings": "available",
+     "integration": "available",
+     "revisionApply": "available"
+    }
+   },
+   "createdAt": "2026-10-12T08:00:00.000Z",
+   "proposals": [
+    {
+     "id": "uuid-1",
+     "reportId": "uuid-2",
+     "kind": "change",
+     "targetKind": "group",
+     "target": "reviewers",
+     "edit": "E.",
+     "rationale": "R.",
+     "expected": [
+      {
+       "metric": "first_pass_yield",
+       "direction": "up"
+      }
+     ],
+     "revertToHash": null,
+     "decision": {
+      "decision": "accepted",
+      "reason": null,
+      "targetHashAtDecision": "h-a",
+      "decidedAt": "2026-10-12T08:00:00.000Z"
+     },
+     "link": {
+      "changeStartId": "rev-b",
+      "changeHash": "h-b",
+      "changeAt": "2026-10-14T12:00:00.000Z",
+      "actor": {
+       "kind": "human",
+       "sessionId": null
+      },
+      "at": "2026-10-16T12:00:00.000Z"
+     },
+     "linkHistory": [
+      {
+       "action": "link",
+       "changeStartId": "rev-b",
+       "changeHash": "h-b",
+       "changeAt": "2026-10-14T12:00:00.000Z",
+       "actor": {
+        "kind": "human",
+        "sessionId": null
+       },
+       "at": "2026-10-16T12:00:00.000Z"
+      }
+     ],
+     "sharedWith": [],
+     "candidates": [
+      {
+       "targetKind": "group",
+       "target": "reviewers",
+       "startId": "rev-b",
+       "sessionId": "chat-r2",
+       "at": "2026-10-14T12:00:00.000Z",
+       "hash": "h-b",
+       "previousHash": "h-a"
+      }
+     ],
+     "outcome": [
+      {
+       "metric": "first_pass_yield",
+       "direction": "up",
+       "before": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "after": {
+        "value": null,
+        "n": 0,
+        "insufficient": true
+       },
+       "attributed": false,
+       "state": "undetermined"
+      }
+     ]
+    }
+   ],
+   "references": []
+  },
+  "list": {
+   "reports": [
+    {
+     "id": "uuid-2",
+     "teamId": "/repo/.git",
+     "authorSession": "chat-lead",
+     "window": "7d",
+     "periodStart": "2026-10-05T08:00:00.000Z",
+     "periodEnd": "2026-10-12T08:00:00.000Z",
+     "summary": "Loop metrics, later build.",
+     "snapshot": {
+      "toolMeasurement": {
+       "export": {
+        "state": "unknown",
+        "reason": null,
+        "availableSince": null
+       },
+       "recovery": {
+        "status": "unknown",
+        "quarantinedCount": null,
+        "pendingCount": null,
+        "checkedAt": null
+       }
+      },
+      "teamId": "/repo/.git",
+      "window": "7d",
+      "slice": null,
+      "periodStart": "2026-10-05T08:00:00.000Z",
+      "periodEnd": "2026-10-12T08:00:00.000Z",
+      "baselineStart": "2026-09-28T08:00:00.000Z",
+      "computedAt": "2026-10-12T08:00:00.000Z",
+      "minSample": 10,
+      "metrics": [
+       {
+        "id": "lead_time_p50",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "lead_time_p90",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "mail_wait_normal_p50",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "mail_wait_normal_p90",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "mail_wait_urgent_p50",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "mail_wait_urgent_p90",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "first_pass_yield",
+        "value": 0,
+        "n": 1,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          }
+         ],
+         "messages": []
+        }
+       },
+       {
+        "id": "finding_fail_rate",
+        "value": 1,
+        "n": 2,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          }
+         ],
+         "messages": []
+        }
+       },
+       {
+        "id": "fix_iterations",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "reopen_rate",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "coverage_result",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "coverage_findings",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "accepted_result_share",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "mail_share",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "task_mail_per_task",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "friction_total",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "friction_per_task",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "limit_tax_hours",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "tokens_total",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "tokens_per_task",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "tool_failure_rate",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": true,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "tool_first_attempt_success",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": true,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": [],
+        "toolCoverage": {
+         "pending": 0,
+         "tainted": 0,
+         "unrecorded": 0,
+         "unavailable": 0
+        }
+       },
+       {
+        "id": "tool_abandoned_streaks",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": true,
+        "drill": {
+         "tasks": [],
+         "messages": [],
+         "toolStreaks": {
+          "entries": [],
+          "total": 0,
+          "longestRecovered": []
+         }
+        },
+        "breakdown": []
+       },
+       {
+        "id": "tool_mean_failures_before_recovery",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": true,
+        "drill": {
+         "tasks": [],
+         "messages": [],
+         "toolStreaks": {
+          "entries": [],
+          "total": 0,
+          "longestRecovered": []
+         }
+        },
+        "breakdown": []
+       },
+       {
+        "id": "acceptance_time_p50",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "acceptance_time_p90",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "accepted_first_pass_yield",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "accepted_fix_iterations",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "tokens_per_accepted_task",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "post_acceptance_rework",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "closed_without_acceptance",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "stage_elapsed_hours",
+        "value": 564,
+        "n": 4,
+        "insufficient": true,
+        "baseline": {
+         "value": 504,
+         "n": 3,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          },
+          {
+           "id": "idle-0",
+           "title": "idle-0"
+          },
+          {
+           "id": "idle-1",
+           "title": "idle-1"
+          },
+          {
+           "id": "idle-2",
+           "title": "idle-2"
+          }
+         ],
+         "messages": []
+        },
+        "breakdown": [
+         {
+          "key": "dependency",
+          "value": 504,
+          "n": 3,
+          "insufficient": true,
+          "baseline": {
+           "value": 504,
+           "n": 3,
+           "insufficient": true
+          }
+         },
+         {
+          "key": "unknown",
+          "value": 60,
+          "n": 1,
+          "insufficient": true,
+          "baseline": {
+           "value": null,
+           "n": 0,
+           "insufficient": true
+          }
+         }
+        ]
+       },
+       {
+        "id": "agent_execution_hours",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        },
+        "breakdown": []
+       },
+       {
+        "id": "unfinished_tasks",
+        "value": 4,
+        "n": 4,
+        "insufficient": true,
+        "baseline": {
+         "value": 3,
+         "n": 3,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          },
+          {
+           "id": "idle-0",
+           "title": "idle-0"
+          },
+          {
+           "id": "idle-1",
+           "title": "idle-1"
+          },
+          {
+           "id": "idle-2",
+           "title": "idle-2"
+          }
+         ],
+         "messages": []
+        },
+        "breakdown": [
+         {
+          "key": "dependency",
+          "value": 3,
+          "n": 3,
+          "insufficient": true,
+          "baseline": {
+           "value": 3,
+           "n": 3,
+           "insufficient": true
+          }
+         },
+         {
+          "key": "unknown",
+          "value": 1,
+          "n": 1,
+          "insufficient": true,
+          "baseline": {
+           "value": null,
+           "n": 0,
+           "insufficient": true
+          }
+         }
+        ]
+       },
+       {
+        "id": "unfinished_age_p50",
+        "value": 400,
+        "n": 4,
+        "insufficient": true,
+        "baseline": {
+         "value": 232,
+         "n": 3,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          },
+          {
+           "id": "idle-0",
+           "title": "idle-0"
+          },
+          {
+           "id": "idle-1",
+           "title": "idle-1"
+          },
+          {
+           "id": "idle-2",
+           "title": "idle-2"
+          }
+         ],
+         "messages": []
+        }
+       },
+       {
+        "id": "unfinished_age_p90",
+        "value": 400,
+        "n": 4,
+        "insufficient": true,
+        "baseline": {
+         "value": 232,
+         "n": 3,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          },
+          {
+           "id": "idle-0",
+           "title": "idle-0"
+          },
+          {
+           "id": "idle-1",
+           "title": "idle-1"
+          },
+          {
+           "id": "idle-2",
+           "title": "idle-2"
+          }
+         ],
+         "messages": []
+        }
+       },
+       {
+        "id": "plan_stall_episodes",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "plan_revisions_applied",
+        "value": null,
+        "n": 0,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [],
+         "messages": []
+        }
+       },
+       {
+        "id": "repeat_finding_share",
+        "value": 1,
+        "n": 1,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          }
+         ],
+         "messages": []
+        },
+        "uncited": 0
+       },
+       {
+        "id": "writer_sessions_per_reviewed_task",
+        "value": 1,
+        "n": 1,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          }
+         ],
+         "messages": []
+        }
+       },
+       {
+        "id": "reviewer_sessions_per_reviewed_task",
+        "value": 1,
+        "n": 1,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          }
+         ],
+         "messages": []
+        }
+       },
+       {
+        "id": "unreviewed_result_share",
+        "value": 0,
+        "n": 2,
+        "insufficient": true,
+        "baseline": {
+         "value": null,
+         "n": 0,
+         "insufficient": true
+        },
+        "approximate": false,
+        "partial": false,
+        "drill": {
+         "tasks": [
+          {
+           "id": "loop-task",
+           "title": "loop-task"
+          }
+         ],
+         "messages": []
+        },
+        "breakdown": []
+       }
+      ],
+      "usageCaveat": "Token counts cover completed chat turns only: usage spent by Task subagents and by turns that never completed is not counted. Tokens only, never currency.",
+      "coverageCaveat": "Quality metrics count submitted results and findings only; work reviewed only by mail is not counted.",
+      "definitionVersion": 3,
+      "bottlenecks": [
+       {
+        "rule": "insufficient-coverage",
+        "causes": [
+         "unknown"
+        ],
+        "share": 1,
+        "hours": 60,
+        "tasks": 1,
+        "insufficient": true,
+        "advice": "Most elapsed time has no known stage or wait; record more canonical facts before acting.",
+        "fasterModel": "none"
+       },
+       {
+        "rule": "idle-backlog",
+        "causes": [],
+        "share": 0.8936170212765957,
+        "hours": 504,
+        "tasks": 3,
+        "insufficient": false,
+        "fasterModel": "none",
+        "ageP50Hours": 400,
+        "advice": "Open tasks with no activity in the window: close, unblock, or reassign them. They are not slow execution, so no faster-model advice follows."
+       }
+      ],
+      "planCapabilities": {
+       "holds": "available",
+       "pauses": "available",
+       "checkpoints": "available",
+       "stalls": "available",
+       "landings": "available",
+       "integration": "available",
+       "revisionApply": "available"
+      }
+     },
+     "createdAt": "2026-10-12T08:00:00.000Z",
+     "proposals": [
+      {
+       "id": "uuid-1",
+       "reportId": "uuid-2",
+       "kind": "change",
+       "targetKind": "group",
+       "target": "reviewers",
+       "edit": "E.",
+       "rationale": "R.",
+       "expected": [
+        {
+         "metric": "first_pass_yield",
+         "direction": "up"
+        }
+       ],
+       "revertToHash": null,
+       "decision": {
+        "decision": "accepted",
+        "reason": null,
+        "targetHashAtDecision": "h-a",
+        "decidedAt": "2026-10-12T08:00:00.000Z"
+       },
+       "link": {
+        "changeStartId": "rev-b",
+        "changeHash": "h-b",
+        "changeAt": "2026-10-14T12:00:00.000Z",
+        "actor": {
+         "kind": "human",
+         "sessionId": null
+        },
+        "at": "2026-10-16T12:00:00.000Z"
+       },
+       "linkHistory": [
+        {
+         "action": "link",
+         "changeStartId": "rev-b",
+         "changeHash": "h-b",
+         "changeAt": "2026-10-14T12:00:00.000Z",
+         "actor": {
+          "kind": "human",
+          "sessionId": null
+         },
+         "at": "2026-10-16T12:00:00.000Z"
+        }
+       ],
+       "sharedWith": [],
+       "candidates": [
+        {
+         "targetKind": "group",
+         "target": "reviewers",
+         "startId": "rev-b",
+         "sessionId": "chat-r2",
+         "at": "2026-10-14T12:00:00.000Z",
+         "hash": "h-b",
+         "previousHash": "h-a"
+        }
+       ],
+       "outcome": [
+        {
+         "metric": "first_pass_yield",
+         "direction": "up",
+         "before": {
+          "value": null,
+          "n": 0,
+          "insufficient": true
+         },
+         "after": {
+          "value": null,
+          "n": 0,
+          "insufficient": true
+         },
+         "attributed": false,
+         "state": "undetermined"
+        }
+       ]
+      }
+     ],
+     "references": []
+    }
+   ],
+   "freshness": [
+    {
+     "window": "1d",
+     "latestReportId": null,
+     "latestAt": null,
+     "ageHours": null
+    },
+    {
+     "window": "3d",
+     "latestReportId": null,
+     "latestAt": null,
+     "ageHours": null
+    },
+    {
+     "window": "7d",
+     "latestReportId": "uuid-2",
+     "latestAt": "2026-10-12T08:00:00.000Z",
+     "ageHours": 100
+    }
+   ]
+  }
+ }
+}

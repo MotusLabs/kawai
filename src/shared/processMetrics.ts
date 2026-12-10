@@ -27,13 +27,15 @@ export type MetricUnit = 'hours' | 'minutes' | 'share' | 'count' | 'tokens'
  * `mean`, `sum`, `ratio` (Σ numerators / Σ denominators, `n` = Σ
  * denominators), and `shareOfTotal` (a breakdown row's count over the whole
  * count; the unbroken value is null, as no single group's share stands for
- * the team).
+ * the team), and `taskRatio` (Σ numerators / Σ denominators like `ratio`,
+ * but `n` counts the observations with a denominator: one per task,
+ * rework-loop-metrics D5).
  */
-export type MetricAggregation = 'p50' | 'p90' | 'mean' | 'sum' | 'ratio' | 'shareOfTotal'
+export type MetricAggregation = 'p50' | 'p90' | 'mean' | 'sum' | 'ratio' | 'shareOfTotal' | 'taskRatio'
 
 /** A fixed per-metric breakdown shown whatever slice is chosen. */
 export type MetricBreakdown = 'senderGroup' | 'frictionKind' | 'profile' | 'groupProfile' | 'tool' | 'toolClass'
-  | 'acceptanceMechanism' | 'stageCause' | 'closeStatus'
+  | 'acceptanceMechanism' | 'stageCause' | 'closeStatus' | 'replacedAfter'
 
 /** `efficiency` metrics always carry a guard; `guard` metrics are someone's guard; `context` metrics neither. */
 export type MetricRole = 'efficiency' | 'guard' | 'context'
@@ -52,6 +54,8 @@ export const METRIC_IDS = [
   'stage_elapsed_hours', 'agent_execution_hours', 'unfinished_tasks', 'unfinished_age_p50', 'unfinished_age_p90',
   // 10.1 adapters: plan facts.
   'plan_stall_episodes', 'plan_revisions_applied',
+  // rework-loop-metrics D5/D6: the loop metrics, appended.
+  'repeat_finding_share', 'writer_sessions_per_reviewed_task', 'reviewer_sessions_per_reviewed_task', 'unreviewed_result_share',
 ] as const
 export type MetricId = (typeof METRIC_IDS)[number]
 
@@ -112,6 +116,16 @@ export const METRIC_DEFS: readonly MetricDef[] = [
   def({ id: 'unfinished_age_p90', label: 'Unaccepted open task age (p90)', family: 'stages', unit: 'hours', side: 'team', role: 'context', guard: null, aggregation: 'p90', breakdown: null, higherIsBetter: false }),
   def({ id: 'plan_stall_episodes', label: 'Plan stall episodes (alerts, not waits)', family: 'stages', unit: 'count', side: 'team', role: 'context', guard: null, aggregation: 'sum', breakdown: null, higherIsBetter: false }),
   def({ id: 'plan_revisions_applied', label: 'Plan revisions applied to running executions', family: 'stages', unit: 'count', side: 'team', role: 'context', guard: null, aggregation: 'sum', breakdown: null, higherIsBetter: null }),
+  // Loop metrics (rework-loop-metrics D5, D6), read from counted reviews as of the window's end.
+  def({ id: 'repeat_finding_share', label: 'Repeat finding share (by contract clause)', family: 'quality', unit: 'share', side: 'author', role: 'efficiency', guard: 'first_pass_yield', aggregation: 'taskRatio', breakdown: null, higherIsBetter: false }),
+  def({ id: 'writer_sessions_per_reviewed_task', label: 'Writer sessions per reviewed task', family: 'quality', unit: 'count', side: 'team', role: 'context', guard: null, aggregation: 'mean', breakdown: null, higherIsBetter: null }),
+  def({ id: 'reviewer_sessions_per_reviewed_task', label: 'Reviewer sessions per reviewed task', family: 'quality', unit: 'count', side: 'team', role: 'context', guard: null, aggregation: 'mean', breakdown: null, higherIsBetter: null }),
+  def({ id: 'unreviewed_result_share', label: 'Results replaced before review', family: 'quality', unit: 'share', side: 'author', role: 'efficiency', guard: 'first_pass_yield', aggregation: 'ratio', breakdown: 'replacedAfter', higherIsBetter: false }),
+]
+
+/** The loop metrics (rework-loop-metrics D7): readable everywhere, refused as a proposal's expected effect. */
+export const LOOP_METRIC_IDS: readonly MetricId[] = [
+  'repeat_finding_share', 'writer_sessions_per_reviewed_task', 'reviewer_sessions_per_reviewed_task', 'unreviewed_result_share',
 ]
 
 export const METRIC_DEF_BY_ID: ReadonlyMap<MetricId, MetricDef> = new Map(METRIC_DEFS.map(d => [d.id, d]))
@@ -189,6 +203,8 @@ export interface MetricValue extends MetricStat {
   drill: { tasks: MetricDrillTask[]; messages: MetricDrillMessage[]; tasksTotal?:number; messagesTotal?:number; toolStreaks?:ToolStreakDrill }
   breakdownTotal?:number
   breakdown?: MetricRow[]
+  /** `repeat_finding_share` only: items left out for citing no contract clause (rework-loop-metrics D5). */
+  uncited?: number
   /** Present when a slice was requested and the metric supports it. */
   slicesTotal?:number
   slices?: MetricRow[]
@@ -256,14 +272,23 @@ export function nearestRank(values: readonly number[], p: number): number | null
   return sorted[rank - 1]!
 }
 
-/** The shared observation definition version (process-workflow-observability, 6.3); snapshots without it are version 1. */
-export const METRIC_DEFINITION_VERSION = 2
+/**
+ * The shared observation definition version (process-workflow-observability, 6.3); snapshots without it are version 1.
+ * Version 3 (rework-loop-metrics D7): the bottleneck entries read the population's active tasks and add `rework` and
+ * `idle-backlog`. Stored snapshots keep their own version and values.
+ */
+export const METRIC_DEFINITION_VERSION = 3
 
-/** A bottleneck rule's outcome over the window's Table P elapsed time (5.4). */
+/**
+ * A bottleneck rule's outcome over the window's Table P elapsed time (5.4), read from the population's active tasks
+ * (rework-loop-metrics D2). `rework` reads their accumulated agent hours (D4); `idle-backlog` counts the population's
+ * idle tasks instead (D3).
+ */
 export interface BottleneckAssessment {
-  rule: 'queue-investigation' | 'intentional-wait' | 'execution' | 'insufficient-coverage'
+  rule: 'queue-investigation' | 'intentional-wait' | 'execution' | 'insufficient-coverage' | 'rework' | 'idle-backlog'
+  /** The elapsed-time causes the share reads; empty for `idle-backlog`, whose time is every cause of its idle tasks. */
   causes: string[]
-  /** The causes' share of known elapsed time (of all elapsed time for coverage). */
+  /** The causes' share of known elapsed time (of all elapsed time for coverage; of the population's for idle backlog). */
   share: number
   hours: number
   tasks: number
@@ -271,6 +296,10 @@ export interface BottleneckAssessment {
   advice: string
   /** `none`: no faster-model advice follows; `guarded`: only on acceptance time with its guards. */
   fasterModel: 'none' | 'guarded'
+  /** `rework` only: fix hours over fix and execution (`execution`), or over all agent hours (`all-agent-time`). */
+  form?: 'execution' | 'all-agent-time'
+  /** `idle-backlog` only: the idle tasks' nearest-rank median age at the window's end, in hours. */
+  ageP50Hours?: number
 }
 
 export interface ModelComparison {

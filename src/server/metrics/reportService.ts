@@ -1,7 +1,8 @@
 // Process reports, decisions, and implementation links (team-process-metrics
 // D6) — the one service the agent tools and the human's WS commands share.
 // Submit: the caller's current group must set `canReportProcess`; the window
-// bounds what may be proposed; groups, metrics, and revert hashes are checked
+// bounds what may be proposed; groups, metrics (the four loop metrics are
+// refused as expected effects, rework-loop-metrics D7), and revert hashes are checked
 // (a revert hash must have been recorded for that target at its own
 // granularity); Kawai computes the snapshot and period and inserts the report
 // with its proposals in one transaction — any refusal writes nothing. Decide
@@ -12,7 +13,7 @@
 // a reporting agent only links an accepted proposal that has no link yet.
 // Every commit announces itself through `onCommit` so the tab re-reads.
 import type { Database } from 'bun:sqlite'
-import { METRIC_WINDOWS, isMetricId, isMetricWindow, type MetricWindow } from '../../shared/processMetrics'
+import { LOOP_METRIC_IDS, METRIC_WINDOWS, isMetricId, isMetricWindow, type MetricWindow } from '../../shared/processMetrics'
 import {
   WINDOW_PROPOSAL_KINDS, WINDOW_RULES,
   type ExpectedEffect, type ProcessProposal, type ProcessReport, type ProposalActor, type ProposalDecision,
@@ -134,6 +135,10 @@ export class ProcessReportService {
     if (input.expected.length === 0) throw new Error(`${at}: name at least one expected effect (a metric and a direction).`)
     const expected = input.expected.map((effect): ExpectedEffect => {
       if (!isMetricId(effect.metric)) throw new Error(`${at}: unknown metric "${effect.metric}".`)
+      // rework-loop-metrics D7: the version-2 reader, a supported rollback target, cannot read an effect on a loop metric.
+      if (LOOP_METRIC_IDS.includes(effect.metric)) {
+        throw new Error(`${at}: ${effect.metric} is a loop metric and cannot be a proposal's expected effect yet; it stays readable in team_metrics. Nothing was written.`)
+      }
       if (effect.direction !== 'up' && effect.direction !== 'down') {
         throw new Error(`${at}: direction must be up or down, got "${effect.direction}".`)
       }

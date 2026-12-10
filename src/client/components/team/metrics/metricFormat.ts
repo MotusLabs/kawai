@@ -1,7 +1,8 @@
 // Pure formatting for the Metrics tab (team-process-metrics D5): a value in
-// its unit, the baseline delta with which way is better, and the sample note.
+// its unit, the baseline delta with which way is better, the sample note,
+// and a bottleneck entry's facts line.
 // Shared by the rows and their tests so the wording has one source.
-import { MIN_SAMPLE, type MetricDef, type MetricStat, type MetricUnit } from '@shared/processMetrics'
+import { MIN_SAMPLE, type BottleneckAssessment, type MetricDef, type MetricStat, type MetricUnit } from '@shared/processMetrics'
 
 const trim = (value: number, digits: number) => Number(value.toFixed(digits)).toString()
 
@@ -36,3 +37,26 @@ export function baselineLabel(def: MetricDef, baseline: MetricStat): string {
 
 export const insufficientLabel = (stat: MetricStat): string | null =>
   stat.insufficient ? `insufficient sample (n=${stat.n} < ${MIN_SAMPLE})` : null
+
+const FORM_LABELS: Record<string, string> = {
+  execution: 'fix over fix and execution time',
+  'all-agent-time': 'fix over all agent time',
+}
+
+/** An age in hours, as days from two days on. */
+export function formatAge(hours: number): string {
+  return hours >= 48 ? `${Number((hours / 24).toFixed(1))} d` : formatValue(hours, 'hours')
+}
+
+/** A bottleneck entry's facts line: share, hours, task count, form or median age when present, sufficiency. */
+export function bottleneckFacts(entry: BottleneckAssessment): string[] {
+  const facts = [
+    `${formatValue(entry.share, 'share')} share`,
+    formatValue(entry.hours, 'hours'),
+    `${entry.tasks} ${entry.tasks === 1 ? 'task' : 'tasks'}`,
+  ]
+  if (entry.form) facts.push(FORM_LABELS[entry.form] ?? entry.form)
+  if (entry.ageP50Hours !== undefined) facts.push(`median age ${formatAge(entry.ageP50Hours)}`)
+  facts.push(entry.insufficient ? 'insufficient sample' : 'sufficient sample')
+  return facts
+}
