@@ -228,18 +228,41 @@ No schema change. Deploying raises the definition version; reports frozen earlie
 
 ## Implementation contract
 
+### Acceptance
+
 - A1: The four existing rules read P's active tasks, independently and with unchanged thresholds (B1–B3, B6, B7).
 - A2: P, attempts, and activity are judged from append-only records before `to`: status events and message events, never `accepted_at`, `claimed_at`, or `delivered_at` (B8–B14, PM2).
-- A2b: Running starts at a recorded delivery and ends at the earliest of the attempt's close, the semantic stop, the span's close, and `to`; review queue is proved waiting only; parked time is elapsed cause and not agent time; a break ends proved segments at the last coherent event and only a valid waiting event or a delivery proves anything after it; synthetic closes and partial or missing histories are counted as unplaced (B10–B13, B15–B30).
 - A3: `idle-backlog` is present exactly when P has an idle task (B1, B4, B5).
 - A4: `rework` fires as Table R gives, in the stated form.
 - A5: The loop metrics have D5's and D6's cohorts, ordering, attribution, samples, and breakdown, as of `to` (PM4).
 - A6: The four new ids are refused as proposal effects with nothing written; earlier ids are accepted as before.
+- A7: Running starts at a recorded delivery and ends at the earliest of the attempt's close, the semantic stop, the span's close, and `to`; review queue is proved waiting only; parked time is elapsed cause and not agent time; a break ends proved segments at the last coherent event and only a valid waiting event or a delivery proves anything after it; synthetic closes and partial or missing histories are counted as unplaced (B10–B13, B15–B30).
+
+### Invariants
+
 - I1: The stage metrics are unchanged, live and past (PM1).
 - I2: Both readers produce the same assessment (PM3).
 - I3: The digest's code, hash parts, stored shape, and view are unchanged; a changed digest stores the new entries whole, and a size-only change stores a no-change digest.
 - I4: No table, column, or Prometheus series is added.
-- Scope: `src/server/metrics/**`, `src/shared/processMetrics.ts`, the Metrics tab's bottleneck and quality sections under `src/client/components/team/`, `docs/architecture/metrics.md`, `docs/operations/process-observability.md`, and this change's directory.
+
+### Scope
+
+- `src/server/metrics/**`
+- `src/shared/processMetrics.ts`
+- `src/client/components/team/metrics/**`
+- `src/server/__tests__/**`
+- `src/client/__tests__/metrics*.test.tsx`
+- `src/client/__tests__/workflowMetrics.test.tsx`
+- `tests/e2e/chat-process-metrics.spec.ts`
+- `docs/architecture/metrics.md`
+- `docs/operations/process-observability.md`
+- `openspec/changes/rework-loop-metrics/**`
+
+### Verification
+
 - V1: `bun run check --full-properties` on the clean committed tree.
 - V2: every scenario of both deltas has a `// @covers` test.
+
+### Excluded
+
 - X1: no change to `delivery-outcome-metrics`, recommendation kinds, or user-level configuration.
