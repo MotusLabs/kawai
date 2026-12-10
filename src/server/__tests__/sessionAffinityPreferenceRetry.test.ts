@@ -39,7 +39,7 @@ const stalePick = async (moveClockToDeadline: boolean) => {
   return { id, taskId, deadline }
 }
 
-// @covers: team-routing-rules › A group message may carry a preferred session › A stale pick is held when its retry reads a time before the deadline
+// @covers: team-routing-rules › An unusable preference returns the message to ordinary routing › A stale pick is held when its retry reads a time before the deadline
 test('P6: A stale pick is held when its retry reads a time before the deadline', async () => {
   const { id, taskId, deadline } = await stalePick(false)
   const calls = callsOf(id)
@@ -56,7 +56,7 @@ test('P6: A stale pick is held when its retry reads a time before the deadline',
   expect(mail.preferenceLines(taskId)).toEqual([])
 })
 
-// @covers: team-routing-rules › A group message may carry a preferred session › A stale pick is routed ordinarily when its retry reads the deadline
+// @covers: team-routing-rules › An unusable preference returns the message to ordinary routing › A stale pick is routed ordinarily when its retry reads the deadline
 test('P7: A stale pick is routed ordinarily when its retry reads the deadline', async () => {
   const { id, taskId, deadline } = await stalePick(true)
   expect(callsOf(id).map(call => [call.attempt, call.at])).toEqual([[0, deadline - 1], [1, deadline]])
@@ -66,7 +66,7 @@ test('P7: A stale pick is routed ordinarily when its retry reads the deadline', 
   expect(mail.preferenceLines(taskId)).toEqual(['preferred session x not used for dispatch: wait-over'])
 })
 
-// @covers: team-routing-rules › A group message may carry a preferred session › A refusal on the last attempt waits for a later pass
+// @covers: team-routing-rules › An unusable preference returns the message to ordinary routing › A refusal on the last attempt waits for a later pass
 test('P6: A refusal on the last attempt waits for a later pass', async () => {
   await mail.writeGroup('devs', 'max: 3')
   for (const sessionId of ['a', 'b', 'x']) mail.member(sessionId)
