@@ -7,8 +7,10 @@
 // and see Ready, a second tab's approval left open across that approval and
 // refused inline as stale, a linked task created from the form (In
 // progress), the task opened from the plan and marked done (the change
-// done), and the plan completed. The view is reached through the Team
-// page's `#/team/<key>/plans` route and its tab strip (durable-plans D12).
+// done), and the plan completed, which leaves the list until Show closed
+// plans brings it back (plans-list-filter). The view is reached through the
+// Team page's `#/team/<key>/plans` route and its tab strip
+// (durable-plans D12).
 // Local execution requires the fixture webServer (KAWAI_CHAT_FIXTURE=1);
 // CI runs it — never run test:e2e against a live kawai server.
 import { expect, test, type Page } from '@playwright/test'
@@ -173,5 +175,24 @@ test('inspect, approve, a stale second-tab approval, a linked task, and completi
     await expect(plans.getByTestId('plan-detail-state')).toContainText('Completed')
     await expect(plans.getByTestId('plan-reopen')).toBeVisible()
     await page.screenshot({ path: info.outputPath('plans-completed.png') })
+
+    // 6. A closed plan leaves the list (plans-list-filter). Back on the list
+    // Wave C is hidden and the empty state points at Show closed plans (1);
+    // turned on, it lists Wave C. The search narrows what the toggle admits.
+    await plans.getByTestId('plan-back').click()
+    const toggle = plans.getByRole('checkbox', { name: 'Show closed plans (1)', exact: true })
+    await expect(toggle).toBeEnabled()
+    await expect(toggle).not.toBeChecked()
+    await expect(plans.getByTestId('plans-filter-empty')).toHaveText('No open plans. Show closed plans to see 1.')
+    await expect(plans.getByTestId('plan-list')).toHaveCount(0)
+    await expect(row).toHaveCount(0)
+    await toggle.check()
+    await expect(row).toContainText('Completed')
+    const search = plans.getByRole('searchbox', { name: 'Search plans' })
+    await search.fill('zzz')
+    await expect(plans.getByTestId('plans-filter-empty')).toHaveText('No plans match “zzz”.')
+    await search.fill('  wave ')
+    await expect(row).toContainText('Completed')
+    await page.screenshot({ path: info.outputPath('plans-show-closed.png') })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
