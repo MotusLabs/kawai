@@ -278,6 +278,18 @@ form still works, but it never enters the ledger.
   `regressed` (the last two with evidence). A new finding with the same
   clause and file as a resolved one reopens it. While a finding still
   blocks, raising it again is refused: give its disposition instead.
+- **Preferred sessions.** On a plan change, Kawai's fix and update
+  handoffs name the failed result's author as their preferred session, an
+  Adapt fix the developer it replaced, and a re-review the previous round's
+  reviewer unless that reviewer authored a result. A Restart, a Reassign, a
+  first review, and a restarted review name nobody. Only a live, eligible
+  member of the target group receives a preferred handoff; a group rule's
+  pick or hold still wins. Kawai never restores an archived session for a
+  handoff: an archived, context-exhausted, or otherwise unusable preferred
+  session is passed over, the group routes the handoff as before, and the
+  task journal records whether the preferred session took it. The
+  independent-claimant rule is unchanged: an author never reviews its own
+  result.
 - **One counted review per result.** On a plan change, the review that
   counts is the one answering the review handoff as its claimant. On other
   tasks, any structured review counts. A corrected review replaces the

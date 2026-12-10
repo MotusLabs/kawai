@@ -54,6 +54,8 @@ export function mapRow(row: Record<string, unknown>): TeamMessage {
     ...(typeof row.worker_choice === 'string' && row.worker_choice !== '' ? { workerChoice: row.worker_choice } : {}),
     // Absent on a row without one (group-mail-task-affinity D1).
     ...(typeof row.affinity_task === 'string' && row.affinity_task !== '' ? { affinityTask: row.affinity_task } : {}),
+    // Absent on a row without one, or once spent (fix-round-session-affinity D1, D4).
+    ...(typeof row.preferred_session === 'string' && row.preferred_session !== '' ? { preferredSession: row.preferred_session } : {}),
   }
 }
 

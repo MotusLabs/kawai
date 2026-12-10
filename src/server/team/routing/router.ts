@@ -21,16 +21,18 @@ import type {
 } from '../../../shared/routing'
 import type { WaitingConstraint } from '../../../shared/team'
 import type { EligibleMember, GroupRouter, MemberExclusion, RouteResult, RouteView } from '../dispatcher'
-import type { GroupDefinition } from '../groupFile'
+import { DEFAULT_AFFINITY_WAIT_MS, type GroupDefinition } from '../groupFile'
 import type { TeamMessage } from '../mailboxStore'
 import type { SpawnContext, WorktreeStaffing } from '../staffing'
 import { builtinPick } from './builtin'
 import { DEFAULT_PROFILE_ID } from './candidates'
-import { evaluateEligibility, type EligibilityResult } from './workerEligibility'
+import { evaluateEligibility, memberCandidateId, type EligibilityResult } from './workerEligibility'
 import { workerChoiceState } from './workerSelector'
 import { crossModelConstraint, otherFamilyProfiles, type CrossModelFilter } from './crossModel'
 import type { LimitEventStore } from './limitEvents'
 import type { RuleRegistry } from './ruleLoader'
+import { preferenceDecision } from './preference'
+import type { PreferenceReason } from '../preferenceSpend'
 
 /** Entries kept per group. */
 export const DECISION_LOG_SIZE = 50
@@ -83,6 +85,17 @@ export interface ProfileRouterOptions {
   crossModel?: (message: TeamMessage, group: GroupDefinition) => CrossModelFilter | null
   onDecision?: (entry: RouteDecisionLogEntry) => void
   now?: () => number
+  /**
+   * A message's preferred session (fix-round-session-affinity D3), each fact
+   * read fresh at the built-in decision: the stored preference, the session's
+   * record, and the guarded clear. Its member causes come from the
+   * dispatcher's view (`RouteView.memberNow`), with this pass's start failures.
+   */
+  preference?: {
+    current: (messageId: string) => string | null
+    record: (sessionId: string) => { archived: boolean; teamId: string | null; groupId: string | null } | null
+    clear: (messageId: string, expected: string, reason: PreferenceReason) => boolean
+  }
 }
 
 export class ProfileRouter implements GroupRouter {
@@ -125,11 +138,12 @@ export class ProfileRouter implements GroupRouter {
     const taskOwner = group.affinity && view.taskOwner ? view.taskOwner : null
     const causes = new Map<string, MemberExclusion[]>()
     for (const entry of view.memberCauses ?? view.exclusions ?? []) causes.set(entry.sessionId, [...(causes.get(entry.sessionId) ?? []), entry])
-    const { candidates, group: routeGroup, excluded, affinity } = evaluateEligibility({
+    // One eligibility input; the preference step re-evaluates the preferred member alone with it (D3).
+    const eligibilityOf = (states: ReturnType<typeof memberState>[], spawnAllowed: boolean, ownerAware: boolean) => evaluateEligibility({
       group,
-      members: members.map(member => memberState(member, eligible.get(member.sessionId), causes.get(member.sessionId))),
+      members: states,
       pendingSpawnProfiles: spawn?.pendingProfiles ?? [],
-      spawnAllowed: spawn?.allowed ?? false,
+      spawnAllowed,
       spawnCwd: spawn?.worktree ?? null,
       providerOf,
       ...(this.options.excludedProfile?.(message) ? { excludeProfile: this.options.excludedProfile(message)! } : {}),
@@ -148,10 +162,50 @@ export class ProfileRouter implements GroupRouter {
       // The owner's cooling decides affinity (D3); other cooling stays the strategy's.
       cooldowns: this.memberCooldowns(members),
       now,
-      taskOwner: taskOwner && group.affinity
+      taskOwner: ownerAware && taskOwner && group.affinity
         ? { sessionId: taskOwner, dueAt: Date.parse(message.deliverAt ?? message.createdAt), waitMs: group.affinity.waitMs } : null,
     })
+    const { candidates, group: routeGroup, excluded, affinity } = eligibilityOf(
+      members.map(member => memberState(member, eligible.get(member.sessionId), causes.get(member.sessionId))), spawn?.allowed ?? false, true)
     const ownerHold = affinity.kind === 'hold' ? ownerBusy(affinity.sessionId, affinity.until) : null
+    // The preferred session's built-in step (fix-round-session-affinity D3,
+    // Table P): run only where no rule decides, before the owner hold, with
+    // its facts read now — after any rule await — and this call's clock. A
+    // pick or hold adds no reservation; a clear is guarded on the message
+    // still queued naming the session, then ordinary routing continues.
+    const preferenceStep = (): RouteResult | null => {
+      const source = this.options.preference
+      const preferred = source?.current(message.id) ?? null
+      if (source === undefined || preferred === null) return null
+      // Every fact about X is read now, never from the arrays built before the rule's await: its
+      // membership, its member causes with this pass's real start failures, and its filters.
+      const live = this.options.members(message.teamId, group.id).find(member => member.sessionId === preferred) ?? null
+      const memberCauses = live === null ? [] : view.memberNow?.(preferred, now) ?? [{ sessionId: preferred, kind: 'unavailable' as const }]
+      const blocking = memberCauses.filter(cause => cause.kind !== 'profile-cooling')
+      const fresh = live === null ? null
+        : eligibilityOf([memberState(live, blocking.length === 0 ? { idleForMs: 0 } as EligibleMember : undefined, memberCauses)], false, false)
+      const filtered = (fresh?.excluded.some(entry => entry.alternative.kind === 'member' && entry.alternative.sessionId === preferred
+        && entry.reasons.some(reason => FILTER_KINDS.has(reason.kind))) ?? false)
+        || (live !== null && group.profiles.length > 0 && !group.profiles.some(entry => entry.profileId === live.profileId))
+      const decision = preferenceDecision({
+        record: source.record(preferred), teamId: message.teamId, groupId: group.id, live: live !== null,
+        candidate: fresh?.candidates.some(candidate => candidate.kind === 'member' && candidate.sessionId === preferred) ?? false,
+        filtered, causes: memberCauses.map(cause => cause.kind),
+        cooling: live !== null && Date.parse(this.options.limits.cooldownFor(live.profileId, providerOf(live.profileId)).until ?? '') > now,
+        dueAt: Date.parse(message.deliverAt ?? message.createdAt), waitMs: group.affinity?.waitMs ?? DEFAULT_AFFINITY_WAIT_MS, now,
+      })
+      const log = (decided: string, reason: string) => this.record({ at: new Date(now).toISOString(), teamId: message.teamId, groupId: group.id, messageId: message.id, source: 'builtin', decision: decided, reason })
+      if (decision.kind === 'pick') {
+        log(memberCandidateId(preferred), 'preferred session')
+        return { kind: 'member', sessionId: preferred }
+      }
+      if (decision.kind === 'hold') {
+        log('hold', `waiting for preferred session ${preferred}`)
+        return { kind: 'hold', retryAt: decision.until, diagnosis: [ownerBusy(preferred, decision.until)] }
+      }
+      if (decision.kind === 'clear') source.clear(message.id, preferred, decision.reason)
+      return null
+    }
     if (candidates.length === 0) {
       this.holds.delete(message.id)
       // Members the dispatcher found eligible were dropped by the message's
@@ -170,6 +224,9 @@ export class ProfileRouter implements GroupRouter {
       // The choice names itself beside the capacity it waits on (D5).
       if (workerChoice) diagnosis.push({ kind: 'worker-choice', detail: workerChoice.selector })
       if (crossModel) diagnosis.push(crossModelConstraint(crossModel, groupProfiles))
+      // No candidate means no rule runs: the preference may hold, else routing goes on as before.
+      const step = preferenceStep()
+      if (step?.kind === 'hold') return { ...step, diagnosis: [...step.diagnosis ?? [], ...diagnosis] }
       // A busy owner within its wait still names itself, and its wait's end re-arms the pass (D5).
       if (ownerHold && affinity.kind === 'hold') return { kind: 'hold', retryAt: affinity.until, diagnosis: [ownerHold, ...diagnosis] }
       return { kind: 'none', diagnosis }
@@ -192,6 +249,7 @@ export class ProfileRouter implements GroupRouter {
       this.record({ at: new Date(now).toISOString(), teamId: message.teamId, groupId: group.id, messageId: message.id, source, decision, ...(reason ? { reason } : {}) })
 
     let chosen: RouteCandidate | null = null
+    let byRule = false
     const rule = view.attempt < 2 ? this.options.rules.rule(group.id) : undefined
     if (rule) {
       const ctx: RouteContext = {
@@ -208,12 +266,17 @@ export class ProfileRouter implements GroupRouter {
         }
         if (decision.type === 'pick') {
           chosen = candidates.find(candidate => candidate.id === decision.candidateId) ?? null
+          byRule = chosen !== null
           if (chosen) record('rule', chosen.id)
           else record('fallback', 'built-in', `rule picked unknown candidate ${decision.candidateId}`)
         }
       } catch (error) {
         record('fallback', 'built-in', `rule failed: ${error instanceof Error ? error.message : String(error)}`)
       }
+    }
+    if (!chosen) {
+      const step = preferenceStep()
+      if (step !== null) return step
     }
     if (!chosen && ownerHold && affinity.kind === 'hold') {
       // After the rule, before the strategy (D3): the default path waits for a busy owner.
@@ -247,9 +310,11 @@ export class ProfileRouter implements GroupRouter {
       }
       record('builtin', chosen.id, view.attempt === 2 ? 'stale pick retried' : undefined)
     }
-    if (chosen.kind === 'member') return { kind: 'member', sessionId: chosen.sessionId! }
+    // Attribution for the preference's one outcome (D4); mail without one keeps the base result.
+    const tag = byRule && (this.options.preference?.current(message.id) ?? null) !== null ? { byRule: true } : {}
+    if (chosen.kind === 'member') return { kind: 'member', sessionId: chosen.sessionId!, ...tag }
     const assignment = await this.options.staffing.spawnFor(message, chosen.cwd, group, chosen.profileId)
-    return assignment ? { kind: 'spawned', assignment } : { kind: 'none' }
+    return assignment ? { kind: 'spawned', assignment, ...tag } : { kind: 'none' }
   }
 
   /** Each live member's profile cooldown end in force now (the owner's cooling, D3). */

@@ -51,6 +51,7 @@ import { processAdviceMigration } from '../metrics/recommendations/schema'
 import { reworkSettingsMigration } from '../team/reworkStore'
 import { processWorkflowMigration } from '../metrics/workflow/schema'
 import { taskLookupIndexesMigration } from '../team/taskLookupIndexesMigration'
+import { preferredSessionMigration } from '../team/preferredSessionMigration'
 import type { BackupFile } from './backupFiles'
 import type { BackupOutcome } from './backups'
 
@@ -161,6 +162,9 @@ export const MIGRATIONS: readonly Migration[] = [
   // Indexes for the superseding-result and counted-findings lookups that
   // scanned whole tables on every executor pass. Index-only, no backfill.
   taskLookupIndexesMigration,
+  // fix-round-session-affinity D1: the preferred session of Kawai's group
+  // handoffs. Additive, nullable, no backfill.
+  preferredSessionMigration,
 ]
 
 export const RESTORE_DOC = 'docs/operations/database-backups.md'

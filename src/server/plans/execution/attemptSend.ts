@@ -28,6 +28,7 @@ import type { TeamTask, TeamTaskAssignment } from '../../../shared/teamTasks'
 import type { ExecutionStore } from './executionStore'
 import type { AttemptRow, ChangeRow, ExecutionRow, RoundRow } from './executionRows'
 import { instructionContract, type ImplementInstructionInput } from './instructions'
+import { fixSessionFor } from './preferredSessionRead'
 
 /** The rows a send re-reads in its transaction, and everything derived from them. */
 export interface SendContext {
@@ -45,6 +46,8 @@ export interface SendContext {
   requestKey: string
   /** The instruction fields every kind shares, from these rows; `head` is the caller's. */
   base: (head: string) => ImplementInstructionInput
+  /** Table N's session for a fix or update send of this attempt (fix-round-session-affinity D2), read in this transaction when the dispatch enqueues. */
+  preferred: (kind: 'fix' | 'update') => string | null
 }
 
 /** The change's route under `content`: a pending Reassign's group, else its override, else the entry's; and that group's role profiles. */
@@ -59,7 +62,7 @@ const sameList = (a: readonly string[], b: readonly string[]): boolean => a.leng
 export interface AttemptSendDeps {
   executions: ExecutionStore
   plans: Pick<PlanStore, 'revision' | 'get'>
-  tasks: Pick<TaskStore, 'get'>
+  tasks: Pick<TaskStore, 'get' | 'assignmentsOf' | 'results' | 'revisionRequestKey' | 'mail'>
 }
 
 /**
@@ -105,6 +108,10 @@ export function commitAttemptSend(deps: AttemptSendDeps, input: { executionId: s
         guidance: entry.guidance, taskId, manifestHash: attempt.manifestHash,
         integrationBranch: execution.landingMode === 'integration-branch' ? execution.baseBranch : null,
         contract: instructionContract(task),
+      }),
+      preferred: kind => fixSessionFor({ executions: deps.executions, tasks: deps.tasks }, {
+        executionId: input.executionId, change: input.change, taskId, attemptId, attemptNumber: attempt.number, kind,
+        reassigned: (input.reassign ?? null) !== null || change.groupOverride !== null,
       }),
     }
     deps.executions.setAttemptAssignment(attemptId, send(context))
@@ -167,6 +174,8 @@ export function commitAttemptInsert(deps: { executions: ExecutionStore; plans: P
  */
 export function fixHandoffWithin(deps: { assignments: Pick<AssignmentService, 'dispatchWithin'>; store: TaskStore }, caller: SystemCaller, taskId: string, request: {
   resultId: string; group: string; instructions: string; requestKey: string; allowedProfiles?: string[]
+  /** Table N's session, evaluated inside the dispatch transaction (fix-round-session-affinity D2). */
+  preferredSession?: () => string | null
 }): TeamTaskAssignment {
   const result = deps.store.results.get(request.resultId)
   if (!result || result.taskId !== taskId) throw new Error(`Result ${request.resultId} is not a result of task ${taskId}`)
@@ -178,5 +187,6 @@ export function fixHandoffWithin(deps: { assignments: Pick<AssignmentService, 'd
     requestKey: request.requestKey,
     handoff: { kind: 'fix', resultId: result.id, expectedResponse: null },
     ...(request.allowedProfiles ? { allowedProfiles: request.allowedProfiles } : {}),
+    ...(request.preferredSession ? { preferredSession: request.preferredSession } : {}),
   }).assignment
 }

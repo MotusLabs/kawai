@@ -16,6 +16,7 @@ import type { PlanChange, PlanContent } from '../../../shared/plans'
 import { fixInstruction } from './instructions'
 import type { FixFindings } from './fixFindings'
 import { effectiveExtraChecks } from '../../../shared/planExecutionGates'
+import { fixSessionFor } from './preferredSessionRead'
 
 /** The integration branch an execution lands on (D12), named in its instructions; null under direct landing. Same rule as executionDispatch's private copy. */
 function integrationBranchOf(execution: { landingMode: string; baseBranch: string }): string | null {
@@ -42,8 +43,9 @@ export interface AdaptedFixDispatchInput {
   openFindings?: Pick<FixFindings, 'blocking' | 'blockingText' | 'others'>
   taskRevision: number
   rationale: string | null
-  executions: Pick<ExecutionStore, 'setAttemptAssignment'>
-  assignments: Pick<AssignmentService, 'dispatchWithin'>
+  executions: Pick<ExecutionStore, 'setAttemptAssignment' | 'db' | 'execution' | 'rounds'>
+  /** The production AssignmentService also hands over its task store, Table N's reads; a dispatch double without it names nobody. */
+  assignments: Pick<AssignmentService, 'dispatchWithin'> & Partial<Pick<AssignmentService, 'taskStore'>>
 }
 
 /**
@@ -87,6 +89,14 @@ export function dispatchAdaptedFixWithin(input: AdaptedFixDispatchInput): string
     instruction,
     requestKey: `exec:${input.execution.id}:${input.changeRow.change}:attempt:${input.attempt.number}:${changeRow.generation}`,
     ...(roleProfiles.length > 0 ? { allowedProfiles: roleProfiles } : {}),
+    // Table N for the pause Adapt's fix, read inside this transaction (fix-round-session-affinity D2).
+    preferredSession: () => {
+      const tasks = input.assignments.taskStore?.()
+      return tasks === undefined ? null : fixSessionFor({ executions: input.executions, tasks }, {
+        executionId: input.execution.id, change: changeRow.change, taskId: input.taskId, attemptId: input.attempt.id, attemptNumber: input.attempt.number, kind: 'fix',
+        reassigned: changeRow.groupOverride !== null,
+      })
+    },
   })
   input.executions.setAttemptAssignment(input.attempt.id, outcome.assignment.id)
   return outcome.assignment.id

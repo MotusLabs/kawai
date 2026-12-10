@@ -46,6 +46,12 @@ export interface EnqueueInput {
    * current task. Never sets `taskId`; a limit forward keeps it.
    */
   affinityTask?: string | null
+  /**
+   * The session a Kawai execution handoff to a group prefers
+   * (fix-round-session-affinity D1). Only a system caller's dispatch sets it;
+   * no agent or human send path passes it.
+   */
+  preferredSession?: string | null
   /** Who caused the send (event log): the human through a composer, else the system. */
   actor?: 'system' | 'human'
   /** The revision a notice announces (task-revision-publication D3); absent for every other row. */

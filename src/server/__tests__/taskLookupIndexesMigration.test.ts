@@ -46,12 +46,15 @@ function plan(target: Database, sql: string): string[] {
   return (target.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...parameters) as Array<{ detail: string }>).map(row => row.detail)
 }
 
-test('task-lookup-indexes is migration 34, registered last, right after process-workflow (33)', () => {
+test('task-lookup-indexes is migration 34, registered right after process-workflow (33)', () => {
   expect(TASK_LOOKUP_INDEXES_MIGRATION_VERSION).toBe(34)
   expect(WORKFLOW_MIGRATION_VERSION).toBe(33)
-  expect(MIGRATIONS.at(-1)).toBe(taskLookupIndexesMigration)
-  expect(MIGRATIONS.at(-2)!.version).toBe(33)
+  const at = MIGRATIONS.indexOf(taskLookupIndexesMigration)
+  expect(MIGRATIONS[at]!.version).toBe(34)
+  expect(MIGRATIONS[at - 1]!.version).toBe(33)
 })
+
+const THROUGH_34 = MIGRATIONS.filter(migration => migration.version <= 34)
 
 test('a version-33 database gains both indexes, keeps its rows, and a second run applies nothing', () => {
   db = new Database(':memory:')
@@ -69,20 +72,20 @@ test('a version-33 database gains both indexes, keeps its rows, and a second run
       ('f3', 't', 'task', 'r1', 'handoff-2', 'review', 'fail', '[{"findingId":"F2","level":"P2"}]', 'agent', 'reviewer', '2026-01-03', 1, 1, 'r2#ab12cd34ef56', 2, NULL)`)
   const before = rowsOf(db)
 
-  migrateSchema(db, ':memory:', { backups: null })
+  migrateSchema(db, ':memory:', { backups: null, migrations: THROUGH_34 })
   expect(readSchemaVersion(db)).toBe(34)
   expect(indexNames(db)).toEqual(['team_task_findings_task', 'team_task_results_supersedes'])
   expect(rowsOf(db), 'the upgrade rewrote result or finding rows').toBe(before)
 
   const versions = JSON.stringify(db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all())
-  migrateSchema(db, ':memory:', { backups: null })
+  migrateSchema(db, ':memory:', { backups: null, migrations: THROUGH_34 })
   expect(rowsOf(db), 'the repeat rewrote result or finding rows').toBe(before)
   expect(JSON.stringify(db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all())).toBe(versions)
 })
 
 test('the stores\' superseding-result and counted-findings reads search their index instead of scanning', () => {
   db = new Database(':memory:')
-  migrateSchema(db, ':memory:', { backups: null })
+  migrateSchema(db, ':memory:', { backups: null, migrations: THROUGH_34 })
   db.exec(`INSERT INTO team_task_results (id, team_id, task_id, summary, tests, task_revision, submitted_by_kind, submitted_by_session, supersedes_result_id, created_at)
     VALUES ('r1', 't', 'task', 's', '[]', 1, 'agent', 'sess', NULL, '2026-01-01'), ('r2', 't', 'task', 's', '[]', 1, 'agent', 'sess', 'r1', '2026-01-02')`)
   const tap = recording(db)

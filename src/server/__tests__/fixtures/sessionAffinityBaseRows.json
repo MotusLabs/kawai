@@ -1,0 +1,1072 @@
+{
+  "apply adapt": {
+    "plan_events": [
+      {
+        "id": "plan-event-<id 0>",
+        "plan_id": "plan-<id 1>",
+        "kind": "revision-applied",
+        "revision": null,
+        "content_hash": null,
+        "actor_kind": "human",
+        "actor_session": null,
+        "reason": null,
+        "command_id": "base-rows-apply-adapt",
+        "payload_json": "{\"command\":\"revision-apply\",\"executionId\":\"exec-<id 2>\",\"expectedRevision\":1,\"revision\":2,\"contentHash\":\"<hash 3>\",\"choices\":{\"ui\":\"adapt\"},\"adaptations\":{},\"rationale\":\"the owner rethought it\"}",
+        "created_at": "<time>"
+      }
+    ],
+    "plan_execution_attempts": [
+      {
+        "id": "attempt-<id 4>",
+        "execution_id": "exec-<id 2>",
+        "change": "ui",
+        "number": 2,
+        "kind": "fix",
+        "assignment_id": null,
+        "manifest_json": "{\"version\":1,\"plan\":{\"id\":\"plan-<id 1>\",\"revision\":2,\"contentHash\":\"<hash 3>\"},\"execution\":\"exec-<id 2>\",\"task\":{\"id\":\"task-<id 5>\",\"revision\":2},\"validation\":{\"reportId\":\"rep-next\",\"inputHash\":\"ih-next\"},\"baseline\":\"base-sha\",\"startCommit\":\"apply-head-sha\",\"artifacts\":{},\"roleProfiles\":[\"default\"]}",
+        "manifest_hash": "<hash 6>",
+        "created_at": "<time>"
+      }
+    ],
+    "plan_execution_publication_changes": [
+      {
+        "execution_id": "exec-<id 2>",
+        "seq": 2,
+        "change": "api",
+        "class": "unchanged",
+        "choice": null,
+        "fields_json": null,
+        "task_id": null,
+        "task_revision": null
+      },
+      {
+        "execution_id": "exec-<id 2>",
+        "seq": 2,
+        "change": "ui",
+        "class": "changed",
+        "choice": "adapt",
+        "fields_json": "[\"guidance\"]",
+        "task_id": "task-<id 5>",
+        "task_revision": 2
+      }
+    ],
+    "plan_execution_revisions": [
+      {
+        "execution_id": "exec-<id 2>",
+        "seq": 2,
+        "revision": 2,
+        "content_hash": "<hash 3>",
+        "report_id": "rep-next",
+        "input_hash": "ih-next",
+        "rationale": "the owner rethought it",
+        "command_id": "base-rows-apply-adapt",
+        "payload_json": "{\"command\":\"revision-apply\",\"executionId\":\"exec-<id 2>\",\"expectedRevision\":1,\"revision\":2,\"contentHash\":\"<hash 3>\",\"choices\":{\"ui\":\"adapt\"},\"adaptations\":{},\"rationale\":\"the owner rethought it\"}",
+        "applied_at": "<time>"
+      }
+    ],
+    "plan_executions": [
+      {
+        "id": "exec-<id 2>",
+        "team_id": "<root>/repo/.git",
+        "plan_id": "plan-<id 1>",
+        "revision": 2,
+        "content_hash": "<hash 3>",
+        "report_id": "rep-next",
+        "input_hash": "ih-next",
+        "landing_mode": "direct",
+        "base_branch": "master",
+        "base_commit": "base",
+        "floor_json": "{\"version\":1,\"map\":{}}",
+        "max_parallel": 3,
+        "merge_method": "merge",
+        "state": "running",
+        "outcome": null,
+        "stop_reason": null,
+        "started_at": "<time>",
+        "finished_at": null,
+        "max_failed_fix_rounds": 5
+      }
+    ],
+    "team_message_events": [
+      {
+        "message_id": "<id 7>",
+        "team_id": "<root>/repo/.git",
+        "seq": 1,
+        "created_at": "<time>",
+        "kind": "sent",
+        "actor": "human",
+        "prev_state": null,
+        "prev_claimed_by": null,
+        "prev_recipient": null,
+        "prev_reason": null,
+        "reason": null,
+        "actor_session": null
+      }
+    ],
+    "team_messages": [
+      {
+        "id": "<id 7>",
+        "team_id": "<root>/repo/.git",
+        "to_kind": "session",
+        "to_id": "dev",
+        "from_session": null,
+        "from_kind": "human",
+        "from_group": null,
+        "origin_path": "<root>/repo",
+        "priority": "normal",
+        "tags": "[\"task-revision\"]",
+        "thread_id": "<id 7>",
+        "in_reply_to": null,
+        "hop": 1,
+        "body": "Task ui work revision 2 published by the human: the owner rethought it. Read the direction above and call task_acknowledge(task_id, <revision in the header>) when you are working from it.",
+        "state": "queued",
+        "claimed_by": null,
+        "claimed_at": null,
+        "deliver_at": null,
+        "created_at": "<time>",
+        "pushed_at": null,
+        "delivered_at": null,
+        "reason": null,
+        "possible_duplicate": 0,
+        "attach_thread": 0,
+        "task_id": "task-<id 5>",
+        "task_revision": null,
+        "claim_commit": null,
+        "parked_until": null,
+        "park_count": 0,
+        "resume_message_id": null,
+        "handoff": null,
+        "excluded_profile": null,
+        "revision_notice": "{\"revision\":2,\"previousRevision\":1,\"assignmentId\":\"assignment-<id 8>\",\"rationale\":\"the owner rethought it\"}",
+        "allowed_profiles": null,
+        "worker_choice": null,
+        "affinity_task": null
+      }
+    ],
+    "team_task_assignments": [
+      {
+        "id": "assignment-<id 8>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 5>",
+        "request_key": "rk-ui-1",
+        "target_kind": "session",
+        "target_id": "dev",
+        "role": null,
+        "instruction": "Build ui.",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "message_id": "<id 9>",
+        "claimed_by": "dev",
+        "claimed_at": "<time>",
+        "superseded_by": "apply:base-rows-apply-adapt",
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      }
+    ],
+    "team_task_notifications": [
+      {
+        "id": "notice-<id 10>",
+        "task_id": "task-<id 5>",
+        "revision": 2,
+        "assignment_id": "assignment-<id 8>",
+        "recipient_session": "dev",
+        "message_id": "<id 7>",
+        "request_key": "apply:base-rows-apply-adapt:ui",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "created_at": "<time>"
+      }
+    ],
+    "team_task_revisions": [
+      {
+        "task_id": "task-<id 5>",
+        "revision": 2,
+        "direction": "The OpenSpec change \"ui\" is the authoritative direction for this task; its proposal, design, and tasks under openspec/changes/ui/ govern the work.\n\nRevise the UI (adapt)",
+        "acceptance": null,
+        "author_kind": "human",
+        "author_session": null,
+        "created_at": "<time>",
+        "rationale": "the owner rethought it",
+        "request_key": "apply:base-rows-apply-adapt:ui",
+        "notify": 1,
+        "contract": null,
+        "contract_hash": null,
+        "handoff_id": null
+      }
+    ],
+    "team_tasks": [
+      {
+        "id": "task-<id 5>",
+        "team_id": "<root>/repo/.git",
+        "title": "ui work",
+        "status": "open",
+        "creator_kind": "system",
+        "creator_session": null,
+        "parent_id": null,
+        "worktree": null,
+        "openspec_change": null,
+        "request_key": null,
+        "revision": 2,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "plan_id": null,
+        "plan_change": null,
+        "owner_session": null
+      }
+    ],
+    "plan_executions (removed)": [
+      {
+        "id": "exec-<id 2>",
+        "team_id": "<root>/repo/.git",
+        "plan_id": "plan-<id 1>",
+        "revision": 1,
+        "content_hash": "<hash 11>",
+        "report_id": "rep-1",
+        "input_hash": "ih-1",
+        "landing_mode": "direct",
+        "base_branch": "master",
+        "base_commit": "base",
+        "floor_json": "{\"version\":1,\"map\":{}}",
+        "max_parallel": 3,
+        "merge_method": "merge",
+        "state": "running",
+        "outcome": null,
+        "stop_reason": null,
+        "started_at": "<time>",
+        "finished_at": null,
+        "max_failed_fix_rounds": 5
+      }
+    ],
+    "team_task_assignments (removed)": [
+      {
+        "id": "assignment-<id 8>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 5>",
+        "request_key": "rk-ui-1",
+        "target_kind": "session",
+        "target_id": "dev",
+        "role": null,
+        "instruction": "Build ui.",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "message_id": "<id 9>",
+        "claimed_by": "dev",
+        "claimed_at": "<time>",
+        "superseded_by": null,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      }
+    ],
+    "team_tasks (removed)": [
+      {
+        "id": "task-<id 5>",
+        "team_id": "<root>/repo/.git",
+        "title": "ui work",
+        "status": "open",
+        "creator_kind": "system",
+        "creator_session": null,
+        "parent_id": null,
+        "worktree": null,
+        "openspec_change": null,
+        "request_key": null,
+        "revision": 1,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "plan_id": null,
+        "plan_change": null,
+        "owner_session": null
+      }
+    ]
+  },
+  "apply restart": {
+    "plan_events": [
+      {
+        "id": "plan-event-<id 0>",
+        "plan_id": "plan-<id 1>",
+        "kind": "revision-applied",
+        "revision": null,
+        "content_hash": null,
+        "actor_kind": "human",
+        "actor_session": null,
+        "reason": null,
+        "command_id": "base-rows-apply-restart",
+        "payload_json": "{\"command\":\"revision-apply\",\"executionId\":\"exec-<id 2>\",\"expectedRevision\":1,\"revision\":2,\"contentHash\":\"<hash 3>\",\"choices\":{\"ui\":\"restart\"},\"adaptations\":{},\"rationale\":\"the owner rethought it\"}",
+        "created_at": "<time>"
+      }
+    ],
+    "plan_execution_attempts": [
+      {
+        "id": "attempt-<id 4>",
+        "execution_id": "exec-<id 2>",
+        "change": "ui",
+        "number": 2,
+        "kind": "implement",
+        "assignment_id": null,
+        "manifest_json": "{\"version\":1,\"plan\":{\"id\":\"plan-<id 1>\",\"revision\":2,\"contentHash\":\"<hash 3>\"},\"execution\":\"exec-<id 2>\",\"task\":{\"id\":\"task-<id 5>\",\"revision\":1},\"validation\":{\"reportId\":\"rep-next\",\"inputHash\":\"ih-next\"},\"baseline\":\"base-sha\",\"startCommit\":\"apply-head-sha\",\"artifacts\":{},\"roleProfiles\":[\"default\"]}",
+        "manifest_hash": "<hash 6>",
+        "created_at": "<time>"
+      }
+    ],
+    "plan_execution_publication_changes": [
+      {
+        "execution_id": "exec-<id 2>",
+        "seq": 2,
+        "change": "api",
+        "class": "unchanged",
+        "choice": null,
+        "fields_json": null,
+        "task_id": null,
+        "task_revision": null
+      },
+      {
+        "execution_id": "exec-<id 2>",
+        "seq": 2,
+        "change": "ui",
+        "class": "changed",
+        "choice": "restart",
+        "fields_json": "[\"guidance\"]",
+        "task_id": null,
+        "task_revision": null
+      }
+    ],
+    "plan_execution_revisions": [
+      {
+        "execution_id": "exec-<id 2>",
+        "seq": 2,
+        "revision": 2,
+        "content_hash": "<hash 3>",
+        "report_id": "rep-next",
+        "input_hash": "ih-next",
+        "rationale": "the owner rethought it",
+        "command_id": "base-rows-apply-restart",
+        "payload_json": "{\"command\":\"revision-apply\",\"executionId\":\"exec-<id 2>\",\"expectedRevision\":1,\"revision\":2,\"contentHash\":\"<hash 3>\",\"choices\":{\"ui\":\"restart\"},\"adaptations\":{},\"rationale\":\"the owner rethought it\"}",
+        "applied_at": "<time>"
+      }
+    ],
+    "plan_executions": [
+      {
+        "id": "exec-<id 2>",
+        "team_id": "<root>/repo/.git",
+        "plan_id": "plan-<id 1>",
+        "revision": 2,
+        "content_hash": "<hash 3>",
+        "report_id": "rep-next",
+        "input_hash": "ih-next",
+        "landing_mode": "direct",
+        "base_branch": "master",
+        "base_commit": "base",
+        "floor_json": "{\"version\":1,\"map\":{}}",
+        "max_parallel": 3,
+        "merge_method": "merge",
+        "state": "running",
+        "outcome": null,
+        "stop_reason": null,
+        "started_at": "<time>",
+        "finished_at": null,
+        "max_failed_fix_rounds": 5
+      }
+    ],
+    "team_task_assignments": [
+      {
+        "id": "assignment-<id 7>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 5>",
+        "request_key": "rk-ui-2",
+        "target_kind": "session",
+        "target_id": "dev",
+        "role": null,
+        "instruction": "Build ui.",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "message_id": "<id 8>",
+        "claimed_by": "dev",
+        "claimed_at": "<time>",
+        "superseded_by": "apply:base-rows-apply-restart",
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      }
+    ],
+    "plan_executions (removed)": [
+      {
+        "id": "exec-<id 2>",
+        "team_id": "<root>/repo/.git",
+        "plan_id": "plan-<id 1>",
+        "revision": 1,
+        "content_hash": "<hash 9>",
+        "report_id": "rep-1",
+        "input_hash": "ih-1",
+        "landing_mode": "direct",
+        "base_branch": "master",
+        "base_commit": "base",
+        "floor_json": "{\"version\":1,\"map\":{}}",
+        "max_parallel": 3,
+        "merge_method": "merge",
+        "state": "running",
+        "outcome": null,
+        "stop_reason": null,
+        "started_at": "<time>",
+        "finished_at": null,
+        "max_failed_fix_rounds": 5
+      }
+    ],
+    "team_task_assignments (removed)": [
+      {
+        "id": "assignment-<id 7>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 5>",
+        "request_key": "rk-ui-2",
+        "target_kind": "session",
+        "target_id": "dev",
+        "role": null,
+        "instruction": "Build ui.",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "message_id": "<id 8>",
+        "claimed_by": "dev",
+        "claimed_at": "<time>",
+        "superseded_by": null,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      }
+    ]
+  },
+  "pause adapt": {
+    "plan_events": [
+      {
+        "id": "plan-event-<id 0>",
+        "plan_id": "plan-<id 1>",
+        "kind": "pause-resolved",
+        "revision": null,
+        "content_hash": null,
+        "actor_kind": "human",
+        "actor_session": null,
+        "reason": null,
+        "command_id": "base-rows-resolve-adapt",
+        "payload_json": "{\"command\":\"pause-resolve\",\"pauseId\":\"pause-<id 2>\",\"change\":\"api\",\"choice\":\"adapt\",\"adapt\":\"Build it wider\",\"rationale\":\"scope grew\",\"releaseHold\":false}",
+        "created_at": "<time>"
+      }
+    ],
+    "plan_execution_attempts": [
+      {
+        "id": "attempt-<id 3>",
+        "execution_id": "exec-<id 4>",
+        "change": "api",
+        "number": 2,
+        "kind": "fix",
+        "assignment_id": "assignment-<id 5>",
+        "manifest_json": "{\"version\":1,\"plan\":{\"id\":\"plan-<id 1>\",\"revision\":1,\"contentHash\":\"hash-exec\"},\"execution\":\"exec-<id 4>\",\"task\":{\"id\":\"task-<id 6>\",\"revision\":2},\"validation\":{\"reportId\":\"r\",\"inputHash\":\"i\"},\"baseline\":\"base\",\"startCommit\":\"adapt-head-sha\",\"artifacts\":{},\"roleProfiles\":[\"default\"]}",
+        "manifest_hash": "<hash 7>",
+        "created_at": "<time>"
+      }
+    ],
+    "plan_pause_targets": [
+      {
+        "pause_id": "pause-<id 2>",
+        "change": "api",
+        "stage": "attempt",
+        "attempt_id": "attempt-<id 8>",
+        "assignment_id": "assignment-<id 9>",
+        "holder_session": "dev",
+        "message_id": "<id 10>",
+        "withdrawn": 0,
+        "paused_at": "<time>",
+        "checkpoint_id": null,
+        "decision": "adapt",
+        "decision_detail_json": "{\"release\":\"never\",\"taskRevision\":2}",
+        "decided_at": "<time>",
+        "decision_command_id": "base-rows-resolve-adapt"
+      }
+    ],
+    "plan_pauses": [
+      {
+        "id": "pause-<id 2>",
+        "team_id": "<root>/repo/.git",
+        "plan_id": "plan-<id 1>",
+        "execution_id": "exec-<id 4>",
+        "hold_id": "hold-<id 11>",
+        "deadline": "<time>",
+        "note": null,
+        "created_at": "<time>",
+        "command_id": "pause-2",
+        "closed_at": "<time>"
+      }
+    ],
+    "team_message_events": [
+      {
+        "message_id": "<id 12>",
+        "team_id": "<root>/repo/.git",
+        "seq": 1,
+        "created_at": "<time>",
+        "kind": "sent",
+        "actor": "human",
+        "prev_state": null,
+        "prev_claimed_by": null,
+        "prev_recipient": null,
+        "prev_reason": null,
+        "reason": null,
+        "actor_session": null
+      },
+      {
+        "message_id": "<id 13>",
+        "team_id": "<root>/repo/.git",
+        "seq": 1,
+        "created_at": "<time>",
+        "kind": "sent",
+        "actor": "system",
+        "prev_state": null,
+        "prev_claimed_by": null,
+        "prev_recipient": null,
+        "prev_reason": null,
+        "reason": null,
+        "actor_session": null
+      }
+    ],
+    "team_messages": [
+      {
+        "id": "<id 12>",
+        "team_id": "<root>/repo/.git",
+        "to_kind": "session",
+        "to_id": "dev",
+        "from_session": null,
+        "from_kind": "human",
+        "from_group": null,
+        "origin_path": "<root>/repo",
+        "priority": "normal",
+        "tags": "[\"task-revision\"]",
+        "thread_id": "<id 12>",
+        "in_reply_to": null,
+        "hop": 1,
+        "body": "Task api work revision 2 published by the human: scope grew. Read the direction above and call task_acknowledge(task_id, <revision in the header>) when you are working from it.",
+        "state": "queued",
+        "claimed_by": null,
+        "claimed_at": null,
+        "deliver_at": null,
+        "created_at": "<time>",
+        "pushed_at": null,
+        "delivered_at": null,
+        "reason": null,
+        "possible_duplicate": 0,
+        "attach_thread": 0,
+        "task_id": "task-<id 6>",
+        "task_revision": null,
+        "claim_commit": null,
+        "parked_until": null,
+        "park_count": 0,
+        "resume_message_id": null,
+        "handoff": null,
+        "excluded_profile": null,
+        "revision_notice": "{\"revision\":2,\"previousRevision\":1,\"assignmentId\":\"assignment-<id 9>\",\"rationale\":\"scope grew\"}",
+        "allowed_profiles": null,
+        "worker_choice": null,
+        "affinity_task": null
+      },
+      {
+        "id": "<id 13>",
+        "team_id": "<root>/repo/.git",
+        "to_kind": "group",
+        "to_id": "middle-devs",
+        "from_session": null,
+        "from_kind": "system",
+        "from_group": null,
+        "origin_path": "<root>/repo",
+        "priority": "normal",
+        "tags": "[]",
+        "thread_id": "<id 13>",
+        "in_reply_to": null,
+        "hop": 1,
+        "body": "Implement the OpenSpec change \"api\" of plan \"Wave C\" (revision 1).\n\nWorktree: <root>/repo (branch api-branch, baseline base, head adapt-head-sha). The branch is yours: commit to it; never force a push.\n\nRun the project setup in the worktree yourself (dependencies, build); Kawai runs no project commands.\n\nAcceptance rules:\nAPI lands\n\nWhen the work is committed and the checks pass, submit your result with task_submit_result on task task-<id 6> (commit and/or diff, tests, limitations). Attempt manifest: <hash 7>.\n\nThe plan, its validation report, and this task are the direction; ask the Lead group in a message if something is ambiguous.\n\nThis is fix round 1 of 5. Fix the failures below and submit a new result.\nFailing checks:\n- none reported\nReview findings:\nThe task's direction was republished as revision 2 (scope grew). Re-apply your work on top of the new direction.\nContinue from commit adapt-head-sha.",
+        "state": "queued",
+        "claimed_by": null,
+        "claimed_at": null,
+        "deliver_at": null,
+        "created_at": "<time>",
+        "pushed_at": null,
+        "delivered_at": null,
+        "reason": null,
+        "possible_duplicate": 0,
+        "attach_thread": 0,
+        "task_id": "task-<id 6>",
+        "task_revision": null,
+        "claim_commit": null,
+        "parked_until": null,
+        "park_count": 0,
+        "resume_message_id": null,
+        "handoff": null,
+        "excluded_profile": null,
+        "revision_notice": null,
+        "allowed_profiles": "[\"default\"]",
+        "worker_choice": null,
+        "affinity_task": null
+      }
+    ],
+    "team_task_assignments": [
+      {
+        "id": "assignment-<id 9>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 6>",
+        "request_key": "rk-api-3",
+        "target_kind": "session",
+        "target_id": "dev",
+        "role": null,
+        "instruction": "Build api.",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "message_id": "<id 14>",
+        "claimed_by": "dev",
+        "claimed_at": "<time>",
+        "superseded_by": "pause-<id 2>",
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      },
+      {
+        "id": "assignment-<id 5>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 6>",
+        "request_key": "exec:exec-<id 4>:api:attempt:2:2",
+        "target_kind": "group",
+        "target_id": "middle-devs",
+        "role": "middle-devs",
+        "instruction": "Implement the OpenSpec change \"api\" of plan \"Wave C\" (revision 1).\n\nWorktree: <root>/repo (branch api-branch, baseline base, head adapt-head-sha). The branch is yours: commit to it; never force a push.\n\nRun the project setup in the worktree yourself (dependencies, build); Kawai runs no project commands.\n\nAcceptance rules:\nAPI lands\n\nWhen the work is committed and the checks pass, submit your result with task_submit_result on task task-<id 6> (commit and/or diff, tests, limitations). Attempt manifest: <hash 7>.\n\nThe plan, its validation report, and this task are the direction; ask the Lead group in a message if something is ambiguous.\n\nThis is fix round 1 of 5. Fix the failures below and submit a new result.\nFailing checks:\n- none reported\nReview findings:\nThe task's direction was republished as revision 2 (scope grew). Re-apply your work on top of the new direction.\nContinue from commit adapt-head-sha.",
+        "created_by_kind": "system",
+        "created_by_session": null,
+        "message_id": "<id 13>",
+        "claimed_by": null,
+        "claimed_at": null,
+        "superseded_by": null,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      }
+    ],
+    "team_task_journal": [
+      {
+        "id": "note-<id 15>",
+        "task_id": "task-<id 6>",
+        "author_kind": "system",
+        "author_session": null,
+        "text": "Assigned to group middle-devs by Kawai",
+        "created_at": "<time>"
+      }
+    ],
+    "team_task_notifications": [
+      {
+        "id": "notice-<id 16>",
+        "task_id": "task-<id 6>",
+        "revision": 2,
+        "assignment_id": "assignment-<id 9>",
+        "recipient_session": "dev",
+        "message_id": "<id 12>",
+        "request_key": "pause:base-rows-resolve-adapt",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "created_at": "<time>"
+      }
+    ],
+    "team_task_revisions": [
+      {
+        "task_id": "task-<id 6>",
+        "revision": 2,
+        "direction": "Build it wider",
+        "acceptance": null,
+        "author_kind": "human",
+        "author_session": null,
+        "created_at": "<time>",
+        "rationale": "scope grew",
+        "request_key": "pause:base-rows-resolve-adapt",
+        "notify": 1,
+        "contract": null,
+        "contract_hash": null,
+        "handoff_id": null
+      }
+    ],
+    "team_tasks": [
+      {
+        "id": "task-<id 6>",
+        "team_id": "<root>/repo/.git",
+        "title": "api work",
+        "status": "open",
+        "creator_kind": "human",
+        "creator_session": null,
+        "parent_id": null,
+        "worktree": null,
+        "openspec_change": null,
+        "request_key": null,
+        "revision": 2,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "plan_id": null,
+        "plan_change": null,
+        "owner_session": null
+      }
+    ],
+    "plan_pause_targets (removed)": [
+      {
+        "pause_id": "pause-<id 2>",
+        "change": "api",
+        "stage": "attempt",
+        "attempt_id": "attempt-<id 8>",
+        "assignment_id": "assignment-<id 9>",
+        "holder_session": "dev",
+        "message_id": "<id 10>",
+        "withdrawn": 0,
+        "paused_at": "<time>",
+        "checkpoint_id": null,
+        "decision": null,
+        "decision_detail_json": null,
+        "decided_at": null,
+        "decision_command_id": null
+      }
+    ],
+    "plan_pauses (removed)": [
+      {
+        "id": "pause-<id 2>",
+        "team_id": "<root>/repo/.git",
+        "plan_id": "plan-<id 1>",
+        "execution_id": "exec-<id 4>",
+        "hold_id": "hold-<id 11>",
+        "deadline": "<time>",
+        "note": null,
+        "created_at": "<time>",
+        "command_id": "pause-2",
+        "closed_at": null
+      }
+    ],
+    "team_task_assignments (removed)": [
+      {
+        "id": "assignment-<id 9>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 6>",
+        "request_key": "rk-api-3",
+        "target_kind": "session",
+        "target_id": "dev",
+        "role": null,
+        "instruction": "Build api.",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "message_id": "<id 14>",
+        "claimed_by": "dev",
+        "claimed_at": "<time>",
+        "superseded_by": null,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      }
+    ],
+    "team_tasks (removed)": [
+      {
+        "id": "task-<id 6>",
+        "team_id": "<root>/repo/.git",
+        "title": "api work",
+        "status": "open",
+        "creator_kind": "human",
+        "creator_session": null,
+        "parent_id": null,
+        "worktree": null,
+        "openspec_change": null,
+        "request_key": null,
+        "revision": 1,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "plan_id": null,
+        "plan_change": null,
+        "owner_session": null
+      }
+    ]
+  },
+  "pause restart": {
+    "plan_events": [
+      {
+        "id": "plan-event-<id 0>",
+        "plan_id": "plan-<id 1>",
+        "kind": "pause-resolved",
+        "revision": null,
+        "content_hash": null,
+        "actor_kind": "human",
+        "actor_session": null,
+        "reason": null,
+        "command_id": "base-rows-resolve-restart",
+        "payload_json": "{\"command\":\"pause-resolve\",\"pauseId\":\"pause-<id 2>\",\"change\":\"api\",\"choice\":\"restart\",\"adapt\":null,\"rationale\":\"rethink\",\"releaseHold\":false}",
+        "created_at": "<time>"
+      }
+    ],
+    "plan_execution_attempts": [
+      {
+        "id": "attempt-<id 3>",
+        "execution_id": "exec-<id 4>",
+        "change": "api",
+        "number": 2,
+        "kind": "implement",
+        "assignment_id": "assignment-<id 5>",
+        "manifest_json": "{\"version\":1,\"plan\":{\"id\":\"plan-<id 1>\",\"revision\":1,\"contentHash\":\"hash-exec\"},\"execution\":\"exec-<id 4>\",\"task\":{\"id\":\"task-<id 6>\",\"revision\":1},\"validation\":{\"reportId\":\"r\",\"inputHash\":\"i\"},\"baseline\":\"base\",\"startCommit\":\"adapt-head-sha\",\"artifacts\":{},\"roleProfiles\":[\"default\"]}",
+        "manifest_hash": "<hash 7>",
+        "created_at": "<time>"
+      }
+    ],
+    "plan_pause_targets": [
+      {
+        "pause_id": "pause-<id 2>",
+        "change": "api",
+        "stage": "attempt",
+        "attempt_id": "attempt-<id 8>",
+        "assignment_id": "assignment-<id 9>",
+        "holder_session": "dev",
+        "message_id": "<id 10>",
+        "withdrawn": 0,
+        "paused_at": "<time>",
+        "checkpoint_id": null,
+        "decision": "restart",
+        "decision_detail_json": "{\"holder\":\"dev\",\"release\":\"never\",\"assignmentId\":\"assignment-<id 9>\"}",
+        "decided_at": "<time>",
+        "decision_command_id": "base-rows-resolve-restart"
+      }
+    ],
+    "plan_pauses": [
+      {
+        "id": "pause-<id 2>",
+        "team_id": "<root>/repo/.git",
+        "plan_id": "plan-<id 1>",
+        "execution_id": "exec-<id 4>",
+        "hold_id": "hold-<id 11>",
+        "deadline": "<time>",
+        "note": null,
+        "created_at": "<time>",
+        "command_id": "pause-4",
+        "closed_at": "<time>"
+      }
+    ],
+    "team_message_events": [
+      {
+        "message_id": "<id 12>",
+        "team_id": "<root>/repo/.git",
+        "seq": 1,
+        "created_at": "<time>",
+        "kind": "sent",
+        "actor": "system",
+        "prev_state": null,
+        "prev_claimed_by": null,
+        "prev_recipient": null,
+        "prev_reason": null,
+        "reason": null,
+        "actor_session": null
+      }
+    ],
+    "team_messages": [
+      {
+        "id": "<id 12>",
+        "team_id": "<root>/repo/.git",
+        "to_kind": "group",
+        "to_id": "middle-devs",
+        "from_session": null,
+        "from_kind": "system",
+        "from_group": null,
+        "origin_path": "<root>/repo",
+        "priority": "normal",
+        "tags": "[]",
+        "thread_id": "<id 12>",
+        "in_reply_to": null,
+        "hop": 1,
+        "body": "Implement the OpenSpec change \"api\" of plan \"Wave C\" (revision 1).\n\nWorktree: <root>/repo (branch api-branch, baseline base, head adapt-head-sha). The branch is yours: commit to it; never force a push.\n\nImplementation contract: none (revision identity r1#7b948ebf8c58); the direction and the change's artifacts are the whole brief.\n\nRun the project setup in the worktree yourself (dependencies, build); Kawai runs no project commands.\n\nAcceptance rules:\nAPI lands\n\nWhen the work is committed and the checks pass, submit your result with task_submit_result on task task-<id 6> (commit and/or diff, tests, limitations). Attempt manifest: <hash 7>.\n\nThe plan, its validation report, and this task are the direction; ask the Lead group in a message if something is ambiguous.\n\n\n\nKawai restarted this work (attempt 2): the paused attempt's row was superseded and its holder stepped away from it. Nothing of the paused work reached origin: start from origin's branch head adapt-head-sha — your predecessor's work may predate it, so re-derive whatever of it you can.",
+        "state": "queued",
+        "claimed_by": null,
+        "claimed_at": null,
+        "deliver_at": null,
+        "created_at": "<time>",
+        "pushed_at": null,
+        "delivered_at": null,
+        "reason": null,
+        "possible_duplicate": 0,
+        "attach_thread": 0,
+        "task_id": "task-<id 6>",
+        "task_revision": null,
+        "claim_commit": null,
+        "parked_until": null,
+        "park_count": 0,
+        "resume_message_id": null,
+        "handoff": null,
+        "excluded_profile": null,
+        "revision_notice": null,
+        "allowed_profiles": "[\"default\"]",
+        "worker_choice": null,
+        "affinity_task": null
+      }
+    ],
+    "team_task_assignments": [
+      {
+        "id": "assignment-<id 9>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 6>",
+        "request_key": "rk-api-4",
+        "target_kind": "session",
+        "target_id": "dev",
+        "role": null,
+        "instruction": "Build api.",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "message_id": "<id 13>",
+        "claimed_by": "dev",
+        "claimed_at": "<time>",
+        "superseded_by": "pause-<id 2>",
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      },
+      {
+        "id": "assignment-<id 5>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 6>",
+        "request_key": "exec:exec-<id 4>:api:attempt:2:2",
+        "target_kind": "group",
+        "target_id": "middle-devs",
+        "role": "middle-devs",
+        "instruction": "Implement the OpenSpec change \"api\" of plan \"Wave C\" (revision 1).\n\nWorktree: <root>/repo (branch api-branch, baseline base, head adapt-head-sha). The branch is yours: commit to it; never force a push.\n\nImplementation contract: none (revision identity r1#7b948ebf8c58); the direction and the change's artifacts are the whole brief.\n\nRun the project setup in the worktree yourself (dependencies, build); Kawai runs no project commands.\n\nAcceptance rules:\nAPI lands\n\nWhen the work is committed and the checks pass, submit your result with task_submit_result on task task-<id 6> (commit and/or diff, tests, limitations). Attempt manifest: <hash 7>.\n\nThe plan, its validation report, and this task are the direction; ask the Lead group in a message if something is ambiguous.\n\n\n\nKawai restarted this work (attempt 2): the paused attempt's row was superseded and its holder stepped away from it. Nothing of the paused work reached origin: start from origin's branch head adapt-head-sha — your predecessor's work may predate it, so re-derive whatever of it you can.",
+        "created_by_kind": "system",
+        "created_by_session": null,
+        "message_id": "<id 12>",
+        "claimed_by": null,
+        "claimed_at": null,
+        "superseded_by": null,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      }
+    ],
+    "team_task_journal": [
+      {
+        "id": "note-<id 14>",
+        "task_id": "task-<id 6>",
+        "author_kind": "system",
+        "author_session": null,
+        "text": "Assigned to group middle-devs by Kawai",
+        "created_at": "<time>"
+      }
+    ],
+    "team_tasks": [
+      {
+        "id": "task-<id 6>",
+        "team_id": "<root>/repo/.git",
+        "title": "api work",
+        "status": "open",
+        "creator_kind": "human",
+        "creator_session": null,
+        "parent_id": null,
+        "worktree": null,
+        "openspec_change": null,
+        "request_key": null,
+        "revision": 1,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "plan_id": null,
+        "plan_change": null,
+        "owner_session": null
+      }
+    ],
+    "plan_pause_targets (removed)": [
+      {
+        "pause_id": "pause-<id 2>",
+        "change": "api",
+        "stage": "attempt",
+        "attempt_id": "attempt-<id 8>",
+        "assignment_id": "assignment-<id 9>",
+        "holder_session": "dev",
+        "message_id": "<id 10>",
+        "withdrawn": 0,
+        "paused_at": "<time>",
+        "checkpoint_id": null,
+        "decision": null,
+        "decision_detail_json": null,
+        "decided_at": null,
+        "decision_command_id": null
+      }
+    ],
+    "plan_pauses (removed)": [
+      {
+        "id": "pause-<id 2>",
+        "team_id": "<root>/repo/.git",
+        "plan_id": "plan-<id 1>",
+        "execution_id": "exec-<id 4>",
+        "hold_id": "hold-<id 11>",
+        "deadline": "<time>",
+        "note": null,
+        "created_at": "<time>",
+        "command_id": "pause-4",
+        "closed_at": null
+      }
+    ],
+    "team_task_assignments (removed)": [
+      {
+        "id": "assignment-<id 9>",
+        "team_id": "<root>/repo/.git",
+        "task_id": "task-<id 6>",
+        "request_key": "rk-api-4",
+        "target_kind": "session",
+        "target_id": "dev",
+        "role": null,
+        "instruction": "Build api.",
+        "created_by_kind": "human",
+        "created_by_session": null,
+        "message_id": "<id 13>",
+        "claimed_by": "dev",
+        "claimed_at": "<time>",
+        "superseded_by": null,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "handoff_kind": null,
+        "result_id": null,
+        "expected_response": null,
+        "worker_choice": null
+      }
+    ],
+    "team_tasks (removed)": [
+      {
+        "id": "task-<id 6>",
+        "team_id": "<root>/repo/.git",
+        "title": "api work",
+        "status": "open",
+        "creator_kind": "human",
+        "creator_session": null,
+        "parent_id": null,
+        "worktree": null,
+        "openspec_change": null,
+        "request_key": null,
+        "revision": 1,
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "plan_id": null,
+        "plan_change": null,
+        "owner_session": null
+      }
+    ]
+  }
+}

@@ -84,6 +84,12 @@ export interface DispatchInput {
    * Kawai's dispatches never carry one (roles alone narrow them).
    */
   worker?: string
+  /**
+   * The session the handoff prefers (fix-round-session-affinity D1, D2),
+   * derived by the thunk inside the dispatch's transaction from the rows read
+   * there; null = none. The system caller only, never part of the key's payload.
+   */
+  preferredSession?: () => string | null
 }
 
 
@@ -127,6 +133,9 @@ export class AssignmentService {
       ownership?: ExecutionOwnership
     }) {}
 
+  /** The task store this service dispatches through: an execution dispatch's Table N reads (fix-round-session-affinity D2). */
+  taskStore(): TaskStore { return this.tasks }
+
   /**
    * Dispatch an instruction under a request key (D3/D4/D7). Validation first,
    * then one transaction: reassignment writes (supersession, cancel-on-stop,
@@ -166,8 +175,8 @@ export class AssignmentService {
     if (owner !== null && caller.kind !== 'system') {
       throw new Error(`The task is owned by a running execution (${owner.executionId}); close the task or stop the execution instead. Nothing was written.`)
     }
-    if (caller.kind !== 'system' && (input.allowedProfiles !== undefined || input.tags !== undefined)) {
-      throw new Error('Only Kawai restricts a dispatch to role profiles or tags it; drop allowedProfiles and tags.')
+    if (caller.kind !== 'system' && (input.allowedProfiles !== undefined || input.tags !== undefined || input.preferredSession !== undefined)) {
+      throw new Error('Only Kawai restricts a dispatch to role profiles, tags it, or names a preferred session; drop allowedProfiles, tags, and preferredSession.')
     }
     const instruction = input.instruction.trim()
     if (!instruction) throw new Error('An assignment instruction is needed')
@@ -217,9 +226,11 @@ export class AssignmentService {
         targetKind: input.target.kind, targetId: input.target.id, role, instruction, creator,
         ...(input.handoff ? { handoff: input.handoff } : {}), ...(workerChoice ? { workerChoice } : {}),
       })
+      // Kawai's execution-origin group handoffs alone carry a preference (D1).
+      const preferred = input.target.kind === 'group' && caller.kind === 'system' && caller.origin?.kind === 'execution' ? input.preferredSession?.() ?? null : null
       const enqueued = this.mail.enqueue({
         teamId: team.teamId, toKind: input.target.kind, toId: input.target.id,
-        ...sender, priority: 'normal', body: instruction, taskId: task.id,
+        ...sender, priority: 'normal', body: instruction, taskId: task.id, ...(preferred ? { preferredSession: preferred } : {}),
         ...(input.allowedProfiles ? { allowedProfiles: input.allowedProfiles } : {}),
         ...(input.tags ? { tags: [...new Set(input.tags)] } : {}), ...(workerChoice ? { workerChoice } : {}),
       })

@@ -316,6 +316,15 @@ export class SessionMailbox {
       ...(options.onRouteDecision ? { onDecision: options.onRouteDecision } : {}),
       // The owner hold's wait reads the mailbox's clock too, so a test can hold it (production: wall clock).
       ...(options.now ? { now: options.now } : {}),
+      // fix-round-session-affinity D3: each fact read fresh at the built-in decision.
+      preference: {
+        current: messageId => store.get(messageId)?.preferredSession ?? null,
+        record: sessionId => {
+          const record = options.getRecord(sessionId)
+          return record ? { archived: record.archivedAt != null, teamId: options.teams.teamOf(sessionId)?.teamId ?? null, groupId: record.groupId ?? null } : null
+        },
+        clear: (messageId, expected, reason) => store.clearPreference(messageId, expected, reason),
+      },
     })
     this.outcomes = new LimitOutcomes(db, {
       store, limits: this.limits, rules: this.rules, homeDir: options.homeDir,
