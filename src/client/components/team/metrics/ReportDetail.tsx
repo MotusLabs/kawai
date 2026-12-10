@@ -1,8 +1,9 @@
 // One process report (team-process-metrics D6): who wrote it for which
 // window and period, its summary, the frozen metric snapshot it was written
-// against (collapsed; Kawai computed it at submission), and its proposals.
+// against (collapsed; Kawai computed it at submission, under the definition
+// version it names: a snapshot keeps its own metrics), and its proposals.
 import { useState } from 'react'
-import { METRIC_DEF_BY_ID } from '@shared/processMetrics'
+import { METRIC_DEF_BY_ID, definitionVersionOf } from '@shared/processMetrics'
 import type { ProcessReport } from '@shared/processReports'
 import type { SendClientMessage } from '@shared/types'
 import { formatValue, insufficientLabel } from './metricFormat'
@@ -26,7 +27,7 @@ export default function ReportDetail({ teamPath, report, sendMessage, connected,
     <div>
       <button type="button" className="text-left text-sm hover:underline" aria-expanded={snapshotOpen} data-testid="report-snapshot-toggle"
         onClick={() => setSnapshotOpen(open => !open)}>
-        {snapshotOpen ? '▾' : '▸'} Snapshot computed by Kawai at {timeLabel(report.snapshot.computedAt)}
+        {snapshotOpen ? '▾' : '▸'} Snapshot computed by Kawai at {timeLabel(report.snapshot.computedAt)} · definition version {definitionVersionOf(report.snapshot)}
       </button>
       {snapshotOpen && <table className="mt-1 text-sm" data-testid="report-snapshot">
         <tbody>{report.snapshot.metrics.map(metric => {
