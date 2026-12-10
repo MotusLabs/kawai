@@ -15,9 +15,10 @@
 // into the range) and park episodes opened before the range. A cohort task
 // created before the usage horizon (retention, or the team's first recorded
 // turn) has its tokens marked partial.
-// Each accepted result's mechanism and every loaded task's canonical stage
-// rows (holds, pauses, assignments, findings: `stages/stageFacts.ts`) load in
-// the same transaction. Pure reads; the family modules compute everything else.
+// Each accepted result's mechanism, every loaded task's canonical stage
+// rows (holds, pauses, assignments, findings: `stages/stageFacts.ts`), and
+// the bottleneck assessment's own population (`stages/populationFacts.ts`,
+// apart from the cohort) load in the same transaction. Pure reads; the family modules compute everything else.
 import { readToolMeasurementStatus } from './toolMeasurementStatus'
 export { readToolMeasurementStatus } from './toolMeasurementStatus'
 import type { ToolMeasurementStatus } from '../../shared/processMetrics'
@@ -30,6 +31,7 @@ import { mapTurnUsage, TURN_USAGE_RETENTION_MS, type TurnUsageRow } from '../cha
 import { acceptanceMechanism, LANDING_OF_RESULT } from './observations/reconcile'
 import { loadPlanFacts, type PlanFacts } from './stages/planFacts'
 import { loadStageRows, type StageRows } from './stages/stageFacts'
+import { loadPopulation, type PopulationFacts } from './stages/populationFacts'
 
 export interface MetricTask {
   id: string
@@ -121,6 +123,8 @@ export interface MetricsInputs {
   stageRows?: StageRows
   /** Plan stall episodes, applied revisions and capabilities over [loadFrom, end) (10.1). */
   planFacts?: PlanFacts
+  /** The bottleneck assessment's own rows as of `end` (rework-loop-metrics D1); no id here enters `tasks`. */
+  population?: PopulationFacts
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -286,6 +290,6 @@ export function loadMetricsInputs(db: Database, teamId: string, loadFrom: number
     return {
       toolInputs,toolMeasurement:readToolMeasurementStatus(db),teamId, loadFrom, end, tasks, statusEvents, results, findings, messages, messageEvents, usage,
       usageHorizon, starts, manifests, limitEvents, providerIds, sessionProfiles, acceptanceMechanisms, stageRows,
-      planFacts: loadPlanFacts(db, teamId, iso(loadFrom), to) }
+      planFacts: loadPlanFacts(db, teamId, iso(loadFrom), to), population: loadPopulation(db, teamId, loadFrom, end) }
   })()
 }
