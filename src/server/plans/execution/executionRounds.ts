@@ -33,6 +33,7 @@ import type { MailboxStore } from '../../team/mailboxStore'
 import type { Database } from 'bun:sqlite'
 import { conflictReads, type ConflictReads } from './conflictProof'
 import { readRoundCi, type CiConflictDeps } from './executionCi'
+import { reviewSessionFor } from './preferredSessionRead'
 
 /** The gh/git surface the pipeline uses; injectable for tests. */
 export interface RoundAdapters {
@@ -242,6 +243,8 @@ async function dispatchReview(deps: RoundDeps, changeRow: { executionId: string;
     requestKey: `exec:${changeRow.executionId}:${changeRow.change}:round:${round.number}:review:${change.generation}`,
     ...(role.length > 0 ? { allowedProfiles: role } : {}),
     tags: authorProfileTags(profilesOfRecords(deps), authors),
+    // Table N (N12–N14), read inside the dispatch transaction (fix-round-session-affinity D2).
+    preferredSession: () => reviewSessionFor({ executions: store, tasks: deps.tasks.store }, { executionId: changeRow.executionId, change: changeRow.change, taskId: change.taskId!, restarted: false }),
   }))
   store.setRoundReview(round.id, outcome.assignment.id)
 }

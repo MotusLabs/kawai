@@ -11,6 +11,9 @@
 // executionAttemptReads.test.ts, repeated here because a shared test helper
 // is outside this change's scope — so a path that went back to the full
 // reader, or to the count, fails here by its statements as well.
+// fix-round-session-affinity (contract r2): a fix or update send also runs
+// Table N's one scalar projection of the attempts' pins (PINS), admitted
+// only in those sends' expectations; over undecodable pins it names nobody.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Database } from 'bun:sqlite'
 import { commitAttemptInsert } from '../plans/execution/attemptSend'
@@ -81,11 +84,19 @@ const NEWEST = 'SELECT id, execution_id, change, number, kind, assignment_id, ma
 const READBACK = 'SELECT * FROM plan_execution_attempts WHERE id = ?'
 /** The payload reads a path may keep: the newest row's manifest, and a row just inserted. */
 const KEPT_PAYLOADS = [NEWEST, READBACK]
+/**
+ * Table N's one scalar projection in a fix or update send (fix-round-session-affinity D2, contract r2):
+ * the attempts through the sending one with their facts and json_valid-guarded revision and task pins,
+ * no payload. Only a fix or update send's expectations admit it, once, after that send's newest-row read.
+ */
+const PINS = "SELECT id, number, assignment_id, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.plan.revision') END AS plan_revision, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.task.revision') END AS task_revision, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.task.id') END AS task_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND number <= ? ORDER BY number"
+/** A fix or update send's allowances: the kept payloads and the pins projection. */
+const SEND_PAYLOADS = [...KEPT_PAYLOADS, PINS]
 
-/** A path's attempt reads are exactly `reads` when given, and none selects a payload beyond `KEPT_PAYLOADS`. */
-function expectReads(statements: string[], reads?: string[]): void {
+/** A path's attempt reads are exactly `reads` when given, and none selects a payload beyond `kept` (`KEPT_PAYLOADS` unless the path sends a fix or update). */
+function expectReads(statements: string[], reads?: string[], kept: string[] = KEPT_PAYLOADS): void {
   if (reads !== undefined) expect(attemptReads(statements)).toEqual(reads)
-  expect(attemptReads(statements, true).filter(sql => !KEPT_PAYLOADS.includes(sql))).toEqual([])
+  expect(attemptReads(statements, true).filter(sql => !kept.includes(sql))).toEqual([])
 }
 
 let wired: ApplyBench
@@ -157,7 +168,7 @@ function aroundInsert(statements: string[]): { before: string[]; insert: string;
 /** A dispatch that minted a row: its kind check and its insert's guard read the facts alone, then the new row's manifest is read back and rendered. */
 function expectMint(statements: string[]): void {
   const { before, insert, after } = aroundInsert(statements)
-  expect({ before, inserted: insert.startsWith('INSERT INTO plan_execution_attempts ('), after }).toEqual({ before: [FACTS, FACTS], inserted: true, after: [READBACK, NEWEST] })
+  expect({ before, inserted: insert.startsWith('INSERT INTO plan_execution_attempts ('), after }).toEqual({ before: [FACTS, FACTS], inserted: true, after: [READBACK, NEWEST, PINS] })
 }
 /**
  * The newest row is attempt `number` of `kind`, stamped under the key of its
@@ -185,6 +196,11 @@ const stored = (id: string): { assignment_id: string | null; number: number; kin
   wired.bench.db.db.prepare('SELECT assignment_id, number, kind FROM plan_execution_attempts WHERE id = ?').get(id) as { assignment_id: string | null; number: number; kind: string }
 /** A task's assignments as `[assignment id, request key]`. */
 const keysOf = (taskId: string): Array<[string, string | null]> => wired.tasks.store.assignmentsOf(taskId).map(entry => [entry.id, entry.requestKey])
+/** The preferred session an assignment's instruction mail stored at enqueue (fix-round-session-affinity D1): read from the column, which no claim has spent yet. */
+const preferenceOf = (assignmentId: string): string | null => {
+  const messageId = wired.bench.assignmentStore.byId(assignmentId)!.messageId!
+  return (wired.bench.db.db.prepare('SELECT preferred_session FROM team_messages WHERE id = ?').get(messageId) as { preferred_session: string | null }).preferred_session
+}
 /** The fix attempt's input: a failed round with no recorded check or finding. */
 const fixInput = (executionId: string) => ({
   executionId, change: 'ui', group: 'middle-devs', failingChecks: [], findingsIds: [],
@@ -251,7 +267,22 @@ describe('the scoped paths read an attempt\'s count, id or kind without a manife
     const stamp = stored(world.fix!.id).assignment_id
     if (stamp === null) throw new Error('the owed fix was not stamped by its dispatch')
     expect(keysOf(world.flight.taskId)).toContainEqual([stamp, `exec:${world.executionId}:ui:attempt:${world.fix!.number}:${generation}`])
-    expectReads(dispatched.statements, [NEWEST, NEWEST])
+    expectReads(dispatched.statements, [NEWEST, NEWEST, PINS], SEND_PAYLOADS)
+    // The implement row's pins do not decode, so Table N names nobody; the dispatch, key and stamp went out as before.
+    expect(preferenceOf(stamp)).toBeNull()
+  })
+
+  test('the control with readable pins: the same owed fix names the failed result\'s author, with the same single projection', async () => {
+    const world = await failedRound(true)
+    const tap = new TappedStore(wired.bench.db.db)
+    const dispatched = await tap.run(store => dispatchOwedAttempt(deps(store), { executionId: world.executionId, change: 'ui', group: 'middle-devs' }))
+    const stamp = stored(world.fix!.id).assignment_id
+    if (stamp === null) throw new Error('the owed fix was not stamped by its dispatch')
+    expectReads(dispatched.statements, [NEWEST, NEWEST, PINS], SEND_PAYLOADS)
+    const round = wired.executions.round(world.roundId)!
+    const author = wired.tasks.store.results.get(round.resultId)!.submittedBy
+    expect(author.kind).toBe('agent')
+    expect(preferenceOf(stamp)).toBe(author.sessionId)
   })
 
   test('a result is recorded against the newest attempt with every stored manifest undecodable: the round names that attempt, and its kind from the facts makes it a fix round', async () => {
@@ -319,7 +350,7 @@ describe('the scoped paths read an attempt\'s count, id or kind without a manife
     expect(wired.executions.round(roundId)).toMatchObject({ outcome: 'superseded' })
     expect(wired.executions.change(world.executionId, 'ui')).toMatchObject({ state: 'implementing' })
     // Both newest-id guards, the new row's read-back, and the newest row read to send it: the first three from the facts alone.
-    expectReads(answered.statements, [FACTS, FACTS, FACTS, READBACK, NEWEST, NEWEST])
+    expectReads(answered.statements, [FACTS, FACTS, FACTS, READBACK, NEWEST, NEWEST, PINS], SEND_PAYLOADS)
   })
 })
 
@@ -349,7 +380,7 @@ describe('a fix or update mint checks the newest kind before it opens a manifest
     expect(before).toEqual([SUMMARY, FACTS, FACTS])
     expect(insert.startsWith('INSERT INTO plan_execution_attempts (')).toBe(true)
     // After the insert the new row's manifest alone: read back by its id, then as the newest row its send renders; the second pass reads the summary, the facts, and that row again for the re-gate.
-    expect(after).toEqual([READBACK, NEWEST, SUMMARY, FACTS, NEWEST])
+    expect(after).toEqual([READBACK, NEWEST, PINS, SUMMARY, FACTS, NEWEST])
   })
 
   test('across the kinds: a fix is minted over an update row and an update over a fix row, neither stored manifest decodable — before each insert the facts alone are read, after it the new row\'s manifest alone, and each row goes out stamped under the key of its own number', async () => {
@@ -373,7 +404,7 @@ describe('a fix or update mint checks the newest kind before it opens a manifest
     const fixWorld = await failedRound(true)
     poison(fixWorld.executionId, true)
     const fixAgain = await tap.run(store => dispatchFixAttempt(deps(store), fixInput(fixWorld.executionId)))
-    expectReads(fixAgain.statements, [FACTS, NEWEST, NEWEST])
+    expectReads(fixAgain.statements, [FACTS, NEWEST, NEWEST, PINS], SEND_PAYLOADS)
     expect(rowsOf(fixWorld.executionId)).toBe(2)
     expect(expectStampedRow(fixWorld, 'fix', 2, fixWorld.roundId)).toMatchObject({ id: fixWorld.fix!.id, manifestHash: fixWorld.fix!.manifestHash })
     // An update alike: the row the production update dispatch minted is the newest row, and a second ask for the same round reuses it.
@@ -381,6 +412,7 @@ describe('a fix or update mint checks the newest kind before it opens a manifest
     await tap.run(store => dispatchUpdateAttempt(deps(store), updateInput(updateWorld.executionId, updateWorld.roundId)))
     poison(updateWorld.executionId, true)
     const updateAgain = await tap.run(store => dispatchUpdateAttempt(deps(store), updateInput(updateWorld.executionId, updateWorld.roundId)))
+    // The first ask sent it, so this send replays its key: the dispatch writes nothing and Table N is not read.
     expectReads(updateAgain.statements, [FACTS, NEWEST, NEWEST])
     expect(rowsOf(updateWorld.executionId)).toBe(2)
     expectStampedRow(updateWorld, 'update', 2, updateWorld.roundId)
@@ -390,7 +422,7 @@ describe('a fix or update mint checks the newest kind before it opens a manifest
     wired.executions.decideRound(second, 'fail', {})
     poison(later.executionId, true)
     const own = await tap.run(store => dispatchFixAttempt(deps(store), fixInput(later.executionId)))
-    expectReads(own.statements, [FACTS, NEWEST, FACTS, READBACK, NEWEST])
+    expectReads(own.statements, [FACTS, NEWEST, FACTS, READBACK, NEWEST, PINS], SEND_PAYLOADS)
     expectStampedRow(later, 'fix', 3, second)
   })
 })
@@ -421,6 +453,6 @@ describe('the executor\'s tick over undecodable manifests (A1, A2, V1)', () => {
     expect(keysOf(world.flight.taskId)).toContainEqual([stamp, `exec:${world.executionId}:ui:attempt:${world.fix!.number}:${generation}`])
     expect(wired.planFor().dispatches).toEqual([])
     // Two passes, the second planning again over the sent fix: each reads the snapshot's summary; the re-gate pass takes the newest fix row's kind from the facts and its answers from its own manifest; the dispatch reads that row twice more.
-    expectReads(tick.statements, [SUMMARY, FACTS, NEWEST, NEWEST, NEWEST, SUMMARY, FACTS, NEWEST])
+    expectReads(tick.statements, [SUMMARY, FACTS, NEWEST, NEWEST, NEWEST, PINS, SUMMARY, FACTS, NEWEST], SEND_PAYLOADS)
   })
 })

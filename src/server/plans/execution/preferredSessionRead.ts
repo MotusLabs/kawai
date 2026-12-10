@@ -8,40 +8,43 @@
 import { ExecutionRevisionStore } from '../revisionControl/executionRevisionStore'
 import { PauseStore } from '../revisionControl/pauseStore'
 import { forwardEnd } from '../../team/forwardChain'
-import type { MailboxStore } from '../../team/mailboxStore'
 import type { TaskStore } from '../../team/taskStore'
 import type { TeamTaskAssignment } from '../../../shared/teamTasks'
+import { attemptPins } from './attemptPins'
 import { attemptStatus } from './attemptStatus'
 import type { ExecutionStore } from './executionStore'
 import { fixPreferredSession, reviewPreferredSession, type NAssignment } from './preferredSession'
 
 /** The stores the reads go through, all on the dispatch's one handle. */
 export interface PreferenceReads {
-  executions: Pick<ExecutionStore, 'db' | 'execution' | 'attempts' | 'rounds'>
-  tasks: Pick<TaskStore, 'assignmentsOf' | 'results' | 'revisionRequestKey'>
-  mail: Pick<MailboxStore, 'get'>
+  executions: Pick<ExecutionStore, 'db' | 'execution' | 'rounds'>
+  /** The task store; its mailbox follows forwards (without one no holder is read, so nobody is named). */
+  tasks: Pick<TaskStore, 'assignmentsOf' | 'results' | 'revisionRequestKey' | 'mail'>
 }
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** The holder at the end of an assignment's forward chain; null when unsent or unclaimed. */
 function holderOf(reads: PreferenceReads, assignment: TeamTaskAssignment): string | null {
-  return assignment.messageId === null ? null : forwardEnd(reads.mail, reads.executions.db, assignment.messageId)?.claimedBy ?? null
+  const mail = reads.tasks.mail
+  return assignment.messageId === null || mail === undefined ? null : forwardEnd(mail, reads.executions.db, assignment.messageId)?.claimedBy ?? null
 }
 
-/** Table N for a fix or update attempt `attemptId` of the change (N2–N10). */
-export function fixSessionFor(reads: PreferenceReads, input: { executionId: string; change: string; taskId: string; attemptId: string; kind: 'fix' | 'update'; reassigned: boolean }): string | null {
+/** Table N for a fix or update attempt `attemptId` (number `attemptNumber`) of the change (N2–N10); null when its pins are unreadable. */
+export function fixSessionFor(reads: PreferenceReads, input: { executionId: string; change: string; taskId: string; attemptId: string; attemptNumber: number; kind: 'fix' | 'update'; reassigned: boolean }): string | null {
   const execution = reads.executions.execution(input.executionId)
   if (execution === null) return null
+  const pinned = attemptPins(reads.executions.db, { ...input, throughNumber: input.attemptNumber })
+  if (pinned === null) return null
+  const { rounds } = pinned
   const assignments = reads.tasks.assignmentsOf(input.taskId)
-  const rounds = reads.executions.rounds(input.executionId, input.change)
-  const attempts = reads.executions.attempts(input.executionId, input.change).map(row => {
-    const sendKey = new RegExp(`^exec:${escape(input.executionId)}:${escape(input.change)}:attempt:${row.number}:\\d+$`)
+  const sendKey = (number: number) => new RegExp(`^exec:${escape(input.executionId)}:${escape(input.change)}:attempt:${number}:\\d+$`)
+  const attempts = pinned.attempts.map(row => {
     const stamped = row.assignmentId === null ? undefined : assignments.find(entry => entry.id === row.assignmentId)
-    const sent = stamped ?? assignments.find(entry => sendKey.test(entry.requestKey))
+    const sent = stamped ?? assignments.find(entry => sendKey(row.number).test(entry.requestKey))
     return {
       id: row.id, number: row.number, status: attemptStatus(row, assignments, rounds),
-      planRevision: row.manifest.plan.revision, taskRevision: row.manifest.task.revision, requestKey: sent?.requestKey ?? null,
+      planRevision: row.planRevision, taskRevision: row.taskRevision, requestKey: sent?.requestKey ?? null,
     }
   })
   const answeredBy = new Map<string, string | null>()

@@ -1,0 +1,60 @@
+// The one scalar projection Table N reads in a fix or update send
+// (fix-round-session-affinity D2, contract r2's attempt-read decision): each
+// attempt of the change numbered up to the sending attempt, with its facts
+// and the plan revision, task revision, and task id its manifest pins, each
+// pin extracted under a json_valid guard so a malformed payload reads as
+// null. No manifest payload is selected and no row is decoded. The change's
+// current incarnation is applied here (changeIncarnation.ts's rule, on the
+// task id pin), and its rounds are matched against these rows rather than
+// through the full readers. Any pin Table N would need that is missing or
+// not an integer makes the whole read unusable: the caller names nobody.
+import type { Database } from 'bun:sqlite'
+import { mapRound, type RoundRow } from './executionRows'
+
+/** One attempt's facts and pins. */
+export interface AttemptPins {
+  id: string
+  executionId: string
+  change: string
+  number: number
+  assignmentId: string | null
+  planRevision: number
+  taskRevision: number
+}
+
+/** The exact projection: named here so the attempt-read tests admit this statement alone. */
+export const ATTEMPT_PINS_SQL = `SELECT id, number, assignment_id, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.plan.revision') END AS plan_revision, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.task.revision') END AS task_revision, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.task.id') END AS task_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND number <= ? ORDER BY number`
+
+const integer = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value)
+
+/**
+ * The current incarnation's attempts through attempt `throughNumber`, oldest
+ * first, and the rounds answering them; null when a row's pins are
+ * unreadable (a skipped row could make a later revision look first) or the
+ * sending attempt is not among them.
+ */
+export function attemptPins(db: Database, input: { executionId: string; change: string; taskId: string; attemptId: string; throughNumber: number }): { attempts: AttemptPins[]; rounds: RoundRow[] } | null {
+  const retired = new Set((db.prepare("SELECT task_id FROM plan_execution_publication_changes WHERE execution_id = ? AND change = ? AND class = 'removed' AND task_id IS NOT NULL")
+    .all(input.executionId, input.change) as Array<{ task_id: string }>).map(row => row.task_id))
+  const rows = db.prepare(ATTEMPT_PINS_SQL).all(input.executionId, input.change, input.throughNumber) as Array<Record<string, unknown>>
+  const attempts: AttemptPins[] = []
+  const excluded = new Set<string>()
+  for (const row of rows) {
+    if (!integer(row.plan_revision) || !integer(row.task_revision)) return null
+    // Valid revision pins mean a valid manifest: a missing task id is one with no task, current as before.
+    const taskId = typeof row.task_id === 'string' ? row.task_id : null
+    if (taskId !== null && taskId !== input.taskId && retired.has(taskId)) {
+      excluded.add(String(row.id))
+      continue
+    }
+    attempts.push({
+      id: String(row.id), executionId: input.executionId, change: input.change, number: Number(row.number),
+      assignmentId: typeof row.assignment_id === 'string' ? row.assignment_id : null,
+      planRevision: row.plan_revision, taskRevision: row.task_revision,
+    })
+  }
+  if (attempts.at(-1)?.id !== input.attemptId) return null
+  const rounds = (db.prepare('SELECT * FROM plan_execution_rounds WHERE execution_id = ? AND change = ? ORDER BY number').all(input.executionId, input.change) as Array<Record<string, unknown>>)
+    .map(mapRound).filter(round => !excluded.has(round.attemptId))
+  return { attempts, rounds }
+}

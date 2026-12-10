@@ -292,9 +292,13 @@ function fixSend(deps: DispatchDeps, caller: SystemCaller, input: FixAttemptInpu
   })
   const { taskId } = context.change
   return context.round === null
-    ? deps.assignments.dispatchWithin(caller, { taskId, target: { kind: 'group', id: context.group }, instruction, requestKey: context.requestKey, ...context.profiles }).assignment.id
+    ? deps.assignments.dispatchWithin(caller, {
+      taskId, target: { kind: 'group', id: context.group }, instruction, requestKey: context.requestKey, ...context.profiles,
+      preferredSession: () => context.preferred('fix'),
+    }).assignment.id
     : fixHandoffWithin({ assignments: deps.assignments, store: deps.tasks.store }, caller, taskId, {
       resultId: context.round.resultId, group: context.group, instructions: instruction, requestKey: context.requestKey, ...context.profiles,
+      preferredSession: () => context.preferred('fix'),
     }).id
 }
 
@@ -332,6 +336,7 @@ function updateSend(deps: DispatchDeps, executionId: string, resultId: string): 
   const caller = kawaiCaller(deps.team, executionId)
   return context => fixHandoffWithin({ assignments: deps.assignments, store: deps.tasks.store }, caller, context.change.taskId, {
     resultId, group: context.group, requestKey: context.requestKey, ...context.profiles,
+    preferredSession: () => context.preferred('update'),
     instructions: updateInstruction(context.attempt.manifest.update ?? { base: '', files: [] }, { revision: context.execution.revision, manifestHash: context.attempt.manifestHash }),
   }).id
 }

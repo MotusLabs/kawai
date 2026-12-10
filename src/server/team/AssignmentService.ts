@@ -133,6 +133,9 @@ export class AssignmentService {
       ownership?: ExecutionOwnership
     }) {}
 
+  /** The task store this service dispatches through: an execution dispatch's Table N reads (fix-round-session-affinity D2). */
+  taskStore(): TaskStore { return this.tasks }
+
   /**
    * Dispatch an instruction under a request key (D3/D4/D7). Validation first,
    * then one transaction: reassignment writes (supersession, cancel-on-stop,
