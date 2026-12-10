@@ -18,7 +18,10 @@
 // Each accepted result's mechanism, every loaded task's canonical stage
 // rows (holds, pauses, assignments, findings: `stages/stageFacts.ts`), and
 // the bottleneck assessment's own population (`stages/populationFacts.ts`,
-// apart from the cohort) load in the same transaction. Pure reads; the family modules compute everything else.
+// apart from the cohort), and the loop metrics' ledger rows (each result's
+// successor link and task revision, each submission's ledger columns, and
+// every structured submission's items; rework-loop-metrics D5/D6) load in the
+// same transaction. Pure reads; the family modules compute everything else.
 import { readToolMeasurementStatus } from './toolMeasurementStatus'
 export { readToolMeasurementStatus } from './toolMeasurementStatus'
 import type { ToolMeasurementStatus } from '../../shared/processMetrics'
@@ -56,6 +59,10 @@ export interface MetricResult {
   acceptedAt: string | null
   /** Who recorded the acceptance (`human`, `agent`, `system`); null when not accepted. */
   acceptedByKind?: string | null
+  /** The result this one replaces (rework-loop-metrics D5/D6); null before links were recorded. */
+  supersedesResultId?: string | null
+  /** The task revision it was submitted under (D6's `replacedAfter`). */
+  taskRevision?: number
 }
 
 export interface MetricFinding {
@@ -66,6 +73,20 @@ export interface MetricFinding {
   authorKind: string
   authorSession: string
   createdAt: string
+  /** Findings-ledger columns (review-findings-ledger D3), read by the loop metrics (rework-loop-metrics D5). */
+  structured?: boolean
+  counted?: boolean
+  ledgerSeq?: number | null
+}
+
+/** One item of a structured submission, as the loop metrics read it (D5). */
+export interface MetricFindingItem {
+  submissionId: string
+  findingId: string
+  itemKind: 'finding' | 'disposition'
+  class: string | null
+  disposition: string | null
+  clauseId: string | null
 }
 
 export interface MetricMessage {
@@ -125,6 +146,8 @@ export interface MetricsInputs {
   planFacts?: PlanFacts
   /** The bottleneck assessment's own rows as of `end` (rework-loop-metrics D1); no id here enters `tasks`. */
   population?: PopulationFacts
+  /** Each structured submission's items, in position order (rework-loop-metrics D5). */
+  findingItems?: Map<string, MetricFindingItem[]>
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -155,11 +178,18 @@ const mapStatus = (row: Record<string, unknown>): MetricStatusEvent => ({
 const mapResult = (row: Record<string, unknown>): MetricResult => ({
   id: String(row.id), taskId: String(row.task_id), submitterKind: String(row.submitted_by_kind),
   submitterSession: String(row.submitted_by_session), createdAt: String(row.created_at), acceptedAt: text(row.accepted_at),
-  acceptedByKind: text(row.accepted_by_kind),
+  acceptedByKind: text(row.accepted_by_kind), supersedesResultId: text(row.supersedes_result_id), taskRevision: Number(row.task_revision),
 })
 const mapFinding = (row: Record<string, unknown>): MetricFinding => ({
   id: String(row.id), taskId: String(row.task_id), resultId: String(row.result_id), verdict: String(row.verdict),
   authorKind: String(row.author_kind), authorSession: String(row.author_session), createdAt: String(row.created_at),
+  structured: Number(row.structured ?? 0) === 1, counted: Number(row.counted ?? 0) === 1,
+  ledgerSeq: row.ledger_seq === null || row.ledger_seq === undefined ? null : Number(row.ledger_seq),
+})
+const mapItem = (row: Record<string, unknown>): MetricFindingItem => ({
+  submissionId: String(row.submission_id), findingId: String(row.finding_id),
+  itemKind: row.item_kind === 'disposition' ? 'disposition' : 'finding',
+  class: text(row.class), disposition: text(row.disposition), clauseId: text(row.clause_id),
 })
 const mapMessage = (row: Record<string, unknown>): MetricMessage => ({
   id: String(row.id), threadId: String(row.thread_id), fromKind: String(row.from_kind), fromGroup: text(row.from_group), fromSession: text(row.from_session),
@@ -219,6 +249,14 @@ export function loadMetricsInputs(db: Database, teamId: string, loadFrom: number
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
     const findings = byIds(db, p => `SELECT * FROM team_task_findings WHERE task_id IN (${p})`, taskIds, mapFinding)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    // The structured submissions' items (rework-loop-metrics D5): append-only, read whole, like their submissions.
+    const findingItems = new Map<string, MetricFindingItem[]>()
+    for (const item of byIds(db, p => `SELECT submission_id, finding_id, item_kind, class, disposition, clause_id
+      FROM team_task_finding_items WHERE task_id IN (${p}) ORDER BY submission_id, position`, taskIds, mapItem)) {
+      const list = findingItems.get(item.submissionId)
+      if (list) list.push(item)
+      else findingItems.set(item.submissionId, [item])
+    }
     const doneIds = firstDone.map(row => row.task_id)
     for (const message of byIds(db, p => `SELECT * FROM team_messages WHERE team_id = ? AND task_id IN (${p})`, doneIds, mapMessage, [teamId])) {
       messages.set(message.id, message)
@@ -289,7 +327,7 @@ export function loadMetricsInputs(db: Database, teamId: string, loadFrom: number
 
     return {
       toolInputs,toolMeasurement:readToolMeasurementStatus(db),teamId, loadFrom, end, tasks, statusEvents, results, findings, messages, messageEvents, usage,
-      usageHorizon, starts, manifests, limitEvents, providerIds, sessionProfiles, acceptanceMechanisms, stageRows,
+      usageHorizon, starts, manifests, limitEvents, providerIds, sessionProfiles, acceptanceMechanisms, stageRows, findingItems,
       planFacts: loadPlanFacts(db, teamId, iso(loadFrom), to), population: loadPopulation(db, teamId, loadFrom, end) }
   })()
 }

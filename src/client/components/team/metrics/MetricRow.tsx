@@ -9,6 +9,7 @@ import { baselineLabel, formatDelta, formatValue, insufficientLabel } from './me
 const BREAKDOWN_LABELS: Record<MetricBreakdown, string> = {
   senderGroup: 'By sender group', frictionKind: 'By friction kind', profile: 'By profile', groupProfile: 'By group · profile', tool:'By tool', toolClass:'By tool · failure class',
   acceptanceMechanism: 'By acceptance mechanism', stageCause: 'By primary cause (Table P)', closeStatus: 'By close status',
+  replacedAfter: 'Unreviewed, by replacement cause',
 }
 
 function Rows({ title, rows, metric, testId }: { title: string; rows: MetricRowData[]; metric: MetricValue; testId: string }) {
@@ -45,6 +46,7 @@ export default function MetricRow({ metric, guard, expanded, onToggleDrill, onOp
     metric.approximate ? 'approximate (backfilled done times)' : null,
     metric.partial ? def.family==='tools'?'partial or unrecorded tool history':'partial (history predates usage records)' : null,
     metric.notSliceable ? 'not sliceable by this slice' : null,
+    metric.uncited ? `${metric.uncited} uncited (no contract clause)` : null,
   ].filter((marker): marker is string => marker !== null)
   const drillCount = metric.drill.tasks.length + metric.drill.messages.length
   return <li className="border-t border-border py-2" data-testid="metric-row" data-metric-id={metric.id}>
