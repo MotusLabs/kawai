@@ -70,6 +70,17 @@ test('B14: accepted and reopened before the end, re-accepted after it: the reope
   w.close()
 })
 
+test('an acceptance that changes no status ends no span: the task stays in P with its span to the end', () => {
+  const w = new ReworkWorld()
+  const t = w.task('01:00')
+  const r = w.result(t.id, '02:00')
+  w.at('03:00', () => w.tasks.results.markAccepted(r.id, human, iso('03:00')))
+  expect(w.tasks.results.get(r.id)!.acceptedAt).toBe(iso('03:00'))
+  expect(w.tasks.statusEvents(t.id)).toEqual([])
+  expect(population(w, '1d', '12:00').tasks).toEqual([{ id: t.id, active: true, spans: [[iso('01:00'), iso('12:00')]] }])
+  w.close()
+})
+
 /** A task created at `created` and closed at `closed` before status events existed: the real migration writes its synthetic row. */
 function backfilled(w: ReworkWorld, created: number, closed: number) {
   const t = w.task(created)
