@@ -111,6 +111,7 @@ test('N6/P2: an archived writer is named, stays archived, and the group routes t
   expect(mail.preferenceLines(world.taskId)).toEqual(['preferred session dev not used for fix: archived'])
 })
 
+// @covers: plan-execution › The preference changes no release and has one journaled outcome › A context-exhausted writer is not preferred
 test('N6/P4: a context-exhausted writer is named and not preferred: the fix goes to the group\'s ordinary pick', async () => {
   const world = await failedRound('ci', { contextExhausted: EXHAUSTED })
   const fix = await tickFix(world)
