@@ -45,11 +45,53 @@ async function readViewport(page: Page) {
   }))
 }
 
-async function expectAndroidOptIn(page: Page, layoutWidth: number) {
+// `moment` names the read in a failure message, so a row that loads the page
+// at more than one width, or loads it again, says which read failed.
+async function expectAndroidOptIn(page: Page, layoutWidth: number, moment: string) {
   const viewport = await readViewport(page)
-  expect(viewport.layoutWidth, 'layout width at load').toBe(layoutWidth)
-  expect(viewport.content, 'viewport meta content').toBe(ANDROID)
-  expect(viewport.classes, 'root element classes').not.toContain('ios')
+  expect(viewport.layoutWidth, `layout width ${moment}`).toBe(layoutWidth)
+  expect(viewport.content, `viewport meta content ${moment}`).toBe(ANDROID)
+  expect(viewport.classes, `root element classes ${moment}`).not.toContain('ios')
+}
+
+// What the page held at the app's first commit: `seen` once a node was put
+// into #root, and the viewport meta content read at that call.
+type FirstCommit = { seen: boolean; content: string | null }
+
+// The viewport meta as it is when the app first mounts, not as Playwright
+// finds it after the load event: a write deferred to an effect, a timer or a
+// frame callback can be in place by then. Installed before any page script,
+// this watches the two calls React makes to put a node into a root container
+// (appendChild and insertBefore) and, the first time one of them targets
+// #root, reads the meta inside the call itself. A first commit that goes
+// another way is never seen, so the row fails instead of passing.
+async function watchFirstCommit(page: Page) {
+  await page.addInitScript(() => {
+    const state = window as unknown as { firstCommit: FirstCommit }
+    state.firstCommit = { seen: false, content: null }
+    const read = (parent: unknown) => {
+      if (state.firstCommit.seen || !(parent instanceof Element) || parent.id !== 'root') return
+      state.firstCommit = {
+        seen: true,
+        content: document.querySelector('meta[name="viewport"]')?.getAttribute('content') ?? null,
+      }
+    }
+    const prototype = Node.prototype as unknown as Record<
+      string,
+      (this: Node, ...args: unknown[]) => unknown
+    >
+    for (const name of ['appendChild', 'insertBefore']) {
+      const insert = prototype[name]
+      prototype[name] = function (this: Node, ...args: unknown[]) {
+        read(this)
+        return insert.call(this, ...args)
+      }
+    }
+  })
+}
+
+async function readFirstCommit(page: Page) {
+  return page.evaluate(() => (window as unknown as { firstCommit: FirstCommit }).firstCommit)
 }
 
 async function expectMetaUntouched(page: Page) {
@@ -110,16 +152,37 @@ test.describe('an Android user agent', () => {
     for (const width of [412, 800]) {
       await page.setViewportSize({ width, height: 915 })
       await page.goto('/')
-      await expectAndroidOptIn(page, width)
+      await expectAndroidOptIn(page, width, `at ${width} px, loaded`)
     }
   })
 
   // @covers: mobile-viewport › The layout follows the Android soft keyboard › Android opts in
-  test('M3: the token is still there once after a reload', async ({ page }) => {
-    await page.goto('/')
-    await expectAndroidOptIn(page, 412)
-    await page.reload()
-    await expectAndroidOptIn(page, 412)
+  test('M2: the viewport meta carries the token when the app first mounts, at 412 px and at 800 px', async ({
+    page,
+  }) => {
+    await watchFirstCommit(page)
+    for (const width of [412, 800]) {
+      await page.setViewportSize({ width, height: 915 })
+      await page.goto('/')
+      // #root holds an element only once the app has committed.
+      await page.locator('#root > *').first().waitFor({ state: 'attached' })
+      expect(await readFirstCommit(page), `the app's first commit at ${width} px`).toEqual({
+        seen: true,
+        content: ANDROID,
+      })
+      await expectAndroidOptIn(page, width, `at ${width} px, loaded`)
+    }
+  })
+
+  // @covers: mobile-viewport › The layout follows the Android soft keyboard › Android opts in
+  test('M3: the token is still there once after a reload, at 412 px and at 800 px', async ({ page }) => {
+    for (const width of [412, 800]) {
+      await page.setViewportSize({ width, height: 915 })
+      await page.goto('/')
+      await expectAndroidOptIn(page, width, `at ${width} px, loaded`)
+      await page.reload()
+      await expectAndroidOptIn(page, width, `at ${width} px, reloaded`)
+    }
   })
 })
 
