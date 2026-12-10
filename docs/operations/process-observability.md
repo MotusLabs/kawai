@@ -194,7 +194,8 @@ interrupts a chat, dispatches mail, or edits a file.
   revisions after an execution's start. Plan fact sources the build lacks are
   reported `absent` (`planCapabilities`), never zero.
 - Bottleneck rules read the window's stage time; an insufficient sample says
-  so.
+  so. See "Bottleneck entries and loop metrics" below for the population they
+  read.
 - Advice decisions: the human accepts, rejects or defers one assessment
   version of an incident recommendation and may link an intervention. A newer
   version marks earlier decisions superseded; accepting dispatches and edits
@@ -213,6 +214,55 @@ interrupts a chat, dispatches mail, or edits a file.
 - Retention: the workflow settings may lengthen detail and usage retention
   for a team; pruning keeps those rows. Per-turn usage rows in
   `chat_turn_usage` keep their fixed 90 days.
+
+### Bottleneck entries and loop metrics
+
+Rework-loop-metrics (metric definition version 3) changes what the bottleneck
+entries read and adds four loop metrics. Stage metrics, the daily digest's
+code and change detection, and the Prometheus export are unchanged, and no
+table or column is added.
+
+- Population: the entries read every task open at some point in the window,
+  from append-only rows dated before its end, so a past window reads the same
+  whenever it is read. The stage metrics keep their own cohort, which misses
+  tasks open then and closed now; widening it would change past stage values.
+  Tasks closed before status changes were recorded, and assignments whose
+  mail history has a gap, are counted as unplaced instead of guessed.
+- Activity: a task is active in the window when it has a status change, an
+  assignment created, its instruction claimed or delivered, a result, a
+  finding, or a turn end; otherwise it is idle. A plan pause target's
+  `withdrawn` flag is fixed when the pause is placed, so it is read as
+  placement evidence. Agent hours need running evidence (a delivery): a claim
+  alone makes a task active with no running time.
+- Entries: the four earlier rules read active tasks only. `rework` fires
+  when fix time is at least half of fix and execution time (`form:
+  execution`), or of all agent time when fewer than 10 tasks ran execution
+  and at least 10 ran fixes (`form: all-agent-time`). `idle-backlog` appears
+  only when the window has idle tasks and gives their count, hours, share,
+  and median age; it is never marked insufficient. The digest stores changed
+  entries whole; a change in count, age, share, or form alone leaves its hash
+  equal.
+- Loop metrics (Quality): `repeat_finding_share` is the share of blocking
+  review items that cite a contract clause an earlier reviewed result of the
+  same task was already failed on; its sample is tasks, not items. Items with
+  no contract clause (tasks without a contract) are shown as uncited and
+  never count. `writer_sessions_per_reviewed_task` and
+  `reviewer_sessions_per_reviewed_task` count distinct sessions per reviewed
+  task, a human as one. `unreviewed_result_share` is the share of results
+  replaced before any counted review; its cause is `task-revision` when the
+  replacement was submitted under a newer task revision, else `unknown`.
+  Result checks hold no failed verdict, so they never name a cause.
+- Limits: only structured reviews the findings ledger counted are read (text
+  verdicts and uncounted plan reviews are not); a review replaced after the
+  window still counts in that window. Writer sessions come from results,
+  so a session that worked without submitting one is invisible. Per-turn
+  usage behind turn-end activity keeps 90 days, so older windows can show
+  more idle tasks than they had.
+- Proposals: a process report proposal may not name a loop metric as an
+  expected effect yet; it is refused and nothing is written. The metrics stay
+  readable in the Metrics tab, `team_metrics`, `team_metrics_drill`, and
+  report snapshots. A report frozen before version 3 shows its own metrics
+  and version, without the loop metrics.
 
 ## Optional Prometheus endpoint
 
