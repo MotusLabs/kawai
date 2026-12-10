@@ -72,3 +72,23 @@ test('a session that submitted after a past window ended is not counted in that 
   expect(both(w, END)).toEqual({ writers: [2, 1], reviewers: [2, 1], tasks: [task.id] })
   w.close()
 })
+
+// @covers: team-process-metrics › Loop metrics read counted reviews as of the window's end › A review replaced after the window still counts in it
+test('a receding clock: Q1 replaced by Q2 dated after the end, Q2 replaced by Q3 dated before it, leaves Q1 and Q3 effective (review F2)', async () => {
+  const w = await LedgerWorld.create()
+  const task = w.task(END - 20 * HOUR)
+  const x = await w.result(task.id, END - 10 * HOUR, 'dev-a')
+  // Written in this order through the real findings path; only the fixture clock moves back for Q3.
+  const q1 = await w.review(task.id, x.id, END - 4 * HOUR, [{ level: 'P1', clause: 'A1' }], { session: 'rev-1' })
+  // A replacement on the same result restates its findings.
+  const q2 = await w.review(task.id, x.id, END + HOUR, [{ level: 'P1', clause: 'A1' }], { session: 'rev-2' })
+  const q3 = await w.review(task.id, x.id, END - 3 * HOUR, [{ level: 'P1', clause: 'A1' }], { session: 'qa-1', kind: 'qa' })
+  const links = w.db.db.prepare('SELECT id, replaced_by, counted FROM team_task_findings WHERE id IN (?, ?, ?) ORDER BY ledger_seq').all(q1.id, q2.id, q3.id)
+  expect(links).toEqual([{ id: q1.id, replaced_by: q2.id, counted: 1 }, { id: q2.id, replaced_by: q3.id, counted: 1 }, { id: q3.id, replaced_by: null, counted: 1 }])
+  // The metrics load carries each submission's recorded replacement.
+  expect(w.read('1d', END).inputs.findings.map(f => [f.id, f.replacedBy])).toEqual([[q1.id, q2.id], [q3.id, null], [q2.id, q3.id]])
+  expect(both(w)).toEqual({ writers: [1, 1], reviewers: [2, 1], tasks: [task.id] })
+  // Control: at an end after Q2's time, Q1 is replaced before it and only Q3 is effective.
+  expect(both(w, END + 2 * HOUR).reviewers).toEqual([1, 1])
+  w.close()
+})

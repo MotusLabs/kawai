@@ -6,7 +6,10 @@
 // reviews, task revisions, and tasks without a contract. For each history:
 // the repeat share's numerator never exceeds its denominator; a task none of
 // whose reviewed results has a proven-earlier reviewed result contributes
-// nothing to it; the repeat-citation order never contradicts a stored link;
+// nothing to it; the session counts equal an independent SQL reading of the
+// ledger (effective = counted, recorded before the end, and its `replaced_by`
+// row not recorded before it), with review clocks that sometimes recede
+// between writes; the repeat-citation order never contradicts a stored link;
 // both shares are attributed to `taskOwner`; and appending results, counted
 // submissions and replacements, revisions, and settled checks dated at or
 // after the end leaves all four loop metrics of the window unchanged, whole
@@ -14,7 +17,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { isBlocking } from '../../shared/reviewFindings'
 import type { MetricSlice, MetricValue, MetricWindow } from '../../shared/processMetrics'
-import { countedByTask, effectiveAt, loopObservations, provenEarlier } from '../metrics/loopMetrics'
+import { loopObservations, provenEarlier } from '../metrics/loopMetrics'
 import { metricsContext, taskOwner } from '../metrics/metricsContext'
 import { mulberry32 } from './helpers/digestHarness'
 import { propertyCases } from './helpers/propertyCases'
@@ -61,9 +64,12 @@ async function history(w: LedgerWorld, seed: number): Promise<Rng> {
       if (rng() < 0.15) w.revise(task.id, t)
       const result = await w.result(task.id, t, pick(rng, WRITERS), rng() < 0.3 ? uuidStarting(pick(rng, ['1', '5', '9']), ++forced) : undefined)
       step()
-      for (let r = 0, reviews = rng() < 0.2 ? 0 : 1 + Math.floor(rng() * 2); r < reviews && t < END - HOUR; r++) {
-        if (rng() < 0.1) await w.textReview(task.id, result.id, t, rng() < 0.5 ? 'pass' : 'fail')
-        else await randomReview(w, rng, task.id, result.id, t)
+      const resultAt = t
+      for (let r = 0, reviews = rng() < 0.2 ? 0 : 1 + Math.floor(rng() * 3); r < reviews && t < END - HOUR; r++) {
+        // Some reviews are dated earlier than the one written before them (a receding clock), never before their result.
+        const when = r > 0 && rng() < 0.25 ? Math.max(resultAt, t - Math.floor(1 + rng() * 3) * HOUR) : t
+        if (rng() < 0.1) await w.textReview(task.id, result.id, when, rng() < 0.5 ? 'pass' : 'fail')
+        else await randomReview(w, rng, task.id, result.id, when)
         step()
       }
     }
@@ -94,12 +100,20 @@ async function appendAfter(w: LedgerWorld, rng: Rng) {
   }
 }
 
+/** The ledger's effective counted submissions on a result at `cutoff`, read by SQL alone (D5). */
+const effectiveRows = (w: LedgerWorld, resultId: string, cutoff: string) => w.db.db.prepare(`SELECT f.author_kind, f.author_session
+  FROM team_task_findings f LEFT JOIN team_task_findings r ON r.id = f.replaced_by
+  WHERE f.result_id = ? AND f.structured = 1 AND f.counted = 1 AND f.created_at < ? AND (f.replaced_by IS NULL OR r.created_at >= ?)`)
+  .all(resultId, cutoff, cutoff) as Array<{ author_kind: string; author_session: string }>
+
 const loopOf = (w: LedgerWorld, window: MetricWindow): MetricValue[] =>
   w.read(window, END, SLICE).metrics.metrics.filter(metric => LOOP.includes(metric.id))
 
 test('PM4: the loop metrics as of the end — bounded repeats, earlier results only, link order, owner attribution, and appends at or after the end change nothing (seed 0x524c4d34, 200 cases)', async () => {
   let repeats = 0
   let decided = 0
+  let sessions = 0
+  let several = 0
   for (let i = 0; i < propertyCases(CASES); i++) {
     const w = await LedgerWorld.create()
     const rng = await history(w, SEED + i)
@@ -109,15 +123,20 @@ test('PM4: the loop metrics as of the end — bounded repeats, earlier results o
       const ctx = metricsContext(inputs, END - span, END)
       const { observations } = loopObservations(ctx)
       const byId = new Map(inputs.results.map(result => [result.id, result]))
-      const counted = countedByTask(inputs.findings)
       for (const o of observations) {
         const label = `case ${i} ${window} ${o.metric} ${o.task}`
+        const reviewed = (ctx.resultsByTask.get(o.task!) ?? []).filter(r => effectiveRows(w, r.id, ctx.to).length > 0)
         if (o.metric === 'repeat_finding_share') {
           repeats++
           expect(o.num!, label).toBeLessThanOrEqual(o.den!)
           // Some reviewed result of the task has a proven-earlier reviewed result.
-          const reviewed = (ctx.resultsByTask.get(o.task!) ?? []).filter(r => effectiveAt(counted.get(o.task!) ?? [], r.id, ctx.to))
           expect(reviewed.some(y => reviewed.some(x => provenEarlier(x, y, byId))), label).toBe(true)
+        }
+        if (o.metric === 'reviewer_sessions_per_reviewed_task') {
+          sessions++
+          const authors = new Set(reviewed.flatMap(r => effectiveRows(w, r.id, ctx.to)).map(row => row.author_kind === 'human' ? 'human' : row.author_session))
+          expect(o.value, label).toBe(authors.size)
+          if (authors.size > 1) several++
         }
         if (o.metric === 'repeat_finding_share' || o.metric === 'unreviewed_result_share') {
           if (o.metric === 'unreviewed_result_share') decided++
@@ -141,4 +160,6 @@ test('PM4: the loop metrics as of the end — bounded repeats, earlier results o
   // The seeded histories reach both shares.
   expect(repeats).toBeGreaterThan(0)
   expect(decided).toBeGreaterThan(0)
+  expect(sessions).toBeGreaterThan(0)
+  expect(several).toBeGreaterThan(0)
 }, 1_800_000)

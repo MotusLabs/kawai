@@ -77,6 +77,8 @@ export interface MetricFinding {
   structured?: boolean
   counted?: boolean
   ledgerSeq?: number | null
+  /** The submission that replaced this one (`replaced_by`), or null. */
+  replacedBy?: string | null
 }
 
 /** One item of a structured submission, as the loop metrics read it (D5). */
@@ -185,6 +187,7 @@ const mapFinding = (row: Record<string, unknown>): MetricFinding => ({
   authorKind: String(row.author_kind), authorSession: String(row.author_session), createdAt: String(row.created_at),
   structured: Number(row.structured ?? 0) === 1, counted: Number(row.counted ?? 0) === 1,
   ledgerSeq: row.ledger_seq === null || row.ledger_seq === undefined ? null : Number(row.ledger_seq),
+  replacedBy: text(row.replaced_by),
 })
 const mapItem = (row: Record<string, unknown>): MetricFindingItem => ({
   submissionId: String(row.submission_id), findingId: String(row.finding_id),
