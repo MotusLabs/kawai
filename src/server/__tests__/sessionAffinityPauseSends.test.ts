@@ -67,43 +67,51 @@ async function resolveAndSend(world: { planId: string; executionId: string; paus
   return sentFor(world.executionId)
 }
 
-for (const when of ['inline', 'held'] as const) {
-  // @covers: plan-execution › An Adapt fix without a result prefers the current implementer › A pause Adapt on the first plan revision
-  // @covers: plan-execution › An Adapt fix without a result prefers the current implementer › The replaced assignment still names its holder
-  test(`N8: a pause Adapt on the first plan revision names the replaced holder, sent ${when}`, async () => {
-    const world = await wired.pausedAttempt({ holder: 'dev' })
-    expect(new Set(wired.executions.attempts(world.executionId, 'api').map(row => row.manifest.plan.revision)).size).toBe(1)
-    const sent = await resolveAndSend(world, 'adapt', when)
-    // The Adapt superseded the holder's assignment under the pause's id; its claimant is still recorded.
-    expect(wired.bench.assignmentStore.byId(world.assignmentId)).toMatchObject({ supersededBy: world.pauseId, claimedBy: 'dev' })
-    expect(preferenceOf(sent)).toBe('dev')
-  })
-
-  // @covers: plan-execution › Fresh and reassigned work carries no preference › A pause Restart that carries answers is fresh work
-  test(`N4: a pause Restart of a fix carrying the earlier round's answers names nobody, sent ${when}`, async () => {
-    const { planId, executionId } = await wired.executionWith(['api'])
-    const flight = await wired.inFlight(executionId, 'api', 'dev')
-    baseline(executionId)
-    const roundId = wired.answerNewestRow(executionId, 'api', 1)
-    wired.executions.setRoundCi(roundId, [lint], null)
-    wired.executions.decideRound(roundId, 'fail')
-    expect(wired.executions.transition(executionId, 'api', wired.executions.change(executionId, 'api')!, { state: 'implementing', step: null })).not.toBeNull()
-    await dispatchFixAttempt(depsFor(), {
-      executionId, change: 'api', group: 'middle-devs', failingChecks: [{ name: 'lint', conclusion: 'failure', link: null }], findingsIds: [],
-      findings: { blocking: [], blockingText: '', others: 0, legacyTexts: [] }, continueFrom: 'round-commit', fixRounds: 1,
-    })
-    // The control: the failed round's fix itself names its author.
-    const fix = sentFor(executionId)
-    expect(preferenceOf(fix)).toBe('dev')
-    wired.bench.mail.claim(wired.bench.assignmentStore.byId(fix)!.messageId!, 'dev')
-    const pauseId = pauseApi(planId)
-    expect(targetOf(wired, pauseId, 'api').assignmentId).toBe(fix)
-    const sent = await resolveAndSend({ planId, executionId, pauseId }, 'restart', when)
-    expect(wired.executions.attempts(executionId, 'api').at(-1)!.manifest.answers).toMatchObject({ roundId })
-    expect(wired.executions.change(executionId, "api")!.taskId).toBe(flight.taskId)
-    expect(preferenceOf(sent)).toBeNull()
-  })
+async function pauseAdaptCase(when: 'inline' | 'held'): Promise<void> {
+  const world = await wired.pausedAttempt({ holder: 'dev' })
+  expect(new Set(wired.executions.attempts(world.executionId, 'api').map(row => row.manifest.plan.revision)).size).toBe(1)
+  const sent = await resolveAndSend(world, 'adapt', when)
+  // The Adapt superseded the holder's assignment under the pause's id; its claimant is still recorded.
+  expect(wired.bench.assignmentStore.byId(world.assignmentId)).toMatchObject({ supersededBy: world.pauseId, claimedBy: 'dev' })
+  expect(preferenceOf(sent)).toBe('dev')
 }
+
+async function pauseRestartCase(when: 'inline' | 'held'): Promise<void> {
+  const { planId, executionId } = await wired.executionWith(['api'])
+  const flight = await wired.inFlight(executionId, 'api', 'dev')
+  baseline(executionId)
+  const roundId = wired.answerNewestRow(executionId, 'api', 1)
+  wired.executions.setRoundCi(roundId, [lint], null)
+  wired.executions.decideRound(roundId, 'fail')
+  expect(wired.executions.transition(executionId, 'api', wired.executions.change(executionId, 'api')!, { state: 'implementing', step: null })).not.toBeNull()
+  await dispatchFixAttempt(depsFor(), {
+    executionId, change: 'api', group: 'middle-devs', failingChecks: [{ name: 'lint', conclusion: 'failure', link: null }], findingsIds: [],
+    findings: { blocking: [], blockingText: '', others: 0, legacyTexts: [] }, continueFrom: 'round-commit', fixRounds: 1,
+  })
+  // The control: the failed round's fix itself names its author.
+  const fix = sentFor(executionId)
+  expect(preferenceOf(fix)).toBe('dev')
+  wired.bench.mail.claim(wired.bench.assignmentStore.byId(fix)!.messageId!, 'dev')
+  const pauseId = pauseApi(planId)
+  expect(targetOf(wired, pauseId, 'api').assignmentId).toBe(fix)
+  const sent = await resolveAndSend({ planId, executionId, pauseId }, 'restart', when)
+  expect(wired.executions.attempts(executionId, 'api').at(-1)!.manifest.answers).toMatchObject({ roundId })
+  expect(wired.executions.change(executionId, "api")!.taskId).toBe(flight.taskId)
+  expect(preferenceOf(sent)).toBeNull()
+}
+
+// @covers: plan-execution › An Adapt fix without a result prefers the current implementer › A pause Adapt on the first plan revision
+// @covers: plan-execution › An Adapt fix without a result prefers the current implementer › The replaced assignment still names its holder
+test('N8: a pause Adapt on the first plan revision names the replaced holder, sent inline', () => pauseAdaptCase('inline'))
+
+// @covers: plan-execution › An Adapt fix without a result prefers the current implementer › A pause Adapt on the first plan revision
+test('N8: a pause Adapt on the first plan revision names the replaced holder, sent held', () => pauseAdaptCase('held'))
+
+// @covers: plan-execution › Fresh and reassigned work carries no preference › A pause Restart that carries answers is fresh work
+test("N4: a pause Restart of a fix carrying the earlier round's answers names nobody, sent inline", () => pauseRestartCase('inline'))
+
+// @covers: plan-execution › Fresh and reassigned work carries no preference › A pause Restart that carries answers is fresh work
+test("N4: a pause Restart of a fix carrying the earlier round's answers names nobody, sent held", () => pauseRestartCase('held'))
 
 // @covers: plan-execution › An Adapt fix without a result prefers the current implementer › A forwarded instruction names its last holder
 test('N8: the holder forwarded the implement instruction and V claimed the forward; a pause Adapt names V', async () => {
@@ -118,21 +126,23 @@ test('N8: the holder forwarded the implement instruction and V claimed the forwa
   expect(preferenceOf(sent)).toBe('v')
 })
 
-for (const choice of ['adapt', 'restart'] as const) {
-  // @covers: plan-execution › Fresh and reassigned work carries no preference › A re-sent attempt restarted by a pause is fresh work
-  test(`a re-sent implement instruction claimed by V, then a pause ${choice}: ${choice === 'adapt' ? 'N8 names V' : 'N4 names nobody after the hold is released'}`, async () => {
-    const { planId, executionId } = await wired.executionWith(['api'])
-    const flight = await wired.inFlight(executionId, 'api', 'dev')
-    const row = wired.executions.change(executionId, 'api')!
-    await redispatchStage(depsFor(), { executionId, change: 'api', taskId: flight.taskId, generation: row.generation, groupOverride: null })
-    const retry = wired.tasks.store.assignmentsOf(flight.taskId).at(-1)!
-    expect(retry.requestKey).toMatch(/:retry:\d+$/)
-    wired.bench.mail.claim(retry.messageId!, 'v')
-    const pauseId = pauseApi(planId)
-    const sent = await resolveAndSend({ planId, executionId, pauseId }, choice, choice === 'adapt' ? 'inline' : 'held')
-    expect(preferenceOf(sent)).toBe(choice === 'adapt' ? 'v' : null)
-  })
+async function resentThenPauseCase(choice: 'adapt' | 'restart'): Promise<void> {
+  const { planId, executionId } = await wired.executionWith(['api'])
+  const flight = await wired.inFlight(executionId, 'api', 'dev')
+  const row = wired.executions.change(executionId, 'api')!
+  await redispatchStage(depsFor(), { executionId, change: 'api', taskId: flight.taskId, generation: row.generation, groupOverride: null })
+  const retry = wired.tasks.store.assignmentsOf(flight.taskId).at(-1)!
+  expect(retry.requestKey).toMatch(/:retry:\d+$/)
+  wired.bench.mail.claim(retry.messageId!, 'v')
+  const pauseId = pauseApi(planId)
+  const sent = await resolveAndSend({ planId, executionId, pauseId }, choice, choice === 'adapt' ? 'inline' : 'held')
+  expect(preferenceOf(sent)).toBe(choice === 'adapt' ? 'v' : null)
 }
+
+test('a re-sent implement instruction claimed by V, then a pause adapt: N8 names V', () => resentThenPauseCase('adapt'))
+
+// @covers: plan-execution › Fresh and reassigned work carries no preference › A re-sent attempt restarted by a pause is fresh work
+test('a re-sent implement instruction claimed by V, then a pause restart: N4 names nobody after the hold is released', () => resentThenPauseCase('restart'))
 
 /** Every row of every table, keyed by table, as JSON text. */
 function rowsNow(): Map<string, string[]> {

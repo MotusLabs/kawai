@@ -69,13 +69,17 @@ const pinsOf = (world: Awaited<ReturnType<typeof owedFix>>) =>
   attemptPins(sql(), { executionId: world.executionId, change: 'ui', taskId: world.taskId, attemptId: world.fix.id, throughNumber: world.fix.number })
 
 describe('the pins projection reads JSON-integer revisions only, after retirement', () => {
-  test.each([['$.plan.revision'], ['$.task.revision']])('a Boolean %s pin on the earlier attempt: the fix goes out under its own key and stamp, naming nobody', async path => {
+  const booleanPinCase = async (path: string): Promise<void> => {
     const world = await owedFix()
     expect(sql().prepare('SELECT json_extract(json(?), \'$.r\') AS r').get('{"r":true}')).toEqual({ r: 1 })
     setPin(world.implement.id, path, 'true')
     expect(pinsOf(world)).toBeNull()
     expect(await send(world)).toBeNull()
-  })
+  }
+
+  test('a Boolean $.plan.revision pin on the earlier attempt: the fix goes out under its own key and stamp, naming nobody', () => booleanPinCase('$.plan.revision'))
+
+  test('a Boolean $.task.revision pin on the earlier attempt: the fix goes out under its own key and stamp, naming nobody', () => booleanPinCase('$.task.revision'))
 
   test('the control with an integer pin set the same way: the fix names the failed result\'s author', async () => {
     const world = await owedFix()

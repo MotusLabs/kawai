@@ -141,37 +141,40 @@ test("N14/P8: the review group's rule picks idle B: the handoff names R, and B r
   }
 })
 
-for (const when of ['inline', 'held'] as const) {
-  // @covers: plan-execution › A re-review prefers the previous reviewer › A restarted review is fresh
-  test(`N11: round 2's review restarted by a pause decision names nobody, sent ${when}, though a counted review exists`, async () => {
-    const world = await secondReview('rev1')
-    const handoff = await review(world.executionId, world.secondRound)
-    // The control: before the restart round 2's handoff names rev1.
-    expect(preferenceOf(handoff)).toBe('rev1')
-    wired.bench.mail.claim(wired.bench.assignmentStore.byId(handoff)!.messageId!, 'rev2')
-    const hold = wired.placeHold(world.planId, ['api'], `hold-${++sequence}`)
-    const pause = ok(wired.pause({ planId: world.planId, holdId: hold.id, commandId: `pause-${++sequence}` })).pause
-    wired.toPaused(pause.id, 'api')
-    expect(targetOf(wired, pause.id, 'api')).toMatchObject({ stage: 'review', assignmentId: handoff })
-    if (when === 'inline') {
-      expect(wired.holds.release({ teamId: wired.teamId, holdId: hold.id, changes: ['api'], reason: 'go', commandId: `release-${++sequence}` }).written).toBe(true)
-    }
-    ok(await wired.resolve({ planId: world.planId, pauseId: pause.id, change: 'api', choice: 'restart' }))
-    if (when === 'held') {
-      expect(wired.executions.change(world.executionId, 'api')!.step).toBe('review-restart')
-      expect(wired.holds.release({ teamId: wired.teamId, holdId: hold.id, changes: ['api'], reason: 'go', commandId: `release-${++sequence}` }).written).toBe(true)
-      const seam = reviewRestartSeam({
-        pauses: wired.pauses, checkpoints: wired.checkpoints, executions: wired.executions,
-        plans: wired.bench.plans, tasks: wired.tasks, assignments: wired.assignments,
-      })
-      await applyRoundStage(wired.roundDeps(seam), wired.executions.change(world.executionId, 'api')!, { kind: 'review-restart', roundId: world.secondRound, resultId: null })
-    }
-    const restarted = wired.executions.round(world.secondRound)!.reviewAssignmentId!
-    expect(restarted).not.toBe(handoff)
-    expect(wired.bench.assignmentStore.byId(restarted)!.requestKey).toMatch(/:restart$/)
-    expect(preferenceOf(restarted)).toBeNull()
-  })
+async function restartedReviewCase(when: 'inline' | 'held'): Promise<void> {
+  const world = await secondReview('rev1')
+  const handoff = await review(world.executionId, world.secondRound)
+  // The control: before the restart round 2's handoff names rev1.
+  expect(preferenceOf(handoff)).toBe('rev1')
+  wired.bench.mail.claim(wired.bench.assignmentStore.byId(handoff)!.messageId!, 'rev2')
+  const hold = wired.placeHold(world.planId, ['api'], `hold-${++sequence}`)
+  const pause = ok(wired.pause({ planId: world.planId, holdId: hold.id, commandId: `pause-${++sequence}` })).pause
+  wired.toPaused(pause.id, 'api')
+  expect(targetOf(wired, pause.id, 'api')).toMatchObject({ stage: 'review', assignmentId: handoff })
+  if (when === 'inline') {
+    expect(wired.holds.release({ teamId: wired.teamId, holdId: hold.id, changes: ['api'], reason: 'go', commandId: `release-${++sequence}` }).written).toBe(true)
+  }
+  ok(await wired.resolve({ planId: world.planId, pauseId: pause.id, change: 'api', choice: 'restart' }))
+  if (when === 'held') {
+    expect(wired.executions.change(world.executionId, 'api')!.step).toBe('review-restart')
+    expect(wired.holds.release({ teamId: wired.teamId, holdId: hold.id, changes: ['api'], reason: 'go', commandId: `release-${++sequence}` }).written).toBe(true)
+    const seam = reviewRestartSeam({
+      pauses: wired.pauses, checkpoints: wired.checkpoints, executions: wired.executions,
+      plans: wired.bench.plans, tasks: wired.tasks, assignments: wired.assignments,
+    })
+    await applyRoundStage(wired.roundDeps(seam), wired.executions.change(world.executionId, 'api')!, { kind: 'review-restart', roundId: world.secondRound, resultId: null })
+  }
+  const restarted = wired.executions.round(world.secondRound)!.reviewAssignmentId!
+  expect(restarted).not.toBe(handoff)
+  expect(wired.bench.assignmentStore.byId(restarted)!.requestKey).toMatch(/:restart$/)
+  expect(preferenceOf(restarted)).toBeNull()
 }
+
+// @covers: plan-execution › A re-review prefers the previous reviewer › A restarted review is fresh
+test("N11: round 2's review restarted by a pause decision names nobody, sent inline, though a counted review exists", () => restartedReviewCase('inline'))
+
+// @covers: plan-execution › A re-review prefers the previous reviewer › A restarted review is fresh
+test("N11: round 2's review restarted by a pause decision names nobody, sent held, though a counted review exists", () => restartedReviewCase('held'))
 
 // @covers: plan-execution › A re-review prefers the previous reviewer › A revision fix after a review restart returns to its writer
 test("N6: a review restart while the round waits for a task revision sends no review, and the revision stage's fix names the result's author", async () => {
