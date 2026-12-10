@@ -261,10 +261,11 @@ export const METRIC_DEFINITION_VERSION = 2
 
 /**
  * A bottleneck rule's outcome over the window's Table P elapsed time (5.4), read from the population's active tasks
- * (rework-loop-metrics D2). `idle-backlog` counts the population's idle tasks instead (D3).
+ * (rework-loop-metrics D2). `rework` reads their accumulated agent hours (D4); `idle-backlog` counts the population's
+ * idle tasks instead (D3).
  */
 export interface BottleneckAssessment {
-  rule: 'queue-investigation' | 'intentional-wait' | 'execution' | 'insufficient-coverage' | 'idle-backlog'
+  rule: 'queue-investigation' | 'intentional-wait' | 'execution' | 'insufficient-coverage' | 'rework' | 'idle-backlog'
   /** The elapsed-time causes the share reads; empty for `idle-backlog`, whose time is every cause of its idle tasks. */
   causes: string[]
   /** The causes' share of known elapsed time (of all elapsed time for coverage; of the population's for idle backlog). */
@@ -275,6 +276,8 @@ export interface BottleneckAssessment {
   advice: string
   /** `none`: no faster-model advice follows; `guarded`: only on acceptance time with its guards. */
   fasterModel: 'none' | 'guarded'
+  /** `rework` only: fix hours over fix and execution (`execution`), or over all agent hours (`all-agent-time`). */
+  form?: 'execution' | 'all-agent-time'
   /** `idle-backlog` only: the idle tasks' nearest-rank median age at the window's end, in hours. */
   ageP50Hours?: number
 }

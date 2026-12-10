@@ -12,7 +12,12 @@
 // Below `MIN_SAMPLE` tasks an assessment is marked insufficient. The rules
 // read the prepared input's active tasks (rework-loop-metrics D2,
 // `activeView.ts`): their elapsed hours by primary cause and their count; with
-// no active task they produce nothing. Beside them, `idle-backlog` (D3)
+// no active task they produce nothing. `rework` (D4) reads accumulated agent
+// hours over the active tasks, F fix, E execution, R review-running: in the
+// execution form (nE ≥ the floor, or nF below it) it fires when F > 0 and
+// F ≥ ½(F + E), over the union of fix and execution tasks; in the
+// all-agent-time form (nE below the floor, nF at or above it) when F > 0 and
+// F ≥ ½(F + E + R), over nF. Beside them, `idle-backlog` (D3)
 // names the population's idle tasks: their count, elapsed hours in the
 // window, that time's share of the population's, and their nearest-rank
 // median age at the window's end; never insufficient, never faster-model
@@ -26,12 +31,16 @@ import { MIN_SAMPLE, nearestRank, type BottleneckAssessment, type MetricValue, t
 import type { PreparedBottlenecks } from './activeView'
 
 export const BOTTLENECK_SHARE = { queue: 0.25, wait: 0.25, execution: 0.5, unknown: 0.5 } as const
+/** Rework fires when fix time is at least this share of its form's agent time (D4, proposed by the author). */
+export const REWORK_SHARE = 0.5
 
 const sum = (rows: Map<string, number>, keys: string[]) => keys.reduce((a, k) => a + (rows.get(k) ?? 0), 0)
 
 /** The assessment of the prepared input: the four rules over P's active tasks, judged independently. */
 export function assessBottlenecks(prepared: PreparedBottlenecks): BottleneckAssessment[] {
   const out = prepared.activeCount === 0 ? [] : judge(new Map(Object.entries(prepared.elapsed)), prepared.activeCount)
+  const rework = assessRework(prepared)
+  if (rework) out.push(rework)
   const { idle } = prepared
   if (idle.count > 0) {
     const population = Object.values(prepared.elapsed).reduce((a, b) => a + b, 0) + idle.hours
@@ -42,6 +51,20 @@ export function assessBottlenecks(prepared: PreparedBottlenecks): BottleneckAsse
     })
   }
   return out
+}
+
+/** The rework entry of D4, or null when it does not fire. */
+function assessRework({ agent, nF, nE, union }: PreparedBottlenecks): BottleneckAssessment | null {
+  const F = agent.fix
+  const executionForm = nE >= MIN_SAMPLE || nF < MIN_SAMPLE
+  const denominator = executionForm ? F + agent.execution : F + agent.execution + agent['review-running']
+  if (!(F > 0 && F >= REWORK_SHARE * denominator)) return null
+  const tasks = executionForm ? union : nF
+  return {
+    rule: 'rework', causes: ['fix'], share: F / denominator, hours: F, tasks, insufficient: tasks < MIN_SAMPLE, fasterModel: 'none',
+    form: executionForm ? 'execution' : 'all-agent-time',
+    advice: 'Fixing costs at least as much agent time as writing: read first-pass review yield and fix iterations before acting. A faster model would not reduce rework.',
+  }
 }
 
 /** The base rule: the stage metric's breakdown by primary cause and its drill total (the B2 control only). */
