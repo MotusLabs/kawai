@@ -179,20 +179,26 @@ test('inspect, approve, a stale second-tab approval, a linked task, and completi
     // 6. A closed plan leaves the list (plans-list-filter). Back on the list
     // Wave C is hidden and the empty state points at Show closed plans (1);
     // turned on, it lists Wave C. The search narrows what the toggle admits.
+    // Each outcome is read whole, as the view tests read it: a listed plan
+    // never has the no-match message beside it, and a message never a row.
     await plans.getByTestId('plan-back').click()
     const toggle = plans.getByRole('checkbox', { name: 'Show closed plans (1)', exact: true })
+    const emptyMessage = plans.getByTestId('plans-filter-empty')
     await expect(toggle).toBeEnabled()
     await expect(toggle).not.toBeChecked()
-    await expect(plans.getByTestId('plans-filter-empty')).toHaveText('No open plans. Show closed plans to see 1.')
+    await expect(emptyMessage).toHaveText('No open plans. Show closed plans to see 1.')
     await expect(plans.getByTestId('plan-list')).toHaveCount(0)
     await expect(row).toHaveCount(0)
     await toggle.check()
     await expect(row).toContainText('Completed')
+    await expect(emptyMessage).toHaveCount(0)
     const search = plans.getByRole('searchbox', { name: 'Search plans' })
     await search.fill('zzz')
-    await expect(plans.getByTestId('plans-filter-empty')).toHaveText('No plans match “zzz”.')
+    await expect(emptyMessage).toHaveText('No plans match “zzz”.')
+    await expect(row).toHaveCount(0)
     await search.fill('  wave ')
     await expect(row).toContainText('Completed')
+    await expect(emptyMessage).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('plans-show-closed.png') })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
