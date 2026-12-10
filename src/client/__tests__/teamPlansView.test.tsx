@@ -9,12 +9,13 @@
 // filter (plans-list-filter): closed plans hidden unless the Show closed
 // plans toggle admits them, the search by title or plan id, the empty-state
 // messages, and both kept per team in the workspace store across a visit to
-// a plan — sending nothing.
+// a plan — sending nothing, and leaving whole the snapshot the rail counts.
 import { afterEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
 import type { PlanSummary } from '@shared/plans'
 import TeamPlansView from '../components/team/TeamPlansView'
+import { railCounts } from '../components/team/shell/TeamRail'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { approvedPlanDetail as approvedDetail, planContent as content, planDetail, planInState, planSummary, planRevision as revision } from './planViewFixtures'
@@ -239,6 +240,10 @@ test('toggling and typing send no message and change no store but the workspace 
   expect(sent).toEqual([{ type: 'team-plans-open', teamPath: '/repo' }])
   // The same state object: no snapshot, selection, or pending command moved.
   expect(useTeamPlanStore.getState()).toBe(before)
+  // The rail counts that snapshot, not the list: two plans stay open while one row is listed.
+  const snapshot = useTeamPlanStore.getState().views['/repo']!.plans
+  expect(snapshot!.map(plan => plan.id)).toEqual(EVERY_ROW)
+  expect(railCounts(null, snapshot)).toEqual({ plans: { count: 2, label: '2 open' } })
   expect(slot('/repo').search).toBe('wave')
   expect(slot('/repo').filters).toEqual({})
 })
