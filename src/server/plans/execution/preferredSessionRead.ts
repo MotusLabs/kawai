@@ -66,6 +66,7 @@ export function fixSessionFor(reads: PreferenceReads, input: { executionId: stri
   }))
   return fixPreferredSession({
     kind: input.kind, reassigned: input.reassigned, attempts, attemptId: input.attemptId, answeredBy,
+    applyRestarts: history.filter(entry => entry.commandId !== null && choiceAt(entry.seq) === 'restart').map(entry => entry.revision),
     applyChoice: planRevision => {
       const row = history.find(entry => entry.revision === planRevision && entry.commandId !== null)
       return row === undefined ? null : choiceAt(row.seq)

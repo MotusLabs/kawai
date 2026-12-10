@@ -110,7 +110,7 @@ Hazards consulted in `docs/oracle-hazards.md`: M1 (an oracle behind a hand-built
 | N2 | fix, update | `Reassign` decided, or a group override set | none |
 | N3 | fix, update | no `D` | none |
 | N4 | fix, update | a pause target of stage `attempt` decided `restart` records `D` or an attempt of the run | none |
-| N5 | fix, update | Apply's choice for the change is `restart` at a plan revision after `D`'s, through the dispatched attempt's (each first attempt of a revision in the run is pinned to one of these; a Restart whose own row is missing still counts) | none |
+| N5 | fix, update | an attempt of the run is the first of its plan revision and Apply's choice for it is `restart` | none |
 | N6 | fix, update | `D` is answered by a round whose result a session submitted | that session |
 | N7 | fix, update | `D` is answered by a round whose result the human or Kawai submitted | none |
 | N8 | fix | `D` is out; an Adapt is in the run; `E` exists and is claimed | `E`'s claimant, through forwards |

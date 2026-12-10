@@ -1,5 +1,5 @@
 // Table N's pins projection fails closed on a revision pin that is not a JSON
-// integer, and judges retirement before revisions (fix-round-session-affinity
+// integer or not a positive safe integer, and judges retirement before revisions (fix-round-session-affinity
 // D2; contract r2's attempt-read decision, Lead note 0ba87bca). SQLite's
 // json_extract reads JSON true as 1, so a guard on the extracted value alone
 // would take a Boolean pin for revision 1: the projection reads a revision
@@ -80,6 +80,18 @@ describe('the pins projection reads JSON-integer revisions only, after retiremen
   test('a Boolean $.plan.revision pin on the earlier attempt: the fix goes out under its own key and stamp, naming nobody', () => booleanPinCase('$.plan.revision'))
 
   test('a Boolean $.task.revision pin on the earlier attempt: the fix goes out under its own key and stamp, naming nobody', () => booleanPinCase('$.task.revision'))
+
+  const unusablePinCase = async (value: string): Promise<void> => {
+    const world = await owedFix()
+    setPin(world.implement.id, '$.plan.revision', value)
+    expect(sql().prepare("SELECT json_type(manifest_json, '$.plan.revision') AS type FROM plan_execution_attempts WHERE id = ?").get(world.implement.id)).toEqual({ type: 'integer' })
+    expect(pinsOf(world)).toBeNull()
+    expect(await send(world)).toBeNull()
+  }
+
+  test('an unsafe integer $.plan.revision pin on the earlier attempt: the fix goes out under its own key and stamp, naming nobody', () => unusablePinCase('9007199254740993'))
+
+  test('a zero $.plan.revision pin on the earlier attempt: the fix goes out under its own key and stamp, naming nobody', () => unusablePinCase('0'))
 
   test('the control with an integer pin set the same way: the fix names the failed result\'s author', async () => {
     const world = await owedFix()

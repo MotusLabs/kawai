@@ -6,6 +6,9 @@
 // collects the rows inside the dispatch transaction.
 import type { AttemptStatus } from '../../../shared/planExecution'
 
+/** A usable revision pin: a positive safe integer; anything else makes the history unprovable. */
+export const revisionPin = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
 /** One attempt of the change's incarnation, the attempt being sent included. */
 export interface NAttempt {
   id: string
@@ -48,6 +51,8 @@ export interface FixNInput {
   answeredBy: ReadonlyMap<string, string | null>
   /** Apply's publication choice for this change at the plan revision Apply moved to; null when none. */
   applyChoice: (planRevision: number) => string | null
+  /** The plan revisions at which a committed Apply chose `restart` for this change, from the execution's recorded history (finite rows, unordered). Absent: none. */
+  applyRestarts?: readonly number[]
   /** Apply's publication choice for this change under a command id; null when none. */
   applyChoiceByCommand: (commandId: string) => string | null
   pauseTargets: readonly NPauseTarget[]
@@ -90,17 +95,22 @@ export function fixPreferredSession(input: FixNInput): string | null {
   if (index < 0) return null
   const d = ordered.slice(0, index).filter(attempt => attempt.status !== 'owed').at(-1)
   if (d === undefined) return null // N3
+  // Unprovable history (r2's guard) names nobody: every pin through the sending attempt must be a
+  // positive safe integer, and an Apply Restart recorded after D's pin, through the sending pin, must
+  // have an attempt pinned to its revision. Only the recorded choices are visited, never the
+  // revisions between them.
+  const sending = ordered[index]!
+  if (!ordered.slice(0, index + 1).every(attempt => revisionPin(attempt.planRevision) && revisionPin(attempt.taskRevision))) return null
+  if ((input.applyRestarts ?? []).some(revision => revision > d.planRevision && revision <= sending.planRevision
+    && !ordered.some(attempt => attempt.planRevision === revision))) return null
   const run = ordered.slice(ordered.indexOf(d) + 1, index + 1)
   const inRun = new Set(run.map(attempt => attempt.id))
   // N4: a pause Restart recording D or an attempt of the run.
   if (input.pauseTargets.some(target => target.stage === 'attempt' && target.decision === 'restart'
     && target.attemptId !== null && (target.attemptId === d.id || inRun.has(target.attemptId)))) return null
-  // N5: an Apply Restart on the first attempt of a plan revision in the run. Every such revision
-  // lies after D's and through the sending attempt's, so each revision there is read: a Restart
-  // whose own attempt row is missing (the successor then takes its number) still names nobody.
-  for (let revision = d.planRevision + 1; revision <= ordered[index]!.planRevision; revision++) {
-    if (input.applyChoice(revision) === 'restart') return null
-  }
+  // N5: an Apply Restart on the first attempt of a plan revision in the run.
+  if (run.some(attempt => lowestOf(ordered, other => other.planRevision === attempt.planRevision)?.id === attempt.id
+    && input.applyChoice(attempt.planRevision) === 'restart')) return null
   const adapts = adaptsOf(input, ordered, run)
   // N6, N7: D answered by a round with a result.
   if (input.answeredBy.has(d.id)) return input.answeredBy.get(d.id) ?? null

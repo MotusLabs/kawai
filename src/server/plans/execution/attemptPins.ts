@@ -8,10 +8,12 @@
 // task id pin) before any revision is judged, and its rounds are matched
 // against these rows rather than through the full readers. A revision pin is
 // read only when its JSON type is integer (JSON true would otherwise extract
-// as 1). Any pin Table N would need that is missing or not a JSON integer
-// makes the whole read unusable: the caller names nobody.
+// as 1), and is usable only as a positive safe integer. Any pin Table N would
+// need that is missing or unusable makes the whole read unusable: the caller
+// names nobody.
 import type { Database } from 'bun:sqlite'
 import { mapRound, type RoundRow } from './executionRows'
+import { revisionPin } from './preferredSession'
 
 /** One attempt's facts and pins. */
 export interface AttemptPins {
@@ -27,7 +29,6 @@ export interface AttemptPins {
 /** The exact projection: named here so the attempt-read tests admit this statement alone. */
 export const ATTEMPT_PINS_SQL = `SELECT id, number, assignment_id, CASE WHEN json_valid(manifest_json) THEN CASE WHEN json_type(manifest_json, '$.plan.revision') = 'integer' THEN json_extract(manifest_json, '$.plan.revision') END END AS plan_revision, CASE WHEN json_valid(manifest_json) THEN CASE WHEN json_type(manifest_json, '$.task.revision') = 'integer' THEN json_extract(manifest_json, '$.task.revision') END END AS task_revision, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.task.id') END AS task_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND number <= ? ORDER BY number`
 
-const integer = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value)
 
 /**
  * The current incarnation's attempts through attempt `throughNumber`, oldest
@@ -54,7 +55,7 @@ export function attemptPins(db: Database, input: { executionId: string; change: 
     }
     // Otherwise the row is current (a manifest with no task id names no retired task, as before),
     // or unknowable (no valid manifest): either way Table N needs its JSON-integer revisions.
-    if (!integer(row.plan_revision) || !integer(row.task_revision)) return null
+    if (!revisionPin(row.plan_revision) || !revisionPin(row.task_revision)) return null
     attempts.push({
       id: String(row.id), executionId: input.executionId, change: input.change, number: Number(row.number),
       assignmentId: typeof row.assignment_id === 'string' ? row.assignment_id : null,
