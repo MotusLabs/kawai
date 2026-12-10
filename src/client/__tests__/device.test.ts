@@ -355,7 +355,12 @@ describe('the startup entrypoint', () => {
         })
         // `require`, not `import`: the page is in place only inside these
         // synchronous helpers, and an awaited import runs after they return.
-        require('../main')
+        // The query makes this the file's own instance of the entrypoint.
+        // main.test.ts imports `../main` as well, and a bare `bun test` runs
+        // its files in one module registry, where the second import of one
+        // path returns the module the first already ran, on the page of that
+        // moment, and sees no mount.
+        require('../main?device.test')
         expect({ ...record, lookups, classes, mounts }).toEqual({
           // The entrypoint's own read, then the mount's.
           queries: ['meta[name="viewport"]', 'meta[name="viewport"]'],
