@@ -6,8 +6,10 @@
 // records the test sets; their drivers record deliveries into a JSONL
 // transcript (the receipt the restart reconciliation reads). Knobs: the
 // clock, a `prepare` hook that runs inside the dispatcher's awaited
-// prepare (a human turn starting there), the spawn outcome, and a rule
-// override on the composition's own RuleRegistry.
+// prepare (a human turn starting there), the spawn outcome, a rule
+// override on the composition's own RuleRegistry, and, with no override, a
+// real rule file in the case's home loaded through the registry's Worker
+// reload (`configureRule`).
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -76,6 +78,10 @@ export interface AffinityMail {
   rule: ((ctx: RouteContext) => RouteDecision | Promise<RouteDecision>) | null
   /** Every context the rule was called with. */
   ruleCalls: RouteContext[]
+  /** The case's home directory: user-level rule files live under its `.kawai/routing/`. */
+  home: string
+  /** Write `~/.kawai/routing/<groupId>.ts` with `source` (or remove it for null) in the case's home, and reload the registry's Workers. */
+  configureRule: (groupId: string, source: string | null) => Promise<void>
   spawnMode: 'ok' | 'fail'
   member: (sessionId: string, extra?: Partial<ChatSessionRecord>) => ChatSessionRecord
   writeGroup: (id: string, frontmatter: string) => Promise<void>
@@ -177,8 +183,9 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
       onRouteDecision: entry => { state.decisions.push(entry) },
       onError: error => { state.errors.push(error) },
     })
-    // The rule seam: the composition's own registry answers with the test's rule.
-    runtime.rules.rule = () => harness.rule === null ? undefined : {
+    // The rule seam: the composition's own registry answers with the test's rule, or, without one, from its loaded files.
+    const loaded = runtime.rules.rule.bind(runtime.rules)
+    runtime.rules.rule = groupId => harness.rule === null ? loaded(groupId) : {
       route: async (ctx: RouteContext) => { harness.ruleCalls.push(ctx); return harness.rule!(ctx) },
     } as never
     // Every route() call, in order, with the attempt and the clock it read.
@@ -198,6 +205,14 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
     db, records, ...state,
     clock: { now: Date.parse('2026-12-09T12:00:00.000Z') },
     onPrepare: null, beforeRoute: null, rule: null, ruleCalls: [], spawnMode: 'ok' as const,
+    home,
+    configureRule: async (groupId: string, source: string | null) => {
+      const file = path.join(home, '.kawai', 'routing', `${groupId}.ts`)
+      if (source === null) fs.rmSync(file, { force: true })
+      else { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, source) }
+      await harness.runtime.rules.reload()
+      for (const runtime of runtimes) runtime.router.invalidateHolds()
+    },
     member,
     writeGroup: async (id: string, frontmatter: string) => {
       fs.mkdirSync(path.join(repo.repo, '.kawai', 'groups'), { recursive: true })

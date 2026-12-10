@@ -7,11 +7,13 @@
 // revision-pending round names the result's author. The affinity mail
 // harness on the same database routes the named reviewer's handoff.
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import type { RouteDecision } from '../../shared/routing'
 import { applyRoundStage } from '../plans/execution/executionRounds'
 import { reviewRestartSeam } from '../plans/revisionControl/pauseRestart'
 import { pauseResolveBench, targetOf, type PauseResolveBench } from './pauseResolveBench'
 import { createAffinityMail, type AffinityMail } from './sessionAffinityMailHarness'
+
+/** The rule file that picks idle `b` (P8): a real user-level rule, not the harness's override. */
+const PICK_B = "export default { route: () => ({ type: 'pick', candidateId: 'member:b' }) }"
 
 let wired: PauseResolveBench
 let mail: AffinityMail
@@ -124,15 +126,18 @@ test('N14/P2: an archived previous reviewer stays archived and the review group 
 test("N14/P8: the review group's rule picks idle B: the handoff names R, and B receives it", async () => {
   const world = await secondReview('rev1')
   await reviewers('rev1')
-  mail.rule = (): RouteDecision => ({ type: 'pick', candidateId: 'member:b' })
+  // A real rule file in the case's home, loaded through the registry's Worker reload.
+  await mail.configureRule('reviewers', PICK_B)
   try {
     const handoff = await review(world.executionId, world.secondRound)
     expect(preferenceOf(handoff)).toBe('rev1')
     await mail.settle()
     expect(delivered(wired.bench.assignmentStore.byId(handoff)!.messageId!)).toEqual(['b'])
     expect(mail.preferenceLines(world.taskId)).toEqual(['preferred session rev1 not used for review: rule'])
+    const messageId = wired.bench.assignmentStore.byId(handoff)!.messageId!
+    expect(mail.decisions.filter(entry => entry.messageId === messageId).map(entry => [entry.source, entry.decision])).toEqual([['rule', 'member:b']])
   } finally {
-    mail.rule = null
+    await mail.configureRule('reviewers', null)
   }
 })
 

@@ -9,9 +9,11 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import type { CiCheck } from '../../shared/planExecution'
 import type { ChatContextExhausted } from '../../shared/chat'
-import type { RouteDecision } from '../../shared/routing'
 import { applyBench, type ApplyBench } from './applyBench'
 import { createAffinityMail, type AffinityMail } from './sessionAffinityMailHarness'
+
+/** The rule file that picks idle `b` (P8): a real user-level rule, not the harness's override. */
+const PICK_B = "export default { route: () => ({ type: 'pick', candidateId: 'member:b' }) }"
 
 let wired: ApplyBench
 let mail: AffinityMail
@@ -122,14 +124,16 @@ test('N6/P4: a context-exhausted writer is named and not preferred: the fix goes
 // @covers: plan-execution › A fix or update attempt prefers the failed result's author › A rule's pick wins over the preferred writer
 test("N6/P8: the implementing group's rule picks idle B: the fix names W, and B receives it", async () => {
   const world = await failedRound('review')
-  mail.rule = (): RouteDecision => ({ type: 'pick', candidateId: 'member:b' })
+  // A real rule file in the case's home, loaded through the registry's Worker reload.
+  await mail.configureRule('middle-devs', PICK_B)
   try {
     const fix = await tickFix(world)
     expect(fix.preferred).toBe('dev')
     await mail.settle()
     expect(delivered(fix.messageId)).toEqual(['b'])
     expect(mail.preferenceLines(world.taskId)).toEqual(['preferred session dev not used for fix: rule'])
+    expect(mail.decisions.filter(entry => entry.messageId === fix.messageId).map(entry => [entry.source, entry.decision])).toEqual([['rule', 'member:b']])
   } finally {
-    mail.rule = null
+    await mail.configureRule('middle-devs', null)
   }
 })
