@@ -1,5 +1,5 @@
 // @reads: index.html
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, mock, test } from 'bun:test'
 import {
   applyAndroidViewport,
   getNavShortcutMod,
@@ -176,13 +176,14 @@ type ViewportRecord = {
   writes: Array<{ name: string; value: string }>
 }
 
-// A page for applyAndroidViewport. It holds one viewport meta whose content
-// attribute starts as `content` (null: no content attribute), or none at all
-// (`absent`). The meta answers only the viewport selector and the content
-// attribute, and each read returns what was written last.
+// A page for applyAndroidViewport and for the startup entrypoint. It holds one
+// viewport meta whose content attribute starts as `content` (null: no content
+// attribute), or none at all (`absent`). The meta answers only the viewport
+// selector and the content attribute, and each read returns what was written
+// last. `run` also gets the page, the only way to reach it from a test.
 function withViewportMeta(
   content: string | null | 'absent',
-  run: (record: ViewportRecord) => void
+  run: (record: ViewportRecord, page: Document) => void
 ): void {
   const originalDocument = globalAny.document
   const record: ViewportRecord = { queries: [], writes: [] }
@@ -197,14 +198,15 @@ function withViewportMeta(
       current = value
     },
   }
+  const page = {
+    querySelector: (selector: string) => {
+      record.queries.push(selector)
+      return selector === 'meta[name="viewport"]' && content !== 'absent' ? meta : null
+    },
+  }
   try {
-    globalAny.document = {
-      querySelector: (selector: string) => {
-        record.queries.push(selector)
-        return selector === 'meta[name="viewport"]' && content !== 'absent' ? meta : null
-      },
-    } as unknown as Document
-    run(record)
+    globalAny.document = page as unknown as Document
+    run(record, page as unknown as Document)
   } finally {
     globalAny.document = originalDocument
   }
@@ -298,6 +300,70 @@ describe('applyAndroidViewport', () => {
         expect(record.writes).toEqual([
           { name: 'content', value: `${SERVED_VIEWPORT}, ${ANDROID_TOKEN}` },
         ])
+      })
+    )
+  })
+})
+
+// --- The startup entrypoint ---------------------------------------------------
+// main.tsx is the only caller of applyAndroidViewport, and it owes the token to
+// the page before the app mounts. Imported here with everything but device.ts
+// replaced, it shows what it did to the page and what the viewport meta held
+// at the very call that mounted the app.
+
+// One mount: the container React's root was given, and the viewport meta
+// content read through the page's own document at that call (which makes it
+// the last entry of the page's query record).
+type Mount = { container: string; content: string | null }
+const mounts: Mount[] = []
+
+mock.module('react-dom/client', () => ({
+  createRoot: (container: Element) => ({
+    render: () => {
+      const meta = globalAny.document?.querySelector('meta[name="viewport"]')
+      mounts.push({ container: container.id, content: meta?.getAttribute('content') ?? null })
+    },
+  }),
+}))
+// The rest of what main.tsx imports is not under test here.
+mock.module('../App', () => ({ default: () => null }))
+mock.module('../storageMigration', () => ({}))
+mock.module('virtual:pwa-register', () => ({ registerSW: () => () => {} }))
+mock.module(new URL('../styles/index.css', import.meta.url).pathname, () => ({}))
+mock.module('@xterm/xterm/css/xterm.css', () => ({}))
+
+describe('the startup entrypoint', () => {
+  // @covers: mobile-viewport › The layout follows the Android soft keyboard › Android opts in
+  test('main.tsx gives an Android page the keyboard token before it mounts the app', () => {
+    const lookups: string[] = []
+    const classes: string[] = []
+    mounts.length = 0
+    withUserAgent(USER_AGENTS.androidPhone, () =>
+      withViewportMeta(SERVED_VIEWPORT, (record, page) => {
+        Object.assign(page, {
+          documentElement: {
+            classList: {
+              add: (name: string) => {
+                classes.push(name)
+              },
+            },
+          },
+          getElementById: (id: string) => {
+            lookups.push(id)
+            return id === 'root' ? { id } : null
+          },
+        })
+        // `require`, not `import`: the page is in place only inside these
+        // synchronous helpers, and an awaited import runs after they return.
+        require('../main')
+        expect({ ...record, lookups, classes, mounts }).toEqual({
+          // The entrypoint's own read, then the mount's.
+          queries: ['meta[name="viewport"]', 'meta[name="viewport"]'],
+          writes: [{ name: 'content', value: `${SERVED_VIEWPORT}, ${ANDROID_TOKEN}` }],
+          lookups: ['root'],
+          classes: [],
+          mounts: [{ container: 'root', content: `${SERVED_VIEWPORT}, ${ANDROID_TOKEN}` }],
+        })
       })
     )
   })
