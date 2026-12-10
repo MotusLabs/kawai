@@ -38,6 +38,38 @@ function seedLoop(f: MetricsToolFixture) {
   })()
 }
 
+const REPEAT = 'repeat_finding_share'
+const UNREVIEWED = 'unreviewed_result_share'
+
+/** A failing counted review with one accepted finding on clause A1. */
+function failing(findings: FindingStore, taskId: string, resultId: string, findingId: string, ledgerSeq: number, hoursAgo: number) {
+  findings.insertSubmission({ teamId: TEAM, taskId, resultId, handoffId: null, kind: 'review', verdict: 'fail', notes: 'no',
+    author: { kind: 'agent', sessionId: 'chat-rev' }, counted: true, contractIdentity: 'r1#000000000000', ledgerSeq,
+    items: [{ findingId, itemKind: 'finding', level: 'P1', clause: 'r1#000000000000 › A1', clauseId: 'A1', evidence: 'src/a.ts:1 wrong',
+      impact: 'breaks', reproduction: null, locus: 'src/a.ts', class: 'accepted', reason: null, disposition: null, regressed: false }] }, ago(hoursAgo))
+}
+
+/** Three tasks with known loop data: a repeat on `loop-rep`; `loop-rev` and `loop-unk` each replaced unreviewed. */
+function seedReplacements(f: MetricsToolFixture) {
+  const findings = new FindingStore(f.seed.db)
+  const supersede = (id: string, earlier: string, revision: number) =>
+    f.seed.db.prepare('UPDATE team_task_results SET supersedes_result_id = ?, task_revision = ? WHERE id = ?').run(earlier, revision, id)
+  f.seed.db.transaction(() => {
+    const rep = f.seed.task('loop-rep', 60)
+    const a = f.seed.result(rep, 'chat-dev', 50)
+    failing(findings, rep, a, 'F1', 1, 49)
+    const b = f.seed.result(rep, 'chat-dev', 40)
+    supersede(b, a, 1)
+    failing(findings, rep, b, 'F2', 2, 39)
+    for (const [task, revision] of [['loop-rev', 2], ['loop-unk', 1]] as const) {
+      const id = f.seed.task(task, 60)
+      const first = f.seed.result(id, 'chat-dev', 45)
+      supersede(f.seed.result(id, 'chat-dev', 44), first, revision)
+      f.seed.db.prepare('UPDATE team_tasks SET revision = ? WHERE id = ?').run(revision, id)
+    }
+  })()
+}
+
 async function walk(call: ToolCall, first: unknown) {
   let outcome = await call('chat-lead', 'team_metrics_drill', first)
   const entries: Array<{ id: string }> = [], totals = new Set<number>()
@@ -82,12 +114,30 @@ test('a full team_metrics read in the tab\'s cache period equals the tab on ever
   const f = make()
   try {
     seedLoop(f)
+    seedReplacements(f)
+    // The known data, from the fixture alone: 124 decided results (120 reviewed, loop-rep's two reviewed, one unreviewed
+    // after a revision, one with no recorded cause; the two successors pending), and one repeat of one item.
+    const decided = TASKS + 4
+    const expected = {
+      repeat: { value: 1, n: 1, tasks: ['loop-rep'] },
+      unreviewed: { value: 2 / decided, n: decided, rows: [['task-revision', 1 / decided, decided], ['unknown', 1 / decided, decided]] },
+    }
+    const known = (metrics: ProcessMetrics) => {
+      const repeat = metrics.metrics.find(m => m.id === REPEAT)!
+      const unreviewed = metrics.metrics.find(m => m.id === UNREVIEWED)!
+      return {
+        repeat: { value: repeat.value, n: repeat.n, tasks: repeat.drill.tasks.map(t => t.id) },
+        unreviewed: { value: unreviewed.value, n: unreviewed.n, rows: (unreviewed.breakdown ?? []).map(row => [row.key, row.value, row.n]).sort() },
+      }
+    }
     for (const { runtime, call } of f.runtimes) {
       const tab = f.reader.read(TEAM, '7d', null)
       const full = await call('chat-lead', 'team_metrics', { window: '7d', detail: 'full' })
       expect(full.error, runtime).toBeNull()
+      expect(known(tab), runtime).toEqual(expected)
+      expect(known(full.value), runtime).toEqual(expected)
       expect(loopOf(full.value), runtime).toEqual(roundTrip(loopOf(tab)))
-      expect(loopOf(tab).find(m => m.id === SESSIONS)!.drill.tasks, runtime).toHaveLength(TASKS)
+      expect(loopOf(tab).find(m => m.id === SESSIONS)!.drill.tasks, runtime).toHaveLength(TASKS + 1)
     }
   } finally { f.close() }
 })
