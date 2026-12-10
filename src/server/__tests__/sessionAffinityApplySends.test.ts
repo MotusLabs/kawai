@@ -365,3 +365,25 @@ test('N5: a missing owed Restart row leaves the successor dispatch ordinary and 
   expect(await sendOwed()).toEqual({ numbers: [1, 2, 4], stamped: true, key, preference: null })
   db.exec('DROP TRIGGER f1_drop_restart')
 })
+
+// Review findings-b9854161 F1, the reviewer's own steps: the owed Restart row (attempt 3) is deleted before
+// the owed send, which then mints its successor as attempt 3, so the run is dense and only Apply's history
+// still records the Restart. The send must stay ordinary and name nobody.
+test('N5: an owed Restart row deleted before the send leaves the renumbered successor ordinary and unpreferred', async () => {
+  const world = await implementing('dev')
+  const roundId = wired.answerNewestRow(world.executionId, 'ui', 1)
+  wired.executions.decideRound(roundId, 'fail', {})
+  expect(wired.executions.transition(world.executionId, 'ui', wired.executions.change(world.executionId, 'ui')!, { state: 'implementing', step: null })).not.toBeNull()
+  expect(await ensureFixAttempt(deps(), fixInput(world.executionId))).not.toBeNull()
+  await applyChoice(world, 'restart')
+  const restart = wired.executions.attempts(world.executionId, 'ui').at(-1)!
+  expect([restart.number, restart.kind, restart.assignmentId]).toEqual([3, 'fix', null])
+  await applyChoice(world, 'continue')
+  const db = wired.bench.db.db
+  expect(db.prepare('DELETE FROM plan_execution_attempts WHERE id = ?').run(restart.id).changes).toBe(1)
+  const sent = await owedSend(world)
+  const rows = wired.executions.attempts(world.executionId, 'ui')
+  const generation = wired.executions.change(world.executionId, 'ui')!.generation
+  expect({ numbers: rows.map(row => row.number), stamped: rows.at(-1)!.assignmentId === sent, key: wired.bench.assignmentStore.byId(sent)!.requestKey, preference: preferenceOf(sent) })
+    .toEqual({ numbers: [1, 2, 3], stamped: true, key: `exec:${world.executionId}:ui:attempt:3:${generation}`, preference: null })
+})

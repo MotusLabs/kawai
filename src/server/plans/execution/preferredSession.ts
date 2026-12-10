@@ -95,9 +95,12 @@ export function fixPreferredSession(input: FixNInput): string | null {
   // N4: a pause Restart recording D or an attempt of the run.
   if (input.pauseTargets.some(target => target.stage === 'attempt' && target.decision === 'restart'
     && target.attemptId !== null && (target.attemptId === d.id || inRun.has(target.attemptId)))) return null
-  // N5: an Apply Restart on the first attempt of a plan revision in the run.
-  if (run.some(attempt => lowestOf(ordered, other => other.planRevision === attempt.planRevision)?.id === attempt.id
-    && input.applyChoice(attempt.planRevision) === 'restart')) return null
+  // N5: an Apply Restart on the first attempt of a plan revision in the run. Every such revision
+  // lies after D's and through the sending attempt's, so each revision there is read: a Restart
+  // whose own attempt row is missing (the successor then takes its number) still names nobody.
+  for (let revision = d.planRevision + 1; revision <= ordered[index]!.planRevision; revision++) {
+    if (input.applyChoice(revision) === 'restart') return null
+  }
   const adapts = adaptsOf(input, ordered, run)
   // N6, N7: D answered by a round with a result.
   if (input.answeredBy.has(d.id)) return input.answeredBy.get(d.id) ?? null
