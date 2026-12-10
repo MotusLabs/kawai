@@ -5,7 +5,8 @@
 // the run, in either order with an Adapt, names nobody until its own attempt
 // has been dispatched; a continue only re-pins; a Reassign names nobody. The
 // manifest, hash, request key, and instruction are byte-identical to the
-// same send with the preference stripped (I4).
+// same send with the preference stripped (I4), and Apply's own transaction
+// writes the same rows with and without the preference path (I5).
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import type { PlanContent } from '../../shared/plans'
 import { dispatchOwedAttempt, dispatchUpdateAttempt, ensureFixAttempt, redispatchStage, type DispatchDeps } from '../plans/execution/executionDispatch'
@@ -15,6 +16,7 @@ import { TaskResultService } from '../team/TaskResultService'
 import { TaskService } from '../team/TaskService'
 import { applyBench, type ApplyBench } from './applyBench'
 import { writeGroup } from './planHarness'
+import { rowsNow, written } from './sessionAffinityRows'
 
 let wired: ApplyBench
 let sequence = 0
@@ -258,4 +260,74 @@ test('N8: the session is read inside the send transaction: a forward of the repl
   const sent = sentAfter(world.taskId, before)
   expect(sent).toHaveLength(1)
   expect(preferenceOf(sent[0]!.id)).toBe('v')
+})
+
+/**
+ * I5 for Apply: the real Apply command run twice from the same state, once
+ * with every dispatch entry stripped of its preference and once as it ships,
+ * the first rolled back; the rows its transaction writes, before the owed
+ * send, are compared with ids and times normalized. The owed send that
+ * follows names the session Table N gives, so the preference path was live.
+ */
+async function applyRowsCase(choice: 'adapt' | 'restart'): Promise<{ rows: Record<string, unknown[]>; dispatches: string[]; preference: string | null }> {
+  const world = await implementing('dev')
+  const commandId = `affinity-i5-${++sequence}`
+  await wired.approveNext(world.planId, reword(`Revise the UI (${commandId})`))
+  const db = wired.bench.db.db
+  const service = wired.assignments
+  const dispatch = service.dispatch.bind(service)
+  const dispatchWithin = service.dispatchWithin.bind(service)
+  const run = async (strip: boolean): Promise<{ rows: Record<string, unknown[]>; dispatches: string[] }> => {
+    const dispatches: string[] = []
+    const drop = <T extends { preferredSession?: unknown }>(input: T): T => {
+      if (!strip) return input
+      const { preferredSession: _dropped, ...rest } = input
+      return rest as T
+    }
+    service.dispatch = (caller, input) => { dispatches.push(`dispatch:${input.requestKey}`); return dispatch(caller, drop(input)) }
+    service.dispatchWithin = (caller, input) => { dispatches.push(`within:${input.requestKey}`); return dispatchWithin(caller, drop(input)) }
+    const before = rowsNow(db)
+    try {
+      expect(await wired.applyAs({ executionId: world.executionId, choices: { ui: choice }, commandId })).toMatchObject({ ok: true })
+    } finally {
+      service.dispatch = dispatch
+      service.dispatchWithin = dispatchWithin
+    }
+    return { rows: written(before, rowsNow(db)), dispatches }
+  }
+  db.exec('SAVEPOINT i5_apply_without')
+  const without = await run(true)
+  db.exec('ROLLBACK TO i5_apply_without')
+  db.exec('RELEASE i5_apply_without')
+  const shipped = await run(false)
+  expect(shipped).toEqual(without)
+  // The command did its work: the attempt it minted is owed and unsent, and it replaced the holder's assignment.
+  const minted = shipped.rows.plan_execution_attempts as Array<Record<string, unknown>>
+  expect(minted).toHaveLength(1)
+  expect(minted[0]!.assignment_id).toBeNull()
+  expect(wired.bench.assignmentStore.byId(world.assignmentId)!.supersededBy).toBe(`apply:${commandId}`)
+  const preference = preferenceOf(await owedSend(world))
+  return { ...shipped, preference }
+}
+
+test('I5: an applied Adapt writes the same rows with and without the preference path, before its owed send names the holder', async () => {
+  const { rows, dispatches, preference } = await applyRowsCase('adapt')
+  // Apply dispatches nothing: the preference's only entries are never reached in its transaction.
+  expect(dispatches).toEqual([])
+  expect(Object.keys(rows).filter(table => !table.endsWith(' (removed)')).sort()).toEqual([
+    'plan_events', 'plan_execution_attempts', 'plan_execution_publication_changes', 'plan_execution_revisions', 'plan_executions',
+    'team_message_events', 'team_messages', 'team_task_assignments', 'team_task_notifications', 'team_task_revisions', 'team_tasks',
+  ])
+  expect((rows.team_messages as Array<Record<string, unknown>>).map(row => row.preferred_session)).toEqual((rows.team_messages as unknown[]).map(() => null))
+  expect(preference).toBe('dev')
+})
+
+test('I5: an applied Restart writes the same rows with and without the preference path, before its owed send names nobody', async () => {
+  const { rows, dispatches, preference } = await applyRowsCase('restart')
+  expect(dispatches).toEqual([])
+  expect(Object.keys(rows).filter(table => !table.endsWith(' (removed)')).sort()).toEqual([
+    'plan_events', 'plan_execution_attempts', 'plan_execution_publication_changes', 'plan_execution_revisions', 'plan_executions', 'team_task_assignments',
+  ])
+  expect(rows.team_messages).toBeUndefined()
+  expect(preference).toBeNull()
 })

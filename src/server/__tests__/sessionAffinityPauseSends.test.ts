@@ -9,6 +9,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import type { CiCheck } from '../../shared/planExecution'
 import { dispatchFixAttempt, dispatchOwedAttempt, redispatchStage, type DispatchDeps } from '../plans/execution/executionDispatch'
 import { pauseResolveBench, targetOf, type PauseResolveBench } from './pauseResolveBench'
+import { rowsNow as rowsOf, written } from './sessionAffinityRows'
 
 let wired: PauseResolveBench
 let sequence = 0
@@ -144,29 +145,7 @@ test('a re-sent implement instruction claimed by V, then a pause adapt: N8 names
 // @covers: plan-execution › Fresh and reassigned work carries no preference › A re-sent attempt restarted by a pause is fresh work
 test('a re-sent implement instruction claimed by V, then a pause restart: N4 names nobody after the hold is released', () => resentThenPauseCase('restart'))
 
-/** Every row of every table, keyed by table, as JSON text. */
-function rowsNow(): Map<string, string[]> {
-  const db = wired.bench.db.db
-  const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>).map(row => row.name)
-  return new Map(tables.map(table => [table, (db.prepare(`SELECT * FROM "${table}"`).all() as unknown[]).map(row => JSON.stringify(row))]))
-}
-/** The rows `after` holds that `before` did not, per table, with generated ids replaced by their order of first appearance and times by one token. */
-function written(before: Map<string, string[]>, after: Map<string, string[]>): Record<string, unknown[]> {
-  const tokens = new Map<string, string>()
-  // A time is one token (two runs may share a millisecond in one place and not another); an id keeps its order.
-  const token = (text: string) => text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, '<time>')
-    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, match => {
-      if (!tokens.has(match)) tokens.set(match, `<${tokens.size}>`)
-      return tokens.get(match)!
-    })
-  const out: Record<string, unknown[]> = {}
-  for (const [table, rows] of after) {
-    const old = new Set(before.get(table) ?? [])
-    const fresh = rows.filter(row => !old.has(row)).map(row => JSON.parse(token(row)) as Record<string, unknown>)
-    if (fresh.length > 0) out[table] = fresh
-  }
-  return out
-}
+const rowsNow = () => rowsOf(wired.bench.db.db)
 
 test('I5: a pause resolution\'s inline Adapt commits the same rows with and without the preference, the instruction mail\'s preferred_session alone differing', async () => {
   const world = await wired.pausedAttempt({ holder: 'dev' })
