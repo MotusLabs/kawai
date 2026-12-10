@@ -256,8 +256,12 @@ export function nearestRank(values: readonly number[], p: number): number | null
   return sorted[rank - 1]!
 }
 
-/** The shared observation definition version (process-workflow-observability, 6.3); snapshots without it are version 1. */
-export const METRIC_DEFINITION_VERSION = 2
+/**
+ * The shared observation definition version (process-workflow-observability, 6.3); snapshots without it are version 1.
+ * Version 3 (rework-loop-metrics D7): the bottleneck entries read the population's active tasks and add `rework` and
+ * `idle-backlog`. Stored snapshots keep their own version and values.
+ */
+export const METRIC_DEFINITION_VERSION = 3
 
 /**
  * A bottleneck rule's outcome over the window's Table P elapsed time (5.4), read from the population's active tasks
