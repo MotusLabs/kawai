@@ -13,7 +13,6 @@ import {
 } from '../../../shared/processRecommendations'
 import type { MetricsReader } from '../computeMetrics'
 import type { RecommendationStore } from '../recommendations/store'
-import { assessBottlenecks } from '../stages/bottlenecks'
 import { compactionSuggestion } from './compactionSuggestion'
 import { AdviceDecisionService } from './decisions'
 import { composeDigest } from './digestContent'
@@ -61,7 +60,8 @@ export class ProcessWorkflow {
         store: this.digests.store,
         recommendations: id => this.recommendations(id),
         workflow: (team, rec) => this.decisions.workflow(team, rec),
-        bottlenecks: (team, end) => assessBottlenecks(deps.metrics.readAt(team, '1d', null, end).metrics.find(m => m.id === 'stage_elapsed_hours')),
+        // The Metrics read's own assessment (rework-loop-metrics D2): the digest never builds its own input.
+        bottlenecks: (team, end) => deps.metrics.readAt(team, '1d', null, end).bottlenecks ?? [],
         experiments: team => this.experiments.list(team).map(e => ({
           id: e.id, version: e.version, state: e.state, title: e.definition.title, outcome: e.outcome.verdict,
         })),

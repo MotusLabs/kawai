@@ -53,3 +53,17 @@ test('after a break a park or unpark proves nothing; an invalid waiting transiti
   const invalid = walkHistory(history([[1, 'sent', null, 8], [3, 'requeued', 'delivered', 10]]), 14 * H)
   expect(spans(invalid)).toEqual([])
 })
+
+test('a later seq dated earlier (clock skew) is still read in seq order: the history stays complete', () => {
+  // By seq: queued 08–10, claimed from 10, delivered (stamped 09:00) — coherent. By time the delivery would come first: a break.
+  const walk = walkHistory(history([[1, 'sent', null, 8], [2, 'claimed', 'queued', 10], [3, 'delivered', 'claimed', 9]]), 12 * H)
+  expect(walk.coverage).toBe('complete')
+  expect(walk.attempts).toEqual([{ start: 10 * H, firstRunning: 9 * H }])
+})
+
+test('a retry closes the attempt: a delivery straight from the requeued message opens a new one', () => {
+  const walk = walkHistory(history([[1, 'sent', null, 8], [2, 'claimed', 'queued', 9], [3, 'held-uncertain', 'claimed', 9.5],
+    [4, 'retried', 'uncertain', 10], [5, 'delivered', 'queued', 11]]), 12 * H)
+  expect(walk.attempts).toEqual([{ start: 9 * H, firstRunning: null }, { start: 11 * H, firstRunning: 11 * H }])
+  expect(spans(walk)).toEqual([['waiting', 8, 9], ['waiting', 9, 9.5], ['waiting', 10, 11], ['running', 11, 12]])
+})

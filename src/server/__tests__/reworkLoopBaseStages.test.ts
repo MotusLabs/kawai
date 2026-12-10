@@ -187,7 +187,7 @@ test('1.1(c3): stageIntervals stops a review at its findings, supersessions or s
   expect(of(rows({ startedAt: null }), task())).toEqual([])
 })
 
-test('1.1(d): the digest and computeMetrics are the only callers of the assessment', () => {
+test("1.1(d): computeMetrics is the only caller of the assessment; the digest consumes the read's (task 1.4)", () => {
   const callers: string[] = []
   for (const dir of ['src/server', 'src/client', 'src/shared']) {
     for (const file of new Bun.Glob('**/*.{ts,tsx}').scanSync(dir)) {
@@ -195,7 +195,8 @@ test('1.1(d): the digest and computeMetrics are the only callers of the assessme
       if (/assessBottlenecks\(/.test(fs.readFileSync(path.join(dir, file), 'utf8'))) callers.push(`${dir}/${file}`)
     }
   }
-  expect(callers.sort()).toEqual(['src/server/metrics/computeMetrics.ts', 'src/server/metrics/stages/bottlenecks.ts', 'src/server/metrics/workflow/processWorkflow.ts'])
+  // On the base the digest (processWorkflow.ts) also called it; since task 1.4 it reads the Metrics read's assessment.
+  expect(callers.sort()).toEqual(['src/server/metrics/computeMetrics.ts', 'src/server/metrics/stages/bottlenecks.ts'])
 })
 
 test('1.1(e): the digest hash has recommendation, experiment and bottleneck parts; bottlenecks enter by rule and sufficiency only', () => {
@@ -205,7 +206,9 @@ test('1.1(e): the digest hash has recommendation, experiment and bottleneck part
   let taskCount = 3
   const workflow = new ProcessWorkflow({
     db: w.db.db, advice: () => null, teams: () => [TEAM], now: () => now,
-    metrics: { readAt: (_team, _window, _slice, end) => ({ metrics: [elapsedValue(entries, taskCount)], periodEnd: at(end) }) as unknown as ProcessMetrics },
+    // The read's own assessment, as computeMetrics publishes it (the digest consumes it since task 1.4).
+    metrics: { readAt: (_team, _window, _slice, end) => ({ metrics: [elapsedValue(entries, taskCount)], bottlenecks: assessBottlenecks(elapsedValue(entries, taskCount)),
+      periodEnd: at(end) }) as unknown as ProcessMetrics },
   })
   const digestAt = (day: number) => {
     now = Date.parse(`2026-11-${String(day).padStart(2, '0')}T09:00:30.000Z`)
