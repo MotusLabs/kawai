@@ -764,3 +764,23 @@ or property that would have caught it, and the source finding.
   as equivalent with the reason, never counted as a kill
   (`openspec/changes/owner-publication-handoff/mutation-ledger.md`).
 - **Source finding.** findings-c3e4ff8d F10 (owner-publication-handoff).
+
+### A fork oracle that does not see the decision's own state (fix-round-session-affinity PA1)
+
+- **Hazard.** A property compares each decision with a fork of the state
+  just before it, run without the input under test. The fork reads a
+  different state from the decision it shadows when other work runs
+  between them: the router routes groups concurrently, a write inside the
+  fork notifies a store listener that starts another pass, or a harness
+  clock behind real time makes a timer armed from it fire at once and
+  again. The fork's writes then leak, or the comparison passes or fails
+  for reasons unrelated to the input.
+- **Oracle that catches it.** The fork runs inside a savepoint rolled back
+  after it, with the store's listeners muted and in-memory router state
+  restored; decisions are serialized one message at a time in fork mode;
+  a signature of the records and reservations is taken before and after
+  the fork and an interleaving fails the case; the harness clock starts at
+  real time; and a mutant that replaces the fork with a parallel history
+  without the input is killed
+  (`src/server/__tests__/sessionAffinityStaffingProperty.test.ts`).
+- **Source finding.** Implementation of fix-round-session-affinity task 3.5.
