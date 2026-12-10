@@ -104,8 +104,18 @@ describe('the pins projection reads JSON-integer revisions only, after retiremen
   })
 })
 
-/** An attempt numbered before the implement row, of task `taskId`, whose plan revision is a string: unreadable under any guard. */
+/**
+ * An earlier incarnation's attempt of task `taskId` whose plan revision is a
+ * string, unreadable under any guard. It takes number 1 and the current rows
+ * move up one, as an earlier incarnation holds the lowest numbers of the
+ * change's dense sequence.
+ */
 function retiredRow(world: Awaited<ReturnType<typeof owedFix>>, taskId: string): void {
-  sql().prepare("INSERT INTO plan_execution_attempts (id, execution_id, change, number, kind, assignment_id, manifest_json, manifest_hash, created_at) VALUES (?, ?, 'ui', 0, 'implement', NULL, ?, 'h', '2026-01-01T00:00:00.000Z')")
+  // Two steps, so the unique (execution, change, number) key never collides mid-update.
+  sql().prepare("UPDATE plan_execution_attempts SET number = -number WHERE execution_id = ? AND change = 'ui'").run(world.executionId)
+  sql().prepare("UPDATE plan_execution_attempts SET number = 1 - number WHERE execution_id = ? AND change = 'ui'").run(world.executionId)
+  world.implement.number += 1
+  world.fix.number += 1
+  sql().prepare("INSERT INTO plan_execution_attempts (id, execution_id, change, number, kind, assignment_id, manifest_json, manifest_hash, created_at) VALUES (?, ?, 'ui', 1, 'implement', NULL, ?, 'h', '2026-01-01T00:00:00.000Z')")
     .run(`attempt-retired-${world.executionId}`, world.executionId, JSON.stringify({ plan: { revision: 'one' }, task: { id: taskId, revision: 1 } }))
 }

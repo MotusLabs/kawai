@@ -331,3 +331,37 @@ test('I5: an applied Restart writes the same rows with and without the preferenc
   expect(rows.team_messages).toBeUndefined()
   expect(preference).toBeNull()
 })
+
+// Review findings-b9854161 F1: the owed Restart row (attempt 3) is missing when the owed send mints the
+// successor (attempt 4), so the run 1, 2, 4 looks like a bare continue. The send must stay ordinary and name nobody.
+test('N5: a missing owed Restart row leaves the successor dispatch ordinary and unpreferred, with the intact lineage as its control', async () => {
+  const world = await implementing('dev')
+  const roundId = wired.answerNewestRow(world.executionId, 'ui', 1)
+  wired.executions.decideRound(roundId, 'fail', {})
+  expect(wired.executions.transition(world.executionId, 'ui', wired.executions.change(world.executionId, 'ui')!, { state: 'implementing', step: null })).not.toBeNull()
+  expect(await ensureFixAttempt(deps(), fixInput(world.executionId))).not.toBeNull()
+  await applyChoice(world, 'restart')
+  const restart = wired.executions.attempts(world.executionId, 'ui').at(-1)!
+  expect([restart.number, restart.kind, restart.assignmentId]).toEqual([3, 'fix', null])
+  await applyChoice(world, 'continue')
+  const db = wired.bench.db.db
+  const generation = wired.executions.change(world.executionId, 'ui')!.generation
+  /** The owed send: the attempt numbers after it, whether it stamped the newest, its request key, and the stored preference. */
+  const sendOwed = async () => {
+    const sent = await owedSend(world)
+    const rows = wired.executions.attempts(world.executionId, 'ui')
+    return { numbers: rows.map(row => row.number), stamped: rows.at(-1)!.assignmentId === sent, key: wired.bench.assignmentStore.byId(sent)!.requestKey, preference: preferenceOf(sent) }
+  }
+  const key = `exec:${world.executionId}:ui:attempt:4:${generation}`
+  // The control: with every row present, the Restart in the run names nobody.
+  db.exec('SAVEPOINT f1_intact')
+  expect(await sendOwed()).toEqual({ numbers: [1, 2, 3, 4], stamped: true, key, preference: null })
+  db.exec('ROLLBACK TO f1_intact')
+  db.exec('RELEASE f1_intact')
+  // The Restart's row alone removed once the send has minted attempt 4: the Apply publication and every
+  // other row stay, and the send reads the run 1, 2, 4.
+  db.exec(`CREATE TEMP TRIGGER f1_drop_restart AFTER INSERT ON plan_execution_attempts WHEN NEW.number = 4
+    BEGIN DELETE FROM plan_execution_attempts WHERE id = '${restart.id}'; END`)
+  expect(await sendOwed()).toEqual({ numbers: [1, 2, 4], stamped: true, key, preference: null })
+  db.exec('DROP TRIGGER f1_drop_restart')
+})

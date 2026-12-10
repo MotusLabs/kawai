@@ -39,6 +39,10 @@ export function attemptPins(db: Database, input: { executionId: string; change: 
   const retired = new Set((db.prepare("SELECT task_id FROM plan_execution_publication_changes WHERE execution_id = ? AND change = ? AND class = 'removed' AND task_id IS NOT NULL")
     .all(input.executionId, input.change) as Array<{ task_id: string }>).map(row => row.task_id))
   const rows = db.prepare(ATTEMPT_PINS_SQL).all(input.executionId, input.change, input.throughNumber) as Array<Record<string, unknown>>
+  // The durable ordinals 1..throughNumber must all be present, judged on the raw rows before
+  // retirement: a missing row could be a Restart of the run, the preceding attempt, or a
+  // revision's first occurrence. Numbers are minted densely from 1 and never deleted.
+  if (rows.length !== input.throughNumber || rows.some((row, index) => Number(row.number) !== index + 1)) return null
   const attempts: AttemptPins[] = []
   const excluded = new Set<string>()
   for (const row of rows) {
