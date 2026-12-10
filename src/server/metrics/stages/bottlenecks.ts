@@ -9,20 +9,37 @@
 //   time to acceptance with its guards (first-pass yield, fix iterations),
 //   never on turn speed alone;
 // - unknown time (≥ 50% of elapsed) → insufficient coverage, no advice.
-// Below `MIN_SAMPLE` tasks an assessment is marked insufficient. A model
+// Below `MIN_SAMPLE` tasks an assessment is marked insufficient. The rules
+// read the prepared input's active tasks (rework-loop-metrics D2,
+// `activeView.ts`): their elapsed hours by primary cause and their count; with
+// no active task they produce nothing. `assessStageBottlenecks` keeps the
+// base's reading of the stage metric's breakdown and drill total, for the
+// control that compares the two; no reader calls it. A model
 // comparison (`compareModels`) calls an alternative an improvement only when
 // it accepts sooner without worse fix iterations or first-pass yield
 // ("Fast model causes rework"). Pure.
 import { MIN_SAMPLE, type BottleneckAssessment, type MetricValue, type ModelComparison } from '../../../shared/processMetrics'
+import type { PreparedBottlenecks } from './activeView'
 
 export const BOTTLENECK_SHARE = { queue: 0.25, wait: 0.25, execution: 0.5, unknown: 0.5 } as const
 
 const sum = (rows: Map<string, number>, keys: string[]) => keys.reduce((a, k) => a + (rows.get(k) ?? 0), 0)
 
-export function assessBottlenecks(elapsed: MetricValue | undefined): BottleneckAssessment[] {
+/** The assessment of the prepared input: the four rules over P's active tasks, judged independently. */
+export function assessBottlenecks(prepared: PreparedBottlenecks): BottleneckAssessment[] {
+  if (prepared.activeCount === 0) return []
+  return judge(new Map(Object.entries(prepared.elapsed)), prepared.activeCount)
+}
+
+/** The base rule: the stage metric's breakdown by primary cause and its drill total (the B2 control only). */
+export function assessStageBottlenecks(elapsed: MetricValue | undefined): BottleneckAssessment[] {
   const rows = new Map((elapsed?.breakdown ?? []).map(r => [r.key, r.value ?? 0]))
+  return judge(rows, elapsed?.drill.tasksTotal ?? elapsed?.drill.tasks.length ?? 0)
+}
+
+/** The four rules over elapsed hours by primary cause and a task count. */
+function judge(rows: Map<string, number>, tasks: number): BottleneckAssessment[] {
   const total = [...rows.values()].reduce((a, b) => a + b, 0)
-  const tasks = elapsed?.drill.tasksTotal ?? elapsed?.drill.tasks.length ?? 0
   if (total <= 0) return []
   const insufficient = tasks < MIN_SAMPLE
   const out: BottleneckAssessment[] = []

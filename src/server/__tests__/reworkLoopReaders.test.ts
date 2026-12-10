@@ -11,7 +11,7 @@ import type { TaskStatus } from '../../shared/teamTasks'
 import { MetricsReader, readMetrics } from '../metrics/computeMetrics'
 import { loadMetricsInputs } from '../metrics/metricsQuery'
 import { prepareBottlenecks } from '../metrics/stages/activeView'
-import { assessBottlenecks } from '../metrics/stages/bottlenecks'
+import { assessBottlenecks, assessStageBottlenecks } from '../metrics/stages/bottlenecks'
 import { ProcessWorkflow } from '../metrics/workflow/processWorkflow'
 import { mulberry32 } from './helpers/digestHarness'
 import { propertyCases } from './helpers/propertyCases'
@@ -39,7 +39,7 @@ test('wiring: the digest stores the entries the Metrics read returns, not an ass
   // The read's stage metric would assess to `intentional-wait`; its own assessment says something else.
   const stage = { id: 'stage_elapsed_hours', breakdown: [{ key: 'dependency', value: 10 }], drill: { tasks: [], messages: [] } } as unknown as MetricValue
   const own: BottleneckAssessment[] = [{ rule: 'execution', causes: ['execution'], share: 0.9, hours: 9, tasks: 12, insufficient: false, advice: 'a', fasterModel: 'guarded' }]
-  expect(assessBottlenecks(stage).map(b => b.rule)).toEqual(['intentional-wait'])
+  expect(assessStageBottlenecks(stage).map(b => b.rule)).toEqual(['intentional-wait'])
   const calls: Array<[string, string, unknown, number]> = []
   let now = 0
   const workflow = new ProcessWorkflow({ db: w.db.db, advice: () => null, teams: () => [TEAM], now: () => now,
@@ -98,6 +98,8 @@ test(`PM3: the scheduled digest and the Metrics read return one assessment from 
     expect(digest.content.bottlenecks, `case ${i}`).toEqual(readMetrics(w.db.db, TEAM, '1d', null, end).bottlenecks!)
     // One prepared input: the read's load at that end, reproduced by a second load after later writes.
     const prepared = prepareBottlenecks(loadMetricsInputs(w.db.db, TEAM, end - 2 * DAY, end), end - DAY, end)
+    // Since task 2.1 the entries are the assessment of that prepared input.
+    expect(digest.content.bottlenecks, `case ${i}`).toEqual(assessBottlenecks(prepared))
     w.turn(null, end + MIN)
     w.result(w.task(end + MIN).id, end + 2 * MIN)
     expect(prepareBottlenecks(loadMetricsInputs(w.db.db, TEAM, end - 2 * DAY, end), end - DAY, end), `case ${i}`).toEqual(prepared)

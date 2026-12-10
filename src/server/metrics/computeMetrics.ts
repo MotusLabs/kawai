@@ -24,6 +24,7 @@ import { loadMetricsInputs, type MetricsInputs } from './metricsQuery'
 import { overheadObservations } from './overhead'
 import { coverageObservations, qualityObservations } from './quality'
 import { StartResolver, aggregate, rows, sliceKey, type Observation } from './slices'
+import { prepareBottlenecks } from './stages/activeView'
 import { assessBottlenecks } from './stages/bottlenecks'
 import { planObservations } from './stages/planFacts'
 import { acceptanceObservations, stageObservations, taskHistories } from './stages/workflowFamilies'
@@ -88,7 +89,8 @@ export function computeMetrics(inputs: MetricsInputs, window: MetricWindow, slic
     usageCaveat: USAGE_CAVEAT,
     coverageCaveat: COVERAGE_CAVEAT,
     definitionVersion: METRIC_DEFINITION_VERSION,
-    bottlenecks: assessBottlenecks(metrics.find(m => m.id === 'stage_elapsed_hours')),
+    // The assessment reads its own population (rework-loop-metrics D1, D2), never the stage metric's cohort.
+    bottlenecks: assessBottlenecks(prepareBottlenecks(inputs, inputs.end - span, inputs.end)),
     ...(inputs.planFacts ? { planCapabilities: inputs.planFacts.capabilities } : {}),
   }
 }

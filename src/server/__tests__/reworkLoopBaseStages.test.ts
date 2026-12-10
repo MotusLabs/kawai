@@ -18,7 +18,7 @@ import type { SessionDatabase } from '../db'
 import { ChatTurnUsageStore } from '../chat/chatTurnUsageStore'
 import { readMetrics } from '../metrics/computeMetrics'
 import { loadMetricsInputs } from '../metrics/metricsQuery'
-import { BOTTLENECK_SHARE, assessBottlenecks } from '../metrics/stages/bottlenecks'
+import { BOTTLENECK_SHARE, assessStageBottlenecks } from '../metrics/stages/bottlenecks'
 import { loadStageRows, stageIntervals, type StageRows } from '../metrics/stages/stageFacts'
 import { ProcessWorkflow } from '../metrics/workflow/processWorkflow'
 import { AssignmentStore } from '../team/assignmentStore'
@@ -54,25 +54,26 @@ const elapsedValue = (rows: Record<string, number>, tasks: number): MetricValue 
   breakdown: Object.entries(rows).map(([key, value]) => ({ key, value, n: 1, insufficient: true, baseline: { value: null, n: 0, insufficient: true } })),
 })
 const rules = (b: BottleneckAssessment[]) => b.map(e => e.rule)
+const EXISTING_RULES: string[] = ['queue-investigation', 'intentional-wait', 'execution', 'insufficient-coverage']
 
 test('1.1(a): four rules over stage_elapsed_hours alone, thresholds 25/25/50/50, floor 10, judged independently', () => {
   expect(BOTTLENECK_SHARE).toEqual({ queue: 0.25, wait: 0.25, execution: 0.5, unknown: 0.5 })
   expect(MIN_SAMPLE).toBe(10)
   // Every rule at its threshold exactly: all four fire together (independent, `>=`).
-  const all = assessBottlenecks(elapsedValue({ unknown: 100, 'review-queued': 25, dependency: 25, execution: 50 }, 10))
+  const all = assessStageBottlenecks(elapsedValue({ unknown: 100, 'review-queued': 25, dependency: 25, execution: 50 }, 10))
   expect(rules(all)).toEqual(['insufficient-coverage', 'queue-investigation', 'intentional-wait', 'execution'])
   expect(all.map(e => [e.share, e.hours, e.tasks, e.insufficient])).toEqual([[0.5, 100, 10, false], [0.25, 25, 10, false], [0.25, 25, 10, false], [0.5, 50, 10, false]])
   // Just below each threshold, that rule alone stays silent. 9 tasks marks an entry insufficient.
-  expect(rules(assessBottlenecks(elapsedValue({ unknown: 49.9, execution: 50.1 }, 10)))).toEqual(['execution'])
-  expect(rules(assessBottlenecks(elapsedValue({ 'review-queued': 24.9, execution: 75.1 }, 10)))).toEqual(['execution'])
-  expect(rules(assessBottlenecks(elapsedValue({ hold: 12.4, dependency: 12.5, execution: 75.1 }, 10)))).toEqual(['execution'])
-  expect(rules(assessBottlenecks(elapsedValue({ execution: 49.9, 'review-queued': 50.1 }, 10)))).toEqual(['queue-investigation'])
-  expect(assessBottlenecks(elapsedValue({ execution: 1 }, 9))[0]).toMatchObject({ rule: 'execution', insufficient: true, tasks: 9 })
+  expect(rules(assessStageBottlenecks(elapsedValue({ unknown: 49.9, execution: 50.1 }, 10)))).toEqual(['execution'])
+  expect(rules(assessStageBottlenecks(elapsedValue({ 'review-queued': 24.9, execution: 75.1 }, 10)))).toEqual(['execution'])
+  expect(rules(assessStageBottlenecks(elapsedValue({ hold: 12.4, dependency: 12.5, execution: 75.1 }, 10)))).toEqual(['execution'])
+  expect(rules(assessStageBottlenecks(elapsedValue({ execution: 49.9, 'review-queued': 50.1 }, 10)))).toEqual(['queue-investigation'])
+  expect(assessStageBottlenecks(elapsedValue({ execution: 1 }, 9))[0]).toMatchObject({ rule: 'execution', insufficient: true, tasks: 9 })
   // The task count is the drill total when the list was cut.
   const cut = { ...elapsedValue({ execution: 1 }, 1), drill: { tasks: [], tasksTotal: 12, messages: [] } }
-  expect(assessBottlenecks(cut as MetricValue)[0]!.tasks).toBe(12)
+  expect(assessStageBottlenecks(cut as MetricValue)[0]!.tasks).toBe(12)
   // The execution rule reads execution, fix and review-running; wait reads hold and dependency.
-  expect(assessBottlenecks(elapsedValue({ fix: 3, 'review-running': 3, hold: 2, dependency: 2 }, 12)).map(e => [e.rule, e.causes]))
+  expect(assessStageBottlenecks(elapsedValue({ fix: 3, 'review-running': 3, hold: 2, dependency: 2 }, 12)).map(e => [e.rule, e.causes]))
     .toEqual([['intentional-wait', ['hold', 'dependency']], ['execution', ['execution', 'fix', 'review-running']]])
 })
 
@@ -91,13 +92,15 @@ test('1.1(a)(b): a past window loses its old blocked task once the task is close
   // Legacy control: the open task is loaded because it is open now, and its dependency wait fires intentional waiting.
   expect(stage(before).drill.tasks.map(t => t.id)).toEqual([id])
   expect(stage(before).breakdown!.map(r => [r.key, r.value])).toEqual([['dependency', 168]])
-  expect(before.bottlenecks).toEqual([expect.objectContaining({ rule: 'intentional-wait', share: 1, hours: 168, tasks: 1, insufficient: true })])
-  expect(before.bottlenecks).toEqual(assessBottlenecks(stage(before)))
+  expect(assessStageBottlenecks(stage(before))).toEqual([expect.objectContaining({ rule: 'intentional-wait', share: 1, hours: 168, tasks: 1, insufficient: true })])
+  // Since task 2.1 the read's assessment no longer comes from the stage metric: the task is idle, so no existing rule fires.
+  expect(before.bottlenecks!.filter(b => EXISTING_RULES.includes(b.rule))).toEqual([])
   w.tasks.setStatus(id, 'done', undefined, undefined, at(E + DAY))
   const after = readMetrics(w.db.db, TEAM, '7d', null, E)
   expect(stage(after).drill.tasks).toEqual([])
   expect(stage(after).breakdown ?? []).toEqual([])
-  expect(after.bottlenecks).toEqual([])
+  expect(assessStageBottlenecks(stage(after))).toEqual([])
+  expect(after.bottlenecks!.filter(b => EXISTING_RULES.includes(b.rule))).toEqual([])
   expect(loadMetricsInputs(w.db.db, TEAM, E - 14 * DAY, E).tasks.has(id)).toBe(false)
   w.close()
 })
@@ -188,15 +191,20 @@ test('1.1(c3): stageIntervals stops a review at its findings, supersessions or s
 })
 
 test("1.1(d): computeMetrics is the only caller of the assessment; the digest consumes the read's (task 1.4)", () => {
-  const callers: string[] = []
-  for (const dir of ['src/server', 'src/client', 'src/shared']) {
-    for (const file of new Bun.Glob('**/*.{ts,tsx}').scanSync(dir)) {
-      if (file.includes('__tests__')) continue
-      if (/assessBottlenecks\(/.test(fs.readFileSync(path.join(dir, file), 'utf8'))) callers.push(`${dir}/${file}`)
+  const callers = (name: RegExp) => {
+    const found: string[] = []
+    for (const dir of ['src/server', 'src/client', 'src/shared']) {
+      for (const file of new Bun.Glob('**/*.{ts,tsx}').scanSync(dir)) {
+        if (file.includes('__tests__')) continue
+        if (name.test(fs.readFileSync(path.join(dir, file), 'utf8'))) found.push(`${dir}/${file}`)
+      }
     }
+    return found.sort()
   }
   // On the base the digest (processWorkflow.ts) also called it; since task 1.4 it reads the Metrics read's assessment.
-  expect(callers.sort()).toEqual(['src/server/metrics/computeMetrics.ts', 'src/server/metrics/stages/bottlenecks.ts'])
+  expect(callers(/\bassessBottlenecks\(/)).toEqual(['src/server/metrics/computeMetrics.ts', 'src/server/metrics/stages/bottlenecks.ts'])
+  // Since task 2.1 the base rule over the stage metric survives only as the tests' control: no reader calls it.
+  expect(callers(/\bassessStageBottlenecks\(/)).toEqual(['src/server/metrics/stages/bottlenecks.ts'])
 })
 
 test('1.1(e): the digest hash has recommendation, experiment and bottleneck parts; bottlenecks enter by rule and sufficiency only', () => {
@@ -207,7 +215,7 @@ test('1.1(e): the digest hash has recommendation, experiment and bottleneck part
   const workflow = new ProcessWorkflow({
     db: w.db.db, advice: () => null, teams: () => [TEAM], now: () => now,
     // The read's own assessment, as computeMetrics publishes it (the digest consumes it since task 1.4).
-    metrics: { readAt: (_team, _window, _slice, end) => ({ metrics: [elapsedValue(entries, taskCount)], bottlenecks: assessBottlenecks(elapsedValue(entries, taskCount)),
+    metrics: { readAt: (_team, _window, _slice, end) => ({ metrics: [elapsedValue(entries, taskCount)], bottlenecks: assessStageBottlenecks(elapsedValue(entries, taskCount)),
       periodEnd: at(end) }) as unknown as ProcessMetrics },
   })
   const digestAt = (day: number) => {
@@ -219,7 +227,7 @@ test('1.1(e): the digest hash has recommendation, experiment and bottleneck part
   const first = digestAt(1)
   expect(first.content.noChange).toBe(false)
   // A changed digest stores the whole entries, values included.
-  expect(first.content.bottlenecks).toEqual(assessBottlenecks(elapsedValue(entries, taskCount)))
+  expect(first.content.bottlenecks).toEqual(assessStageBottlenecks(elapsedValue(entries, taskCount)))
   expect(first.content.bottlenecks[0]).toMatchObject({ rule: 'intentional-wait', hours: 10, tasks: 3, share: 1, insufficient: true })
   // Hours and task count change, rule and sufficiency do not: stored as no change, empty lists, the first's id.
   entries = { dependency: 50 }

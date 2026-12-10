@@ -3,28 +3,36 @@
 // yields a queue investigation, holds and dependencies yield intentional
 // waiting — neither ever faster-model advice — and a model comparison is an
 // improvement only on sooner acceptance with no worse guards ("Fast model
-// causes rework"). Snapshots carry the definition version.
-import { expect, test } from 'bun:test'
+// causes rework"). Snapshots carry the definition version. Since
+// rework-loop-metrics 2.1 the rules read the prepared active view: a review's
+// queue is proved by its instruction's recorded send, so the queue fixture is
+// written through the production stores (`ReworkWorld`).
+import { afterAll, expect, test } from 'bun:test'
 import { METRIC_DEFINITION_VERSION, definitionVersionOf } from '../../shared/processMetrics'
 import { readMetrics } from '../metrics/computeMetrics'
+import type { PreparedBottlenecks } from '../metrics/stages/activeView'
 import { assessBottlenecks, compareModels } from '../metrics/stages/bottlenecks'
-import { END, Seed, TEAM, ago } from './metricsSeed'
+import { emptyCauseTotals } from '../metrics/stages/partition'
+import { END, Seed, TEAM } from './metricsSeed'
+import { HOUR, ReworkWorld, TEAM as WORLD_TEAM, removeWorlds } from './helpers/reworkLoopWorld'
 
-function reviewQueued(s: Seed, id: string) {
-  s.task(id, 10)
-  s.db.prepare(`INSERT INTO team_task_assignments (id, team_id, task_id, request_key, target_kind, target_id, instruction, created_by_kind, handoff_kind, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 'group', 'reviewers', 'i', 'system', 'review', ?, ?)`).run(`asg-${id}`, TEAM, id, `asg-${id}`, ago(9), ago(9))
-}
+afterAll(removeWorlds)
 
 test('review queueing yields a queue investigation, never faster-model advice', () => {
-  const s = new Seed()
-  for (let i = 0; i < 10; i++) reviewQueued(s, `t${i}`)
-  const metrics = readMetrics(s.db, TEAM, '7d', null, END)
+  const w = new ReworkWorld()
+  const end = Date.parse('2026-11-20T00:00:00.000Z')
+  // Ten tasks, each with a result and a review handoff sent 9 h before the end and never claimed.
+  for (let i = 0; i < 10; i++) {
+    const task = w.task(end - 10 * HOUR, `t${i}`)
+    const result = w.result(task.id, end - 10 * HOUR)
+    w.dispatch(task.id, end - 9 * HOUR, 'review', result.id)
+  }
+  const metrics = readMetrics(w.db.db, WORLD_TEAM, '7d', null, end)
   const queue = metrics.bottlenecks!.find(b => b.rule === 'queue-investigation')!
-  expect(queue).toMatchObject({ causes: ['review-queued'], fasterModel: 'none', insufficient: false, tasks: 10 })
+  expect(queue).toMatchObject({ causes: ['review-queued'], fasterModel: 'none', insufficient: false, tasks: 10, hours: 90, share: 1 })
   expect(queue.advice).toContain('A faster model would not shorten this wait')
   expect(metrics.bottlenecks!.some(b => b.fasterModel !== 'none')).toBe(false)
-  s.db.close()
+  w.close()
 })
 
 // @covers: process-observations › Stage and execution state are independent › Intentional hold
@@ -37,16 +45,15 @@ test('holds and dependencies are intentional waits with no faster-model advice; 
   s.db.close()
 })
 
-test('mostly unknown time is insufficient coverage; no breakdown yields no assessment', () => {
-  const elapsed = (rows: Record<string, number>, tasks = 12) => ({
-    id: 'stage_elapsed_hours' as const, value: 0, n: 0, insufficient: false, baseline: { value: null, n: 0, insufficient: true },
-    approximate: false, partial: false, drill: { tasks: Array.from({ length: tasks }, (_, i) => ({ id: `t${i}`, title: '' })), messages: [] },
-    breakdown: Object.entries(rows).map(([key, value]) => ({ key, value, n: 1, insufficient: true, baseline: { value: null, n: 0, insufficient: true } })),
+test('mostly unknown time is insufficient coverage; no active task yields no assessment', () => {
+  const prepared = (rows: Partial<PreparedBottlenecks['elapsed']>, activeCount = 12): PreparedBottlenecks => ({
+    from: 0, to: 1, tasks: [], activeCount, elapsed: { ...emptyCauseTotals(), ...rows }, idle: { count: 0, hours: 0, ageHours: [] },
+    unplaced: { tasks: 0, assignments: 0 }, agent: { fix: 0, execution: 0, 'review-running': 0 }, nF: 0, nE: 0, union: 0, assignments: [],
   })
-  expect(assessBottlenecks(elapsed({ unknown: 6, execution: 4 })).map(b => b.rule)).toEqual(['insufficient-coverage', 'execution'])
-  expect(assessBottlenecks(elapsed({ execution: 9, fix: 2 }))[0]).toMatchObject({ rule: 'execution', fasterModel: 'guarded' })
-  expect(assessBottlenecks(elapsed({}))).toEqual([])
-  expect(assessBottlenecks(undefined)).toEqual([])
+  expect(assessBottlenecks(prepared({ unknown: 6, execution: 4 })).map(b => b.rule)).toEqual(['insufficient-coverage', 'execution'])
+  expect(assessBottlenecks(prepared({ execution: 9, fix: 2 }))[0]).toMatchObject({ rule: 'execution', fasterModel: 'guarded' })
+  expect(assessBottlenecks(prepared({}))).toEqual([])
+  expect(assessBottlenecks(prepared({ execution: 9 }, 0))).toEqual([])
 })
 
 // @covers: process-recommendations › Recommendations optimize acceptance time with guardrails › Fast model causes rework
