@@ -89,7 +89,7 @@ const KEPT_PAYLOADS = [NEWEST, READBACK]
  * the attempts through the sending one with their facts and json_valid-guarded revision and task pins,
  * no payload. Only a fix or update send's expectations admit it, once, after that send's newest-row read.
  */
-const PINS = "SELECT id, number, assignment_id, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.plan.revision') END AS plan_revision, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.task.revision') END AS task_revision, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.task.id') END AS task_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND number <= ? ORDER BY number"
+const PINS = "SELECT id, number, assignment_id, CASE WHEN json_valid(manifest_json) THEN CASE WHEN json_type(manifest_json, '$.plan.revision') = 'integer' THEN json_extract(manifest_json, '$.plan.revision') END END AS plan_revision, CASE WHEN json_valid(manifest_json) THEN CASE WHEN json_type(manifest_json, '$.task.revision') = 'integer' THEN json_extract(manifest_json, '$.task.revision') END END AS task_revision, CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json, '$.task.id') END AS task_id FROM plan_execution_attempts WHERE execution_id = ? AND change = ? AND number <= ? ORDER BY number"
 /** A fix or update send's allowances: the kept payloads and the pins projection. */
 const SEND_PAYLOADS = [...KEPT_PAYLOADS, PINS]
 
