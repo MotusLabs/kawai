@@ -27,6 +27,9 @@ const ENTRYPOINT_LINE = 'ENTRYPOINT '
 // A child of this file still running after one of these is stuck, not slow.
 const ENTRYPOINT_TIMEOUT_MS = 10_000
 const PAIR_TIMEOUT_MS = 60_000
+// The repository runner's limit per test (`--timeout=20000`), for the two tests at the end
+// of this file and for the runs one of them starts: a bare run allows a test five seconds.
+const TEST_LIMIT_MS = 20_000
 
 if (process.argv[2] === ENTRYPOINT_ARGUMENT) {
   startupEntrypoint(JSON.parse(process.argv[3] ?? '') as EntrypointPage)
@@ -411,11 +414,10 @@ function runEntrypoint(page: EntrypointPage): EntrypointRecord {
   return JSON.parse(records[0].slice(ENTRYPOINT_LINE.length)) as EntrypointRecord
 }
 
-// The test files a developer runs beside this one in a bare `bun test`, which
-// shares one process and one module registry between them. Each needs a module
-// the entrypoint replaces (the app, the storage migration, React's root), or
-// needs the entrypoint not to have run yet. A test file that comes to import
-// one of them joins this list.
+// The test files a developer runs beside this one in a bare `bun test`, which shares one
+// process and one module registry between them. Each needs a module the entrypoint replaces
+// (the app, the storage migration, React's root), or needs the entrypoint not to have run
+// yet. A test file that comes to import one of them joins this list.
 const NEIGHBOURS = [
   'app.test.tsx', 'appTeamMode.test.tsx', 'renderComponents.test.tsx',
   'main.test.ts', 'storageMigrationEntry.test.ts', 'storageMigrationRetained.test.ts',
@@ -445,7 +447,7 @@ function junitCases(report: string): Array<{ file: string; name: string; passed:
 // and a file loaded first imports its modules before anything is replaced.
 function sharedProcessRun(neighbour: string, report: string): { outcome: NeighbourOutcome; output: string } {
   const child = runBun(
-    ['test', import.meta.path, path.join(import.meta.dir, neighbour), '--timeout=20000', '--reporter=junit', `--reporter-outfile=${report}`],
+    ['test', import.meta.path, path.join(import.meta.dir, neighbour), `--timeout=${TEST_LIMIT_MS}`, '--reporter=junit', `--reporter-outfile=${report}`],
     { ...process.env, [NESTED_RUN]: '1' },
     PAIR_TIMEOUT_MS
   )
@@ -453,8 +455,7 @@ function sharedProcessRun(neighbour: string, report: string): { outcome: Neighbo
     entry.file.endsWith(`/${neighbour}`)
   )
   return {
-    // `ran` is false when the report names no test of the neighbour: a run
-    // that shows none is no pass.
+    // No test of the neighbour in the report is no pass: `ran` is false then.
     outcome: {
       neighbour,
       exit: child.exit,
@@ -476,7 +477,7 @@ describe('the startup entrypoint', () => {
       classes: [],
       mounts: [{ container: 'root', content: `${SERVED_VIEWPORT}, ${ANDROID_TOKEN}` }],
     })
-  })
+  }, TEST_LIMIT_MS)
 
   test.skipIf(process.env[NESTED_RUN] === '1')(
     'a bare bun test with this file leaves the files that import the app, the entrypoint or the storage migration passing',
@@ -492,6 +493,6 @@ describe('the startup entrypoint', () => {
       } finally {
         fs.rmSync(dir, { recursive: true, force: true })
       }
-    }
+    }, TEST_LIMIT_MS
   )
 })
