@@ -8,18 +8,24 @@
 // container mounts it (the Team page's Plans tab, which names the selected
 // plan in its URL through `onSelectedPlan`).
 // List and detail are one column with a Back control, so the same flow
-// works on a phone. Every control disables while disconnected; refusals,
+// works on a phone. Every control that sends disables while disconnected;
+// the list's search and Show closed plans toggle read the snapshot alone
+// (plans-list-filter): closed plans — Completed or Cancelled — stay hidden
+// unless the toggle admits them, the search narrows by title or plan id, and
+// both are kept per team in the workspace store's `plans` slot. Refusals,
 // with each failing approval precondition, show inline — a pin refusal with
 // its strategy impact (strategy-revision-impact D6) beside it, the same state
 // the plan's impact badge shows, linking to the impact review. An approved
 // plan's detail lists its holds after the Execution section
 // (`PlanHoldsSection`, revision-control D14).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { scrollWithinContainer } from '../../utils/scrollWithinContainer'
 import type { SendClientMessage, ServerMessage, Session } from '@shared/types'
 import { PLAN_STATE_LABELS, type PlanDetail, type PlanSummary } from '@shared/plans'
 import type { PlanRevisionValidation } from '@shared/planValidation'
 import { useTeamPlanStore, type PlanView } from '../../stores/teamPlanStore'
+import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
+import { filterPlanList } from './planListFilter'
 import PlanIntentSection from './PlanIntentSection'
 import PlanChangesSection from './PlanChangesSection'
 import PlanPolicySection from './PlanPolicySection'
@@ -129,7 +135,7 @@ function PlansListWithConversation({ teamPath, view, sessions, connected, connec
 }) {
   const [conversationOpen, setConversationOpen] = useState(false)
   return <>
-    <PlanList plans={view.plans} loading={view.loading} onSelect={onSelect} impact={view.impact} onOpenImpactReview={onOpenImpactReview} />
+    <PlanList teamPath={teamPath} plans={view.plans} loading={view.loading} onSelect={onSelect} impact={view.impact} onOpenImpactReview={onOpenImpactReview} />
     <div className="mt-3">
       <button type="button" className="btn text-chat-meta" data-testid="plans-conversation-toggle"
         aria-expanded={conversationOpen} onClick={() => setConversationOpen(open => !open)}>
@@ -144,19 +150,44 @@ function PlansListWithConversation({ teamPath, view, sessions, connected, connec
   </>
 }
 
-function PlanList({ plans, loading, onSelect, impact, onOpenImpactReview }: {
+/**
+ * The team's plans through the list filter (plans-list-filter D2–D4): closed
+ * plans stay hidden unless the toggle admits them, and the search narrows
+ * what remains. The query and the toggle are the team's `plans` slot in the
+ * workspace store (D3), so they outlive this component: the list unmounts
+ * while a plan is open and finds them again on Back.
+ */
+function PlanList({ teamPath, plans, loading, onSelect, impact, onOpenImpactReview }: {
+  teamPath: string
   plans: PlanSummary[] | null
   loading: boolean
   onSelect: (planId: string) => void
   impact: Record<string, PlanImpact>
   onOpenImpactReview?: (revision: number) => void
 }) {
+  const showClosed = useTeamWorkspaceStore(state => state.views[teamPath]?.tabs.plans.filters.showClosed === true)
+  const query = useTeamWorkspaceStore(state => state.views[teamPath]?.tabs.plans.search) ?? ''
+  const { listed, closedCount } = useMemo(() => filterPlanList(plans ?? [], { showClosed, query }), [plans, showClosed, query])
   if (loading || plans === null) return <p role="status" className="text-chat-meta text-secondary">Loading plans…</p>
   if (plans.length === 0) {
     return <p className="text-chat-meta text-secondary" data-testid="plans-empty">No plans yet. A lead whose group sets <code>canCreatePlans: true</code> drafts one with the plan tools; you review and approve it here.</p>
   }
-  return <ul className="space-y-2" data-testid="plan-list" aria-label="Plans">
-    {plans.map(plan => <li key={plan.id}>
+  const searched = query.trim()
+  return <>
+    <div className="mb-3 flex flex-wrap items-center gap-2" data-testid="plans-filter">
+      <input className="input" type="search" aria-label="Search plans" placeholder="Search title or plan id" data-testid="plans-search"
+        value={query} onChange={event => useTeamWorkspaceStore.getState().setSearch(teamPath, 'plans', event.target.value)} />
+      <label className="flex items-center gap-1">
+        <input type="checkbox" data-testid="plans-show-closed" checked={showClosed} disabled={closedCount === 0}
+          onChange={event => useTeamWorkspaceStore.getState().setFilters(teamPath, 'plans', { showClosed: event.target.checked || undefined })} />
+        Show closed plans ({closedCount})
+      </label>
+    </div>
+    {listed.length === 0 && <p className="text-chat-meta text-secondary" data-testid="plans-filter-empty">
+      {searched === '' ? `No open plans. Show closed plans to see ${closedCount}.` : `No plans match “${searched}”.`}
+    </p>}
+    {listed.length > 0 && <ul className="space-y-2" data-testid="plan-list" aria-label="Plans">
+    {listed.map(plan => <li key={plan.id}>
       <button type="button" className="w-full border border-border p-2 text-left" data-testid={`plan-row-${plan.id}`} onClick={() => onSelect(plan.id)}>
         <span className="flex items-baseline justify-between gap-2">
           <span className="font-medium">{plan.title}</span>
@@ -171,7 +202,8 @@ function PlanList({ plans, loading, onSelect, impact, onOpenImpactReview }: {
       </button>
       {impact[plan.id]?.group === 'affected' && <OpenImpactReview revision={impact[plan.id]!.reviewRevision} onOpen={onOpenImpactReview} />}
     </li>)}
-  </ul>
+    </ul>}
+  </>
 }
 
 function PlanDetailPane({ teamPath, planId, detail, sessions, sendMessage, subscribe, onOpenNewSession, connected, connectionEpoch, busy, onBack, onOpenTask, impact, onOpenImpactReview, validation, onCaptureStrategy }: {

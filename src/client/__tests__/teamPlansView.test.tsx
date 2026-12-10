@@ -5,14 +5,19 @@
 // and reopen with reasons; disabled controls while disconnected; refusals
 // inline; focus moving into the detail and labelled dialogs; the one-column
 // list → detail → back flow; the view owning its subscriptions; and an open
-// Approve dialog pinning the approved revision it was shown.
+// Approve dialog pinning the approved revision it was shown. The list's
+// filter (plans-list-filter): closed plans hidden unless the Show closed
+// plans toggle admits them, the search by title or plan id, the empty-state
+// messages, and both kept per team in the workspace store across a visit to
+// a plan — sending nothing.
 import { afterEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
-import { normalizePlanContent, type PlanRevision } from '@shared/plans'
+import type { PlanSummary } from '@shared/plans'
 import TeamPlansView from '../components/team/TeamPlansView'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
-import { planDetail, planSummary } from './planViewFixtures'
+import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
+import { approvedPlanDetail as approvedDetail, planContent as content, planDetail, planInState, planSummary, planRevision as revision } from './planViewFixtures'
 
 const renderers: TestRenderer.ReactTestRenderer[] = []
 afterEach(() => {
@@ -21,48 +26,15 @@ afterEach(() => {
   for (const renderer of renderers) act(() => renderer.unmount())
   renderers.length = 0
   useTeamPlanStore.setState({ views: {}, reveal: null })
+  // The list's toggle and search outlive a view, so they reset with it.
+  useTeamWorkspaceStore.setState({ views: {} })
 })
 
 const textOf = (node: TestRenderer.ReactTestInstance | string): string =>
   typeof node === 'string' ? node : node.children.map(textOf).join('')
 
-const content = (overrides: Record<string, unknown> = {}) => normalizePlanContent({
-  goal: 'Ship plans', successCriteria: ['Plans approved in the UI'], approach: 'Mirror strategy',
-  alignment: { statement: 'Serves supervised autonomy', refs: ['UC1'] },
-  changes: [
-    { change: 'api', group: 'middle-devs', acceptance: ['Store lands'], guidance: 'Pin the hash' },
-    { change: 'ui', dependsOn: ['api'], group: 'middle-devs', extraChecks: [{ name: 'a11y', description: 'Axe clean', command: 'bun run axe' }] },
-  ],
-  extraChecks: [{ name: 'perf', description: 'Under 50 ms' }], acceptanceRules: ['Docs updated'],
-  landing: { mode: 'integration-branch', branch: 'wave-c' }, roles: [{ group: 'middle-devs', profiles: ['default', 'glm'] }], reviewGroup: 'reviewers',
-  ...overrides,
-})
-const revision = (number: number, status: PlanRevision['status'], body = content(), pin: PlanRevision['pin'] = { strategyId: 's1', revision: 3, hash: 'abcdef0123456789abcdef' }): PlanRevision => ({
-  revision: number, status, content: body, contentHash: `hash-${number}-0123456789`, pin, author: { kind: 'agent', sessionId: 'lead' }, createdAt: '2026-10-14T00:00:00.000Z',
-})
-
-const approvedDetail = () => {
-  const plan = planSummary('p1', { currentApprovedRevision: 1, state: 'in-progress', linkedTaskCount: 2, pin: revision(1, 'approved').pin })
-  return planDetail(plan, {
-    revisions: [revision(1, 'approved'), revision(2, 'in_review', content({ goal: 'Ship plans faster', changes: [content().changes[1]!, content().changes[0]!, { ...content().changes[0]!, change: 'cli' }] }))],
-    drafts: [{ draftId: 'lead', baseRevision: 1, author: { kind: 'agent', sessionId: 'lead' }, content: content(), contentHash: 'draft-hash-0123456789', updatedAt: '2026-10-14T01:00:00.000Z' }],
-    events: [
-      { id: 'e1', kind: 'created', revision: null, contentHash: null, actor: { kind: 'agent', sessionId: 'lead' }, reason: null, commandId: null, draftId: null, createdAt: '2026-10-14T00:00:00.000Z' },
-      { id: 'e2', kind: 'approved', revision: 1, contentHash: 'hash-1', actor: { kind: 'human', sessionId: null }, reason: null, commandId: 'c1', draftId: null, createdAt: '2026-10-14T00:10:00.000Z' },
-    ],
-    linkedTasks: [{ id: 't1', title: 'Build API', status: 'active', planChange: 'api' }, { id: 't9', title: 'Old docs', status: 'open', planChange: 'docs' }],
-    progress: {
-      changes: [
-        { change: 'api', status: 'in-progress', tasks: [{ id: 't1', title: 'Build API', status: 'active', planChange: 'api' }], waitsOn: [] },
-        { change: 'ui', status: 'not-started', tasks: [], waitsOn: ['api'] },
-      ],
-      outsideRevision: [{ id: 't9', title: 'Old docs', status: 'open', planChange: 'docs' }],
-    },
-  })
-}
-
-const mount = (setup: () => void = () => {}) => {
-  useTeamPlanStore.getState().open('/repo')
+const mount = (setup: () => void = () => {}, teamPath = '/repo') => {
+  useTeamPlanStore.getState().open(teamPath)
   act(() => { setup() })
   const sent: ClientMessage[] = []
   const focused: string[] = []
@@ -70,7 +42,7 @@ const mount = (setup: () => void = () => {}) => {
   let connected = true
   // Stable like the host's socket sender, so re-renders do not re-run the subscriptions.
   const sendMessage = (message: ClientMessage) => { sent.push(message) }
-  const element = (epoch = 0) => <TeamPlansView teamPath="/repo" view={useTeamPlanStore.getState().views['/repo']!} sendMessage={sendMessage}
+  const element = (epoch = 0) => <TeamPlansView teamPath={teamPath} view={useTeamPlanStore.getState().views[teamPath]!} sendMessage={sendMessage}
     connected={connected} connectionEpoch={epoch} sessions={[]} />
   act(() => {
     renderer = TestRenderer.create(element(), { createNodeMock: node => ({ focus: () => focused.push(String(node.props.id ?? node.props['data-testid'] ?? node.type)) }) })
@@ -82,8 +54,24 @@ const mount = (setup: () => void = () => {}) => {
   }
   const byId = (testId: string) => renderer.root.findByProps({ 'data-testid': testId })
   const has = (testId: string) => renderer.root.findAllByProps({ 'data-testid': testId }).length > 0
-  return { renderer, sent, focused, rerender, byId, has }
+  // The listed plans, top to bottom.
+  const rows = () => renderer.root.findAll(node => String(node.props['data-testid'] ?? '').startsWith('plan-row-')).map(node => node.props['data-testid'].slice('plan-row-'.length))
+  return { renderer, sent, focused, rerender, byId, has, rows }
 }
+
+// A team with one plan in each state the scenarios name, in the server's order.
+const LIST_PLANS = () => [planInState('draft-1', 'draft', 'Wave C'), planInState('done-1', 'completed', 'Wave B'), planInState('run-1', 'in-progress', 'Billing'), planInState('gone-1', 'cancelled', 'Legacy')]
+const OPEN_ROWS = ['draft-1', 'run-1']
+const EVERY_ROW = ['draft-1', 'done-1', 'run-1', 'gone-1']
+/** Mount the list over `plans`, the snapshot of a freshly opened team. */
+const mountList = (plans: PlanSummary[] = LIST_PLANS(), teamPath = '/repo') => mount(() =>
+  useTeamPlanStore.getState().applySnapshot({ type: 'team-plans-snapshot', teamPath, teamId: 't', plans }), teamPath)
+type ById = ReturnType<typeof mount>['byId']
+const search = (byId: ById, value: string) => act(() => byId('plans-search').props.onChange({ target: { value } }))
+const toggle = (byId: ById, on: boolean) => act(() => byId('plans-show-closed').props.onChange({ target: { checked: on } }))
+/** The toggle's label: the text around its checkbox. */
+const toggleLabel = (byId: ById) => textOf(byId('plans-show-closed').parent!)
+const slot = (teamPath: string) => useTeamWorkspaceStore.getState().views[teamPath]!.tabs.plans
 
 test('the list shows title, state, approved revision, and the pin or Alignment unassessed; the view subscribes itself', () => {
   const { sent, byId, renderer } = mount(() => useTeamPlanStore.getState().applySnapshot({
@@ -104,8 +92,187 @@ test('the list shows title, state, approved revision, and the pin or Alignment u
 })
 
 test('an empty team explains who creates plans', () => {
-  const { byId } = mount(() => useTeamPlanStore.getState().applySnapshot({ type: 'team-plans-snapshot', teamPath: '/repo', teamId: 't', plans: [] }))
+  const { byId, has } = mount(() => useTeamPlanStore.getState().applySnapshot({ type: 'team-plans-snapshot', teamPath: '/repo', teamId: 't', plans: [] }))
   expect(textOf(byId('plans-empty'))).toContain('canCreatePlans: true')
+  // With no plan to filter there is no search, no toggle, and no filter message.
+  expect(has('plans-search')).toBe(false)
+  expect(has('plans-show-closed')).toBe(false)
+  expect(has('plans-filter-empty')).toBe(false)
+})
+
+// @covers: plans › The Plans list hides closed plans by default › Closed plans hidden by default
+test('closed plans are hidden by default: only the Draft and In progress plans are listed, and the toggle reads Show closed plans (2)', () => {
+  const { byId, has, rows } = mountList()
+  expect(rows()).toEqual(OPEN_ROWS)
+  expect(textOf(byId('plan-row-draft-1'))).toContain('Draft')
+  expect(textOf(byId('plan-row-run-1'))).toContain('In progress')
+  expect(has('plan-row-done-1')).toBe(false)
+  expect(has('plan-row-gone-1')).toBe(false)
+  expect(has('plans-filter-empty')).toBe(false)
+  expect(toggleLabel(byId)).toBe('Show closed plans (2)')
+  expect(byId('plans-show-closed').props.checked).toBe(false)
+  expect(byId('plans-show-closed').props.disabled).toBe(false)
+})
+
+// @covers: plans › The Plans list hides closed plans by default › Toggle shows every plan
+test('Show closed plans lists every plan in the server order; turning it off hides them again', () => {
+  const { byId, rows, sent } = mountList()
+  toggle(byId, true)
+  expect(rows()).toEqual(EVERY_ROW)
+  expect(textOf(byId('plan-row-done-1'))).toContain('Completed')
+  expect(textOf(byId('plan-row-gone-1'))).toContain('Cancelled')
+  expect(byId('plans-show-closed').props.checked).toBe(true)
+  expect(slot('/repo').filters).toEqual({ showClosed: true })
+  toggle(byId, false)
+  expect(rows()).toEqual(OPEN_ROWS)
+  // Off drops the key: the default is the absent key.
+  expect(slot('/repo').filters).toEqual({})
+  expect(sent).toEqual([{ type: 'team-plans-open', teamPath: '/repo' }])
+})
+
+// @covers: plans › The Plans list hides closed plans by default › Closed plan opened by id
+test('a URL-selected Completed plan opens its detail whatever the toggle, and Back returns to the list with the plan still hidden', () => {
+  // The host selects the plan the URL names, as its location effect does.
+  for (const [teamPath, showClosed] of [['/repo', false], ['/other', true]] as const) {
+    const view = mountList(LIST_PLANS(), teamPath)
+    const { byId, has, rerender, sent } = view
+    if (showClosed) toggle(byId, true)
+    act(() => useTeamPlanStore.getState().select(teamPath, 'done-1'))
+    rerender()
+    expect(sent.at(-1)).toEqual({ type: 'team-plan-open', teamPath, planId: 'done-1' })
+    expect(has('plans-search')).toBe(false)
+    act(() => useTeamPlanStore.getState().applyDetail({ type: 'team-plan-detail', teamPath, teamId: 't', detail: planDetail(LIST_PLANS()[1]!) }))
+    rerender()
+    expect(textOf(view.renderer.root.findByProps({ id: 'plan-title' }))).toBe('Wave B')
+    expect(textOf(byId('plan-detail-state'))).toContain('Completed')
+    act(() => byId('plan-back').props.onClick())
+    rerender()
+    expect(sent.at(-1)).toEqual({ type: 'team-plan-close', teamPath, planId: 'done-1' })
+    expect(has('plan-row-done-1')).toBe(showClosed)
+    expect(view.rows()).toEqual(showClosed ? EVERY_ROW : OPEN_ROWS)
+  }
+})
+
+// @covers: plans › The Plans list hides closed plans by default › Toggle survives a visit to a plan
+test('the toggle and the search survive opening a plan and going back', () => {
+  const { byId, has, rerender, rows } = mountList()
+  toggle(byId, true)
+  search(byId, '  wave ')
+  expect(rows()).toEqual(['draft-1', 'done-1'])
+  act(() => byId('plan-row-draft-1').props.onClick())
+  rerender()
+  expect(has('plan-list')).toBe(false)
+  expect(has('plans-search')).toBe(false)
+  act(() => byId('plan-back').props.onClick())
+  rerender()
+  // The list unmounted meanwhile; component state would have reset here.
+  expect(byId('plans-show-closed').props.checked).toBe(true)
+  expect(byId('plans-search').props.value).toBe('  wave ')
+  expect(rows()).toEqual(['draft-1', 'done-1'])
+})
+
+// @covers: plans › The Plans list hides closed plans by default › Only closed plans
+test('when every plan is closed the list says there are no open plans and offers the toggle, instead of saying the team has no plans', () => {
+  const { byId, has, rows } = mountList([planInState('done-1', 'completed', 'Wave B'), planInState('gone-1', 'cancelled', 'Legacy')])
+  expect(has('plans-empty')).toBe(false)
+  expect(has('plan-list')).toBe(false)
+  expect(textOf(byId('plans-filter-empty'))).toBe('No open plans. Show closed plans to see 2.')
+  expect(toggleLabel(byId)).toBe('Show closed plans (2)')
+  expect(byId('plans-show-closed').props.disabled).toBe(false)
+  toggle(byId, true)
+  expect(has('plans-filter-empty')).toBe(false)
+  expect(rows()).toEqual(['done-1', 'gone-1'])
+})
+
+// @covers: plans › The Plans list filters by search › Search by title ignores case
+test('the search matches a title ignoring case and surrounding spaces', () => {
+  const { byId, rows } = mountList([planInState('c', 'draft', 'Wave C'), planInState('b', 'ready', 'Billing')])
+  expect(byId('plans-search').props['aria-label']).toBe('Search plans')
+  search(byId, '  wave ')
+  expect(rows()).toEqual(['c'])
+  expect(byId('plans-search').props.value).toBe('  wave ')
+  expect(slot('/repo').search).toBe('  wave ')
+})
+
+test('a whitespace-only search narrows nothing', () => {
+  const { byId, has, rows } = mountList()
+  search(byId, '   ')
+  expect(rows()).toEqual(OPEN_ROWS)
+  expect(has('plans-filter-empty')).toBe(false)
+})
+
+// @covers: plans › The Plans list filters by search › Search by id
+test('the search matches a plan id', () => {
+  const { byId, rows } = mountList()
+  search(byId, 'run-1')
+  expect(rows()).toEqual(['run-1'])
+})
+
+// @covers: plans › The Plans list filters by search › Search does not reveal hidden plans
+test('the search does not reveal hidden closed plans: no plan is listed, the list says no plan matches, and the toggle still offers them', () => {
+  const { byId, has, rows } = mountList()
+  search(byId, '  legacy ')
+  expect(rows()).toEqual([])
+  expect(has('plan-list')).toBe(false)
+  // The message names the trimmed query.
+  expect(textOf(byId('plans-filter-empty'))).toBe('No plans match “legacy”.')
+  expect(toggleLabel(byId)).toBe('Show closed plans (2)')
+  expect(byId('plans-show-closed').props.disabled).toBe(false)
+  expect(byId('plans-show-closed').props.checked).toBe(false)
+})
+
+// @covers: plans › The Plans list filters by search › Search across closed plans
+test('with the toggle on the search reaches a Completed plan', () => {
+  const { byId, rows } = mountList()
+  toggle(byId, true)
+  search(byId, 'wave b')
+  expect(rows()).toEqual(['done-1'])
+  expect(textOf(byId('plan-row-done-1'))).toContain('Completed')
+})
+
+test('toggling and typing send no message and change no store but the workspace store', () => {
+  const { byId, sent } = mountList()
+  const before = useTeamPlanStore.getState()
+  toggle(byId, true)
+  search(byId, 'wave')
+  toggle(byId, false)
+  expect(sent).toEqual([{ type: 'team-plans-open', teamPath: '/repo' }])
+  // The same state object: no snapshot, selection, or pending command moved.
+  expect(useTeamPlanStore.getState()).toBe(before)
+  expect(slot('/repo').search).toBe('wave')
+  expect(slot('/repo').filters).toEqual({})
+})
+
+test('the toggle and the search are kept per team', () => {
+  const first = mountList(LIST_PLANS(), '/one')
+  toggle(first.byId, true)
+  search(first.byId, 'wave')
+  expect(first.rows()).toEqual(['draft-1', 'done-1'])
+  expect(slot('/one')).toMatchObject({ search: 'wave', filters: { showClosed: true } })
+  const second = mountList(LIST_PLANS(), '/two')
+  expect(second.rows()).toEqual(OPEN_ROWS)
+  expect(second.byId('plans-show-closed').props.checked).toBe(false)
+  expect(second.byId('plans-search').props.value).toBe('')
+})
+
+test('the search and the toggle stay enabled while disconnected', () => {
+  const { byId, rerender, rows } = mountList()
+  rerender({ connected: false })
+  // Neither carries a disabled attribute: they read the snapshot and send nothing.
+  expect(byId('plans-search').props.disabled).not.toBe(true)
+  expect(byId('plans-show-closed').props.disabled).toBe(false)
+  search(byId, 'wave')
+  toggle(byId, true)
+  // The search and the toggle both applied: Wave B is closed, listed only because the toggle is on.
+  expect(rows()).toEqual(['draft-1', 'done-1'])
+})
+
+test('with no closed plan the toggle still renders, disabled, reading Show closed plans (0)', () => {
+  const { byId } = mountList([planInState('a', 'draft', 'Wave C'), planInState('b', 'ready', 'Billing')])
+  expect(toggleLabel(byId)).toBe('Show closed plans (0)')
+  expect(byId('plans-show-closed').props.disabled).toBe(true)
+  search(byId, 'zzz')
+  expect(textOf(byId('plans-filter-empty'))).toBe('No plans match “zzz”.')
 })
 
 test('list → detail → back: selecting opens the detail subscription and moves focus to the title', () => {
