@@ -3,14 +3,18 @@
 // sufficiency, form and median age; the whole live assessment rendered
 // through the tab in the read's order; a stored version-2 snapshot renders
 // its own entries and values with no new entry; the definition version is 3.
+// The digest view (unchanged, task 2.5) lists a stored digest's new entries
+// by rule and sufficiency only.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { SendClientMessage, Session } from '@shared/types'
+import type { ProcessDigest, WorkflowSnapshot } from '@shared/processRecommendations'
 import {
   COVERAGE_CAVEAT, METRIC_DEFINITION_VERSION, USAGE_CAVEAT, unknownToolMeasurement, type BottleneckAssessment, type ProcessMetrics,
 } from '@shared/processMetrics'
 import TeamWorkspaceView from '../components/team/TeamWorkspaceView'
 import Bottlenecks from '../components/team/metrics/Bottlenecks'
+import SystemDigests from '../components/team/metrics/SystemDigests'
 import { formatAge } from '../components/team/metrics/metricFormat'
 import { handleMetricsMessage } from '../protocol/metricsMessages'
 import { resetTeamLocationForTests, useTeamLocationStore } from '../hooks/useTeamLocation'
@@ -117,4 +121,25 @@ test('no entry: the section says no rule fires', () => {
   const page = mountTab(snapshotOf(3, []))
   expect(rows(page)).toEqual([])
   expect(find(page, 'metrics-bottlenecks-empty')).toHaveLength(1)
+})
+
+test('the digest view lists stored rework and idle-backlog entries by rule and sufficiency only', () => {
+  const digest: ProcessDigest = {
+    id: 'dg-1', teamId: '/repo/.git', localDate: '2026-11-04', kind: 'scheduled', source: 'system', scheduledAt: '2026-11-04T09:00:00.000Z',
+    generatedAt: '2026-11-04T09:00:30.000Z', timeZone: 'UTC', localTime: '09:00', noChange: false,
+    content: { periodStart: '2026-11-03T09:00:00.000Z', periodEnd: '2026-11-04T09:00:00.000Z', evidenceHash: 'h', noChange: false, unchangedFrom: null,
+      recommendations: [], bottlenecks: [execution, thin, idle], experiments: [] },
+  }
+  const workflow = {
+    settings: { teamId: '/repo/.git', timeZone: 'UTC', localTime: '09:00', cadence: 'daily', usageRetentionDays: 90, detailRetentionDays: 14, version: 0, updatedAt: null },
+    digests: [digest], digestFreshness: { latestId: 'dg-1', latestAt: digest.generatedAt, ageHours: 1 }, misses: [], workflows: [], experiments: [],
+    compaction: { measured: false, compactions: 0, medianPostTokens: null, thresholds: [], advice: '' },
+  } as WorkflowSnapshot
+  let renderer!: TestRenderer.ReactTestRenderer
+  act(() => { renderer = TestRenderer.create(<SystemDigests workflow={workflow} />) })
+  active.push(renderer)
+  const text = textOf(find(renderer, 'digest-bottlenecks')[0]!)
+  expect(text).toBe('Bottlenecks: execution, rework (insufficient sample), idle-backlog')
+  // No hours, share, count, form, or age reach the view.
+  expect(text).not.toMatch(/\d|form|age|share/)
 })
