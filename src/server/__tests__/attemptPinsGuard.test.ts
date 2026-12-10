@@ -108,6 +108,21 @@ describe('the pins projection reads JSON-integer revisions only, after retiremen
     expect(await send(world)).toBe(world.author)
   })
 
+  test('a known retired round answering its retained raw attempt is omitted, not unprovable: the current rows and the author stand', async () => {
+    const world = await owedFix()
+    retiredRow(world, 'task-retired-earlier')
+    sql().prepare("INSERT INTO plan_execution_publication_changes (execution_id, seq, change, class, choice, fields_json, task_id, task_revision) VALUES (?, 2, 'ui', 'removed', NULL, NULL, 'task-retired-earlier', 1)").run(world.executionId)
+    const old = wired.tasks.store.results.insert({
+      teamId: wired.teamId, taskId: world.taskId, summary: 'old', commit: 'old-commit', diff: null, worktree: null,
+      tests: [], limitations: null, taskRevision: 1, submittedBy: { kind: 'agent', sessionId: 'old-writer' },
+    })
+    const retiredRound = wired.executions.insertRound({ executionId: world.executionId, change: 'ui', attemptId: `attempt-retired-${world.executionId}`, resultId: old.id, commitSha: 'old-commit', fixRound: false }).round
+    const pins = pinsOf(world)
+    expect(pins?.attempts.map(row => row.id)).toEqual([world.implement.id, world.fix.id])
+    expect(pins?.rounds.map(round => round.id)).not.toContain(retiredRound.id)
+    expect(await send(world)).toBe(world.author)
+  })
+
   test('the control: the same row with no removal naming its task is current, so its unreadable revision makes the read unusable and the fix names nobody', async () => {
     const world = await owedFix()
     retiredRow(world, 'task-retired-earlier')

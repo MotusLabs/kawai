@@ -9,7 +9,8 @@
 // against these rows rather than through the full readers. A revision pin is
 // read only when its JSON type is integer (JSON true would otherwise extract
 // as 1), and is usable only as a positive safe integer. Any pin Table N would
-// need that is missing or unusable makes the whole read unusable: the caller
+// need that is missing or unusable, or a round answering an attempt that is
+// not among the projected rows, makes the whole read unusable: the caller
 // names nobody.
 import type { Database } from 'bun:sqlite'
 import { mapRound, type RoundRow } from './executionRows'
@@ -64,6 +65,11 @@ export function attemptPins(db: Database, input: { executionId: string; change: 
   }
   if (attempts.at(-1)?.id !== input.attemptId) return null
   const rounds = (db.prepare('SELECT * FROM plan_execution_rounds WHERE execution_id = ? AND change = ? ORDER BY number').all(input.executionId, input.change) as Array<Record<string, unknown>>)
-    .map(mapRound).filter(round => !excluded.has(round.attemptId))
-  return { attempts, rounds }
+    .map(mapRound)
+  // Every retained round must answer a projected attempt (a known retired one is then omitted): a
+  // round whose attempt id is not among the raw rows names an attempt that is gone, perhaps one a
+  // replacement reused the number of, so the predecessor history is unprovable.
+  const projected = new Set(rows.map(row => String(row.id)))
+  if (rounds.some(round => !projected.has(round.attemptId))) return null
+  return { attempts, rounds: rounds.filter(round => !excluded.has(round.attemptId)) }
 }

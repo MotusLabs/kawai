@@ -387,3 +387,43 @@ test('N5: an owed Restart row deleted before the send leaves the renumbered succ
   expect({ numbers: rows.map(row => row.number), stamped: rows.at(-1)!.assignmentId === sent, key: wired.bench.assignmentStore.byId(sent)!.requestKey, preference: preferenceOf(sent) })
     .toEqual({ numbers: [1, 2, 3], stamped: true, key: `exec:${world.executionId}:ui:attempt:3:${generation}`, preference: null })
 })
+
+// Review findings-7f22d53a F1: the claimed, answered second attempt is deleted while its round, result, and
+// assignment stay; the next fix reuses number 2, so only the orphan round shows the history is gone. The real
+// sendRoundFix must send once under the replacement's key, stamp it, and name nobody; intact, it names v.
+test('N6: a missing answered attempt leaves the renumbered next fix ordinary and unpreferred, with the intact lineage naming its author', async () => {
+  const world = await implementing('dev')
+  const firstRound = wired.answerNewestRow(world.executionId, 'ui', 1)
+  const send = async (id: string, fixRounds: number) => {
+    wired.executions.decideRound(id, 'fail', {})
+    expect(wired.executions.transition(world.executionId, 'ui', wired.executions.change(world.executionId, 'ui')!, { state: 'implementing', step: null })).not.toBeNull()
+    const count = countOf(world.taskId)
+    await sendRoundFix({ store: wired.executions, plans: wired.bench.plans, tasks: deps().tasks, dispatch: deps() }, wired.executions.change(world.executionId, 'ui')!, wired.executions.round(id)!, { fixRounds })
+    const sent = sentAfter(world.taskId, count)
+    expect(sent).toHaveLength(1)
+    return sent[0]!
+  }
+  const firstFix = await send(firstRound, 1)
+  expect(wired.bench.mail.claim(firstFix.messageId!, 'v')).toBe(true)
+  const second = wired.executions.attempts(world.executionId, 'ui').at(-1)!
+  expect(second.number).toBe(2)
+  const secondRound = wired.answerNewestRow(world.executionId, 'ui', 1)
+  const db = wired.bench.db.db
+  db.prepare("UPDATE team_task_results SET submitted_by_session = 'v' WHERE id = ?").run(wired.executions.round(secondRound)!.resultId)
+  // The control: with the second attempt present, its author v is named.
+  db.exec('SAVEPOINT f1_orphan_intact')
+  expect(preferenceOf((await send(secondRound, 2)).id)).toBe('v')
+  db.exec('ROLLBACK TO f1_orphan_intact')
+  db.exec('RELEASE f1_orphan_intact')
+  // Only the attempt row is deleted: its round, result, and assignment stay.
+  expect(db.prepare('DELETE FROM plan_execution_attempts WHERE id = ?').run(second.id).changes).toBe(1)
+  expect(wired.executions.round(secondRound)!.attemptId).toBe(second.id)
+  const sent = await send(secondRound, 2)
+  const rows = wired.executions.attempts(world.executionId, 'ui')
+  expect(rows.map(row => row.number)).toEqual([1, 2])
+  expect(rows.at(-1)!.id).not.toBe(second.id)
+  expect(rows.at(-1)!.assignmentId).toBe(sent.id)
+  expect(sent.requestKey).toBe(`exec:${world.executionId}:ui:attempt:2:${wired.executions.change(world.executionId, 'ui')!.generation - 1}`)
+  expect(sent.requestKey).not.toBe(firstFix.requestKey)
+  expect(preferenceOf(sent.id)).toBeNull()
+})
