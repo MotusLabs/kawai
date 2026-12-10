@@ -34,8 +34,9 @@ const IPHONE = {
 }
 
 // The viewport meta as the page holds it, beside the layout width and the
-// classes on the root element (main.tsx adds `ios`, `ios-pwa` and `android-pwa`;
-// useVisualViewport adds `keyboard-visible`).
+// classes on the root element. main.tsx adds `ios` and `ios-pwa`, and
+// useVisualViewport adds `keyboard-visible`. No code adds `android-pwa`, the
+// class of the conditional fallback (task 3.1): reading it by name shows that.
 async function readViewport(page: Page) {
   return page.evaluate(() => ({
     content: document.querySelector('meta[name="viewport"]')?.getAttribute('content') ?? null,
