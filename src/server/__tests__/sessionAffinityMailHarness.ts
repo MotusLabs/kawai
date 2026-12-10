@@ -27,8 +27,10 @@ import type { SpawnRequest, SpawnResult } from '../team/staffing'
 import type { RouteResult } from '../team/dispatcher'
 import type { RouteContext, RouteDecision, RouteDecisionLogEntry } from '../../shared/routing'
 import type { ChatPeerMessage } from '../../shared/chat'
+import type { TeamMessage } from '../../shared/team'
 import { NULL_OWNERSHIP } from '../plans/execution/executionOwnership'
 import { freshTestDatabase } from './helpers/testDatabase'
+import { forkedRoute, installReservationCounter, type ForkEntry, type ForkHost } from './sessionAffinityFork'
 
 export function git(args: string[], cwd?: string): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: cleanGitEnv() })
@@ -99,6 +101,12 @@ export interface AffinityMail {
    * recorded calls, and set the clock.
    */
   reset: (now: number) => Promise<void>
+  /** PA1: fork every routing decision of a message naming a preferred session (sessionAffinityFork.ts). */
+  fork: boolean
+  /** Each forked decision with its actual counterpart and admission effects. */
+  forkLog: ForkEntry[]
+  /** Reservation rows inserted into `team_spawns` on this connection so far, all or one message's. */
+  reservations: (messageId?: string) => number
   /** A second SessionMailbox over the same database (a server restart), started. */
   restart: () => SessionMailbox
   close: () => Promise<void>
@@ -126,6 +134,12 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
     events: [] as string[],
   }
   const harness = {} as AffinityMail
+  const reservations = installReservationCounter(db.db)
+  let forkLock: Promise<void> = Promise.resolve()
+  const forkHost: ForkHost = {
+    db: db.db, runtime: () => harness.runtime, records, forkSpawns: null, spawnCalls: state.spawnCalls, decisions: state.decisions,
+    lists: () => [state.decisions, state.events, state.errors, state.restores, harness.ruleCalls],
+  }
   const member = (sessionId: string, extra: Partial<ChatSessionRecord> = {}): ChatSessionRecord => {
     const row: ChatSessionRecord = {
       sessionId, name: sessionId, projectPath: repo.feature, sdkSessionId: null, status: 'waiting', createdAt: '', lastActivityAt: '', groupId: 'devs', ...extra,
@@ -170,6 +184,8 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
       restore: id => { state.restores.push(id) },
       watchReceipt: () => {}, archive: () => ({ ok: true }), hasLiveWorkers: () => false, hasRunningBackgroundTasks: () => false,
       spawn: async (request): Promise<SpawnResult> => {
+        // A fork records the spawn it would make and makes nobody.
+        if (forkHost.forkSpawns !== null) { forkHost.forkSpawns.push(request); return { ok: true, sessionId: 'fork-spawned' } }
         state.spawnCalls.push(request)
         if (harness.spawnMode === 'fail') return { ok: false, error: 'spawn refused in this test' }
         const sessionId = `spawned-${state.spawnCalls.length}`
@@ -195,8 +211,18 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
       state.events.push(`route:${view.attempt}`)
       const call: AffinityMail['routeCalls'][number] = { messageId: message.id, attempt: view.attempt, at: harness.clock.now }
       state.routeCalls.push(call)
-      call.result = await route(message, view)
+      call.result = harness.fork ? await forkedRoute(forkHost, route, message, view, harness.forkLog, reservations) : await route(message, view)
       return call.result
+    }
+    // The dispatcher routes groups concurrently. While forking, one message's whole turn (its route attempts, claim, and
+    // push) runs at a time, so a fork and its decision read one state that no other group's turn changes in between.
+    const dispatcher = runtime.dispatcher as unknown as { routeOne: (message: TeamMessage) => Promise<unknown> }
+    const routeOne = dispatcher.routeOne.bind(dispatcher)
+    dispatcher.routeOne = message => {
+      if (!harness.fork) return routeOne(message)
+      const turn = forkLock.then(() => routeOne(message))
+      forkLock = turn.then(() => undefined, () => undefined)
+      return turn
     }
     runtimes.push(runtime)
     return runtime
@@ -205,7 +231,7 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
     db, records, ...state,
     clock: { now: Date.parse('2026-12-09T12:00:00.000Z') },
     onPrepare: null, beforeRoute: null, rule: null, ruleCalls: [], spawnMode: 'ok' as const,
-    home,
+    home, fork: false, forkLog: [], reservations,
     configureRule: async (groupId: string, source: string | null) => {
       const file = path.join(home, '.kawai', 'routing', `${groupId}.ts`)
       if (source === null) fs.rmSync(file, { force: true })
@@ -251,6 +277,7 @@ export async function createAffinityMail(repo: AffinityRepo, options: { start?: 
       harness.onPrepare = null
       harness.beforeRoute = null
       harness.spawnMode = 'ok'
+      harness.forkLog.length = 0
       for (const list of [harness.ruleCalls, state.deliveries, state.spawnCalls, state.restores, state.decisions, state.routeCalls, state.events, state.errors]) (list as unknown[]).length = 0
       harness.clock.now = now
       for (const runtime of runtimes) runtime.router.invalidateHolds()
