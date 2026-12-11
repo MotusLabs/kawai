@@ -174,8 +174,9 @@ test('the toggle and the search survive opening a plan and going back', () => {
 // @covers: plans › The Plans list hides closed plans by default › Only closed plans
 test('when every plan is closed the list says there are no open plans and offers the toggle, instead of saying the team has no plans', () => {
   const view = mountList([planInState('done-1', 'completed', 'Wave B'), planInState('gone-1', 'cancelled', 'Legacy')])
-  // Not the empty team's message: the no-open-plans one, and no row.
+  // Not the empty team's message: the no-open-plans one, and no row, under a whitespace-only query too (it stays typed below).
   expect(outcome(view)).toEqual({ rows: [], messages: ['No open plans. Show closed plans to see 2.'] })
+  expect(listed(view, '   ')).toEqual({ rows: [], messages: ['No open plans. Show closed plans to see 2.'] })
   expect(view.has('plan-list')).toBe(false)
   expect(toggleLabel(view.byId)).toBe('Show closed plans (2)')
   expect(view.byId('plans-show-closed').props.disabled).toBe(false)
