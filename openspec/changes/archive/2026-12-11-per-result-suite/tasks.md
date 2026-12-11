@@ -22,9 +22,21 @@
 
 ## 5. Integration check
 
-- [ ] 5.1 For one week of real use after merge, compare the mean commit time and the hook's selected-file counts with the 2026-10-18/19 baseline (about 4 minutes per commit), and record the result in the PR or a process report.
+- [ ] 5.1 For one week of real use after merge, compare the mean commit time and the hook's selected-file counts with the 2026-10-18/19 baseline (about 4 minutes per commit), and record the result in the PR or a process report. Status: retired by owner decision 2026-12-11, not measured.
 
 ## Workflow follow-up
 
 - Owner: update user-level `~/.kawai/groups/reviewers-claude.md` and `reviewers-mimo.md` to `bun run check`; retire the memory note `dev-checks-commit-hook-is-the-check`.
 - Archive after `check-dedup` and `parallel-suite` are archived.
+
+## Landed evidence
+
+Closeout 2026-12-11: the deltas are synced into `openspec/specs/dev-checks/spec.md`, and this change is archived as `2026-12-11-per-result-suite`. `check-dedup` and `parallel-suite` are archived.
+
+- 1.1, 1.2: PR #284 (merge 26a336e5; commits 4a09eb19, 0d2e8113, and the scanner fixes 683e2e9a). `scripts/lib/reads.ts`; tests `scripts/__tests__/reads.test.ts`, `scripts/__tests__/readsGuard.test.ts`.
+- 2.1, 2.2: PR #284 (merge 26a336e5; commits c706eca0, 08c80638, f37d0569). `scripts/affected-tests.ts`; tests `scripts/__tests__/affectedTests.test.ts`, `scripts/__tests__/affectedReport.test.ts`.
+- 3.1: PR #286 (merge ff68bd91; commit 3c0982b9), with its wording fix e6757b50 (PR #287, merge a14a7c56). `.githooks/pre-commit`, `scripts/pre-commit.ts`; test `scripts/__tests__/preCommitHook.integration.test.ts`.
+- 3.2: PR #286 (merge ff68bd91; commit bbb9a837), with its rename-path fix e6757b50 (PR #287, merge a14a7c56). `.githooks/pre-push`, `scripts/pre-push.ts`, `scripts/lib/pushCheck.ts`; tests `scripts/__tests__/prePush.integration.test.ts`, `scripts/__tests__/pushCheck.test.ts`.
+- 4.1: PR #286 (merge ff68bd91; commit f94bdc5f). AGENTS.md's Commands paragraph.
+- 4.2: PR #286 (merge ff68bd91; commit f94bdc5f) rewrote the Checks bullet of the repository's `.kawai/groups/` files; 55adb121 (2026-11-21) moved those files to user-level configuration, so that text now lives outside the repository.
+- 5.1: not landed; retired (see the task).

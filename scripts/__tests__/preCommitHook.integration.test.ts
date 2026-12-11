@@ -32,6 +32,8 @@ function stage(relative: string, content: string): void {
 }
 
 describe('the commit hook in a temporary repository', () => {
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Leaf module change
+  // @covers: dev-checks › The commit hook reuses recorded passes › Source change
   test('a source change runs lint, typecheck, and only its affected test, and records nothing (I1)', () => {
     stage('src/shared/leaf.ts', 'export const leaf = 1 // edited\n')
     const result = fixture.commit(['-m', 'leaf'])
@@ -41,6 +43,8 @@ describe('the commit hook in a temporary repository', () => {
     expect(fixture.records()).toEqual([])
   })
 
+  // @covers: dev-checks › Docs-only commits run the tests that read them › AGENTS.md edit
+  // @covers: dev-checks › The commit hook reuses recorded passes › Documentation read by a test
   test('a docs-only change declared by a test runs that test with lint and typecheck, and records nothing (I1)', () => {
     stage('AGENTS.md', '# agents, edited\n')
     const result = fixture.commit(['-m', 'agents'])
@@ -49,6 +53,7 @@ describe('the commit hook in a temporary repository', () => {
     expect(fixture.records()).toEqual([])
   })
 
+  // @covers: dev-checks › Docs-only commits run the tests that read them › Unread doc
   test('a docs-only change nothing declares runs lint and typecheck only, and records nothing (I1)', () => {
     stage('docs/guide.md', '# guide, edited\n')
     const result = fixture.commit(['-m', 'guide'])
@@ -57,6 +62,7 @@ describe('the commit hook in a temporary repository', () => {
     expect(fixture.records()).toEqual([])
   })
 
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Nothing affected
   test('a change no test reaches runs lint and typecheck and no test file, and records nothing (I1)', () => {
     stage('src/shared/lone.ts', 'export const lone = 2\n')
     const result = fixture.commit(['-m', 'lone'])
@@ -96,6 +102,7 @@ describe('the commit hook in a temporary repository', () => {
     }
   })
 
+  // @covers: dev-checks › Changes outside the import graph run the full check › Lockfile change
   test('an escape path runs the full check, which records the tree (I3)', () => {
     stage('bun.lock', 'lock 2\n')
     const result = fixture.commit(['-m', 'lock'])
@@ -105,6 +112,7 @@ describe('the commit hook in a temporary repository', () => {
     expect(fixture.records()).toHaveLength(1)
   }, 60_000)
 
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Working-tree changes contribute
   test('an escape through an unstaged path alone still runs the full check (I3)', () => {
     stage('src/shared/lone.ts', 'export const lone = 3\n')
     fixture.write('bun.lock', 'lock 3, unstaged\n')
@@ -123,6 +131,8 @@ describe('the commit hook in a temporary repository', () => {
     expect(fixture.records()).toEqual([])
   }, 60_000)
 
+  // @covers: dev-checks › Changes outside the import graph run the full check › Lockfile change
+  // @covers: dev-checks › The commit hook reuses recorded passes › Repeated full-check escape
   test('a repeated escape whose content key passed reports the recorded pass and runs no step', () => {
     stage('bun.lock', 'lock 5\n')
     expect(fixture.check().code).toBe(0)
@@ -137,6 +147,7 @@ describe('the commit hook in a temporary repository', () => {
   // below: its checked `git commit` already leaves a clean index equal to
   // HEAD, the precondition a staged lone.ts edit plus a hooked setup commit
   // used to build here (task-f5001d7f A17).
+  // @covers: dev-checks › The commit hook reuses recorded passes › Message-only amend
   test('a message-only amend after a full pass runs lint and typecheck only', () => {
     const tree = fixture.git(['rev-parse', 'HEAD^{tree}']).trim()
     expect(fixture.check().code).toBe(0)

@@ -189,6 +189,7 @@ describe.each([
 ])('A5: unchanged verdicts with %s', (_name, pin) => {
   const fact = (overrides: Partial<Extract<RefFacts, { kind: 'commit' }>> = {}) => commit({ pin, ...overrides })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Recorded pass
   test('a recorded pass passes, naming its Bun', () => {
     expect(decidePush([fact({ recordedBun: RUNNING, head: B, dirtyPaths: ['x'] })], [])).toEqual({
       kind: 'pass',
@@ -196,6 +197,7 @@ describe.each([
     })
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test('a clean unrecorded HEAD is the fallback', () => {
     expect(decidePush([fact(), fact({ ref: 'refs/tags/v1' })], [])).toEqual({
       kind: 'fallback',
@@ -206,6 +208,7 @@ describe.each([
     })
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked commit that is not checked out
   test('not checked out and dirty refusals keep their wording', () => {
     expect(decidePush([fact({ head: null })], [])).toEqual({
       kind: 'refuse',

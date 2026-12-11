@@ -53,16 +53,19 @@ describe('parsePushInput', () => {
 })
 
 describe('decidePush', () => {
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Recorded pass
   test('a recorded ref passes without a check', () => {
     expect(decidePush([commit({ recordedBun: '1.4.5', head: B, dirtyPaths: ['x'] })], []).kind).toBe('pass')
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Deleting a branch
   test('a deletion-only push passes without a check, even with hidden entries', () => {
     const verdict = decidePush([{ kind: 'deletion', ref: 'refs/heads/old' }], [{ path: 'hidden.ts', skipWorktree: true, assumeUnchanged: false }])
     expect(verdict.kind).toBe('pass')
     expect(verdict.lines).toEqual(['pre-push: refs/heads/old: deletion, no check'])
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test('an unrecorded clean HEAD is the one fallback', () => {
     expect(decidePush([commit()], [])).toMatchObject({ kind: 'fallback', tree: T, commit: A, refs: ['refs/heads/main'] })
   })
@@ -72,6 +75,7 @@ describe('decidePush', () => {
     expect(verdict).toMatchObject({ kind: 'fallback', refs: ['refs/heads/main', 'refs/tags/v1'] })
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked commit that is not checked out
   test('an unrecorded commit that is not HEAD is refused, naming the commit, HEAD, and the command', () => {
     const verdict = decidePush([commit({ head: B })], [])
     expect(verdict.kind).toBe('refuse')
@@ -110,6 +114,7 @@ describe('decidePush', () => {
     }
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Multiple pushed refs
   test('with any ref refused, the eligible HEAD is not checked and is listed (Q1)', () => {
     const verdict = decidePush([commit(), commit({ ref: 'refs/heads/other', commit: B, head: A })], [])
     expect(verdict.kind).toBe('refuse')

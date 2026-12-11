@@ -112,6 +112,7 @@ const FAST_FILES = [
 ]
 
 describe('selectAffectedTests over a temporary repository', () => {
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Leaf module change
   test('a leaf-module change selects every fast-tier file for the --changed pass', () => {
     initRepo()
     stage('src/leaf.ts', 'export const leaf = 2\n')
@@ -123,6 +124,8 @@ describe('selectAffectedTests over a temporary repository', () => {
     expect(picked.workingTreeContributors).toEqual([])
   })
 
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Slow tier left out
+  // @covers: dev-checks › Tests declare the repository files they read › Declared read selects the test
   test('a docs change matched by @reads selects only the declaring tests', () => {
     initRepo()
     stage('docs/guide.md', '# guide v2\n')
@@ -173,6 +176,7 @@ describe('selectAffectedTests over a temporary repository', () => {
     expect(picked.workingTreeContributors).toEqual(['.bun-version'])
   })
 
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Working-tree changes contribute
   test('a staged rename contributes both sides to the union', () => {
     initRepo()
     git(['mv', 'src/leaf.ts', 'src/leaf2.ts'])
@@ -189,6 +193,7 @@ describe('selectAffectedTests over a temporary repository', () => {
     expect(picked.kind).toBe('source')
   })
 
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Working-tree changes contribute
   test('an unstaged runtime-read edit contributes without being staged', () => {
     initRepo()
     stage('src/leaf.ts', 'export const leaf = 2\n')
@@ -208,6 +213,7 @@ describe('selectAffectedTests over a temporary repository', () => {
     expect(picked.changedPassFiles).toEqual([])
   })
 
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Selection overlap
   test('a test selected by both routes lands in one pass only', () => {
     initRepo()
     stage('docs/guide.md', '# guide v2\n')
@@ -260,6 +266,7 @@ describe('runAffectedTests', () => {
     }
   }
 
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Runtime-only selection
   test('a runtime-only declaration match executes without --changed', async () => {
     initRepo()
     const calls: PassCall[] = []
@@ -387,6 +394,7 @@ describe('runAffectedTests', () => {
     expect(calls[0].cmd).toContain('--changed')
   })
 
+  // @covers: dev-checks › Changes outside the import graph run the full check › Lockfile change
   test('the escape delegates to the full check and runs no pass', async () => {
     initRepo()
     const calls: PassCall[] = []
