@@ -322,6 +322,7 @@ describe('the push hook with a pinned Bun other than the running one', () => {
   }
 
   // @covers: dev-checks › Pushes require a full check of the pushed tree › Recorded pass under the pinned Bun
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Recorded pass
   test('V3a a pass recorded under the pin pushes without running a check', () => {
     const head = setUpCommit('.bun-version', `${PIN}\n`)
     seedPass(PIN)
@@ -346,6 +347,8 @@ describe('the push hook with a pinned Bun other than the running one', () => {
     expect(remoteRef('refs/heads/main')).toBeNull()
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked commit that is not checked out
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Missing or malformed pin
   test('V3c the pin is read from the pushed commit, not from HEAD or the working tree', () => {
     const pinned = setUpCommit('.bun-version', `${PIN}\n`)
     fixture.git(['branch', 'pinned'])
@@ -364,6 +367,7 @@ describe('the push hook with a pinned Bun other than the running one', () => {
   }, 60_000)
 
   // @covers: dev-checks › Pushes require a full check of the pushed tree › Pin matching the current Bun
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test('V3d a pin equal to the running Bun keeps the clean-HEAD fallback', () => {
     const head = setUpCommit('.bun-version', `${Bun.version}\n`)
     const result = fixture.push(['origin', 'main'])
@@ -386,6 +390,8 @@ describe('the push hook with a pinned Bun other than the running one', () => {
     expect(remoteRef('refs/heads/main')).toBe(head)
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Missing or malformed pin
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test.each([
     ['two parts', '1.4'],
     ['a word', 'latest'],

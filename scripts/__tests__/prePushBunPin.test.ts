@@ -88,6 +88,7 @@ describe('V1: the pinned-Bun decision table', () => {
     expectRow({ id: 'V1.1', records: [PIN], pinFile: `${PIN}\n`, head: B, dirty: ['x'], kind: 'pass', words: [`recorded full pass for tree ${T} under Bun ${PIN}`], absent: [] })
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Recorded pass
   test('V1.2 pin differs + record under the running Bun -> pass naming the running Bun', () => {
     expectRow({ id: 'V1.2', records: [RUNNING], pinFile: PIN, head: B, dirty: ['x'], kind: 'pass', words: [`under Bun ${RUNNING}`], absent: [] })
   })
@@ -110,6 +111,7 @@ describe('V1: the pinned-Bun decision table', () => {
     })
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked commit that is not checked out
   test('V1.4 pin differs + no record + not HEAD -> refuse naming the pin', () => {
     expectRow({
       id: 'V1.4',
@@ -137,16 +139,19 @@ describe('V1: the pinned-Bun decision table', () => {
   })
 
   // @covers: dev-checks › Pushes require a full check of the pushed tree › Pin matching the current Bun
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test('V1.6 pin equal + no record + clean HEAD -> fallback', () => {
     expectRow({ id: 'V1.6', records: [], pinFile: `${RUNNING}\n`, head: A, dirty: [], kind: 'fallback', words: ['no recorded pass; running `bun run check` on the clean tree'], absent: ['pinned'] })
   })
 
   // @covers: dev-checks › Pushes require a full check of the pushed tree › Missing or malformed pin
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test('V1.7 no pin + no record + clean HEAD -> fallback', () => {
     expectRow({ id: 'V1.7', records: [], pinFile: null, head: A, dirty: [], kind: 'fallback', words: ['running `bun run check` on the clean tree'], absent: ['pinned'] })
   })
 
   // @covers: dev-checks › Pushes require a full check of the pushed tree › Missing or malformed pin
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test('V1.8 malformed pin + no record + clean HEAD -> fallback', () => {
     expectRow({ id: 'V1.8', records: [PIN], pinFile: `v${PIN}`, head: A, dirty: [], kind: 'fallback', words: ['running `bun run check` on the clean tree'], absent: ['pinned', 'recorded full pass'] })
   })
