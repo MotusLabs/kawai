@@ -8,6 +8,7 @@
     "openrouter-provider",
     "ci-fixture-specs",
     "provider-relay-setup",
-    "bounded-metrics-and-task-get"
+    "bounded-metrics-and-task-get",
+    "android-keyboard-composer"
   ]
 }
