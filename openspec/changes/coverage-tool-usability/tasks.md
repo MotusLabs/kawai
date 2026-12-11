@@ -1,0 +1,46 @@
+# Tasks
+
+## 1. Shared validator, schema, and read compatibility
+
+- [ ] 1.1 In `src/shared/coverageMaps.ts`:
+  - add `coverageMapViolations`, `formatCoverageRefusal`, and the exported example and shape-description constants (D2, D4, D5);
+  - rewrite `validateCoverageMap` over them, taking optional `{ suffix?, allowUnknownKeys? }` (defaulting to strict unknown-key refusal and no suffix; when `allowUnknownKeys: true`, stripping extra clause keys);
+  - refuse unknown clause keys on submission (D3).
+  - Verify:
+    - commit the refusal table CR1–CR14 verbatim as a table-driven test in the new file `src/server/__tests__/coverageRefusals.test.ts` (annotating covered delta scenarios with `// @covers: task-results › …`);
+    - kill these mutants: stop-at-first-violation (CR12, CR13), the "citations" wording restored (CR6), unknown keys stripped on submission (CR10, CR11), the cap removed (CR13), and the hint applied to every unknown key (CR11).
+- [ ] 1.2 In `src/server/team/taskTools.ts`, replace both `coverage: z.unknown()` with `coverageInput(tool)` (D1). It is a lenient value with `.meta()` JSON-schema shape and a `superRefine` that reports `formatCoverageRefusal` with the tool's suffix.
+  - Verify:
+    - CS1 through both production `claudeIntegrationOptions` (`packages/agent-runtime/src/claude/integrations.ts` via `src/server/chat/provider/claudeRuntimeLaunch.ts`) and `createMailboxServer` (`src/server/team/mailboxTools.ts`) `tools/list`, and CS2 through production `codexDynamicTools` (`packages/agent-runtime/src/codex/tools.ts` via `src/server/chat/provider/codexRuntimeSupport.ts`) / `CodexToolSessions.dynamicTools`;
+    - kill the mutant that restores `z.unknown()` (CS1, CS2).
+    - If the meta keys do not render, switch to D1's fallback and record it in the result.
+- [ ] 1.3 In `src/server/team/TaskResultService.ts` (`submit` and `submitCoverage`), pass the D4 suffixes so a handler-level refusal reads the same as the schema-level one.
+  - Verify:
+    - CS3–CS5 through the production Claude MCP server and Codex dynamic-tool dispatch (hazard M1). A refused call leaves no result, pending check, or reviewer map row.
+    - Kill these mutants: suffix omitted (CS3, CS5), and the Codex path bypassing the schema (CS4).
+- [ ] 1.4 In `src/server/team/taskResultStore.ts` (`parseCoverage`), read stored coverage JSON with `{ allowUnknownKeys: true }` so previously stored result and reviewer maps carrying extra clause keys remain readable with their `clause`, `tests`, and optional `note` fields instead of becoming `null`, while genuinely corrupt blobs still read as `null` (D3).
+  - Verify:
+    - CS8 in `src/server/__tests__/coverageRefusals.test.ts` (annotated `// @covers: task-results › Coverage refusals are actionable › Stored map with extra clause keys remains readable`), covering both stored result rows and stored reviewer-map rows with extra keys plus a corrupt blob returning `null`;
+    - kill the mutant that leaves `parseCoverage` calling strict `validateCoverageMap` without `allowUnknownKeys: true`.
+
+## 2. Descriptions, script, and existing tests
+
+- [ ] 2.1 Build both `task_submit_result` and `task_submit_coverage` tool descriptions in `src/server/team/taskTools.ts` from the D5 constants (including the `task_submit_result` fallback sentence).
+  - Verify: CS6 parses the example out of each description and validates it through `validateCoverageMap`. Kill the mutant that breaks the example's `›`.
+- [ ] 2.2 `scripts/verify-result.ts` prints the collected refusal with no suffix and exits 2 on a malformed coverage file.
+  - Verify: CS7 on a CR12 fixture file (in `src/server/__tests__/coverageRefusals.test.ts` or `scripts/__tests__/verifyResult.test.ts`).
+- [ ] 2.3 Update message regexes in `src/shared/__tests__/coverageMaps.test.ts`, `src/server/__tests__/taskResultCoverage.test.ts`, and `src/server/__tests__/taskResultCoverageSeal.test.ts` to the new wording.
+  - Verify: no test asserts `"list of citations"`; `grep -rn "list of citations" src scripts` is empty.
+
+## 3. Property
+
+- [ ] 3.1 Add P1 in `src/server/__tests__/coverageRefusals.test.ts`: seed `0xC0FE`, declared count 500 looped to `propertyCases(500)` (`src/server/__tests__/helpers/propertyCases.ts`), `mulberry32` written in the test, 20 cases through `TaskResultService.submit` with row counts.
+  - Verify: kill the mutant that reports only the first faulty clause, and the one that accepts a map with an unknown key.
+
+## 4. Docs and check
+
+*(Former Section 4 group-file tasks for `.kawai/groups/{junior,middle,senior}-devs.md` and `.kawai/groups/reviewers.md` were dropped: commit `55adb121` moved those role files out of this repository into user-level `~/.kawai`, and `config/groups/` starter templates stay minimal.)*
+
+- [ ] 4.1 Update `docs/architecture/tasks.md` ("Coverage maps and the blind-first seal" bullet) to describe the advertised schema, collected refusals naming `tests`, unknown-key refusal on submission, and lenient stored-map read.
+  - Verify: `grep -rn "list of citations" AGENTS.md docs` is empty and `docs/architecture/tasks.md` matches D1–D5.
+- [ ] 4.2 Run `bun run check` on the clean committed tree. The result maps each oracle id (CR1–CR14, CS1–CS8, P1) to a test title and a killed mutant, and every delta scenario has a `// @covers:` annotation passing `scripts/__tests__/specCoverageGuard.test.ts`.
