@@ -609,7 +609,7 @@ The pre-push hook SHALL allow pushing a commit only when a full check passed for
 
 #### Scenario: Multiple pushed refs
 - **WHEN** stdin names two unchecked commits and only the first matches the clean working tree
-- **THEN** the hook buffers both refs before checking the first, and still refuses the second with its commit id
+- **THEN** the hook buffers and evaluates every ref before any check, refuses the push naming the refused second ref by its commit id, lists the first as not checked, and runs no check when any ref is refused
 
 #### Scenario: Annotated commit tag
 - **WHEN** a pushed annotated tag points to a commit whose tree has a recorded full pass under the current Bun version or the commit's own pin

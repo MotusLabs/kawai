@@ -2,9 +2,14 @@
 // (ci-docs-only-tests): selectDocsRange accepts only a non-empty range of
 // documentation paths with no escape, and then selects the pre-commit hook's
 // declaration pass: fast-tier files whose @reads header names a changed path,
-// with slow-tier matches counted and excluded and no --changed pass. Pure:
-// sources are supplied in memory; nothing is spawned.
-import { describe, expect, test } from 'bun:test'
+// with slow-tier matches counted and excluded and no --changed pass. The CLI
+// refusal test spawns the shipped scripts/ci-docs-tests.ts in a temporary git
+// repository to verify non-zero exit with zero tests executed.
+import { afterEach, describe, expect, test } from 'bun:test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { cleanGitEnv, runGit } from '../../src/server/git/gitCommand'
 import { selectDocsRange } from '../ci-docs-tests'
 
 const SOURCES: Record<string, string> = {
@@ -76,5 +81,91 @@ describe('selectDocsRange', () => {
 
   test('an empty range is refused', () => {
     expect(select([])).toEqual({ ok: false, error: 'ci-docs-tests: the range changes no path' })
+  })
+})
+
+describe('ci-docs-tests CLI refusal', () => {
+  const roots: string[] = []
+  const IDENTITY = ['-c', 'user.name=ci-docs-test', '-c', 'user.email=ci-docs-test@example.com']
+  const CLI = path.resolve(import.meta.dir, '..', 'ci-docs-tests.ts')
+  const PRELOAD = path.resolve(import.meta.dir, '..', 'test-preload.ts')
+
+  afterEach(() => {
+    for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  function git(cwd: string, args: string[]): string {
+    const result = runGit(args, { cwd })
+    if (!result.ok) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`)
+    return result.stdout.trim()
+  }
+
+  function write(repo: string, relative: string, content: string): void {
+    const target = path.join(repo, relative)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, content)
+  }
+
+  // @covers: github-workflows › Pull-request CI runs the unit suite once › Documentation range holds a code path
+  test('the shipped CLI exits non-zero without running tests on a mixed or escape range', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-docs-cli-'))
+    roots.push(root)
+    const repo = path.join(root, 'repo')
+    const sentinelLog = path.join(root, 'ran.log')
+    fs.mkdirSync(repo)
+
+    git(repo, ['init', '-q', '--initial-branch=main'])
+    write(repo, 'tsconfig.json', JSON.stringify({ compilerOptions: { baseUrl: '.' } }))
+    write(repo, 'scripts/test-preload.ts', fs.readFileSync(PRELOAD, 'utf8'))
+    write(repo, GUIDE, '# guide\n')
+    write(repo, 'src/server/index.ts', 'export const v = 1\n')
+    write(repo, 'scripts/notes.md', '# notes\n')
+    write(
+      repo,
+      'src/server/__tests__/sentinel.test.ts',
+      [
+        `// @reads: ${GUIDE}, scripts/notes.md`,
+        "import fs from 'node:fs'",
+        "import { test } from 'bun:test'",
+        "test('sentinel', () => {",
+        "  fs.appendFileSync(process.env.CI_DOCS_SENTINEL!, 'ran\\n')",
+        '})',
+        '',
+      ].join('\n')
+    )
+    git(repo, ['add', '-A'])
+    git(repo, [...IDENTITY, 'commit', '-q', '-m', 'base'])
+    const base = git(repo, ['rev-parse', 'HEAD'])
+
+    write(repo, GUIDE, '# guide v2\n')
+    write(repo, 'src/server/index.ts', 'export const v = 2\n')
+    git(repo, ['add', GUIDE, 'src/server/index.ts'])
+    git(repo, [...IDENTITY, 'commit', '-q', '-m', 'mixed'])
+    const mixed = git(repo, ['rev-parse', 'HEAD'])
+
+    git(repo, ['checkout', '-q', '-b', 'escape', base])
+    write(repo, 'scripts/notes.md', '# notes v2\n')
+    git(repo, ['add', 'scripts/notes.md'])
+    git(repo, [...IDENTITY, 'commit', '-q', '-m', 'escape'])
+    const escape = git(repo, ['rev-parse', 'HEAD'])
+
+    for (const [head, expectedError, expectedPath] of [
+      [mixed, 'not docs-only', 'src/server/index.ts'],
+      [escape, 'escape', 'scripts/notes.md'],
+    ] as const) {
+      const proc = Bun.spawnSync([process.execPath, CLI, base, head], {
+        cwd: repo,
+        env: { ...cleanGitEnv(), CI_DOCS_SENTINEL: sentinelLog },
+        stdin: 'ignore',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        timeout: 30_000,
+      })
+      expect(proc.exitCode).not.toBe(0)
+      expect(proc.stderr.toString()).toContain(expectedError)
+      expect(proc.stderr.toString()).toContain(expectedPath)
+      expect(proc.stdout.toString()).toBe('')
+      expect(fs.existsSync(sentinelLog)).toBe(false)
+    }
   })
 })

@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { indexTreeRecorded } from '../pre-commit'
-import { createHookRepo, type HookRepo } from './helpers/hookRepo'
+import { createHookRepo, fixtureTest, type HookRepo } from './helpers/hookRepo'
 
 let fixture: HookRepo
 
@@ -32,7 +32,6 @@ function stage(relative: string, content: string): void {
 }
 
 describe('the commit hook in a temporary repository', () => {
-  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Leaf module change
   // @covers: dev-checks › The commit hook reuses recorded passes › Source change
   test('a source change runs lint, typecheck, and only its affected test, and records nothing (I1)', () => {
     stage('src/shared/leaf.ts', 'export const leaf = 1 // edited\n')
@@ -40,6 +39,36 @@ describe('the commit hook in a temporary repository', () => {
     expect(result.code).toBe(0)
     expect(fixture.takeLog()).toEqual([...LINT_TYPECHECK, 'ran:leaf'])
     expect(result.output).toContain('ran 1 test file(s) (declaration: 0, changed: 1)')
+    expect(fixture.records()).toEqual([])
+  })
+
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Leaf module change
+  test('a leaf module change runs lint, typecheck, and every test importing it, excluding unrelated tests', () => {
+    fixture.write('src/shared/sharedLeaf.ts', 'export const sharedLeaf = 1\n')
+    const importers = ['sharedA', 'sharedB', 'sharedC']
+    for (const name of importers) {
+      fixture.write(
+        `src/shared/__tests__/${name}.test.ts`,
+        fixtureTest(name, "import { sharedLeaf } from '../sharedLeaf'\nconst check = () => expect(sharedLeaf).toBe(1)")
+      )
+    }
+    fixture.write('src/shared/__tests__/unrelated.test.ts', fixtureTest('unrelated', 'const check = () => {}'))
+    fixture.git([
+      'add',
+      'src/shared/sharedLeaf.ts',
+      ...importers.map((name) => `src/shared/__tests__/${name}.test.ts`),
+      'src/shared/__tests__/unrelated.test.ts',
+    ])
+    expect(fixture.commit(['--no-verify', '-m', 'add shared leaf and importers']).code).toBe(0)
+    fixture.takeLog()
+
+    stage('src/shared/sharedLeaf.ts', 'export const sharedLeaf = 1 // edited\n')
+    const result = fixture.commit(['-m', 'edit shared leaf'])
+    expect(result.code, result.output).toBe(0)
+    const log = fixture.takeLog()
+    expect(log.slice(0, 2)).toEqual(LINT_TYPECHECK)
+    expect(log.slice(2).sort()).toEqual(importers.map((name) => `ran:${name}`))
+    expect(result.output).toContain('ran 3 test file(s) (declaration: 0, changed: 3)')
     expect(fixture.records()).toEqual([])
   })
 

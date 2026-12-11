@@ -29,7 +29,7 @@ if (name === 'test' && process.env.KAWAI_TEST_JUNIT_DIR) {
 process.exit(fs.existsSync(path.join(dir, 'fail-' + name)) ? 1 : 0)
 `
 
-const fixtureTest = (name: string, body: string, header = '') => `${header}import fs from 'node:fs'
+export const fixtureTest = (name: string, body: string, header = '') => `${header}import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from 'bun:test'
 ${body}
