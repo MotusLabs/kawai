@@ -69,7 +69,7 @@ The task list SHALL filter by active, blocked, awaiting human, awaiting acceptan
 - **THEN** the worktree filter and the selected task are unchanged
 
 ### Requirement: The attention queue lists what needs a human or is waiting on an agent
-The attention queue SHALL consolidate pending approvals and questions, uncertain deliveries, staffing waits, pending acceptance, and results whose review requested fixes. Each item SHALL show its cause, owner, impact scope, next action, and a link to its card, task, or message. Human-required items SHALL be separated from agent-owned waits. Pending acceptance SHALL be owned by the party expected to close the task.
+The attention queue SHALL consolidate pending approvals and questions, uncertain deliveries, staffing waits, pending acceptance, and results whose review requested fixes. Each item SHALL show its cause, owner, impact scope, next action, and a link to its card, task, or message. Human-required items SHALL be separated from agent-owned waits. Pending acceptance SHALL be owned by the party expected to close the task. Fixes requested of a gone submitter SHALL name who acts next.
 #### Scenario: An open approval is a human-required item (E05)
 - **WHEN** a session has a pending approval
 - **THEN** the queue lists it as human-required with the session as owner, its task as impact scope, and a link to that chat's approval card
@@ -100,9 +100,21 @@ The attention queue SHALL consolidate pending approvals and questions, uncertain
 - **THEN** the queue lists no pending acceptance for it, and its task row's next action is Wait for Kawai
 
 #### Scenario: Failing findings are a wait for fixes
-- **WHEN** the newest findings bound to a task's unaccepted outstanding result have the verdict fail
+- **WHEN** the newest findings bound to a task's unaccepted outstanding result have the verdict fail, and the result's submitter is a live session
 - **THEN** the queue lists one agent-owned fixes-requested item with the result's submitter as owner, Wait for fixes as its next action, the task as impact scope, and a link to the task
 - **AND** no pending acceptance is listed for that result
+
+#### Scenario: Fixes of a gone submitter under a running execution wait for Kawai
+- **WHEN** the newest findings of an unaccepted result of a task a running execution owns fail, its submitter is archived or gone, and no live session holds the task's assignment
+- **THEN** the fixes-requested item's cause names the submitter as archived and no session running the task, its owner is Kawai, and its next action is Wait for Kawai to dispatch the fix
+
+#### Scenario: Fixes of a gone submitter outside an execution need a handoff
+- **WHEN** the newest findings of an unaccepted result of a task no execution owns fail, its submitter is archived or gone, and no live session holds the task's assignment
+- **THEN** the fixes-requested item names the submitter as archived and no session running the task, it is owned by the task's live agent owner (an agent-owned wait) or else by the human (human-required), and its next action is Hand off for fixes
+
+#### Scenario: A live holder still owns the wait
+- **WHEN** the submitter of a failing result is archived but another live session has claimed the task's assignment
+- **THEN** the fixes-requested item is an agent-owned wait owned by that session
 
 ### Requirement: Attention items have a stable identity and accept later sources
 Each attention item SHALL carry a kind, a stable identity, and a link that MAY target a card. A later change MAY add kinds — plan holds, stalls, Lead decision cards — without changing the item shape. An item of an unrecognized kind SHALL still be rendered with its cause and next action rather than dropped.
@@ -734,3 +746,180 @@ Each task row SHALL show the short id: `task-` and the first 8 hex digits of the
 #### Scenario: Copy the full id
 - **WHEN** the human opens that task's detail and presses Copy
 - **THEN** the clipboard holds `task-b557e64f-1c2d-4e5f-8a9b-0c1d2e3f4a5b`
+
+### Requirement: The attention queue lists pending publication handoffs
+The attention queue SHALL hold one item per pending publication handoff, linked to the handoff in its task. An open handoff SHALL be owned by the task's live agent owner as an agent-owned wait, else by the human as human-required, with **Publish prepared revision** as its next action. A stale handoff SHALL be owned by its requester when live, else its group, with **Re-prepare or withdraw**.
+
+#### Scenario: A Kawai task's handoff needs the human
+- **WHEN** an agent records an open handoff for a task Kawai created
+- **THEN** the queue lists a human-required item naming the task, the base revision, and the requester, with **Publish prepared revision** and a link to the handoff
+
+#### Scenario: A live owner's handoff is an agent wait
+- **WHEN** an open handoff is recorded for a task whose owner is a live agent session
+- **THEN** the item is an agent-owned wait owned by that session, and the human can still publish the handoff from the task
+
+#### Scenario: An archived owner hands the handoff to the human
+- **WHEN** the task's agent owner is archived while its handoff is open
+- **THEN** the item is human-required
+
+#### Scenario: A stale handoff goes back to its requester
+- **WHEN** the human publishes another revision while the handoff is open
+- **THEN** the item is owned by the requester (or its group when the requester is gone) with **Re-prepare or withdraw**, and names the newer revision
+
+#### Scenario: A disposition clears the item
+- **WHEN** the handoff is declined, withdrawn, superseded, or its task is closed
+- **THEN** its item leaves the queue, and a superseding handoff raises its own item
+
+#### Scenario: Answering a card leaves the item
+- **WHEN** the human answers a decision card about the same correction while its handoff is open
+- **THEN** the card's item leaves the queue and the handoff's item stays
+
+### Requirement: A published handoff stays visible until its holder acknowledges
+After a handoff is published, the queue SHALL hold one follow-up item until the task's current claimed holder acknowledges that revision or a later one, or the task closes, whatever its notices' states. It SHALL wait for the holder once the revision was delivered to it, else send an uncertain notice to the Mailbox's Retry or Discard and a failed one to **Retry notification**; it SHALL name no session running the task when none holds it.
+
+#### Scenario: Notice failure needs the human
+- **WHEN** the revision 2 notice from a published handoff is dead-lettered and no other task mail has delivered revision 2 to the holder
+- **THEN** the follow-up item is human-required with **Retry notification** and a link to the revision's publication detail
+
+#### Scenario: Delivery after a failed notice waits for the holder
+- **WHEN** the revision 2 notice was dead-lettered, later task mail carrying revision 2 is delivered to the same holder, and it has not acknowledged revision 2
+- **THEN** the follow-up item is an agent-owned wait owned by the holder, naming delivered revision 2, and offers no **Retry notification**
+
+#### Scenario: Waiting for the holder's acknowledgement
+- **WHEN** the notice was delivered and the holder has not acknowledged revision 2
+- **THEN** the follow-up item is an agent-owned wait owned by the holder, naming delivered revision 2 and acknowledged revision 1
+
+#### Scenario: Acknowledgement clears the follow-up
+- **WHEN** the holder acknowledges revision 2
+- **THEN** the follow-up item leaves the queue
+
+#### Scenario: Acknowledgement after a failed notice
+- **WHEN** the revision 2 notice failed and the holder then acknowledges revision 2 after reading the task another way
+- **THEN** the follow-up item leaves the queue, and no **Retry notification** item remains
+
+#### Scenario: Acknowledgement without any delivery needs no notice
+- **WHEN** a handoff is published as revision 2 without notify, and the holder reads the task and acknowledges revision 2 although no task mail carrying it was delivered
+- **THEN** the follow-up item leaves the queue, and no **Notify** or **Retry notification** is offered
+
+#### Scenario: An uncertain notice goes to the Mailbox
+- **WHEN** the revision 2 notice from a published handoff is held as an uncertain delivery and revision 2 has not been delivered to the holder another way
+- **THEN** the follow-up item is human-required with Resolve in the Mailbox (Retry or Discard) linked to that message, and offers neither **Notify** nor **Retry notification**
+
+#### Scenario: Closing the task ends the follow-up
+- **WHEN** the task of a published handoff closes before its holder acknowledges
+- **THEN** the follow-up item leaves the queue, and no Hand off the task item is raised
+
+#### Scenario: No session holds the task
+- **WHEN** a handoff is published for a task with no live claimed assignment
+- **THEN** the follow-up item names no session running the task; it is owned by Kawai with Wait for Kawai when a running execution owns the task, else it is human-required with Hand off the task
+
+#### Scenario: Plain publication of a handoff
+- **WHEN** a handoff whose notify choice is unset is published while a holder is live
+- **THEN** the follow-up item is human-required with **Notify**, until the holder acknowledges
+
+### Requirement: The Sessions-mode marker subscribes to attention only
+While Sessions mode is shown, the client SHALL keep the Team count current through an attention-only subscription to the last team shown. The server SHALL answer and push only that team's attention items, with pushes only on change. Counts, assistive text, and toasts SHALL behave as with the full snapshot. Returning to Team SHALL wait for the current full open reply before showing or resolving task rows.
+
+#### Scenario: Sessions mode receives attention only
+- **WHEN** Sessions mode is shown and the last team shown has 875 task rows and 5 attention items
+- **THEN** the connection receives those 5 attention items and no task rows, members, summary, or directory for that team
+
+#### Scenario: A change outside attention sends nothing
+- **WHEN** a task row of that team changes stage while Sessions mode is shown and the team's attention items stay the same
+- **THEN** no message for that team is sent to the connection
+
+#### Scenario: A new approval updates the count live
+- **WHEN** a member of that team raises a pending approval while Sessions mode is shown
+- **THEN** the Team count rises by one without a manual reload
+
+#### Scenario: Reconnect reconciles without duplicate toasts
+- **WHEN** the connection drops and reconnects while Sessions mode is shown and an approval toast was already shown
+- **THEN** the Team count matches the server's attention items and that approval's toast is not shown again
+
+#### Scenario: Entering Team mode loads the full snapshot
+- **WHEN** the human switches from Sessions to Team mode on that team
+- **THEN** Team mode receives the team's full workspace snapshot before it renders task rows
+
+#### Scenario: A pending replacement open retires the old subscription
+- **WHEN** a new open for the same connection and team path is awaiting resolution and the team publishes a change
+- **THEN** the connection receives no push for its old subscription, and the surviving open receives its own scope's reply
+
+#### Scenario: Cached rows wait for the returning full snapshot
+- **WHEN** the human returns from Sessions to Team and the current full open is pending while an already-sent earlier snapshot arrives for the same team and projection
+- **THEN** Team waits for the current full open reply before showing task rows or requesting session rows from them
+
+### Requirement: Full opens correlate their direct snapshots
+Each foreground full open SHALL use a fresh `requestId`. The server SHALL echo a supplied ID only in that open's direct full snapshot. The client SHALL settle the pending open with a direct snapshot for the same team carrying the matching ID and compatible `closedRows`. A direct full snapshot omitting both fields SHALL remain supported as closed-inclusive, with closed tasks filtered out outside Tasks.
+
+#### Scenario: Only the direct full snapshot carries the request ID
+- **WHEN** a client sends a tagged full open, then reopens with a different ID but the same projection
+- **THEN** each surviving open's direct snapshot echoes its own ID, and diff keys, attention messages, and pushes are independent of those IDs
+
+#### Scenario: The pending full open waits for its own reply
+- **WHEN** a previous tagged snapshot, a full snapshot with `closedRows` but no request ID, a snapshot with the wrong projection, a push, or an attention message arrives before the matching direct reply
+- **THEN** the workspace rows and session-row lookups remain gated until the matching direct reply arrives
+
+#### Scenario: A legacy full snapshot still opens Team
+- **WHEN** an older server answers a full open with a direct full snapshot that omits both `requestId` and `closedRows`
+- **THEN** the client uses its closed-inclusive rows and excludes closed tasks outside Tasks
+
+### Requirement: Closed task rows are sent only to a view that lists them
+A team workspace snapshot and its pushes SHALL omit done and cancelled task rows unless requested. Tasks SHALL request them and retain its filters, search and explicit task ID lookup. A filter that needs task-row data SHALL wait for the matching projection. Outside Tasks the palette SHALL list open tasks only, including while a replacement snapshot is pending.
+
+#### Scenario: Today receives open rows only
+- **WHEN** Today opens on a team with 796 done or cancelled tasks and 79 other tasks
+- **THEN** the workspace snapshot carries exactly the 79 rows that are neither done nor cancelled
+
+#### Scenario: The Tasks area keeps closed-task filters exact
+- **WHEN** the Tasks area is open with the Status filter set to done and a group filter set to group G
+- **THEN** exactly the done tasks of group G are listed
+
+#### Scenario: The Tasks area still finds closed tasks by search
+- **WHEN** the human searches the Tasks area for the title of a cancelled task
+- **THEN** that task is listed
+
+#### Scenario: A task that closes leaves the default snapshot
+- **WHEN** a task becomes done while Today is open
+- **THEN** the next change push no longer carries that task's row
+
+#### Scenario: The palette outside Tasks lists open tasks
+- **WHEN** the human opens the command palette from Today and types the title of a done task
+- **THEN** no Task entry for it is listed, and an open task with a matching title is
+
+#### Scenario: Row-dependent filters wait for the matching snapshot
+- **WHEN** Tasks is waiting for a closed-inclusive projection and a filter requires data from that projection
+- **THEN** Tasks shows loading without unverified matches, while explicit task ID lookup remains available
+
+#### Scenario: A stale Tasks snapshot cannot add a closed palette result
+- **WHEN** the human leaves Tasks and opens the palette before the replacement snapshot arrives
+- **THEN** the palette shows no closed task, even if the retained snapshot included it
+
+### Requirement: The workspace directory names only sessions the snapshot names
+The directory in a team workspace snapshot SHALL hold an entry only for a session id that the snapshot's task rows, attention items, or members name. It SHALL hold one for every such session the team's directory knows.
+
+#### Scenario: A large team history stays out of the snapshot
+- **WHEN** the team's directory knows 1,071 sessions and the snapshot's rows, items, and members name 4 of them
+- **THEN** the snapshot's directory has exactly those 4 entries
+
+#### Scenario: A killed accountable session keeps its name
+- **WHEN** an open task's accountable session was killed and the team's directory knows its name
+- **THEN** the snapshot's directory carries that session's entry and the task row shows its name
+
+#### Scenario: Summary links and role IDs stay out of the directory
+- **WHEN** a directory entry's ID appears only in the morning summary or matches only a group ID
+- **THEN** the projected directory omits that entry
+
+### Requirement: Team views request rows only for sessions they name
+Team Today and Agents SHALL initially request only unloaded session IDs named by the task rows, attention items, and members they show. Directory entries, summary-only links, and group IDs SHALL add no eager requests. Summary links SHALL keep their existing user-initiated open behavior.
+
+#### Scenario: Today does not fetch the archive
+- **WHEN** Today opens on a team whose snapshot names 4 sessions that are not loaded and whose directory lists more sessions
+- **THEN** the client requests rows for at most those 4 sessions
+
+#### Scenario: Opening Team does not page through archived chats
+- **WHEN** the Team page opens on Today for a team with 1,061 archived chats
+- **THEN** the client sends no session-row request for an archived chat that no shown row, item, or member names
+
+#### Scenario: Summary-only links load on demand
+- **WHEN** Today shows a summary link to a session named only by that summary, and a group ID is also present in the workspace payload
+- **THEN** neither adds an initial session-row request, and selecting the summary link still opens the named session

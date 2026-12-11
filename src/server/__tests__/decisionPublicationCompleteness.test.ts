@@ -1,4 +1,4 @@
-// @reads: openspec/changes/decision-bound-task-publication/design.md
+// @reads: openspec/changes/archive/2026-12-11-decision-bound-task-publication/design.md
 import { expect, test } from 'bun:test'
 import fs from 'node:fs'
 import { APPROVAL_ORACLES, BINDING_ORACLES, WORKFLOW_ORACLES } from './helpers/decisionPublicationOracles'
@@ -43,7 +43,7 @@ test('A01–A11 and U1 cover exactly 192 approval tuples without treating contra
 })
 
 test('the executable B, A and W tables match the bound design verbatim and in order', () => {
-  const artifact = fs.readFileSync('openspec/changes/decision-bound-task-publication/design.md', 'utf8')
+  const artifact = fs.readFileSync('openspec/changes/archive/2026-12-11-decision-bound-task-publication/design.md', 'utf8')
   expect(artifact.split('\n').filter(row => /^\| (B0[0-7]|A\d\d|W\d\d) \|/.test(row))).toEqual([
     ...Object.values(BINDING_ORACLES), ...Object.values(APPROVAL_ORACLES), ...Object.values(WORKFLOW_ORACLES),
   ])
