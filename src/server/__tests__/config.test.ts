@@ -422,7 +422,7 @@ describe('config legacy AGENTBOARD_ names', () => {
   })
 
   // @covers: runtime-naming › Operator environment variables use the KAWAI_ prefix › New name wins over legacy name
-  // @covers: terminal-streaming › WebSocket compression is opt-in › Compression enabled explicitly
+  // @covers: terminal-streaming › WebSocket compression applies to large non-terminal messages › Compression enabled explicitly
   test('KAWAI_WS_DEFLATE=true wins over AGENTBOARD_WS_DEFLATE=false (E4)', async () => {
     process.env.KAWAI_WS_DEFLATE = 'true'
     process.env.AGENTBOARD_WS_DEFLATE = 'false'
