@@ -762,7 +762,7 @@ or property that would have caught it, and the source finding.
   exact edit, the source pin, the literal failing test titles, the
   observed failure and the restored blob; an equivalent probe is recorded
   as equivalent with the reason, never counted as a kill
-  (`openspec/changes/owner-publication-handoff/mutation-ledger.md`).
+  (`openspec/changes/archive/2026-12-11-owner-publication-handoff/mutation-ledger.md`).
 - **Source finding.** findings-c3e4ff8d F10 (owner-publication-handoff).
 
 ### A fork oracle that does not see the decision's own state (fix-round-session-affinity PA1)
