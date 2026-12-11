@@ -131,6 +131,7 @@ describe('formatSelectionReport', () => {
 })
 
 describe('runAffectedTests reads the passes’ reports', () => {
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Slow tier left out
   test('the summary counts what the report lists, not the candidates', async () => {
     const calls: PassCall[] = []
     const outcome = await runAffectedTests({
@@ -251,6 +252,7 @@ describe('runAffectedTests reads the passes’ reports', () => {
     ])
   })
 
+  // @covers: dev-checks › Source commits run lint, typecheck, and affected tests › Working-tree changes contribute
   test('working-tree contributors are reported before the summary', async () => {
     const calls: PassCall[] = []
     const outcome = await runAffectedTests({

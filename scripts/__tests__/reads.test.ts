@@ -39,6 +39,7 @@ describe('parseReadsHeader', () => {
 })
 
 describe('undeclaredReads', () => {
+  // @covers: dev-checks › Tests declare the repository files they read › Undeclared read
   test('an undeclared literal is reported with its path', () => {
     const source = `import fs from 'node:fs'\nconst text = fs.readFileSync('AGENTS.md', 'utf8')`
     expect(undeclaredReads(source)).toEqual(['AGENTS.md'])
@@ -195,6 +196,7 @@ describe('undeclaredReads', () => {
 })
 
 describe('scanTestSources', () => {
+  // @covers: dev-checks › Tests declare the repository files they read › Undeclared read
   test('names the file and the path for each undeclared read', () => {
     const violations = scanTestSources([
       { file: 'a.test.ts', content: `read('AGENTS.md')` },
@@ -208,6 +210,7 @@ describe('scanTestSources', () => {
 })
 
 describe('declaresPath', () => {
+  // @covers: dev-checks › Tests declare the repository files they read › Declared read selects the test
   test('a single-level glob covers one segment only', () => {
     expect(declaresPath(['.kawai/groups/*.md'], '.kawai/groups/lead.md')).toBe(true)
     expect(declaresPath(['.kawai/groups/*.md'], '.kawai/groups/sub/lead.md')).toBe(false)
