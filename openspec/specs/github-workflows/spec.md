@@ -157,11 +157,23 @@ Every workflow SHALL install the Bun version named in the repository's single ve
 - **THEN** CI, the release build, and the self-test workflow all install the new version, with no other workflow edit
 
 ### Requirement: Pull-request CI runs the unit suite once
-On pull requests the quality-gates job SHALL run the unit suite exactly once, without the coverage pass, and the e2e job SHALL run unless the change is documentation only. On pushes to master CI SHALL run only the coverage pass and upload the coverage artifact with a seven-day retention; it MUST NOT run the quality-gates or e2e job. Coverage MUST NOT gate either run.
+On pull requests the quality-gates job SHALL run the unit suite once without the coverage pass, and e2e SHALL run unless the change is documentation only. For a documentation-only pull request the job SHALL instead run lint, the type check, and the fast-tier tests whose `@reads` header names a changed path, and still report. On pushes to master CI SHALL run only the coverage pass and upload its artifact for seven days. Coverage MUST NOT gate either run.
 
 #### Scenario: Pull request
-- **WHEN** CI runs for a pull request
+- **WHEN** CI runs for a pull request that changes a non-documentation path
 - **THEN** the quality-gates job runs the unit suite once and runs no coverage pass
+
+#### Scenario: Documentation-only pull request
+- **WHEN** CI runs for a pull request whose every changed path is documentation
+- **THEN** the quality-gates job runs lint, the type check, and the unit tests whose `@reads` header names a changed path, and runs neither the full unit suite nor the build
+
+#### Scenario: Documentation range holds a code path
+- **WHEN** the documentation-only test step receives a range that changes a non-documentation path or an escape path
+- **THEN** it exits non-zero without running tests, and the quality-gates job fails
+
+#### Scenario: Classification fails
+- **WHEN** the `changes` job fails or is cancelled on a pull request
+- **THEN** the quality-gates job runs the full unit suite and the build
 
 #### Scenario: Push to master
 - **WHEN** CI runs for a push to master

@@ -57,6 +57,7 @@ function editRecord(edit: (record: Record<string, unknown>) => string): void {
 }
 
 describe('the push hook in a temporary repository', () => {
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Recorded pass
   test('a recorded pass pushes without running checks', () => {
     const head = setUpCommit('src/shared/lone.ts', 'export const lone = 2\n')
     recordCheck()
@@ -96,6 +97,7 @@ describe('the push hook in a temporary repository', () => {
     }
   }, 60_000)
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test('an unchecked clean HEAD runs the full check, records its tree, and pushes (I2)', () => {
     const head = setUpCommit('src/shared/lone.ts', 'export const lone = 3\n')
     const result = fixture.push(['origin', 'main'])
@@ -105,6 +107,7 @@ describe('the push hook in a temporary repository', () => {
     expect(remoteRef('refs/heads/main')).toBe(head)
   }, 60_000)
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test('a failing fallback check refuses the push', () => {
     setUpCommit('src/shared/lone.ts', 'export const lone = 4\n')
     fixture.fail('test')
@@ -115,6 +118,7 @@ describe('the push hook in a temporary repository', () => {
     expect(remoteRef('refs/heads/main')).toBeNull()
   }, 60_000)
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked commit that is not checked out
   test('an unchecked commit that is not checked out is refused, naming the commit and `bun run check`', () => {
     const older = setUpCommit('src/shared/lone.ts', 'export const lone = 5\n')
     setUpCommit('src/shared/leaf.ts', 'export const leaf = 1 // later\n')
@@ -161,6 +165,7 @@ describe('the push hook in a temporary repository', () => {
     expect(dirtyPaths(outside)).toBeNull()
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Multiple pushed refs
   test('two unchecked refs: both are buffered, the second is refused by id, and the clean HEAD is not checked (Q1)', () => {
     const side = setUpCommit('src/shared/lone.ts', 'export const lone = 7\n')
     fixture.git(['branch', 'side'])
@@ -173,6 +178,7 @@ describe('the push hook in a temporary repository', () => {
     expect(remoteRef('refs/heads/main')).toBeNull()
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Annotated commit tag
   test('an annotated tag pushes by its peeled commit tree', () => {
     setUpCommit('src/shared/lone.ts', 'export const lone = 8\n')
     recordCheck()
@@ -192,6 +198,7 @@ describe('the push hook in a temporary repository', () => {
     expect(result.output).toContain(`unsupported ref refs/tags/blobtag: ${blob} is not a commit`)
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Deleting a branch
   test('a deletion-only push runs no check', () => {
     fixture.git(['branch', 'gone'])
     recordCheck()
@@ -259,6 +266,7 @@ describe('the push hook in a temporary repository', () => {
     expect(result.output).toContain('no full-check pass')
   }, 60_000)
 
+  // @covers: dev-checks › The commit hook reuses recorded passes › Message-only amend
   test('a message-only amend after a full pass pushes on the recorded pass without a check', () => {
     setUpCommit('src/shared/lone.ts', 'export const lone = 15\n')
     recordCheck()
@@ -314,6 +322,7 @@ describe('the push hook with a pinned Bun other than the running one', () => {
   }
 
   // @covers: dev-checks › Pushes require a full check of the pushed tree › Recorded pass under the pinned Bun
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Recorded pass
   test('V3a a pass recorded under the pin pushes without running a check', () => {
     const head = setUpCommit('.bun-version', `${PIN}\n`)
     seedPass(PIN)
@@ -338,6 +347,8 @@ describe('the push hook with a pinned Bun other than the running one', () => {
     expect(remoteRef('refs/heads/main')).toBeNull()
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked commit that is not checked out
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Missing or malformed pin
   test('V3c the pin is read from the pushed commit, not from HEAD or the working tree', () => {
     const pinned = setUpCommit('.bun-version', `${PIN}\n`)
     fixture.git(['branch', 'pinned'])
@@ -356,6 +367,7 @@ describe('the push hook with a pinned Bun other than the running one', () => {
   }, 60_000)
 
   // @covers: dev-checks › Pushes require a full check of the pushed tree › Pin matching the current Bun
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test('V3d a pin equal to the running Bun keeps the clean-HEAD fallback', () => {
     const head = setUpCommit('.bun-version', `${Bun.version}\n`)
     const result = fixture.push(['origin', 'main'])
@@ -378,6 +390,8 @@ describe('the push hook with a pinned Bun other than the running one', () => {
     expect(remoteRef('refs/heads/main')).toBe(head)
   })
 
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Missing or malformed pin
+  // @covers: dev-checks › Pushes require a full check of the pushed tree › Unchecked tip with a clean tree
   test.each([
     ['two parts', '1.4'],
     ['a word', 'latest'],
