@@ -19,23 +19,25 @@ import { readToolDrill } from './toolDrill'
 import { toolWindow, decorateToolMetric, type ToolWindow } from './toolMetrics'
 import { capacityObservations } from './capacity'
 import { flowObservations } from './flow'
+import { loopObservations } from './loopMetrics'
 import { metricsContext, type MetricsContext } from './metricsContext'
 import { loadMetricsInputs, type MetricsInputs } from './metricsQuery'
 import { overheadObservations } from './overhead'
 import { coverageObservations, qualityObservations } from './quality'
 import { StartResolver, aggregate, rows, sliceKey, type Observation } from './slices'
+import { prepareBottlenecks } from './stages/activeView'
 import { assessBottlenecks } from './stages/bottlenecks'
 import { planObservations } from './stages/planFacts'
 import { acceptanceObservations, stageObservations, taskHistories } from './stages/workflowFamilies'
 
 export const METRICS_CACHE_MS = 30_000
 
-export function observations(ctx: MetricsContext,toolData=toolWindow(ctx)): Map<string, Observation[]> {
+export function observations(ctx: MetricsContext,toolData=toolWindow(ctx),loop=loopObservations(ctx)): Map<string, Observation[]> {
   const byMetric = new Map<string, Observation[]>()
   const histories = taskHistories(ctx)
   for (const o of [
     ...acceptanceObservations(ctx, histories), ...stageObservations(ctx, histories),
-    ...flowObservations(ctx), ...qualityObservations(ctx), ...coverageObservations(ctx),
+    ...flowObservations(ctx), ...qualityObservations(ctx), ...coverageObservations(ctx), ...loop.observations,
     ...overheadObservations(ctx), ...capacityObservations(ctx), ...toolData.observations, ...planObservations(ctx.inputs.planFacts, ctx),
   ]) byMetric.set(o.metric, [...(byMetric.get(o.metric) ?? []), o])
   return byMetric
@@ -54,7 +56,8 @@ function metricValue(def: MetricDef, current: Observation[], baseline: Observati
       messages: now.messages.map(id => ({ id, threadId: inputs.messages.get(id)?.threadId ?? id })),
     },
   }
-  if (def.breakdown) value.breakdown = rows(def, current, baseline, o => o.key)
+  // The replacement cause is each cause's count over every decided result (rework-loop-metrics D6).
+  if (def.breakdown) value.breakdown = rows(def.breakdown === 'replacedAfter' ? { ...def, aggregation: 'shareOfTotal' } : def, current, baseline, o => o.key)
   if (slice) {
     if (!sliceAllowed(def, slice)) value.notSliceable = true
     else if (def.side === 'team') value.slices = rows(def, current, baseline, o => o.key)
@@ -73,9 +76,11 @@ export function computeMetrics(inputs: MetricsInputs, window: MetricWindow, slic
   const resolver = new StartResolver(inputs.starts)
   const currentCtx=metricsContext(inputs,inputs.end-span,inputs.end,resolver),baselineCtx=metricsContext(inputs,inputs.end-2*span,inputs.end-span,resolver)
   const currentTools=toolWindow(currentCtx),baselineTools=toolWindow(baselineCtx)
-  const current = observations(currentCtx,currentTools)
+  const currentLoop = loopObservations(currentCtx)
+  const current = observations(currentCtx,currentTools,currentLoop)
   const baseline = observations(baselineCtx,baselineTools)
   const metrics = METRIC_DEFS.map(def => metricValue(def, current.get(def.id) ?? [], baseline.get(def.id) ?? [], slice, inputs,currentTools,baselineTools))
+  for (const metric of metrics) if (metric.id === 'repeat_finding_share') metric.uncited = currentLoop.uncited
   return {
     toolMeasurement:inputs.toolMeasurement??unknownToolMeasurement(),
     teamId: inputs.teamId, window, slice,
@@ -88,7 +93,8 @@ export function computeMetrics(inputs: MetricsInputs, window: MetricWindow, slic
     usageCaveat: USAGE_CAVEAT,
     coverageCaveat: COVERAGE_CAVEAT,
     definitionVersion: METRIC_DEFINITION_VERSION,
-    bottlenecks: assessBottlenecks(metrics.find(m => m.id === 'stage_elapsed_hours')),
+    // The assessment reads its own population (rework-loop-metrics D1, D2), never the stage metric's cohort.
+    bottlenecks: assessBottlenecks(prepareBottlenecks(inputs, inputs.end - span, inputs.end)),
     ...(inputs.planFacts ? { planCapabilities: inputs.planFacts.capabilities } : {}),
   }
 }

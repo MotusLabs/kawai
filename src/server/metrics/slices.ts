@@ -133,6 +133,12 @@ export function aggregate(def: MetricDef, obs: readonly Observation[]): Aggregat
       result = stat(den ? num / den : null, den)
       break
     }
+    case 'taskRatio': {
+      const num = obs.reduce((a, o) => a + (o.num ?? 0), 0)
+      const den = obs.reduce((a, o) => a + (o.den ?? 0), 0)
+      result = stat(den ? num / den : null, obs.filter(o => (o.den ?? 0) > 0).length)
+      break
+    }
     case 'shareOfTotal': {
       const den = obs.reduce((a, o) => a + (o.den ?? 0), 0)
       result = { ...stat(null, den), value: null }

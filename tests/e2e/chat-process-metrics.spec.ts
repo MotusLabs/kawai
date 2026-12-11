@@ -274,3 +274,82 @@ test('Tools browser: real failed turn, stable paging, separate status, readable 
     await expect(page.getByTestId('chat-reveal-outcome')).toHaveText('Tool call reveal: not-found.')
   }finally{rmSync(root,{recursive:true,force:true})}
 })
+
+/**
+ * rework-loop-metrics task 2.4: 12 tasks blocked 32 days before now, idle in the 7d window, and 12 tasks each with an
+ * execution of 2 h and a fix of 44 h, all through the production stores at fixed past times and closed an hour before
+ * now, so every value the tab shows is still while it loads. Returns `team_metrics` 7d's bottleneck entries as the
+ * tab formats them.
+ */
+function seedBottlenecks(root: string): Array<{ rule: string; facts: string }> {
+  return JSON.parse(bunScript(`
+    import { initDatabase } from './src/server/db';
+    import { AssignmentStore } from './src/server/team/assignmentStore';
+    import { MailboxStore } from './src/server/team/mailboxStore';
+    import { TaskStore } from './src/server/team/taskStore';
+    import { resolveTeam } from './src/server/team/teamIdentity';
+    import { MetricsReader } from './src/server/metrics/computeMetrics';
+    import { metricsHandlers } from './src/server/metrics/metricsTools';
+    import { bottleneckFacts } from './src/client/components/team/metrics/metricFormat';
+    const [file, root] = JSON.parse(await Bun.stdin.text());
+    const sessions = initDatabase({ path: file });
+    sessions.db.exec('PRAGMA busy_timeout = 5000');
+    const mail = new MailboxStore(sessions.db);
+    const assignments = new AssignmentStore(sessions.db, mail);
+    const tasks = new TaskStore(sessions.db, mail, assignments);
+    const teamId = (await resolveTeam(root)).teamId;
+    const human = { kind: 'human', sessionId: null };
+    const H = 3600000, D = 24 * H, now = Date.now();
+    const at = ms => new Date(now - ms).toISOString();
+    const dispatch = (taskId, time, handoff) => {
+      const message = mail.enqueue({ teamId, toKind: 'group', toId: 'devs', fromSession: null, fromGroup: null, originPath: root, body: 'instruction', taskId }, at(time));
+      assignments.insert({ teamId, taskId, requestKey: 'k-' + message.id, targetKind: 'group', targetId: 'devs', role: 'devs', instruction: 'i',
+        creator: human, messageId: message.id, ...(handoff ? { handoff } : {}) }, at(time));
+      mail.claim(message.id, 'dev', at(time));
+      mail.markDelivered(message.id, at(time));
+    };
+    const result = (taskId, time) => tasks.results.insert({ teamId, taskId, summary: 's', commit: 'c', diff: null, worktree: null, tests: [],
+      limitations: null, taskRevision: 1, submittedBy: { kind: 'agent', sessionId: 'dev' } }, at(time));
+    sessions.db.transaction(() => {
+      for (let i = 0; i < 12; i++) {
+        const idle = tasks.create({ teamId, title: 'Idle ' + i, direction: 'd', creator: human }, at(33 * D));
+        tasks.setStatus(idle.id, 'blocked', undefined, undefined, at(32 * D));
+        const worked = tasks.create({ teamId, title: 'Reworked ' + i, direction: 'd', creator: human }, at(48 * H));
+        dispatch(worked.id, 48 * H, null);
+        const first = result(worked.id, 46 * H);
+        dispatch(worked.id, 46 * H, { kind: 'fix', resultId: first.id, expectedResponse: null });
+        result(worked.id, 2 * H);
+        tasks.setStatus(worked.id, 'done', undefined, undefined, at(H));
+      }
+    }).immediate();
+    const tool = metricsHandlers({ teamOf: () => teamId, reader: new MetricsReader(sessions.db) }, 'reader');
+    const read = await tool.team_metrics({ window: '7d', detail: 'full' });
+    process.stdout.write('\\n@@entries@@' + JSON.stringify(read.bottlenecks.map(entry => ({ rule: entry.rule, facts: bottleneckFacts(entry).join(' · ') }))));
+    sessions.close();
+  `, [isolatedDb(), root]).split('@@entries@@').at(-1)!)
+}
+
+test('rework-loop-metrics 2.4: the Metrics tab lists the whole bottleneck assessment, rework with its form and idle backlog with its median age', async ({ page }, info) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kawai-bottlenecks-')))
+  const groups = join(root, '.kawai/groups')
+  mkdirSync(groups, { recursive: true })
+  writeFileSync(join(groups, 'readers.md'), '---\nlabel: Backlog readers\n---\nRead the bottlenecks')
+  try {
+    await page.goto('/')
+    await createChat(page, root, 'Backlog witness', 'readers', 'Backlog readers')
+    const expected = seedBottlenecks(root)
+    // The tool's read: rework in its execution form (528 of 552 agent hours) and 12 idle tasks of 33 days.
+    expect(expected.find(entry => entry.rule === 'rework')?.facts).toBe('95.7% share · 528 h · 12 tasks · fix over fix and execution time · sufficient sample')
+    expect(expected.find(entry => entry.rule === 'idle-backlog')?.facts).toBe('78.1% share · 2016 h · 12 tasks · median age 33 d · sufficient sample')
+    await page.evaluate(teamKey => { window.location.hash = `#/team/${encodeURIComponent(teamKey)}/metrics/7d` }, root)
+    await expect(page.getByTestId('metrics-view')).toBeVisible()
+    await page.getByTestId('metrics-refresh').click()
+    const rows = page.getByTestId('metrics-bottleneck')
+    await expect(rows).toHaveCount(expected.length)
+    const shown = await rows.evaluateAll(items => items.map(item => ({
+      rule: item.getAttribute('data-rule')!, facts: item.querySelector('[data-testid="metrics-bottleneck-facts"]')!.textContent!,
+    })))
+    expect(shown).toEqual(expected)
+    await page.getByTestId('metrics-bottlenecks').screenshot({ path: info.outputPath('metrics-bottlenecks.png') })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
