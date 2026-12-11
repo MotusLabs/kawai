@@ -8,6 +8,7 @@
     "openrouter-provider",
     "per-result-suite",
     "ci-fixture-specs",
-    "provider-relay-setup"
+    "provider-relay-setup",
+    "bounded-metrics-and-task-get"
   ]
 }
