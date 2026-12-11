@@ -28,7 +28,7 @@ The production witness drives the default coordinator through the real watcher a
 
 Discovery queues each selected status call in one shared four-slot FIFO across repositories. The existing OpenSpec pool is separate. Git starts its timeout at spawn. After an output read fails the timer stays armed and the queue holds the slot through child exit. A timeout kills the child and the slot is released after exit. A spawn failure has no child to wait for. The coordinator publishes the complete pass after every selected status has settled.
 
-In the disposable 36-checkout forced comparison, the FIFO ran all 36 checks and reduced event-loop delay p99/max from 186/469 ms to 22/74 ms. Median sweep time rose from 715 to 1,072 ms. The separate scope and timer counts can be compared on the same workload.
+In the disposable 36-checkout forced comparison, the FIFO ran all 36 checks and reduced event-loop delay p99/max from 186/469 ms to 22/74 ms. Median sweep time rose from 715 to 1,072 ms. This is the change's only measurement claim (journal notes note-70744a3e-4b8d-4637-b0a4-0ca723005896 and note-a0335838-13a3-45da-b43d-d0c17b8a3e52 on task-197b0029-ec6f-4b48-850b-8d94bfb5f25f, tabled in `mutation-ledger.md`). The scoped-versus-forced cohort comparison of task 1.2 was retired by owner decision 2026-12-11 and has no result.
 
 ## Acceptance oracles
 
