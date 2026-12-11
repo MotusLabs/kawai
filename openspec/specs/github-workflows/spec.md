@@ -16,7 +16,7 @@ Every job in `ci.yml`, `create-release-tag.yml`, and `release.yml` SHALL run on 
 - **THEN** the build and publish jobs run on `ubuntu-latest`
 
 #### Scenario: Tag creation runs on hosted runners
-- **WHEN** a PR merged into master triggers `create-release-tag.yml`
+- **WHEN** a push to master triggers `create-release-tag.yml`
 - **THEN** the tag job runs on `ubuntu-latest`
 
 #### Scenario: Runner probe targets the local pool
@@ -85,24 +85,36 @@ A dispatch-only workflow SHALL exist that verifies the workflow environment: it 
 - **WHEN** the operator dispatches the self-test workflow
 - **THEN** the job reports runner isolation status and a working Bun installation, and fails with a named violation if any isolation check trips
 
-### Requirement: Every merge into master cuts a PR-numbered release tag
-`create-release-tag.yml` SHALL tag every merged pull request with `v<base>-<PR number>`, where `<base>` is the plain `MAJOR.MINOR.PATCH` version in `package.json` and `<PR number>` is the merged PR's number — a semver prerelease identifier that compares numerically, so tags sort in merge order. The workflow SHALL refuse to tag when the base version already carries a prerelease or build suffix, and SHALL tag the merge commit the PR produced rather than master's current head.
+### Requirement: Every push to master cuts a commit-numbered release tag
+`create-release-tag.yml` SHALL run on every push to `master` and tag the pushed commit with `v<base>-<build>`. `<base>` is the plain `MAJOR.MINOR.PATCH` version in `package.json`. `<build>` is the count of commits reachable from that commit, so tags sort in merge order. The workflow MUST NOT trigger on `pull_request_target`, which GitHub refuses on public repositories by default. It SHALL refuse a base that already carries a suffix.
 
 #### Scenario: Merged PR is tagged
-- **WHEN** PR 321 merges into master while `package.json` reads `1.0.0`
-- **THEN** the workflow creates and pushes tag `v1.0.0-321` on that PR's merge commit, which triggers `release.yml`
+- **WHEN** a pull request merges into master as a commit with 4204 reachable commits while `package.json` reads `1.0.0`
+- **THEN** the workflow creates and pushes tag `v1.0.0-4204` on that commit, which triggers `release.yml`
+
+#### Scenario: One push lands several commits
+- **WHEN** one push moves master forward by several commits
+- **THEN** the workflow tags only the pushed head, numbered by that head's commit count
+
+#### Scenario: Later push does not change an earlier tag's number
+- **WHEN** a second push reaches master before the first push's tag job starts
+- **THEN** the first job still tags its own pushed commit with that commit's count, not master's newer head
 
 #### Scenario: Release happens without a version bump
-- **WHEN** a PR that does not change `package.json` merges into master
-- **THEN** it still receives its own tag and a full four-platform GitHub Release
+- **WHEN** a pull request that does not change `package.json` merges into master
+- **THEN** its merge push still receives its own tag and a full four-platform GitHub Release
 
 #### Scenario: Base version already carries a suffix
 - **WHEN** `package.json` reads a non-plain version such as `1.0.0-rc1`
 - **THEN** the workflow fails with an error naming the version rather than producing a double-suffixed tag
 
 #### Scenario: Workflow re-run does not duplicate a tag
-- **WHEN** the workflow re-runs for a PR whose tag already exists
+- **WHEN** the workflow re-runs for a pushed commit whose tag already exists
 - **THEN** it skips tag creation and succeeds
+
+#### Scenario: Pull-request trigger is not used
+- **WHEN** the workflow file is read
+- **THEN** its trigger map names only the `push` event on `master`, and neither the trigger map nor any job or step names `pull_request_target` or reads a `github.event.pull_request` field
 
 ### Requirement: Released binaries report their own version
 The release build SHALL inject the tag's version into every platform binary at compile time, and the binary SHALL report it in its `startup_state` log line. The build job MUST fail if the booted binary does not report the expected version.
