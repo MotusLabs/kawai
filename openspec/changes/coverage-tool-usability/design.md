@@ -44,7 +44,7 @@ The JSON schema metadata is attached through zod 4's `.meta()`, which both `z.to
 
 *Why not a precise zod schema?* zod's own type issues stop `superRefine` from running. A map with a type fault in clause 1 and a grammar fault in clause 3 would then take two round trips, and the type messages would be zod's wording, not ours.
 
-*Fallback:* if a runtime's renderer ever drops `.meta()` keys (verified by CS1/CS2), the fallback is a precise zod schema with custom `error` messages and the grammar refinement on each citation string. It is accepted as weaker, and recorded in the result.
+*If rendering fails:* CS1 and CS2 verify `.meta()` rendering on both production runtimes. If either runtime's renderer ever drops `.meta()` keys, treat CS1 or CS2 failure as a blocker pending a design decision rather than shipping a precise zod parser that splits violations across attempts (which would violate the all-at-once refusal requirement).
 
 ### D2 — `coverageMapViolations` collects everything
 
@@ -112,12 +112,13 @@ Unreachable: a whole-map violation (CR1, CR2) together with clause violations. T
 |----|---------|------------|
 | CS1 | Claude MCP server built from `teamToolTable` via production `claudeIntegrationOptions` (`packages/agent-runtime/src/claude/integrations.ts` + `src/server/chat/provider/claudeRuntimeLaunch.ts`) and `createMailboxServer` (`src/server/team/mailboxTools.ts`), `tools/list` | `task_submit_result` and `task_submit_coverage` `coverage` render D1's shape |
 | CS2 | Codex dynamic-tool namespace built from `teamToolTable` via production `codexDynamicTools` (`packages/agent-runtime/src/codex/tools.ts` + `src/server/chat/provider/codexRuntimeSupport.ts`, or `CodexToolSessions.dynamicTools`) | same `inputSchema.properties.coverage` as CS1 |
-| CS3 | CR10's input through CS1's Claude MCP `tools/call` | `isError: true`, text contains CR10's lines, the valid-clause example, and the `task_submit_result` suffix; the task has no result and no pending check |
-| CS4 | CR10's input through CS2's Codex dispatch (`CodexToolSessions.call` / `dispatchCodexToolCall`) | `success: false`, same lines, example, and suffix; the task has no result |
-| CS5 | `task_submit_coverage` with CR8 through CS1 and CS2 | its suffix `No coverage map was recorded.`; no reviewer map row |
+| CS3 | CR10's input through CS1's Claude MCP `tools/call` | `isError: true`, text starts with `MCP error -32602: Input validation error:` (proving the runtime boundary refused before the handler ran), plus CR10's lines, the valid-clause example, and the `task_submit_result` suffix; the task has no result and no pending check |
+| CS4 | CR10's input through CS2's Codex dispatch (`CodexToolSessions.call` / `dispatchCodexToolCall`) | `success: false`, text starts with `Refused: invalid arguments for task_submit_result:` (proving `toolSet.invoke` refused at the runtime boundary rather than through the handler's `taskSchemas.parse` reparse), plus CR10's lines, the valid-clause example, and the `task_submit_result` suffix; the task has no result and no pending check |
+| CS5 | `task_submit_coverage` with CR8 through CS1 and CS2 | each runtime's schema-refusal prefix (`MCP error -32602: Input validation error:` on Claude; `Refused: invalid arguments for task_submit_coverage:` on Codex), CR8's lines, the valid-clause example, and its suffix `No coverage map was recorded.`; no reviewer map row |
 | CS6 | the D5 example parsed out of each tool description by `validateCoverageMap` | accepted |
 | CS7 | `bun scripts/verify-result.ts --coverage` on a CR12 file | exit non-zero (exit 2), both violations and example, no tool suffix |
 | CS8 | `parseCoverage` (`src/server/team/taskResultStore.ts`) and task read on stored result and reviewer-map rows carrying extra clause keys (e.g. `citations` or `status`) | returns the map with `{ clause, tests, note? }` (extra keys stripped), not `null`; a corrupt stored row still reads `null` |
+| CS9 | Direct `TaskResultService.submit` (with CR10) and `TaskResultService.submitCoverage` (with CR8) calls, bypassing runtime tool schemas | `submit` throws CR10's lines, the valid-clause example, and the `task_submit_result` suffix, writing no result or pending check; `submitCoverage` throws CR8's lines, the valid-clause example, and `No coverage map was recorded.`, writing no reviewer map row |
 
 ### Property
 
@@ -128,9 +129,9 @@ P1: violations are per-clause and complete.
 
 ## Risks / Trade-offs
 
-- [The Claude SDK's or MCP's or Codex's JSON-schema renderer drops `.meta()` keys] → CS1 and CS2 are the oracles. The D1 fallback is listed, and the implementer records which form shipped.
+- [The Claude SDK's or MCP's or Codex's JSON-schema renderer drops `.meta()` keys] → CS1 and CS2 are the oracles. If either fails, stop and escalate for a design decision rather than shipping a parser that splits violations across attempts.
 - [Unknown-key refusal breaks an agent that decorates clauses] → The refusal names the key and the fix on submission; previously stored rows remain readable via `parseCoverage` (D3, CS8).
-- [Long refusals use context] → The cap is 20 lines plus one example and the suffix, under about 3 KB.
+- [Long refusals use context] → The cap is 20 lines plus one example and the suffix, bounding line count for large maps; per-field length truncation of echoed unknown keys or malformed citations is out of scope here and left to a follow-up if needed.
 - [Older live servers write rows with extra keys during rollout] → `parseCoverage` reads stored rows with `allowUnknownKeys: true` so nothing written by an older build turns into `null` after upgrade (D3, CS8).
 
 ## Migration Plan
@@ -148,7 +149,7 @@ No database schema migration. Earlier builds accepted and stored clause objects 
 - A1: `task_submit_result` and `task_submit_coverage` advertise `coverage` in both the Claude MCP server (`claudeIntegrationOptions` and `createMailboxServer`) and the Codex dynamic-tool namespace (`codexDynamicTools`) as an array (maxItems 200) of `{ clause, tests, note? }` objects with `required: ['clause', 'tests']`, `additionalProperties: false`, property limits (`clause` maxLength 500, `tests` maxItems 10 of string, `note` maxLength 500), descriptions, and an example clause (D1, CS1, CS2).
 - A2: Both tool descriptions in `src/server/team/taskTools.ts` are built from shared constants in `src/shared/coverageMaps.ts`, state the `{clause, tests, note?}` shape and `` `path` › `title` `` grammar (naming U+203A), and include a literal valid example clause; `task_submit_result`'s description also states that nothing is recorded until the call succeeds and that after repeated refusals the caller may submit without `coverage` (D5, CS6).
 - A3: `coverageMapViolations` and `formatCoverageRefusal` in `src/shared/coverageMaps.ts` collect every violation in clause order then field order (`clause`, `tests`, `tests[j]`, `note`, unknown keys), cap output at 20 lines with `…and <n> more`, never call the list field "citations", name unknown clause keys with the `"tests"` hint only for `citations`, `citation`, `test`, and `coverage`, and end with the valid-clause example and optional tool suffix, matching CR1–CR14 (D2, D3, D4).
-- A4: Refused `task_submit_result` calls (at both schema and service boundaries) include `No result was recorded. Fix the map and submit again, or submit without coverage and say so in your report.` and write no result or pending check; refused `task_submit_coverage` calls include `No coverage map was recorded.` and write no reviewer map; `scripts/verify-result.ts --coverage` prints the collected refusal with no tool suffix and exits 2 (D4, CS3–CS5, CS7).
+- A4: Refused `task_submit_result` calls (at both runtime schema and direct `TaskResultService.submit` boundaries) include `No result was recorded. Fix the map and submit again, or submit without coverage and say so in your report.` and write no result or pending check; refused `task_submit_coverage` calls (at both runtime schema and direct `TaskResultService.submitCoverage` boundaries) include `No coverage map was recorded.` and write no reviewer map; `scripts/verify-result.ts --coverage` prints the collected refusal with no tool suffix and exits 2 (D4, CS3–CS5, CS7, CS9).
 - A5: `parseCoverage` in `src/server/team/taskResultStore.ts` reads stored result and reviewer coverage maps with `allowUnknownKeys: true`, returning valid `{ clause, tests, note? }` clauses with extra keys stripped instead of `null`, while genuinely corrupt stored JSON still reads as `null` (D3, CS8).
 - A6: `docs/architecture/tasks.md` ("Coverage maps and the blind-first seal" bullet) reflects D1–D5, and no test or doc asserts `"list of citations"` as the coverage field name.
 
@@ -175,7 +176,7 @@ No database schema migration. Earlier builds accepted and stored clause objects 
 
 ### Verification
 
-- V1: New `src/server/__tests__/coverageRefusals.test.ts` runs CR1–CR14 verbatim as a table-driven test, P1 over `propertyCases(500)` (seed `0xC0FE`, `mulberry32`, plus 20 cases through `TaskResultService.submit`), and CS1–CS8 through production `claudeIntegrationOptions`, `createMailboxServer`, `codexDynamicTools` / `CodexToolSessions`, `scripts/verify-result.ts`, and `TaskResultStore.parseCoverage` (CS7 may live in `coverageRefusals.test.ts` or `scripts/__tests__/verifyResult.test.ts`).
+- V1: New `src/server/__tests__/coverageRefusals.test.ts` runs CR1–CR14 verbatim as a table-driven test, P1 over `propertyCases(500)` (seed `0xC0FE`, `mulberry32`, plus 20 cases through `TaskResultService.submit`), and CS1–CS9 through production `claudeIntegrationOptions`, `createMailboxServer`, `codexDynamicTools` / `CodexToolSessions` (asserting each runtime's schema-refusal prefix), direct `TaskResultService.submit`/`submitCoverage`, `scripts/verify-result.ts`, and `TaskResultStore.parseCoverage` (CS7 may live in `coverageRefusals.test.ts` or `scripts/__tests__/verifyResult.test.ts`).
 - V2: Every delta scenario in `openspec/changes/coverage-tool-usability/specs/task-results/spec.md` has a `// @covers: task-results › …` annotation passing `scripts/__tests__/specCoverageGuard.test.ts`, including `Stored map with extra clause keys remains readable`.
 - V3: Existing coverage tests (`src/shared/__tests__/coverageMaps.test.ts`, `src/server/__tests__/taskResultCoverage.test.ts`, `src/server/__tests__/taskResultCoverageSeal.test.ts`) pass with updated refusal regexes, and `grep -rn "list of citations" src scripts AGENTS.md docs` is empty.
 - V4: `bun run check` passes on the clean committed tree, and the submitted result reports the killed mutants named in `tasks.md` (1.1–1.4, 2.1, 3.1).
@@ -184,5 +185,5 @@ No database schema migration. Earlier builds accepted and stored clause objects 
 
 - X1: Changing the citation grammar (such as accepting ASCII `>` or `::`), `COVERAGE_LIMITS`, check resolution, blind-first seal, wire protocol, database schema, or client UI.
 - X2: Editing user-level `~/.kawai/groups/` role files (moved out of the repository in commit `55adb121`) or expanding the minimal starter templates in `config/groups/`.
-- X3: Modifying `packages/agent-runtime/` unless CS1/CS2 proves `.meta()` rendering fails (in which case D1's fallback stays inside `src/server/team/taskTools.ts`).
+- X3: Modifying `packages/agent-runtime/` (if CS1 or CS2 shows `.meta()` rendering fails on a runtime, treat it as a blocker pending a design decision rather than widening scope or weakening aggregate refusals).
 

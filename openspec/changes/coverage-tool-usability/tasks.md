@@ -13,11 +13,12 @@
   - Verify:
     - CS1 through both production `claudeIntegrationOptions` (`packages/agent-runtime/src/claude/integrations.ts` via `src/server/chat/provider/claudeRuntimeLaunch.ts`) and `createMailboxServer` (`src/server/team/mailboxTools.ts`) `tools/list`, and CS2 through production `codexDynamicTools` (`packages/agent-runtime/src/codex/tools.ts` via `src/server/chat/provider/codexRuntimeSupport.ts`) / `CodexToolSessions.dynamicTools`;
     - kill the mutant that restores `z.unknown()` (CS1, CS2).
-    - If the meta keys do not render, switch to D1's fallback and record it in the result.
+    - If CS1 or CS2 shows the `.meta()` keys do not render, stop and raise a design blocker rather than switching to a parser that splits violations across attempts.
 - [ ] 1.3 In `src/server/team/TaskResultService.ts` (`submit` and `submitCoverage`), pass the D4 suffixes so a handler-level refusal reads the same as the schema-level one.
   - Verify:
-    - CS3–CS5 through the production Claude MCP server and Codex dynamic-tool dispatch (hazard M1). A refused call leaves no result, pending check, or reviewer map row.
-    - Kill these mutants: suffix omitted (CS3, CS5), and the Codex path bypassing the schema (CS4).
+    - CS3–CS5 through the production Claude MCP server and Codex dynamic-tool dispatch (hazard M1), asserting each runtime's schema-refusal prefix (`MCP error -32602: Input validation error:` on Claude; `Refused: invalid arguments for <tool>:` on Codex) and that a refused call leaves no result, pending check, or reviewer map row.
+    - CS9 directly against `TaskResultService.submit` and `TaskResultService.submitCoverage` (bypassing runtime tool schemas), asserting both tool suffixes and zero rows written (results, checks, reviewer maps).
+    - Kill these mutants: suffix omitted in `TaskResultService` (CS9), suffix omitted in `coverageInput` (CS3–CS5), and the Codex path bypassing runtime schema validation (CS4 — caught by the missing `Refused: invalid arguments for task_submit_result:` prefix even though the handler reparses).
 - [ ] 1.4 In `src/server/team/taskResultStore.ts` (`parseCoverage`), read stored coverage JSON with `{ allowUnknownKeys: true }` so previously stored result and reviewer maps carrying extra clause keys remain readable with their `clause`, `tests`, and optional `note` fields instead of becoming `null`, while genuinely corrupt blobs still read as `null` (D3).
   - Verify:
     - CS8 in `src/server/__tests__/coverageRefusals.test.ts` (annotated `// @covers: task-results › Coverage refusals are actionable › Stored map with extra clause keys remains readable`), covering both stored result rows and stored reviewer-map rows with extra keys plus a corrupt blob returning `null`;
@@ -43,4 +44,4 @@
 
 - [ ] 4.1 Update `docs/architecture/tasks.md` ("Coverage maps and the blind-first seal" bullet) to describe the advertised schema, collected refusals naming `tests`, unknown-key refusal on submission, and lenient stored-map read.
   - Verify: `grep -rn "list of citations" AGENTS.md docs` is empty and `docs/architecture/tasks.md` matches D1–D5.
-- [ ] 4.2 Run `bun run check` on the clean committed tree. The result maps each oracle id (CR1–CR14, CS1–CS8, P1) to a test title and a killed mutant, and every delta scenario has a `// @covers:` annotation passing `scripts/__tests__/specCoverageGuard.test.ts`.
+- [ ] 4.2 Run `bun run check` on the clean committed tree. The result maps each oracle id (CR1–CR14, CS1–CS9, P1) to a test title and a killed mutant, and every delta scenario has a `// @covers:` annotation passing `scripts/__tests__/specCoverageGuard.test.ts`.
