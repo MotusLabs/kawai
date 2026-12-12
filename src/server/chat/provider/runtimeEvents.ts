@@ -120,6 +120,13 @@ export function chatUsageReport(report: QuotaReport, readSource: ChatUsageSource
   }
 }
 
+/** Proof kept with the live callback, outside the compatibility display projection. */
+export function pushRecoveryProvider(report: QuotaReport, hostLoginProviderId: string | undefined): string | undefined {
+  if (report.source === 'push' && report.accountScope === 'session' && report.statusVerified && report.status === 'allowed') {
+    return hostLoginProviderId
+  }
+}
+
 /** A limit failure as Kawai's signal; the package's wait edges have no Kawai counterpart. */
 export function chatLimitSignal(event: LimitEvent): ChatLimitSignal | null {
   if (event.type !== 'failure') return null

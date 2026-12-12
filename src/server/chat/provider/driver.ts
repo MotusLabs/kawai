@@ -103,8 +103,8 @@ export interface ChatDriverCallbacks {
    * one — so a mid-session switch lands on the next turn.
    */
   onModel?: (model: string) => void
-  /** Plan usage: a pushed rate-limit report, whatever the turn state is. */
-  onRateLimit?: (report: ChatUsageReport) => void
+  /** Pushed plan usage, with a provider id only for a verified recovery source. */
+  onRateLimit?: (report: ChatUsageReport, recoveryProviderId?: string) => void
   /**
    * Plan usage: a structured usage report from the agent (the structured
    * twin of /usage). Not called when the report carries no limits at all.

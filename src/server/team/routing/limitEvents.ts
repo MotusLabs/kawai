@@ -5,8 +5,8 @@
 // `final: true`. Rows persist (routing must still see them after a restart)
 // and are pruned after 15 days, so process metrics (team-process-metrics D8)
 // can read a 7-day window with its 7-day baseline; routing still reads only
-// the last 24 hours. Cooldown is computed from them on read and never
-// stored, so changing the policy needs no migration; `coolingTimeline`
+// the last 24 hours. Cooldown is computed on read from recorded facts,
+// including an event's first qualifying usage receipt; `coolingTimeline`
 // reconstructs past cooling by the same rule, and `cooldownAt` answers the
 // cooldown as of a past time from the evidence held then. A `credit` event (a 402,
 // openrouter-provider D8) can end early through an in-memory overlay fed by
@@ -14,6 +14,7 @@
 // so an event loaded from the database after a restart ends only at the
 // one-hour bound, whatever later pulls report.
 import type { Database } from 'bun:sqlite'
+import type { ChatUsageReport } from '../../../shared/chat'
 import type { LimitEvent } from '../../../shared/routing'
 import { CREDIT_LIMIT_WINDOW } from '../../chat/limitSignals'
 
@@ -57,6 +58,7 @@ interface Row {
   resets_at: string | null
   provider_id: string | null
   limit_window: string | null
+  recovered_at_ms: number | null
 }
 
 const fromRow = (row: Row): LimitEvent => ({
@@ -73,6 +75,17 @@ const fromRow = (row: Row): LimitEvent => ({
   providerId: row.provider_id,
   window: row.limit_window,
 })
+
+type CooldownEvent = LimitEvent & { recoveredAt?: number }
+const fromCooldownRow = (row: Row): CooldownEvent => ({
+  ...fromRow(row),
+  ...(row.recovered_at_ms !== null ? { recoveredAt: row.recovered_at_ms } : {}),
+})
+
+function advertisedEnd(at: number, resetsAt: string | null): number {
+  const reset = resetsAt ? Date.parse(resetsAt) : NaN
+  return Number.isFinite(reset) ? reset : at + DEFAULT_COOLDOWN_MS
+}
 
 /** Create the table; part of the frozen baseline step (execution-safety-recovery D13): the baseline step calls this, never the store. */
 export function ensureLimitEventSchema(db: Database): void {
@@ -100,6 +113,7 @@ interface CreditReading {
 
 export class LimitEventStore {
   private readonly listeners = new Set<(event: LimitEvent) => void>()
+  private readonly recoveryListeners = new Set<() => void>()
   /** Provider id → its remaining-credit readings, oldest first (in memory only, D8). */
   private readonly credit = new Map<string, CreditReading[]>()
   /** Credit events this process recorded, `creditKey(event)` → the event's epoch ms (in memory only, D8). */
@@ -113,6 +127,39 @@ export class LimitEventStore {
   subscribe(listener: (event: LimitEvent) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /** A qualifying usage receipt committed without recording a new limit. */
+  subscribeRecovery(listener: () => void): () => void {
+    this.recoveryListeners.add(listener)
+    return () => this.recoveryListeners.delete(listener)
+  }
+
+  /** Apply an attributed live weekly reading, keeping the first receipt for each final. */
+  recoverWeekly(providerId: string, report: ChatUsageReport): void {
+    if (report.status !== 'allowed') return
+    const weekly = report.windows.filter(window => window.key === 'seven_day')
+    const used = weekly[0]?.percentUsed
+    if (weekly.length !== 1 || used === undefined || !Number.isFinite(used) || used < 0 || used >= 100) return
+    const received = Date.parse(report.receivedAt)
+    if (!Number.isFinite(received) || received > this.now()) return
+    const from = new Date(received - LIMIT_EVENT_READ_WINDOW_MS).toISOString()
+    if (this.db.inTransaction) throw new Error('Quota recovery needs its own transaction')
+    const recover = this.db.transaction(() => {
+      const rows = this.db.prepare(`SELECT id, at, resets_at FROM profile_limit_events
+        WHERE final = 1 AND recovered_at_ms IS NULL AND provider_id = ? AND limit_window = 'seven_day'
+          AND at >= ? AND at < ?`).all(providerId, from, report.receivedAt) as Pick<Row, 'id' | 'at' | 'resets_at'>[]
+      const save = this.db.prepare('UPDATE profile_limit_events SET recovered_at_ms = ? WHERE id = ? AND recovered_at_ms IS NULL')
+      let changed = 0
+      for (const row of rows) {
+        const at = Date.parse(row.at)
+        if (at < received && received < Math.min(advertisedEnd(at, row.resets_at), at + LIMIT_EVENT_READ_WINDOW_MS + 1)) {
+          changed += save.run(received, row.id).changes
+        }
+      }
+      return changed
+    })
+    if (recover.immediate() > 0) for (const listener of this.recoveryListeners) listener()
   }
 
   record(input: LimitEventInput): LimitEvent {
@@ -177,16 +224,22 @@ export class LimitEventStore {
 
   /** A profile's events within routing's 24-hour read window, oldest first. */
   forProfile(profileId: string): LimitEvent[] {
-    const cutoff = new Date(this.now() - LIMIT_EVENT_READ_WINDOW_MS).toISOString()
-    return (this.db.prepare('SELECT * FROM profile_limit_events WHERE profile_id = ? AND at >= ? ORDER BY at, rowid')
-      .all(profileId, cutoff) as Row[]).map(fromRow)
+    return this.readWindow('profile_id', profileId, this.now()).map(fromRow)
   }
 
   /** A provider's events (any profile on it) within routing's 24-hour read window, oldest first. */
   forProvider(providerId: string): LimitEvent[] {
-    const cutoff = new Date(this.now() - LIMIT_EVENT_READ_WINDOW_MS).toISOString()
-    return (this.db.prepare('SELECT * FROM profile_limit_events WHERE provider_id = ? AND at >= ? ORDER BY at, rowid')
-      .all(providerId, cutoff) as Row[]).map(fromRow)
+    return this.readWindow('provider_id', providerId, this.now()).map(fromRow)
+  }
+
+  private readWindow(column: 'profile_id' | 'provider_id', id: string, now: number, asOf = false): Row[] {
+    const from = new Date(now - LIMIT_EVENT_READ_WINDOW_MS).toISOString()
+    // Live routing uses already-recorded events even if the clock ran back.
+    // A historical read also needs an upper bound on its evidence.
+    const cutoff = asOf ? ' AND at <= ?' : ''
+    const times = asOf ? [from, new Date(now).toISOString()] : [from]
+    return this.db.prepare(`SELECT * FROM profile_limit_events WHERE ${column} = ? AND at >= ?${cutoff} ORDER BY at, rowid`)
+      .all(id, ...times) as Row[]
   }
 
   /**
@@ -196,8 +249,8 @@ export class LimitEventStore {
    */
   cooldownFor(profileId: string, providerId: string | null = null): EffectiveCooldown {
     const now = this.now()
-    const own = this.forProfile(profileId)
-    const providerEvents = providerId === null ? [] : this.forProvider(providerId)
+    const own = this.readWindow('profile_id', profileId, now).map(fromCooldownRow)
+    const providerEvents = providerId === null ? [] : this.readWindow('provider_id', providerId, now).map(fromCooldownRow)
     const end = latestCoolingEnd(relevantEvents([...own, ...providerEvents], profileId, providerId), now, this.creditReturned)
     const until = end?.until ?? null
     const providerEnd = providerCooldownUntil(providerId, providerEvents, now, this.creditReturned)
@@ -218,24 +271,21 @@ export class LimitEventStore {
    */
   cooldownAt(profileId: string, providerId: string | null, atMs: number): string | null {
     if (!Number.isFinite(atMs)) return null
-    const from = new Date(atMs - LIMIT_EVENT_READ_WINDOW_MS).toISOString()
-    const until = new Date(atMs).toISOString()
-    const own = this.db.prepare('SELECT * FROM profile_limit_events WHERE profile_id = ? AND at >= ? AND at <= ? ORDER BY at, rowid')
-      .all(profileId, from, until) as Row[]
-    const provider = providerId === null ? [] : this.db.prepare(
-      'SELECT * FROM profile_limit_events WHERE provider_id = ? AND at >= ? AND at <= ? ORDER BY at, rowid').all(providerId, from, until) as Row[]
+    const own = this.readWindow('profile_id', profileId, atMs, true)
+    const provider = providerId === null ? [] : this.readWindow('provider_id', providerId, atMs, true)
     const returnedBy = (event: LimitEvent): number | null => {
       if (!this.creditTracking.has(creditKey(event))) return null
       const readings = (this.credit.get(event.providerId ?? event.profileId) ?? []).filter(reading => reading.at <= atMs)
       return creditReturnedAt(readings, Date.parse(event.at))
     }
-    return cooldownUntil(profileId, providerId, [...own, ...provider].map(fromRow), atMs, returnedBy)
+    return cooldownUntil(profileId, providerId, [...own, ...provider].map(fromCooldownRow), atMs, returnedBy)
   }
 
   /** The provider's own cooldown end (D8): its provider-scoped events alone. */
   providerCooldownUntil(providerId: string | null): string | null {
     if (providerId === null) return null
-    return providerCooldownUntil(providerId, this.forProvider(providerId), this.now(), this.creditReturned)
+    const now = this.now()
+    return providerCooldownUntil(providerId, this.readWindow('provider_id', providerId, now).map(fromCooldownRow), now, this.creditReturned)
   }
 }
 
@@ -291,7 +341,7 @@ export function creditReturnedAt(readings: readonly CreditReading[], eventAt: nu
  * migration and model-scoped windows count only here — plus final events of
  * the provider's other profiles whose window is not model-scoped.
  */
-export function relevantEvents(events: readonly LimitEvent[], profileId: string, providerId: string | null): LimitEvent[] {
+export function relevantEvents<T extends LimitEvent>(events: readonly T[], profileId: string, providerId: string | null): T[] {
   return events.filter(event =>
     event.profileId === profileId ||
     (providerId !== null && event.providerId === providerId && !isModelScoped(event.window)))
@@ -308,8 +358,8 @@ type CreditReturned = (event: LimitEvent) => number | null
  * until the latest end still in the future, `credit` saying a credit event
  * set it. Retried attempts never cool. Null once over.
  */
-function latestCoolingEnd(events: readonly LimitEvent[], now: number, creditReturned?: CreditReturned): { until: string; credit: boolean } | null {
-  const latest = new Map<string, LimitEvent>()
+function latestCoolingEnd(events: readonly CooldownEvent[], now: number, creditReturned?: CreditReturned): { until: string; credit: boolean } | null {
+  const latest = new Map<string, CooldownEvent>()
   for (const event of events) {
     if (!event.final) continue
     const key = event.window ?? '\u0000'
@@ -318,8 +368,8 @@ function latestCoolingEnd(events: readonly LimitEvent[], now: number, creditRetu
   }
   let end: { at: number; credit: boolean } | null = null
   for (const event of latest.values()) {
-    const reset = event.resetsAt ? Date.parse(event.resetsAt) : NaN
-    let until = Number.isFinite(reset) ? reset : Date.parse(event.at) + DEFAULT_COOLDOWN_MS
+    if (event.recoveredAt !== undefined && event.recoveredAt <= now) continue
+    let until = advertisedEnd(Date.parse(event.at), event.resetsAt)
     const credit = event.window === CREDIT_LIMIT_WINDOW
     const returned = credit ? creditReturned?.(event) ?? null : null
     if (returned !== null) until = Math.min(until, returned)
@@ -329,13 +379,13 @@ function latestCoolingEnd(events: readonly LimitEvent[], now: number, creditRetu
 }
 
 /** The profile's effective cooldown end (D8) over a read window's events. */
-export function cooldownUntil(profileId: string, providerId: string | null, events: readonly LimitEvent[], now: number,
+export function cooldownUntil(profileId: string, providerId: string | null, events: readonly CooldownEvent[], now: number,
   creditReturned?: CreditReturned): string | null {
   return latestCoolingEnd(relevantEvents(events, profileId, providerId), now, creditReturned)?.until ?? null
 }
 
 /** The provider's own cooldown end (D8): its provider-scoped events alone decide it. */
-export function providerCooldownUntil(providerId: string | null, events: readonly LimitEvent[], now: number,
+export function providerCooldownUntil(providerId: string | null, events: readonly CooldownEvent[], now: number,
   creditReturned?: CreditReturned): string | null {
   if (providerId === null) return null
   return latestCoolingEnd(events.filter(event => event.providerId === providerId && !isModelScoped(event.window)), now, creditReturned)?.until ?? null

@@ -95,7 +95,9 @@ export function parseRateLimitEvent(info: unknown, receivedAt = new Date().toISO
   if (isObject(slice.unifiedWindows)) for (const [key, value] of Object.entries(slice.unifiedWindows)) fraction(key, value)
   fraction(slice.rateLimitType, slice)
   const status: QuotaStatus = slice.status === 'allowed_warning' ? 'warning' : slice.status === 'rejected' ? 'limited' : 'allowed'
-  return report(status, windows, receivedAt, 'push')
+  const quota = report(status, windows, receivedAt, 'push')
+  if (slice.status === 'allowed' || slice.status === 'allowed_warning' || slice.status === 'rejected') quota.statusVerified = true
+  return quota
 }
 
 /**

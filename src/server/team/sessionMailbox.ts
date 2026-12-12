@@ -91,6 +91,7 @@ export class SessionMailbox {
   readonly crossModelFor: (message: TeamMessage, group: GroupDefinition) => CrossModelFilter | null
   private releaseSubscription?: () => void
   private releaseLimitSubscription?: () => void
+  private releaseRecoverySubscription?: () => void
   private releaseTaskSubscription?: () => void
 
   constructor(db: Database, private readonly options: {
@@ -587,6 +588,7 @@ export class SessionMailbox {
       this.dispatcher.notify()
     })
     this.releaseLimitSubscription = this.limits.subscribe(() => this.dispatcher.notify())
+    this.releaseRecoverySubscription = this.limits.subscribeRecovery(() => this.dispatcher.notify())
     // A task close marks pending releases and dead-letters mail (D2): the
     // next cycle evaluates them.
     this.releaseTaskSubscription = this.tasks.store.subscribe(() => this.dispatcher.notify())
@@ -678,5 +680,14 @@ export class SessionMailbox {
     this.releases.markLateSpawn(id, taskId)
   }
 
-  close() { this.stallNotices.close(); this.dispatcher.close(); this.releases.close(); this.releaseSubscription?.(); this.releaseLimitSubscription?.(); this.releaseTaskSubscription?.(); this.rules.close() }
+  close() {
+    this.stallNotices.close()
+    this.dispatcher.close()
+    this.releases.close()
+    this.releaseSubscription?.()
+    this.releaseLimitSubscription?.()
+    this.releaseRecoverySubscription?.()
+    this.releaseTaskSubscription?.()
+    this.rules.close()
+  }
 }

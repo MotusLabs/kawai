@@ -365,11 +365,11 @@ class ClaudeChatDriver implements ChatAgentDriver {
       },
       composePrompt: (submission) => promptEnvelope(submission, this.peers.get(submission.messageUuid)),
       auditHooks: { onHook: (event) => this.audit(event.kind, event.input) },
-      callbacks: this.callbacks(),
+      callbacks: this.callbacks(spawn.hostLoginProviderId),
     }
   }
 
-  private callbacks(): ClaudeDriverOptions['callbacks'] {
+  private callbacks(hostLoginProviderId: string | undefined): ClaudeDriverOptions['callbacks'] {
     const options = this.options
     const hosted = (label: string, fn: () => unknown) => this.owned.hosted(label, fn)
     return {
@@ -386,7 +386,7 @@ class ClaudeChatDriver implements ChatAgentDriver {
         this.sessionId = checkpoint.runtimeSessionId
         return outsideRuntime(() => options.onSdkSessionId?.(checkpoint.runtimeSessionId)) as void
       },
-      ...forwardedCallbacks(options, hosted),
+      ...forwardedCallbacks(options, hosted, hostLoginProviderId),
       // The respawn mirror (claudeContextMirror.ts) is updated before the host sees the reading.
       onContextUsage: (usage, meta) => {
         this.contextMirror.observe(usage, meta)

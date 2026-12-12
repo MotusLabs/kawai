@@ -70,7 +70,7 @@ export class UsageLimitStore {
    * it) and always clears a no-data verdict; an older report never overwrites
    * a newer one.
    */
-  record(providerId: string, report: ChatUsageReport): void {
+  record(providerId: string, report: ChatUsageReport, onReceipt?: (incoming: ChatUsageReport) => void): void {
     const state = this.state(providerId)
     if (
       state.report &&
@@ -78,6 +78,9 @@ export class UsageLimitStore {
     ) {
       return
     }
+    // Only a live, attributed publication supplies this callback. Recovery
+    // can use the incoming reading, before display merges old windows into it.
+    onReceipt?.(report)
     const windows =
       report.windows.length > 0 ? report.windows : (state.report?.windows ?? [])
     const next = { ...report, windows }

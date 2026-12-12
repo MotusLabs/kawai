@@ -3233,8 +3233,9 @@ export class ChatSessionManager {
         // Plan usage is recorded against the session's provider
         // (providers-and-workers 5.1); the store's change listener drives
         // the onUsage broadcast.
-        onRateLimit: (report) =>
-          this.recordProviderReport(record, report),
+        onRateLimit: (report, recoveryProviderId) => this.recordProviderReport(
+          record, report, this.admittedRouteOwner.get(record.sessionId) === routeOwner ? recoveryProviderId : undefined,
+        ),
         onUsageReport: (report) =>
           this.recordProviderReport(record, report),
         onUsageNoData: () =>
@@ -3711,10 +3712,13 @@ export class ChatSessionManager {
     return baseUrl !== undefined && isOpenRouterBaseUrl(baseUrl)
   }
 
-  private recordProviderReport(record: ChatSessionRecord, report: ChatUsageReport): void {
+  private recordProviderReport(record: ChatSessionRecord, report: ChatUsageReport, recoveryProviderId?: string): void {
     if (this.keepsOwnEndpointPullsOnly(record)) return
     const providerId = this.providerIdOf(record.sessionId)
-    this.usageLimits.record(providerId, report)
+    const recover = recoveryProviderId === providerId && this.isAdmittedUsageProvider(record.sessionId, providerId)
+    this.usageLimits.record(providerId, report, recover ? incoming => {
+      this.mailGuard.guard('chat_quota_recovery_failed', () => this.teamMail.limits.recoverWeekly(providerId, incoming), { providerId })
+    } : undefined)
     // Quota history (D3): an agent report on a profile routed through a base
     // URL may describe the host login, never the routed account (F5).
     const target = this.providerUsageTarget(record)
@@ -3724,6 +3728,13 @@ export class ChatSessionManager {
       target ? 'host-login' : 'routed',
       report
     )
+  }
+
+  private isAdmittedUsageProvider(sessionId: string, providerId: string): boolean {
+    const live = this.records.get(sessionId)
+    if (!live || live.archivedAt || this.isShutDown || this.endedProcesses.has(sessionId) || !this.admittedLaunchEnv.has(sessionId)) return false
+    const profile = resolvedCatalog(this.catalogCtx(live.projectPath)).catalog.profiles.get(live.claudeProfileId ?? 'default')
+    return profile?.providerId === providerId
   }
 
   /**

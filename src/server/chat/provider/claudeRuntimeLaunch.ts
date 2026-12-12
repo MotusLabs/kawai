@@ -20,6 +20,10 @@ import type { OutboundAuditSink } from '../../outbound/observer'
 import { outboundAuditHooks } from '../../outbound/auditHooks'
 import { TEAM_MCP_SERVER } from '../../team/teamPrompt'
 import { resolveClaudeProfileDetail } from '../ClaudeProfiles'
+import { resolvedCatalog } from '../catalogMemo'
+import { hostLoginProvider } from '../catalogMerge'
+import { credentialsPathFor } from '../accountNotices'
+import { storedLoginKey } from '../../team/routing/sharedLogins'
 import { composeCompaction, selectAutoCompactWindow } from '../claudeCompaction'
 import type { ChatProviderEnv, ProviderEnvSnapshot } from '../chatProviderEnv'
 import { setEnvEntry } from '../credentialComposition'
@@ -69,6 +73,8 @@ export interface ClaudeSpawnLaunch {
   launch: LaunchConfiguration
   model?: string
   settingsEnv?: Record<string, string>
+  /** A known provider whose own stored login this spawn uses. */
+  hostLoginProviderId?: string
 }
 
 /**
@@ -80,10 +86,11 @@ export function claudeSpawnLaunch(input: ClaudeSpawnInput): ClaudeSpawnLaunch {
   // One snapshot per spawn (resume included): the credentialed transport
   // refusal reads origin and value from the same store read.
   const snapshot = input.getProviderEnvSnapshot?.() ?? { env: input.getProviderEnv?.() ?? {}, storeSourced: new Set<string>() }
+  const ctx = { projectPath: input.projectPath, ...(input.profileCatalogHome ? { homeDir: input.profileCatalogHome } : {}) }
   const { launch: resolved, profile, registered } = resolveClaudeProfileDetail(
     input.claudeProfileId,
     snapshot.env,
-    { projectPath: input.projectPath, ...(input.profileCatalogHome ? { homeDir: input.profileCatalogHome } : {}) },
+    ctx,
     undefined,
     input.retainedNamesDb,
     snapshot.storeSourced,
@@ -101,6 +108,8 @@ export function claudeSpawnLaunch(input: ClaudeSpawnInput): ClaudeSpawnLaunch {
     profile, window, registered,
   )
   const executablePath = resolved.executable ?? input.claudeExecutablePath ?? (input.injected ? process.execPath : undefined)
+  const hostLogin = hostLoginProvider(resolvedCatalog(ctx).catalog.merged.get(profile.providerId)) &&
+    credentialsPathFor(childEnv) !== null && storedLoginKey(resolved, childEnv) !== null
   return {
     launch: {
       cwd: input.projectPath,
@@ -112,6 +121,7 @@ export function claudeSpawnLaunch(input: ClaudeSpawnInput): ClaudeSpawnLaunch {
     },
     ...(typeof resolved.model === 'string' ? { model: resolved.model } : {}),
     ...(settingsEnv ? { settingsEnv } : {}),
+    ...(hostLogin ? { hostLoginProviderId: profile.providerId } : {}),
   }
 }
 

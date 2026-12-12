@@ -52,6 +52,7 @@ import { reworkSettingsMigration } from '../team/reworkStore'
 import { processWorkflowMigration } from '../metrics/workflow/schema'
 import { taskLookupIndexesMigration } from '../team/taskLookupIndexesMigration'
 import { preferredSessionMigration } from '../team/preferredSessionMigration'
+import { providerCooldownRecoveryMigration } from './providerCooldownRecoveryMigration'
 import type { BackupFile } from './backupFiles'
 import type { BackupOutcome } from './backups'
 
@@ -165,6 +166,8 @@ export const MIGRATIONS: readonly Migration[] = [
   // fix-round-session-affinity D1: the preferred session of Kawai's group
   // handoffs. Additive, nullable, no backfill.
   preferredSessionMigration,
+  // provider-cooldown-recovery D2: the first qualifying receipt stays with its final limit event.
+  providerCooldownRecoveryMigration,
 ]
 
 export const RESTORE_DOC = 'docs/operations/database-backups.md'
