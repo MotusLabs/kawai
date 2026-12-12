@@ -164,6 +164,7 @@ describe('removing references', () => {
 })
 
 describe('restart retention', () => {
+  // @covers: plan-workspace › Supporting document associations are durable › Attach architecture and mockup
   test('references survive a close and reopen of the same database', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-workspace-refs-restart-'))
     try {

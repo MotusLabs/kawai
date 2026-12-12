@@ -66,6 +66,7 @@ const mount = (initial = emptyView(), rows = runtime()) => {
   return { renderer, calls, byId, rerender }
 }
 
+// @covers: plan-workspace › Plans have a dependency-oriented workspace › Parallel branches converge
 test('parallel roots share depth 0 and the dependent sits one column deeper, with its edges', () => {
   const { byId } = mount()
   expect(byId('wbs-row-api').props['data-depth']).toBe(0)
@@ -75,6 +76,7 @@ test('parallel roots share depth 0 and the dependent sits one column deeper, wit
   expect(textOf(byId('wbs-edge-api-cli'))).toContain('api')
 })
 
+// @covers: plan-workspace › Checklist completion and execution outcomes stay distinct › All boxes checked before review
 test('state, checklist totals, holders, and modification are separate row facts', () => {
   const { byId } = mount()
   // In review is named as such — never "landed".
@@ -123,6 +125,7 @@ test('filters narrow rows; the text alternative always lists every change', () =
   expect(renderer.root.findAllByProps({ 'data-testid': 'wbs-row-api' }).length).toBe(1)
 })
 
+// @covers: plan-workspace › OpenSpec checklists expand beneath changes › Expand work breakdown
 test('expansion is a callback with the change name; a composed checklist renders read-only', () => {
   const { renderer, calls, byId, rerender } = mount()
   useTeamPlanWorkspaceStore.getState().applyChecklist({

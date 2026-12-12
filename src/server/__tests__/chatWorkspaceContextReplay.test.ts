@@ -69,6 +69,7 @@ describe('chatWorkspaceContextReplay', () => {
   const withContext = (events: ChatEvent[]) =>
     events.filter(e => 'workspaceContext' in e)
 
+  // @covers: plan-workspace › Workspace messages explicitly carry plan context › Shared Lead receives plan-specific messages
   test('I5 a restart keeps the attachment joined by the transcript uuid', async () => {
     const { harness, id } = await started()
     expect(harness.manager.planWorkspaceContext.record({

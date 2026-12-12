@@ -1,10 +1,10 @@
-# Spec Delta
+# plan-workspace Specification
 
 ## Purpose
 
 Give the human a repository-level workspace for designing plans and understanding their execution through dependencies, OpenSpec work breakdowns, supporting documents, and existing planning and coordination chats.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Plans have a dependency-oriented workspace
 The repository's Plans tab SHALL offer plan selection, an expandable work breakdown, a dependency map, a document reader, and an optional conversation panel. Dependencies SHALL determine sequence; independent changes SHALL be visibly parallel. Position and size SHALL NOT imply dates, estimates, or duration.
@@ -151,14 +151,3 @@ A nonempty composer SHALL retain its captured plan context when the user changes
 #### Scenario: Reset bound conversation
 - **WHEN** a successful local new-chat command replaces a bound session
 - **THEN** ordinary creation/archive semantics apply and the repository role follows the successfully created replacement without changing the other role
-
-### Requirement: The workspace preserves access and reconnect state
-Plan/version/change/document selection SHALL be addressable and restorable through reload and browser navigation. Expansion, filters, and pane sizing SHALL survive navigation within the client. Narrow screens SHALL offer map/list, document, and conversation navigation with an explicit return path. State and health SHALL have text alternatives; keyboard users SHALL reach every selection and control.
-
-#### Scenario: Return from a full-screen conversation
-- **WHEN** the human opens the Lead full-screen and returns to Plans
-- **THEN** the previously selected plan, change, document, expansion and map position remain available
-
-#### Scenario: Reconnect during work
-- **WHEN** the connection drops and returns while a change runs
-- **THEN** last-known data is visibly stale while offline, mutations are disabled, and fresh subscriptions reconcile outcomes, holders, health and the selected conversation without duplicating turns

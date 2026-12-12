@@ -187,6 +187,7 @@ describe('holders and history', () => {
     ])
   })
 
+  // @covers: plan-workspace › Assignments are shown at change level › Review handoff
   test('a superseded assignment\'s holder is history, not current', () => {
     const shaped = workspaceTaskHolders({
       ...baseInput,

@@ -48,12 +48,14 @@ test('fresh green context with a fresh applicable ok quota reads green', () => {
   expect(view.label()).toContain('context green (50%)')
 })
 
+// @covers: plan-workspace › Agent health is compact and explainable › Incomplete telemetry
 test('partial telemetry — a missing quota — reads unknown, not green', () => {
   const view = dot(reading({ quota: null }))
   expect(view.level()).toBe('unknown')
   expect(view.label()).toContain('quota unknown (no reading)')
 })
 
+// @covers: plan-workspace › Agent health is compact and explainable › Stale measurements
 test('a stale reading reads unknown at the same wall clock', () => {
   const view = dot(reading({ context: { used: 0.5, measuredAt: '2026-10-23T09:00:00.000Z' } }))
   expect(view.level()).toBe('unknown')
