@@ -5,6 +5,8 @@
 // spawn and capacity clock replaced (helpers/codexCapacityManager.ts). The
 // test answers the app-server by hand.
 import { afterEach, describe, expect, test } from 'bun:test'
+import fs from 'node:fs'
+import path from 'node:path'
 import { CODEX_CAPACITY_CONTINUATION } from '@motuslabs/agent-runtime/codex'
 import { until } from './codexDriverHarness'
 import { capacityManager, type CapacityManager } from './helpers/codexCapacityManager'
@@ -90,6 +92,14 @@ const HOUR_S = 3_600
 describe('codex-capacity-retry through the Kawai manager', () => {
   test('the W table rows are committed verbatim', () => {
     expect(W_TABLE.map((row) => row[0])).toEqual(['W1', 'W2', 'W3', 'W4', 'W6', 'W8'])
+  })
+
+  test('F2: default capacity fixture remains file-backed in its temporary directory', async () => {
+    h = await capacityManager()
+    const databases = h.db.db.prepare('PRAGMA database_list').all() as Array<{ name: string; file: string }>
+    const main = databases.find((entry) => entry.name === 'main')
+    expect(main?.file).toBe(path.join(path.dirname(h.project), 'test.db'))
+    expect(fs.existsSync(main!.file)).toBe(true)
   })
 
   // @covers: codex-chat-sessions › Capacity recovery preserves conversation and work › Mail recovery
