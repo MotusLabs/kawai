@@ -4,19 +4,25 @@
 
 `src/server/__tests__/codexCapacityLimits.property.test.ts` (P4) is a
 long-running part of the full check. At `origin/master` (`7fe23b2c`, pinned
-Bun `1.4.5`), an isolated reduced-profile run (250 cases) took 134.54 seconds
-(load ~6.7), and the test runner's recent full-check timing record
-(`timings.json`) ranks it fourth slowest in the suite at 105.16 seconds
-(103.48–143.95 seconds across the five 2026-12-11 snapshots). In the earlier
-archived investigation at `9cd68c07` (Bun `1.4.5`), a file-backed isolated run
-took 77.8 seconds while an in-memory SQLite trial took 19.2 seconds. The other
-Codex capacity test files are already fast (`codexCapacityManager.test.ts`
-11.47–12.89 s, `codexCapacityActivity.test.tsx` 2.04–3.26 s,
-`workflowCodexTurns.test.ts` 0.95–1.51 s, and the
-`packages/agent-runtime/__tests__/codexCapacity*.test.ts` files ~1.6 s
-combined). P4 observes a live manager and its quota state within one process,
-so opting P4 into an in-memory database fixture is a targeted speedup
-candidate.
+Bun `1.4.5`), an isolated reduced-profile run (250 cases, 1,331 assertions,
+load ~6.7) took 134.54 seconds. The shared full-check timing record
+(`<git-common-dir>/kawai-checks/timings.json`) is last-writer-wins across
+linked worktrees, moves with every full run, and stores no commit SHA; in two
+dated snapshots from 2026-12-11, P4 recorded 105.16 seconds (rank #4) in
+`timings-20261211T193902Z-3544245.json` (`2026-12-11T19:39:02Z`) and
+137.31 seconds (rank #5) in `timings-20261211T224947Z-805244.json`
+(`2026-12-11T22:49:47Z`, from the full check on the docs-only commit
+`af5996ff` whose code and tests match `7fe23b2c`). In the earlier archived
+investigation at `9cd68c07` (Bun `1.4.5`), a file-backed isolated run took
+77.8 seconds while an in-memory SQLite trial took 19.2 seconds. The other
+three `capacityManager` callers (`codexCapacityManager.test.ts`,
+`workflowCodexTurns.test.ts`, and `codexCapacityActivity.test.tsx`) took
+7.68 seconds combined in an isolated run on `7fe23b2c` (Bun `1.4.5`), and the
+five `packages/agent-runtime/__tests__/codexCapacity*.test.ts` files summed to
+1.66 seconds in `timings-20261211T224947Z-805244.json` (1.57 seconds in
+`timings-20261211T193902Z-3544245.json`). P4 observes a live manager and its
+quota state within one process, so opting P4 into an in-memory database
+fixture is a targeted speedup candidate.
 
 ## What Changes
 

@@ -16,15 +16,21 @@ fake app-server transport and clock (`capacityAppServer` and
 test's external events. P4 observes quota state during the manager's lifetime.
 
 At `origin/master` (`7fe23b2c`, Bun `1.4.5`), P4 took 134.54 s in an isolated
-reduced-profile run (250 cases, 1,331 assertions, load ~6.7) and 105.16 s in
-the latest full-check timing record (`timings.json`; 103.48–143.95 s across the
-five 2026-12-11 snapshots, #4 slowest file in the suite). The helper has three
-other callers, all of which keep the file-backed default and are already fast
-(7.68 s combined isolated on `7fe23b2c`):
-`src/server/__tests__/codexCapacityManager.test.ts` (W1–W4, W6, W8;
-11.47–12.89 s in snapshots), `src/server/__tests__/workflowCodexTurns.test.ts`
-(0.95–1.51 s), and `src/client/__tests__/codexCapacityActivity.test.tsx`
-(W7, L15, L11; 2.04–3.26 s).
+reduced-profile run (250 cases, 1,331 assertions, load ~6.7). The shared
+full-check timing record (`<git-common-dir>/kawai-checks/timings.json`) is
+last-writer-wins across linked worktrees, moves with every full run, and
+stores no commit SHA; as dated samples, P4 took 105.16 s (rank #4) in
+`timings-20261211T193902Z-3544245.json` (`2026-12-11T19:39:02Z`) and 137.31 s
+(rank #5) in `timings-20261211T224947Z-805244.json` (`2026-12-11T22:49:47Z`,
+from the full check on the docs-only commit `af5996ff` whose code and tests
+match `7fe23b2c`). The helper has three other callers, all of which keep the
+file-backed default and ran in 7.68 s combined isolated on `7fe23b2c` (Bun
+`1.4.5`, 14 tests, 123 assertions):
+`src/server/__tests__/codexCapacityManager.test.ts` (W1–W4, W6, W8; 11.71 s in
+`timings-20261211T224947Z-805244.json`),
+`src/server/__tests__/workflowCodexTurns.test.ts` (0.75 s in that snapshot),
+and `src/client/__tests__/codexCapacityActivity.test.tsx` (W7, L15, L11;
+2.75 s in that snapshot).
 
 ## Goals / Non-Goals
 
@@ -67,7 +73,8 @@ pairs, with one test worker (`KAWAI_TEST_WORKERS=1`) and comparable broker
 load. Report the wall times and medians. Aim for a candidate median at most
 half the base median, based on the archived `9cd68c07` trial (77.8 s
 file-backed vs 19.2 s in-memory) and the refreshed `7fe23b2c` base (134.54 s
-isolated; 105.16 s in `timings.json`). Keep timing in the benchmark receipt
+isolated under Bun `1.4.5`; 137.31 s in dated full-check snapshot
+`timings-20261211T224947Z-805244.json`). Keep timing in the benchmark receipt
 rather than a wall-clock test assertion. If the target is missed, report the
 paired measurements before deciding whether to land.
 
