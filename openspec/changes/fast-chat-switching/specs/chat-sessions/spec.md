@@ -29,7 +29,7 @@ On attach, the system SHALL deliver only the turns that started within the 24 ho
 
 #### Scenario: A resumed reopen shows the same window
 - **WHEN** a client reopens a chat it still holds from this page load, and the server resumes the held transcript instead of sending a full snapshot
-- **THEN** the transcript shows exactly the turns, start, and load-earlier control that a fresh attach at that moment would show
+- **THEN** the transcript shows exactly the turns, start, and load-earlier control that the full snapshot for the same attach, with the same history start sent beside the held markers, would show
 
 ### Requirement: Users load earlier history on request
 While older history exists, the top of the transcript SHALL offer a control to load earlier messages. Each use SHALL prepend the 24 hours before the oldest loaded entry, within the history size budget and at least one part of a turn, without moving the entries the user is reading. The control SHALL show progress while loading, SHALL be disabled while disconnected, and SHALL be replaced by a start-of-conversation marker once nothing older remains.
@@ -65,11 +65,11 @@ While older history exists, the top of the transcript SHALL offer a control to l
 ## ADDED Requirements
 
 ### Requirement: Reopening a held chat transfers only what changed
-On reattach to a held transcript (same page load), the server SHALL send only the events after the newest held one and the new start when the generation matches the memo, the start is in the held range, and no held tool call before it has its result at or after it; else the full snapshot. The generation SHALL change whenever the memo is populated or replaced, never on appends. The client SHALL fold and trim below the start to equal a full attach. Expansion SHALL travel only as the history start.
+On reattach to a held transcript (same page load), the server SHALL send only the events after the newest held one and the new start when the generation matches the memo, the start is in the held range, and no held tool call before it has its result at or after it; else the full snapshot. The generation SHALL change when the memo is populated or replaced, never on appends. The client SHALL fold and trim below the start to equal the full snapshot. Expansion SHALL travel only as the history start.
 
 #### Scenario: Switching back after new work
 - **WHEN** the user switches back to a chat whose agent added 40 events since the client last showed it, the recomputed window still starts within what the client holds, and no held tool call before that start has its result at or after it
-- **THEN** the server sends those 40 events and the window start, not the whole window, and the transcript shows what a full attach would show
+- **THEN** the server sends those 40 events and the window start, not the whole window, and the transcript shows what the full snapshot for the same attach would show
 
 #### Scenario: Switching back with nothing new
 - **WHEN** the user switches back to a chat that has not changed, and the recomputed window starts at the oldest entry the client holds
@@ -97,15 +97,19 @@ On reattach to a held transcript (same page load), the server SHALL send only th
 
 #### Scenario: A late result across the new start falls back
 - **WHEN** the recomputed window starts after a tool call the client holds and before that call's result, which lies in a later turn, whether or not any event arrived since the client last showed the chat
-- **THEN** the server sends a full snapshot, and the result is shown as a full attach shows it, marked "call not loaded"
+- **THEN** the server sends a full snapshot, and the result is shown as that full snapshot shows it, marked "call not loaded"
 
-#### Scenario: A resume carries an oversized part as a full attach would
+#### Scenario: A resume carries an oversized part as the full snapshot would
 - **WHEN** the recomputed window is one part of 502 events of a single assistant message, it starts at the oldest event the client holds, and the client holds only that part's first event
-- **THEN** the server sends the other 501 events, exactly what a full attach would add, although they exceed the 500-event cap as that window does
+- **THEN** the server sends the other 501 events, exactly what the full snapshot for the same attach would add, although they exceed the 500-event cap as that window does
 
 #### Scenario: A resume fits where its full window did not
 - **WHEN** the recomputed window is one part of 501 events of a single assistant message, it starts at the oldest event the client holds, and the client holds only that part's first event
 - **THEN** the server resumes with the other 500 events, which fit the 500-event cap, rather than falling back because the full window is over it
+
+#### Scenario: An expanded reopen keeps the loaded history
+- **WHEN** a chat has 600 single-event turns, the client holds the first 550 after loading earlier history, the plain recomputed window would start at the 101st event, and the client reattaches with its held markers and the history start at the first event
+- **THEN** the server resumes with only the 50 newer events, and the transcript keeps the first event and equals the full snapshot widened to that history start
 
 #### Scenario: Expansion is stated, not inferred
 - **WHEN** a client reattaches with held markers and the history start it already sends after the user had loaded earlier history, and another reattaches with held markers but without that start
@@ -124,7 +128,7 @@ On reattach to a held transcript (same page load), the server SHALL send only th
 - **THEN** the client reattaches with the start of what it shows, as before this change, and no held resume is attempted
 
 ### Requirement: Archived chats release their loaded history
-After 10 minutes with no subscriber, the server SHALL release an archived chat's loaded history only if it has no driver, no load in flight, no live events, no retryable state, and a final check after a fresh replay equal to the memo finds its source file unchanged since before that replay. Otherwise the memo SHALL be kept. While the source stays unchanged, opening or reading a tool payload SHALL show the same content either way. A chat that is not archived SHALL keep its loaded history.
+After 10 minutes with no subscriber, the server SHALL release an archived chat's loaded history only if it has no driver, no load in flight, no live events, no retryable state, and either it never started (no source) or a final check after a fresh replay equal to the memo finds its source unchanged since before that replay. Else the memo SHALL be kept. While the source is unchanged since that check, opening or a tool payload SHALL show the same content. Unarchived chats SHALL keep it.
 
 #### Scenario: Idle archived chat is released
 - **WHEN** an archived chat's last client detaches, 10 minutes pass with no new subscription, and exact replay is safe
@@ -138,8 +142,12 @@ After 10 minutes with no subscriber, the server SHALL release an archived chat's
 - **WHEN** an attach to an archived chat starts its history load and detaches before the load completes, and the load still populates the memo
 - **THEN** the populated memo is armed with the same eligible-idle deadline and is released when it passes
 
+#### Scenario: A never-started archived chat is released on eligibility
+- **WHEN** an archived chat that never started, so it has no transcript and an empty loaded history, has no subscriber for 10 minutes and is otherwise eligible
+- **THEN** the server releases its loaded history without a verification replay, and reopening it still shows an empty transcript
+
 #### Scenario: A source that became unreadable is kept
-- **WHEN** an eligible archived chat's transcript is deleted or made unreadable after its history loaded, and its idle deadline passes
+- **WHEN** an eligible archived chat that has a transcript has it deleted or made unreadable after its history loaded, and its idle deadline passes
 - **THEN** the memo is not released, and reopening and expanding a withheld tool payload still show the content the memo holds
 
 #### Scenario: A source removed or replaced during the check is kept
@@ -151,19 +159,19 @@ After 10 minutes with no subscriber, the server SHALL release an archived chat's
 - **THEN** the history is released, and the chat afterwards reads exactly as one whose transcript was lost or rewritten after its release
 
 #### Scenario: A source lost after release reads as unavailable
-- **WHEN** a released archived chat's transcript later becomes missing or unreadable
+- **WHEN** a released archived chat's transcript becomes missing or unreadable after the release check's final look at it
 - **THEN** reopening shows the history-unavailable notice and a withheld payload shows "Full output unavailable", as for any unloaded chat whose transcript is missing
 
 #### Scenario: A source rewritten after release shows the rewrite
-- **WHEN** a released archived chat's transcript is later rewritten with different content
+- **WHEN** a released archived chat's transcript is rewritten with different content after the release check's final look at it
 - **THEN** reopening shows the rewritten transcript, as for any unloaded chat
 
 #### Scenario: Reopening a released chat
-- **WHEN** the user opens an archived chat whose history was released, and its transcript is unchanged since the release
+- **WHEN** the user opens an archived chat whose history was released, and its transcript is unchanged since the release check's final look at it
 - **THEN** the transcript shows the same entries it showed before the release
 
 #### Scenario: Tool payloads read a released chat
-- **WHEN** the user expands a withheld tool payload of a released chat whose transcript is unchanged since the release
+- **WHEN** the user expands a withheld tool payload of a released chat whose transcript is unchanged since the release check's final look at it
 - **THEN** the full payload is served as before the release, and reading it does not load the chat's history back into memory
 
 #### Scenario: A watched archived chat is kept
@@ -175,5 +183,5 @@ After 10 minutes with no subscriber, the server SHALL release an archived chat's
 - **THEN** the server keeps its loaded history
 
 #### Scenario: Restoring a released chat
-- **WHEN** the user restores an archived chat whose history was released, and its transcript is unchanged since the release
+- **WHEN** the user restores an archived chat whose history was released, and its transcript is unchanged since the release check's final look at it
 - **THEN** the restored chat shows its whole earlier conversation followed by its new turns, with no duplicated entries

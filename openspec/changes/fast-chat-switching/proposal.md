@@ -40,11 +40,14 @@ other three have landed elsewhere:
   held events and the opaque history generation the server issued with
   them, beside the `historyFrom` it already sends when the user had loaded
   earlier history. The server answers with only the newer events plus the
-  window's new start while that generation still matches its memo and the
-  new window starts within the held range, and the client appends them and
-  trims what fell out of the recomputed window. Anything else is today's
-  full snapshot: a replaced, released or replayed memo (server restart,
-  Codex retry, release) issues a new generation, so a held transcript whose
+  window's new start only when that generation still matches its memo, the
+  new window starts within the held range, and no held tool call before
+  that start has its result at or after it; the client appends them and
+  trims what fell out of the recomputed window, giving the entries of the
+  full snapshot for the same attach (same `historyFrom`). Anything else is
+  today's full snapshot, including a late tool result across the new
+  start. A replaced, released or replayed memo (server restart, Codex
+  retry, release) issues a new generation, so a held transcript whose
   proof is missing, stale or unverifiable falls back. Because expansion
   still travels as `historyFrom`, an older server keeps the loaded history
   too. The ordinary reconnect of a shown chat is unchanged, and reopening
@@ -54,10 +57,14 @@ other three have landed elsewhere:
   memo when exact replay is safe: no driver, no load in flight, no live
   events, no retryable Codex mark, and a verification replay of the source
   that reproduces the memo exactly, with the source file's identity (device,
-  inode, size, mtime, ctime) unchanged from before that replay to just
-  after it. A memo that fails any of these is kept whole, so the only
-  readable copy is never discarded. The next open replays the transcript
-  again; while the source stays unchanged it shows the same content.
+  inode, size, mtime, ctime) unchanged from before that replay to a final
+  path check just after it. A chat that never started has no source and an
+  empty memo, and is released on eligibility alone. A memo that fails any
+  of these is kept whole, so, as of that final path check, the only
+  readable copy is never discarded; a delete or rewrite by another process
+  after the check reads as one just after the release. The next open
+  replays the transcript again; while the source stays unchanged since the
+  final path check it shows the same content.
 
 ## Capabilities
 
