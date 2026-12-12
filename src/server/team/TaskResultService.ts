@@ -9,7 +9,7 @@
 import { partyName } from './actorRow'
 import type { ChatSessionRecord } from '../db'
 import { NULL_OWNERSHIP, type ExecutionOwnership } from '../plans/execution/executionOwnership'
-import { isSealed, rawCoverage, validateCoverageMap, withheldCoverage } from '../../shared/coverageMaps'
+import { COVERAGE_MAP_REFUSAL_SUFFIX, COVERAGE_RESULT_REFUSAL_SUFFIX, isSealed, rawCoverage, validateCoverageMap, withheldCoverage } from '../../shared/coverageMaps'
 import type { TaskResultCheck } from '../../shared/teamTasks'
 import type { AssignmentTarget, TaskFindings, TaskHandoffKind, TaskResult, TaskTestClaim, TeamTask, TeamTaskAssignment, TeamTaskDetail, TeamTaskSummary } from '../../shared/teamTasks'
 import { TASK_HANDOFF_KINDS } from '../../shared/teamTasks'
@@ -178,10 +178,10 @@ export class TaskResultService {
     if (!commit && !diff) throw new Error('A result needs a commit or a diff reference')
     const tests = (input.tests ?? []).map(row => ({ description: row.description.trim(), outcome: row.outcome.trim() }))
     if (tests.some(row => !row.description || !row.outcome)) throw new Error('Each test needs a description and an outcome')
-    // The coverage map (independent-verification D5): validated before
-    // anything is written, so a refused submission leaves no result row and
-    // no check row (J1); the validated map is what the transaction stores.
-    const coverage = input.coverage === undefined ? null : validateCoverageMap(input.coverage)
+    // The coverage map (independent-verification D5, coverage-tool-usability D4):
+    // validated before anything is written, so a refused submission leaves no
+    // result row and no check row (J1); the validated map is what stores.
+    const coverage = input.coverage === undefined ? null : validateCoverageMap(input.coverage, { suffix: COVERAGE_RESULT_REFUSAL_SUFFIX })
     // plan-execution D9: for an owned change, the commit must be on its
     // branch and contain origin's head of it, checked before anything is
     // written; the old holder of a Restarted change is refused outright
@@ -307,7 +307,7 @@ export class TaskResultService {
     this.tasks.sameTeamTask(team, taskId)
     const result = this.store.results.get(input.resultId)
     if (!result || result.taskId !== taskId) throw new Error(`Result ${input.resultId} is not a result of task ${taskId}`)
-    const coverage = validateCoverageMap(input.coverage)
+    const coverage = validateCoverageMap(input.coverage, { suffix: COVERAGE_MAP_REFUSAL_SUFFIX })
     this.store.checks.insertCoverageMap({
       teamId: team.teamId, taskId, resultId: result.id, authorSession: actor.sessionId,
       coverage: JSON.stringify(coverage),

@@ -7,6 +7,10 @@
 // bounded-task-reads D5–D10): bounded windows and byte-bounded previews, any
 // entry or diff whole, behind task_get's caller and team rules.
 import { z } from 'zod'
+import {
+  COVERAGE_EXAMPLE_CLAUSE, COVERAGE_LIMITS, COVERAGE_MAP_REFUSAL_SUFFIX, COVERAGE_RESULT_DESCRIPTION_SUFFIX,
+  COVERAGE_RESULT_REFUSAL_SUFFIX, COVERAGE_SHAPE_DESCRIPTION, coverageMapViolations, formatCoverageRefusal,
+} from '../../shared/coverageMaps'
 import { TASK_STATUSES, type TaskListStatus, type TaskStatus } from '../../shared/teamTasks'
 import type { TaskService } from './TaskService'
 import type { TaskResultService } from './TaskResultService'
@@ -37,6 +41,56 @@ const offsetSchema = z.number({ error: offsetBytes }).int({ error: offsetBytes }
 const anchorId = (name: string) => z.string({ error: `${name} must be an id string` }).optional()
 const unknownPublication = { error: (issue: { input?: unknown }) => `Unknown publication of this task: ${String(issue.input)}` }
 const acknowledgementAnchor = 'acknowledgements_before must be { session_id, revision } of an acknowledgement of this task'
+// coverage-tool-usability D1: advertise the exact JSON-schema shape via .meta()
+// while validating in one superRefine pass over coverageMapViolations so every
+// violation across all clauses is returned in one refusal.
+const COVERAGE_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'array',
+  maxItems: COVERAGE_LIMITS.maxClauses,
+  description: `Coverage map: ${COVERAGE_SHAPE_DESCRIPTION}`,
+  examples: [[COVERAGE_EXAMPLE_CLAUSE]],
+  items: {
+    type: 'object',
+    required: ['clause', 'tests'],
+    additionalProperties: false,
+    description: 'One coverage clause mapping a spec scenario or task verify clause to cited tests.',
+    examples: [COVERAGE_EXAMPLE_CLAUSE],
+    properties: {
+      clause: {
+        type: 'string',
+        maxLength: COVERAGE_LIMITS.maxClauseLength,
+        description: 'Spec scenario or task verify clause being covered (non-empty, at most 500 characters).',
+      },
+      tests: {
+        type: 'array',
+        maxItems: COVERAGE_LIMITS.maxCitations,
+        items: { type: 'string' },
+        description:
+          `Cited tests as \`path\` › \`title\` (› is U+203A, a space on each side); empty list [] declares the clause uncovered. Example: ${JSON.stringify(COVERAGE_EXAMPLE_CLAUSE.tests)}`,
+      },
+      note: {
+        type: 'string',
+        maxLength: COVERAGE_LIMITS.maxNoteLength,
+        description: 'Optional note explaining why a clause is uncovered or how it is verified (at most 500 characters).',
+      },
+    },
+  },
+}
+type CoverageTool = 'task_submit_result' | 'task_submit_coverage'
+const COVERAGE_TOOL_SUFFIX: Record<CoverageTool, string> = {
+  task_submit_result: COVERAGE_RESULT_REFUSAL_SUFFIX,
+  task_submit_coverage: COVERAGE_MAP_REFUSAL_SUFFIX,
+}
+function coverageInput(tool: 'task_submit_result'): z.ZodOptional<z.ZodUnknown>
+function coverageInput(tool: 'task_submit_coverage'): z.ZodUnknown
+function coverageInput(tool: CoverageTool): z.ZodOptional<z.ZodUnknown> | z.ZodUnknown {
+  const suffix = COVERAGE_TOOL_SUFFIX[tool]
+  const base = z.unknown().meta(COVERAGE_JSON_SCHEMA).superRefine((value, ctx) => {
+    const violations = coverageMapViolations(value)
+    if (violations.length > 0) ctx.addIssue({ code: 'custom', message: formatCoverageRefusal(violations, suffix) })
+  })
+  return tool === 'task_submit_result' ? base.optional() : base
+}
 export const taskSchemas = {
   task_create: z.object({
     title: z.string().min(1), direction: z.string().min(1), acceptance: z.string().optional(), contract: z.string().optional(),
@@ -91,12 +145,11 @@ export const taskSchemas = {
     ...taskId, summary: z.string().min(1), commit: z.string().optional(), diff: z.string().optional(),
     tests: z.array(z.object({ description: z.string().min(1), outcome: z.string().min(1) })).optional(),
     limitations: z.string().optional(),
-    // The coverage map's shape is D5's, checked by validateCoverageMap at the
-    // service boundary — a clause-indexed refusal the zod layer cannot name.
-    coverage: z.unknown().optional(),
+    // coverage-tool-usability D1: schema shape via .meta(), all violations collected by superRefine.
+    coverage: coverageInput('task_submit_result'),
   }),
   task_submit_coverage: z.object({
-    ...taskId, result_id: z.string().min(1), coverage: z.unknown(),
+    ...taskId, result_id: z.string().min(1), coverage: coverageInput('task_submit_coverage'),
   }),
   // review-findings-ledger D4: text with a verdict, or structured items and
   // dispositions with a derived (optional, checked) verdict.
@@ -147,8 +200,8 @@ export const taskDescriptions: Record<(typeof TASK_TOOL_NAMES)[number], string> 
   task_settle_publication: 'End a pending publication handoff (handoff_id from task_get) with a reason: action "withdraw" for the requester or a session of its group (nobody is woken), or "decline" for the task\'s owner (the requester is woken). Publishing it is task_amend { task_id, handoff_id }; nothing else settles a handoff.',
   task_list: `List this team's tasks as compact rows (no direction or acceptance — use task_get), newest first. Without status, only open, active, and blocked tasks; status takes one status or "all". At most limit rows (1–${TASK_LIST_LIMIT_MAX}, default 50); page older with before set to bounds.nextBefore. bounds.total counts every match; statuses names the filter applied.`,
   task_acknowledge: 'State the published task revision you are now working from (the revision in the task header). Call it when you start or take over work on a task, and after a revision notice.',
-  task_submit_result: 'Submit a result for a task: a summary, a commit and/or diff reference (at least one), the tests you ran with their outcomes, and known limitations. Your test outcomes are shown as claimed, not verified. Supersedes the task\'s previous result; does not close the task.',
-  task_submit_coverage: 'Record your own coverage map for a result (result_id from task_get): the same clause/citation map a submission carries. While you hold a task\'s outstanding review handoff and have recorded no map for its result, the submitter\'s maps stay withheld from you — recording yours unseals them. Maps are append-only; your newest map for a result counts.',
+  task_submit_result: `Submit a result for a task: a summary, a commit and/or diff reference (at least one), the tests you ran with their outcomes, and known limitations. Your test outcomes are shown as claimed, not verified. Supersedes the task's previous result; does not close the task. ${COVERAGE_RESULT_DESCRIPTION_SUFFIX}`,
+  task_submit_coverage: `Record your own coverage map for a result (result_id from task_get): ${COVERAGE_SHAPE_DESCRIPTION} While you hold a task's outstanding review handoff and have recorded no map for its result, the submitter's maps stay withheld from you — recording yours unseals them. Maps are append-only; your newest map for a result counts.`,
   task_submit_findings: 'Report review or QA findings on one exact result (result_id from task_get), kind review|qa. Structured (required for a plan change\'s review): items, each with level P0 (security, data corruption, severe correctness) | P1 (a reproducible requirement violation, a significant regression) | P2 (advisory, never blocks), the clause it violates (A1, or r<N>#<hash> › A1; on a task without a contract, its revision identity), evidence (file:line, test output, or a counterexample), impact, and an optional reproduction; and dispositions resolved | still-open | regressed (the latter two with evidence) for every blocking finding listed in task_get. The verdict is derived (fail exactly when a P0/P1 is accepted and open); the reply lists each item\'s class. Text form: findings and verdict pass|fail. Findings stay bound to that result — a newer result inherits nothing.',
   task_handoff: 'Hand a result off (kind review, qa, or fix — return for fixes; the result_id, instructions, and an optional expected_response) to a recipient: target_kind "group" (the default when omitted, even for a session-shaped id) with target: <group id>, or target_kind "session" with target: <session id> to dispatch ordinary direct task mail to that exact session — no other member is chosen. While an equivalent handoff (same task, result, kind) is outstanding, this returns it instead of dispatching again; if the standing handoff names another recipient, the notice says so and nothing is reassigned. Optional worker (group targets only) limits who may take it to one provider (e.g. claude) or one model (provider/model, or a bare model key) of the group\'s workers, as on send_message; a handoff naming another worker is another handoff.',
   task_transfer_owner: "Move a task's ownership (its amend and close rights) within your group. As the owner, give task_id and to_session to hand it to another live session of your group before you leave it. To take over, give task_id, or from_session for every open, active, and blocked task of that owner, once the owner is archived, gone, or context-exhausted; a takeover moves tasks only to you, and a live owner is never taken over — message it instead. Optional reason. Every move is journaled; the creator stays recorded as author.",

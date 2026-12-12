@@ -75,8 +75,8 @@ test('each malformed coverage refusal names its clause index', async () => {
   const cases: Array<[unknown, RegExp]> = [
     ['not a list', /coverage must be a list of clauses/],
     [{ clause: 'x', tests: 'none' }, /coverage must be a list of clauses/],
-    [[{ clause: 'x', tests: 'none' }], /coverage clause 1 needs a list of citations/],
-    [[{ clause: 'ok', tests: [] }, { clause: 'x', tests: ['no backticks here'] }], /coverage clause 2: "no backticks here" is not a citation/],
+    [[{ clause: 'x', tests: 'none' }], /coverage clause 1 tests: needs a list of cited tests/],
+    [[{ clause: 'ok', tests: [] }, { clause: 'x', tests: ['no backticks here'] }], /coverage clause 2 tests\[1\]: "no backticks here" is not a citation/],
   ]
   for (const [coverage, message] of cases) {
     expect(results.submit(agent('lead'), task.id, submission(coverage))).rejects.toThrow(message)

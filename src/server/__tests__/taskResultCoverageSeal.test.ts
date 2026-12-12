@@ -318,7 +318,7 @@ test('task_submit_coverage refusals: a malformed map names its clause and writes
   expect(maps()).toHaveLength(0)
   expect(tasks.store.results.get(result.id)!.coverage).toEqual(submitterMap)
   await expect(submit({ task_id: task.id, result_id: result.id, coverage: [{ clause: 'ok', tests: [] }, { clause: ' ' }] }))
-    .rejects.toThrow('coverage clause 2 needs a non-empty clause')
+    .rejects.toThrow('coverage clause 2 clause: needs non-empty text')
   await expect(submit({ task_id: task.id, result_id: result.id, coverage: 'nope' })).rejects.toThrow('must be a list of clauses')
   await expect(submit({ task_id: other.id, result_id: result.id, coverage: [] })).rejects.toThrow(`is not a result of task ${other.id}`)
   await expect(taskHandlers(tasks, 'stranger', results).task_submit_coverage!({ task_id: other.id, result_id: otherResult.id, coverage: [] }))
@@ -390,7 +390,7 @@ test('a declared-uncovered map gates nothing: the result is still handed off, re
 test('a submission\'s malformed map leaves no result and no check behind (J1, at the result boundary)', async () => {
   const task = await tasks.create(agent('lead'), { title: 'Export', direction: 'v1' })
   await expect(results.submit(agent('dev'), task.id, { summary: 'x', commit: 'a', coverage: [{ clause: 'ok', tests: [] }, { tests: [] }] }))
-    .rejects.toThrow('coverage clause 2 needs a non-empty clause')
+    .rejects.toThrow('coverage clause 2 clause: needs non-empty text')
   expect(tasks.store.results.listByTask(task.id)).toEqual([])
   expect(tasks.store.checks.pendingForTeam(team.teamId)).toEqual([])
 })

@@ -68,11 +68,11 @@ function parseTests(value: unknown): TaskTestClaim[] {
   }
 }
 
-/** A stored map re-validated at read; a corrupt blob reads as no map (D5's shape is the storage contract). */
+/** A stored map re-validated at read; tolerates and strips extra clause keys from earlier builds (D3), while a corrupt blob reads as no map. */
 export function parseCoverage(value: unknown): CoverageMap | null {
   if (value === null || value === undefined) return null
   try {
-    return validateCoverageMap(JSON.parse(String(value)))
+    return validateCoverageMap(JSON.parse(String(value)), { allowUnknownKeys: true })
   } catch {
     return null
   }

@@ -35,13 +35,60 @@ export interface ReviewerCoverageMap {
   comparison: MapComparison | null
 }
 
-/** D5's input limits; malformed input is refused at submission, naming the clause index. */
+/** D5's input limits; malformed input is refused at submission, naming every faulty clause. */
 export const COVERAGE_LIMITS = {
   maxClauses: 200,
   maxClauseLength: 500,
   maxCitations: 10,
   maxNoteLength: 500,
 } as const
+
+/** Maximum violation lines rendered in one refusal before `…and <n> more` (coverage-tool-usability D2). */
+export const COVERAGE_REFUSAL_CAP = 20
+
+/** One literal valid clause shared across tool schemas, descriptions, and refusals (D2, D5). */
+export const COVERAGE_EXAMPLE_CLAUSE: CoverageClause = {
+  clause: '2.1 Verify',
+  tests: ['`src/a.test.ts` › `rejects a stale base`'],
+}
+
+export const COVERAGE_EXAMPLE_CLAUSE_JSON = JSON.stringify(COVERAGE_EXAMPLE_CLAUSE)
+export const COVERAGE_EXAMPLE_MAP_JSON = JSON.stringify([COVERAGE_EXAMPLE_CLAUSE])
+
+/** Refusal suffixes appended after the example by each submission surface (D4). */
+export const COVERAGE_RESULT_REFUSAL_SUFFIX =
+  'No result was recorded. Fix the map and submit again, or submit without coverage and say so in your report.'
+export const COVERAGE_MAP_REFUSAL_SUFFIX = 'No coverage map was recorded.'
+
+/** Shared coverage-shape and fallback text for tool descriptions (D5). */
+export const COVERAGE_SHAPE_DESCRIPTION =
+  'a list of {clause, tests, note?} — clause is a spec scenario or task verify clause; ' +
+  'tests are citations `path` › `title` (› is U+203A, a space on each side); ' +
+  `tests: [] declares the clause uncovered. Example: ${COVERAGE_EXAMPLE_MAP_JSON}.`
+
+export const COVERAGE_RESULT_DESCRIPTION_SUFFIX =
+  `coverage (optional): ${COVERAGE_SHAPE_DESCRIPTION} ` +
+  'No result is recorded until the call succeeds; after repeated refusals, submit without coverage and note that in your report.'
+
+/** One collected coverage-map violation (D2): null clause for whole-map errors, 1-based otherwise. */
+export interface CoverageViolation {
+  clause: number | null
+  field: string | null
+  message: string
+}
+
+export interface CoverageViolationOptions {
+  /** Tolerate extra clause keys on stored-row reads (D3); false on all submission surfaces. */
+  allowUnknownKeys?: boolean
+}
+
+export interface ValidateCoverageOptions extends CoverageViolationOptions {
+  /** Optional refusal suffix appended after the valid-clause example (D4). */
+  suffix?: string
+}
+
+const KNOWN_CLAUSE_KEYS: ReadonlySet<string> = new Set(['clause', 'tests', 'note'])
+const TESTS_ALIAS_KEYS: ReadonlySet<string> = new Set(['citations', 'citation', 'test', 'coverage'])
 
 const CITATION_PATTERN = /^`([^`]+)` › `([^`]+)`$/
 
@@ -59,47 +106,132 @@ export function parseCitation(citation: string): CoverageCitation | null {
   return { path, title }
 }
 
-/**
- * Validate a submitted map (D5), returning its clauses. The first violation
- * throws, naming the 1-based clause index, so the submitter can fix the
- * clause the message names; input that is not a clause list at all refuses
- * without an index. Callers validate before writing anything, so a refused
- * submission leaves no row.
- */
-export function validateCoverageMap(input: unknown): CoverageMap {
-  if (!Array.isArray(input)) throw new Error('coverage must be a list of clauses')
-  if (input.length > COVERAGE_LIMITS.maxClauses) {
-    throw new Error(`coverage holds ${input.length} clauses; at most ${COVERAGE_LIMITS.maxClauses} are allowed`)
+function formatCitationValue(value: unknown): string {
+  try {
+    return JSON.stringify(value ?? null) ?? String(value)
+  } catch {
+    return String(value)
   }
-  return input.map((row, index) => {
-    const where = `coverage clause ${index + 1}`
+}
+
+/**
+ * Collect every violation in a coverage map (coverage-tool-usability D2, D3),
+ * in clause order then field order (`clause`, `tests`, `tests[j]`, `note`,
+ * unknown keys). A whole-map fault (not a list, or over the clause limit)
+ * stops immediately with that one violation.
+ */
+export function coverageMapViolations(input: unknown, options?: CoverageViolationOptions): CoverageViolation[] {
+  if (!Array.isArray(input)) {
+    return [{ clause: null, field: null, message: 'coverage must be a list of clauses' }]
+  }
+  if (input.length > COVERAGE_LIMITS.maxClauses) {
+    return [{
+      clause: null,
+      field: null,
+      message: `coverage holds ${input.length} clauses; at most ${COVERAGE_LIMITS.maxClauses} are allowed`,
+    }]
+  }
+  const allowUnknownKeys = options?.allowUnknownKeys === true
+  const violations: CoverageViolation[] = []
+  for (let index = 0; index < input.length; index++) {
+    const clause = index + 1
+    const row = input[index]
     if (row === null || typeof row !== 'object' || Array.isArray(row)) {
-      throw new Error(`${where} must be an object with clause and tests`)
+      violations.push({ clause, field: null, message: 'must be an object with clause and tests' })
+      continue
     }
-    const candidate = row as { clause?: unknown; tests?: unknown; note?: unknown }
+    const candidate = row as Record<string, unknown>
     // D5 states only a length limit for a clause; an empty or blank clause is
     // refused anyway because it could never match a requirement and only
     // invites a silently empty comparison.
     if (typeof candidate.clause !== 'string' || candidate.clause.trim().length === 0) {
-      throw new Error(`${where} needs a non-empty clause`)
+      violations.push({ clause, field: 'clause', message: 'needs non-empty text' })
+    } else if (candidate.clause.length > COVERAGE_LIMITS.maxClauseLength) {
+      violations.push({
+        clause,
+        field: 'clause',
+        message: `is ${candidate.clause.length} characters; at most ${COVERAGE_LIMITS.maxClauseLength} are allowed`,
+      })
     }
-    if (candidate.clause.length > COVERAGE_LIMITS.maxClauseLength) {
-      throw new Error(`${where} is ${candidate.clause.length} characters; at most ${COVERAGE_LIMITS.maxClauseLength} are allowed`)
-    }
-    if (!Array.isArray(candidate.tests)) throw new Error(`${where} needs a list of citations`)
-    if (candidate.tests.length > COVERAGE_LIMITS.maxCitations) {
-      throw new Error(`${where} cites ${candidate.tests.length} tests; at most ${COVERAGE_LIMITS.maxCitations} are allowed`)
-    }
-    for (const citation of candidate.tests) {
-      if (typeof citation !== 'string' || parseCitation(citation) === null) {
-        throw new Error(`${where}: ${JSON.stringify(citation ?? null)} is not a citation; use the grammar \`path\` › \`title\``)
+    if (!Array.isArray(candidate.tests)) {
+      violations.push({ clause, field: 'tests', message: 'needs a list of cited tests' })
+    } else {
+      if (candidate.tests.length > COVERAGE_LIMITS.maxCitations) {
+        violations.push({
+          clause,
+          field: 'tests',
+          message: `cites ${candidate.tests.length} tests; at most ${COVERAGE_LIMITS.maxCitations} are allowed`,
+        })
+      }
+      for (let j = 0; j < candidate.tests.length; j++) {
+        const citation = candidate.tests[j]
+        if (typeof citation !== 'string' || parseCitation(citation) === null) {
+          violations.push({
+            clause,
+            field: `tests[${j + 1}]`,
+            message: `${formatCitationValue(citation)} is not a citation; use \`path\` › \`title\` (› is U+203A, a space on each side)`,
+          })
+        }
       }
     }
-    if (candidate.note !== undefined && (typeof candidate.note !== 'string' || candidate.note.length > COVERAGE_LIMITS.maxNoteLength)) {
-      throw new Error(`${where}'s note must be a string of at most ${COVERAGE_LIMITS.maxNoteLength} characters`)
+    if (
+      candidate.note !== undefined &&
+      (typeof candidate.note !== 'string' || candidate.note.length > COVERAGE_LIMITS.maxNoteLength)
+    ) {
+      violations.push({
+        clause,
+        field: 'note',
+        message: `must be text of at most ${COVERAGE_LIMITS.maxNoteLength} characters`,
+      })
     }
-    return candidate as CoverageClause
-  })
+    if (!allowUnknownKeys) {
+      for (const key of Object.keys(candidate)) {
+        if (KNOWN_CLAUSE_KEYS.has(key)) continue
+        const hint = TESTS_ALIAS_KEYS.has(key) ? '; the cited tests go in "tests"' : ''
+        violations.push({ clause, field: null, message: `has unknown field "${key}"${hint}` })
+      }
+    }
+  }
+  return violations
+}
+
+/** Render one violation line (D2). */
+export function formatCoverageViolation(violation: CoverageViolation): string {
+  if (violation.clause === null) return violation.message
+  if (violation.field === null) return `coverage clause ${violation.clause}: ${violation.message}`
+  return `coverage clause ${violation.clause} ${violation.field}: ${violation.message}`
+}
+
+/**
+ * Format collected violations into one actionable refusal (D2, D4): up to 20
+ * lines, `…and <n> more` when capped, a literal valid clause, and the optional
+ * tool suffix.
+ */
+export function formatCoverageRefusal(violations: readonly CoverageViolation[], suffix?: string): string {
+  const lines = violations.slice(0, COVERAGE_REFUSAL_CAP).map(formatCoverageViolation)
+  if (violations.length > COVERAGE_REFUSAL_CAP) {
+    lines.push(`…and ${violations.length - COVERAGE_REFUSAL_CAP} more`)
+  }
+  lines.push(`A valid clause: ${COVERAGE_EXAMPLE_CLAUSE_JSON}`)
+  if (suffix) lines.push(suffix)
+  return lines.join('\n')
+}
+
+/**
+ * Validate a coverage map (D5, coverage-tool-usability D2–D4), returning
+ * normalized `{ clause, tests, note? }` rows (stripping extra keys when
+ * `allowUnknownKeys: true`). Refuses with every collected violation, the valid
+ * clause example, and the optional tool suffix; callers validate before
+ * writing anything, so a refused submission leaves no row.
+ */
+export function validateCoverageMap(input: unknown, options?: ValidateCoverageOptions): CoverageMap {
+  const violations = coverageMapViolations(input, options?.allowUnknownKeys ? { allowUnknownKeys: true } : undefined)
+  if (violations.length > 0) throw new Error(formatCoverageRefusal(violations, options?.suffix))
+  return (input as Array<{ clause: string; tests: string[]; note?: string }>).map(row => ({
+    clause: row.clause,
+    tests: [...row.tests],
+    ...(row.note !== undefined ? { note: row.note } : {}),
+  }))
 }
 
 /**
