@@ -20,7 +20,7 @@ The fix belongs in the tool surface, where it helps every agent, model, and prov
   - names every malformed clause by its 1-based index and the field at fault (up to a cap);
   - calls the list `tests`, never "citations";
   - names an unknown field such as `citations` on submission and says the cited tests go in `tests`;
-  - ends with one valid clause example (JSON-encoded inside the Claude MCP issue envelope; literal on Codex and CLI).
+  - follows the violations with one valid clause example (JSON-encoded inside the Claude MCP issue envelope; literal on Codex and CLI), before any tool suffix.
 - **Refusals say what happened.** A refused `task_submit_result` states that no result was recorded, and that the call can be retried with the map fixed or without `coverage`. A refused `task_submit_coverage` states that no map was recorded.
 - **Stored maps stay readable.** Unknown-field refusal applies at submission boundaries (`task_submit_result`, `task_submit_coverage`, `scripts/verify-result.ts`). Stored coverage maps read through `parseCoverage` (`src/server/team/taskResultStore.ts`) tolerate and strip extra clause keys from earlier builds instead of turning into `null`.
 - **The tool descriptions carry the shape, an example, and the fallback.** Both tool descriptions state the clause shape, the grammar (including the `›` character, U+203A), and a one-clause example. `task_submit_result`'s description also notes that nothing is recorded until the call succeeds and that after repeated refusals an agent can submit without `coverage` and say so in its report.

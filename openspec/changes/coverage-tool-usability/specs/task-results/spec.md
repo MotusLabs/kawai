@@ -16,7 +16,7 @@ The `coverage` input of `task_submit_result` and `task_submit_coverage` SHALL be
 - **THEN** it contains one literal clause whose `tests` entry is a valid citation, such as `` `src/a.test.ts` › `rejects a stale base` ``
 
 ### Requirement: Coverage refusals are actionable
-A refused coverage map SHALL list every violation (up to 20, then the rest count), naming each 1-based clause index and field. Refusals SHALL call the list `tests`, name unknown clause fields on submission (stored maps with extra keys SHALL stay readable), and end with one valid clause (JSON-encoded inside the Claude MCP issue envelope; literal on Codex). A refused `task_submit_result` SHALL state no result was recorded and that it may be retried fixed or without `coverage`.
+A refused coverage map SHALL list every violation (up to 20, then the rest count) naming each 1-based clause index and field, then a valid clause example, then any tool suffix (JSON-encoded in Claude's MCP issue envelope; literal in Codex's refusal body). Refusals SHALL call the list `tests` and name unknown fields on submission (stored maps with extra keys SHALL stay readable when unsealed). A refused `task_submit_result` payload SHALL end with its no-result-recorded and retry suffix.
 
 #### Scenario: Unknown field named
 - **WHEN** an agent submits a clause `{ clause: "x", citations: ["`a.ts` › `t`"] }`
@@ -36,4 +36,4 @@ A refused coverage map SHALL list every violation (up to 20, then the rest count
 
 #### Scenario: Stored map with extra clause keys remains readable
 - **WHEN** a stored result or reviewer coverage map carries an extra clause key that submission refuses
-- **THEN** reading the task or result returns that map with its `clause`, `tests`, and optional `note` fields instead of dropping it to null
+- **THEN** a reader admitted by the blind-first seal receives that map with its `clause`, `tests`, and optional `note` fields instead of null, while a sealed review-handoff holder who has not recorded its own map still receives the withheld stub
