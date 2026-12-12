@@ -53,9 +53,11 @@ other three have landed elsewhere:
   chat that no client has subscribed to for 10 minutes drops its history
   memo when exact replay is safe: no driver, no load in flight, no live
   events, no retryable Codex mark, and a verification replay of the source
-  that reproduces the memo exactly at that moment. A memo that fails any of
-  these is kept whole, so the only readable copy is never discarded. The
-  next open replays the transcript again.
+  that reproduces the memo exactly, with the source file's identity (device,
+  inode, size, mtime, ctime) unchanged from before that replay to just
+  after it. A memo that fails any of these is kept whole, so the only
+  readable copy is never discarded. The next open replays the transcript
+  again; while the source stays unchanged it shows the same content.
 
 ## Capabilities
 
