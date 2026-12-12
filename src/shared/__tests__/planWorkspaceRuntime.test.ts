@@ -52,7 +52,6 @@ describe('E/V identity cases', () => {
     expect(row.state.kind).toBe(expected.state)
   })
 
-  // @covers: plan-workspace › The displayed plan version is explicit › Planning during execution
   test('case 4: in E but not in V — the outside section, with its state', () => {
     const view = workspaceRuntime({
       displayed: content([{ change: 'api' }]), execution,

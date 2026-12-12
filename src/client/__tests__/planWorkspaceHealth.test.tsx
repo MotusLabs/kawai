@@ -59,10 +59,14 @@ test('partial telemetry — a missing quota — reads unknown, not green', () =>
 test('a stale reading reads unknown at the same wall clock', () => {
   const view = dot(reading({ context: { used: 0.5, measuredAt: '2026-10-23T09:00:00.000Z' } }))
   expect(view.level()).toBe('unknown')
-  expect(view.detail()).toContain('measured')
+  expect(view.detail()).toContain(`measured ${new Date('2026-10-23T09:00:00.000Z').toLocaleString()}`)
+  const withLimited = dot(reading({
+    context: { used: 0.5, measuredAt: '2026-10-23T09:00:00.000Z' },
+    quota: { status: 'limited', used: 1, resetsAt: null, measuredAt: fresh, source: 'provider' },
+  }))
+  expect(withLimited.level()).toBe('red')
 })
 
-// @covers: plan-workspace › Agent health is compact and explainable › Stale measurements
 test('a quota whose reset passed reads unknown; limited reads red; account source is excluded', () => {
   const resetPassed = dot(reading({ quota: { status: 'ok', used: 0.4, resetsAt: '2026-10-22T00:00:00.000Z', measuredAt: fresh, source: 'profile' } }))
   expect(resetPassed.level()).toBe('unknown')

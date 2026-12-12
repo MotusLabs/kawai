@@ -211,7 +211,6 @@ const sentRequestAt = (panel: ReturnType<typeof mountPanel>, index: number): str
 describe('PlanWorkspaceConversation binding (§6.2)', () => {
   beforeEach(() => { seedRepositories() })
 
-  // @covers: plan-workspace › Architect and Lead reuse distinct repository chat sessions › Reuse the coordination session
   test('an unbound role offers same-team ordinary chats only; picking one binds it (first bind, no CAS token)', () => {
     const panel = mountPanel({
       sessions: [makeSession('s-a'), makeSession('s-b', { projectPath: '/elsewhere' }),
@@ -239,7 +238,6 @@ describe('PlanWorkspaceConversation binding (§6.2)', () => {
     expect(bind).toMatchObject({ role: 'architect', sessionId: 's-c', expectedVersion: 3 })
   })
 
-  // @covers: plan-workspace › Architect and Lead reuse distinct repository chat sessions › Binding is unavailable
   test('a refused bind surfaces inline; the line names availability for archived and unavailable bindings', () => {
     const panel = mountPanel({
       sessions: [makeSession('s-a')],
@@ -468,7 +466,6 @@ describe('PlanWorkspaceConversation captured scope (§6.3)', () => {
     expect(useChatImageDrafts.getState().drafts['s-a']).toHaveLength(1)
   })
 
-  // @covers: plan-workspace › Plans have a dependency-oriented workspace › Repository without a plan
   test('the empty state sends unscoped and says so; a scoped draft attaches its envelope to the send', () => {
     seedBindings('/repo', [binding('architect', 's-a', 1)])
     const unscoped = mountPanel({ sessions: [makeSession('s-a')] })
@@ -490,7 +487,6 @@ describe('PlanWorkspaceConversation captured scope (§6.3)', () => {
     expect(sends(panel)[0]!.workspaceContext!.executionId).toBeUndefined()
   })
 
-  // @covers: plan-workspace › Navigation cannot silently retarget a message › Switch plans while drafting
   test('navigation never mutates a nonempty draft capture: the send keeps the captured attachment', () => {
     const panel = boundPanel()
     type(panel, 'hello')
@@ -508,7 +504,6 @@ describe('PlanWorkspaceConversation captured scope (§6.3)', () => {
   })
 
   // @covers: plan-workspace › Navigation cannot silently retarget a message › Switch plans while drafting
-  // @covers: plan-workspace › Workspace messages explicitly carry plan context › Context changed before sending
   test('the mismatch is explained and replaced only by the explicit Replace attachment action', () => {
     const panel = boundPanel()
     type(panel, 'hello')

@@ -89,7 +89,6 @@ test('references list with open/close and remove; an unavailable local ref reads
   expect(textOf(renderer.root.findByProps({ 'data-testid': 'reader-broken-r1' }))).toContain('missing')
 })
 
-// @covers: plan-workspace › Supporting document associations are durable › Attach architecture and mockup
 test('the add form sends a scoped payload: change scope when a change is selected', () => {
   const { renderer, added, byId } = mount([])
   act(() => { byId('reader-add-ref').props.onClick() })
@@ -103,7 +102,6 @@ test('the add form sends a scoped payload: change scope when a change is selecte
   })
 })
 
-// @covers: plan-workspace › Document reading respects repository boundaries › Relative image in Markdown
 test('the displayed document shows provenance and renders nested links through the reader', () => {
   const { renderer, opened, byId } = mount()
   const provenance = textOf(byId('reader-document-provenance'))

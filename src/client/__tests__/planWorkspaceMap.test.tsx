@@ -66,7 +66,6 @@ const mount = (initial = emptyView(), rows = runtime()) => {
   return { renderer, calls, byId, rerender }
 }
 
-// @covers: plan-workspace › Plans have a dependency-oriented workspace › Parallel branches converge
 test('parallel roots share depth 0 and the dependent sits one column deeper, with its edges', () => {
   const { byId } = mount()
   expect(byId('wbs-row-api').props['data-depth']).toBe(0)

@@ -216,10 +216,13 @@ describe('binds', () => {
     expect(last('team-plan-workspace-result')).toMatchObject({
       requestId: 'r1', replayed: false, binding: { role: 'lead', sessionId: 'lead-chat', version: 1 },
     })
-    const pushed = await untilSnapshot(message => message.workspace.bindings.length > 0)
-    expect(pushed.workspace.bindings).toEqual([
-      { role: 'lead', sessionId: 'lead-chat', version: 1, availability: 'live', name: 'name-lead-chat' },
-    ])
+    const pushedFirst = await untilSnapshot(message => message.planId === first.planId && message.workspace.bindings.length > 0)
+    const pushedSecond = await untilSnapshot(message => message.planId === second.planId && message.workspace.bindings.length > 0)
+    const expectedBinding = [
+      { role: 'lead' as const, sessionId: 'lead-chat', version: 1, availability: 'live' as const, name: 'name-lead-chat' },
+    ]
+    expect(pushedFirst.workspace.bindings).toEqual(expectedBinding)
+    expect(pushedSecond.workspace.bindings).toEqual(expectedBinding)
     const pushes = all('team-plan-workspace-snapshot').length
     await send(bindMessage({ requestId: 'r2' }))
     expect(last('team-plan-workspace-result')).toMatchObject({ requestId: 'r2', replayed: true })
