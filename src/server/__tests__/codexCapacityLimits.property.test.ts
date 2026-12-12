@@ -8,10 +8,16 @@
 // window, a Stop or a non-limit failure. After every chain no limit event
 // exists and neither profile on the shared home nor the separate home cools.
 import { afterAll, beforeAll, expect, test } from 'bun:test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { CODEX_CAPACITY_CONTINUATION } from '@motuslabs/agent-runtime/codex'
+import { initDatabase, type SessionDatabase } from '../db'
+import { BASELINE_NAME, BASELINE_VERSION, MIGRATIONS, newestVersion, readSchemaVersion } from '../dbSafety/migrations'
 import { until } from './codexDriverHarness'
-import { capacityManager, type CapacityManager } from './helpers/codexCapacityManager'
+import { CAPACITY_THREAD, capacityManager, type CapacityManager } from './helpers/codexCapacityManager'
 import { propertyCases } from './helpers/propertyCases'
+import { freshTestDatabase } from './helpers/testDatabase'
 
 const CASES = 1000
 
@@ -113,12 +119,75 @@ async function chain(random: () => number): Promise<void> {
   s.clock.advance(700_000)
 }
 
-test('F1: P4 capacity fixture runs on a migrated in-memory SQLite database', () => {
-  const databases = s.db.db.prepare('PRAGMA database_list').all() as Array<{ name: string; file: string }>
+const EXPECTED_MIGRATIONS = [
+  { version: BASELINE_VERSION, name: BASELINE_NAME },
+  ...MIGRATIONS.map(({ version, name }) => ({ version, name })),
+]
+
+function assertInMemoryMigratedDatabase(db: SessionDatabase): void {
+  const databases = db.db.prepare('PRAGMA database_list').all() as Array<{ name: string; file: string }>
   const main = databases.find((entry) => entry.name === 'main')
   expect(main?.file).toBe('')
-  const version = s.db.db.prepare('PRAGMA user_version').get() as { user_version: number }
-  expect(version.user_version).toBeGreaterThan(0)
+  expect(db.backups).toBeNull()
+  const expectedVersion = newestVersion()
+  const version = db.db.prepare('PRAGMA user_version').get() as { user_version: number }
+  expect(version.user_version).toBe(expectedVersion)
+  expect(readSchemaVersion(db.db)).toBe(expectedVersion)
+  const applied = db.db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string }>
+  expect(applied).toEqual(EXPECTED_MIGRATIONS)
+}
+
+test('F1: P4 capacity fixture runs on a migrated in-memory SQLite database', () => {
+  assertInMemoryMigratedDatabase(s.db)
+  expect(s.db.getChatSession(s.id)?.sdkSessionId).toBe(CAPACITY_THREAD)
+})
+
+test('F1 guard rejects partially migrated, mismatched-lineage, and file-backed databases', () => {
+  const tempDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-codex-f1-guard-')))
+  const latest = MIGRATIONS.at(-1)!
+  const variants: Array<{ name: string; open: () => SessionDatabase; match: string | RegExp }> = [
+    {
+      name: 'latest migration omitted',
+      open: () => initDatabase({ path: ':memory:', migrations: MIGRATIONS.slice(0, -1) }),
+      match: new RegExp(`Received:.*\\b${newestVersion() - 1}\\b`),
+    },
+    {
+      name: 'baseline only',
+      open: () => initDatabase({ path: ':memory:', migrations: [] }),
+      match: /Received:.*\b1\b/,
+    },
+    {
+      name: 'spoofed user_version without migrations',
+      open: () => {
+        const db = initDatabase({ path: ':memory:', migrations: [] })
+        db.db.exec(`PRAGMA user_version = ${newestVersion()}`)
+        return db
+      },
+      match: /Received:.*\b1\b/,
+    },
+    {
+      name: 'mismatched migration lineage at newest version',
+      open: () => initDatabase({ path: ':memory:', migrations: [...MIGRATIONS.slice(0, -1), { ...latest, name: `${latest.name}-other` }] }),
+      match: `${latest.name}-other`,
+    },
+    {
+      name: 'file-backed database',
+      open: () => freshTestDatabase(path.join(tempDir, 'test.db')),
+      match: 'test.db',
+    },
+  ]
+  try {
+    for (const variant of variants) {
+      const db = variant.open()
+      try {
+        expect(() => assertInMemoryMigratedDatabase(db)).toThrow(variant.match)
+      } finally {
+        db.close()
+      }
+    }
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
 })
 
 // @covers: profile-limit-handling › Codex model capacity does not cool a shared login › Sibling profile remains eligible
