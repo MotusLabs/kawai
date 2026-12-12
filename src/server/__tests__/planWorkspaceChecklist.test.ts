@@ -8,6 +8,7 @@ import { projectChecklist } from '../plans/workspace/checklistProjection'
 const hashOf = (markdown: string): string => createHash('sha256').update(markdown).digest('hex')
 
 describe('projectChecklist', () => {
+  // @covers: plan-workspace › OpenSpec checklists expand beneath changes › Expand work breakdown
   test('sections and mixed checked/unchecked items project in source order with nesting', () => {
     const markdown = '# Alpha\n\n- [x] one\n- [ ] two\n  - [ ] two-sub\n\n## Beta\n\n- [ ] three\n'
     const hash = hashOf(markdown)

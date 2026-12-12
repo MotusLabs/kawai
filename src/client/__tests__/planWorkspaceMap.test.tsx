@@ -76,7 +76,6 @@ test('parallel roots share depth 0 and the dependent sits one column deeper, wit
   expect(textOf(byId('wbs-edge-api-cli'))).toContain('api')
 })
 
-// @covers: plan-workspace › Checklist completion and execution outcomes stay distinct › All boxes checked before review
 test('state, checklist totals, holders, and modification are separate row facts', () => {
   const { byId } = mount()
   // In review is named as such — never "landed".

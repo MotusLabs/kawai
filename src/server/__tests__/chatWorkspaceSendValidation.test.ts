@@ -195,6 +195,7 @@ describe('validateWorkspaceSend', () => {
     })
   })
 
+  // @covers: plan-workspace › Workspace messages explicitly carry plan context › Context changed before sending
   test('B6 a stale-hash refusal revalidates against the current state on retry', async () => {
     const state = baseState()
     // S1: the stale hash refuses before any mint — no uuid exists yet (N2).

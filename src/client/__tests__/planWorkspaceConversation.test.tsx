@@ -507,6 +507,8 @@ describe('PlanWorkspaceConversation captured scope (§6.3)', () => {
       .toEqual({ kind: 'revision', revision: 1, contentHash: 'hash-1-0123456789' })
   })
 
+  // @covers: plan-workspace › Navigation cannot silently retarget a message › Switch plans while drafting
+  // @covers: plan-workspace › Workspace messages explicitly carry plan context › Context changed before sending
   test('the mismatch is explained and replaced only by the explicit Replace attachment action', () => {
     const panel = boundPanel()
     type(panel, 'hello')

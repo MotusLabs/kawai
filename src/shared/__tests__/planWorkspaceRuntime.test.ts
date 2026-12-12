@@ -52,6 +52,7 @@ describe('E/V identity cases', () => {
     expect(row.state.kind).toBe(expected.state)
   })
 
+  // @covers: plan-workspace › The displayed plan version is explicit › Planning during execution
   test('case 4: in E but not in V — the outside section, with its state', () => {
     const view = workspaceRuntime({
       displayed: content([{ change: 'api' }]), execution,
@@ -134,6 +135,7 @@ describe('the state ladder', () => {
       .toEqual({ kind: 'fixes-requested' })
   })
 
+  // @covers: plan-workspace › Checklist completion and execution outcomes stay distinct › All boxes checked before review
   test('12/12 checked sits beside In review and never labels the change landed', () => {
     const view = workspaceRuntime({
       displayed: content([{ change: 'api' }]),
@@ -187,7 +189,6 @@ describe('holders and history', () => {
     ])
   })
 
-  // @covers: plan-workspace › Assignments are shown at change level › Review handoff
   test('a superseded assignment\'s holder is history, not current', () => {
     const shaped = workspaceTaskHolders({
       ...baseInput,
@@ -198,6 +199,7 @@ describe('holders and history', () => {
     expect(shaped.history).toEqual([{ sessionId: 'old-dev', name: null, stage: 'implementing', source: 'former-claimant' }])
   })
 
+  // @covers: plan-workspace › Assignments are shown at change level › Review handoff
   test('a prior claimant and the result submitter appear as history with identity and stage, carrying no readings', () => {
     const shaped = workspaceTaskHolders({
       ...baseInput,

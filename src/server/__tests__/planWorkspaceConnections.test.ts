@@ -206,6 +206,7 @@ describe('binds', () => {
   const bindMessage = (over: Partial<Extract<ClientMessage, { type: 'team-plan-workspace-bind' }>> = {}) =>
     ({ type: 'team-plan-workspace-bind', teamPath: world.repo, requestId: 'r1', commandId: 'bind-1', role: 'lead', sessionId: 'lead-chat', expectedVersion: null, ...over }) as Extract<ClientMessage, { type: 'team-plan-workspace-bind' }>
 
+  // @covers: plan-workspace › Architect and Lead reuse distinct repository chat sessions › Reuse the coordination session
   test('bind answers and pushes every subscribed plan of the team; a replay pushes nothing', async () => {
     const first = await bench.draftInReview()
     const second = await bench.draftInReview()
@@ -295,6 +296,7 @@ describe('binds', () => {
     expect(agentStarts).toBe(0)
   })
 
+  // @covers: plan-workspace › Architect and Lead reuse distinct repository chat sessions › Binding is unavailable
   test('a bound session reads live, archived, or unavailable as its record changes', async () => {
     const { planId } = await bench.draftInReview()
     await send({ type: 'team-plan-workspace-open', teamPath: world.repo, planId })

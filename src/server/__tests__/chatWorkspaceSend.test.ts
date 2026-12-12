@@ -63,6 +63,7 @@ describe('chatWorkspaceSend', () => {
     expect((prompt as { client_composed?: unknown }).client_composed).toBeUndefined()
   })
 
+  // @covers: plan-workspace › Workspace messages explicitly carry plan context › Cross-repository reference
   test('I1 a refused record opens no turn, emits no event, and enqueues nothing', async () => {
     const refusals: WorkspaceContextOutcome[] = [
       { ok: false, reason: 'conflict', message: 'Message x already carries a different context; the first record stands.' },
@@ -192,6 +193,7 @@ describe('chatWorkspaceSend', () => {
     expect(recorded.map(row => row.messageUuid)).toEqual(uuids)
   })
 
+  // @covers: plan-workspace › Workspace messages explicitly carry plan context › Shared Lead receives plan-specific messages
   test('I2 two messages in one active turn keep their own distinct contexts', async () => {
     const recorded: Array<{ sessionId: string; messageUuid: string; turnId: string; context: WorkspaceMessageContext }> = []
     const harness = createHarness({

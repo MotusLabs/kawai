@@ -11,6 +11,7 @@ const content = (changes: Array<{ change: string; dependsOn?: string[] }>) =>
   })
 
 describe('wbsLayout', () => {
+  // @covers: plan-workspace › Plans have a dependency-oriented workspace › Parallel branches converge
   test('parallel A and B join at C: both roots at depth 0, C one deeper with both edges', () => {
     const layout = wbsLayout(content([
       { change: 'a' }, { change: 'b' }, { change: 'c', dependsOn: ['a', 'b'] },

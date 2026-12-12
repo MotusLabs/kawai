@@ -62,6 +62,7 @@ test('a stale reading reads unknown at the same wall clock', () => {
   expect(view.detail()).toContain('measured')
 })
 
+// @covers: plan-workspace › Agent health is compact and explainable › Stale measurements
 test('a quota whose reset passed reads unknown; limited reads red; account source is excluded', () => {
   const resetPassed = dot(reading({ quota: { status: 'ok', used: 0.4, resetsAt: '2026-10-22T00:00:00.000Z', measuredAt: fresh, source: 'profile' } }))
   expect(resetPassed.level()).toBe('unknown')

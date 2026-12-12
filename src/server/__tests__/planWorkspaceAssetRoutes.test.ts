@@ -61,6 +61,7 @@ describe('GET /api/plan-workspace/asset', () => {
     expect(JSON.parse(body)).toEqual({ error: 'escape' })
   })
 
+  // @covers: plan-workspace › Document reading respects repository boundaries › Reference escapes the worktree
   test('refuses a symlink escape through the route', async () => {
     const response = await routes.request(assetUrl({ teamPath: root, worktree: root, path: 'leak/secret.md' }))
     expect(response.status).toBe(400)
