@@ -7,10 +7,12 @@
 // trigger for history), refuses a base that already carries a suffix, skips a
 // tag that already exists, and runs its tag job on ubuntu-latest. release.yml
 // must keep accepting the produced tag on push. Reads both workflow files as
-// YAML; spawns nothing.
+// YAML; runs the existing-tag block with bash through Bun.spawn against a
+// stub `git` and a temp $GITHUB_OUTPUT file.
 // @reads: .github/workflows/create-release-tag.yml, .github/workflows/release.yml
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 const repoRoot = path.resolve(import.meta.dir, '../..')
@@ -54,9 +56,9 @@ function releaseTagFilters(): string[] {
   return tags
 }
 
-// Whether a produced tag would fire release.yml: each filter is a glob where
-// '*' matches any run of characters.
-function matchesReleaseTagFilter(tag: string): boolean {
+// Whether a tag matches a release.yml push tag filter: each filter is a glob
+// where '*' matches any run of characters.
+function tagFilterMatches(tag: string): boolean {
   return releaseTagFilters().some((pattern) => {
     const regex = pattern
       .split('*')
@@ -64,6 +66,20 @@ function matchesReleaseTagFilter(tag: string): boolean {
       .join('.*')
     return new RegExp(`^${regex}$`).test(tag)
   })
+}
+
+// Invariant: release.yml fires on every tag shape the workflow produces,
+// v<MAJOR.MINOR.PATCH>-<count>. Its push trigger must keep the literal 'v*'
+// filter and add no tags-ignore, and the filter must match every produced
+// shape while rejecting the unprefixed one.
+function assertReleaseAcceptsProducedTags(): void {
+  const push = (releaseDoc.on as { push?: Record<string, unknown> } | undefined)?.push
+  expect(push?.tags).toContain('v*')
+  expect(push?.['tags-ignore'], 'on.push.tags-ignore').toBeUndefined()
+  for (const tag of ['v1.0.0-1', 'v1.0.0-4204', 'v2.10.3-99999']) {
+    expect(tagFilterMatches(tag), tag).toBe(true)
+  }
+  expect(tagFilterMatches('1.0.0-4204')).toBe(false)
 }
 
 describe('release-tag workflow trigger', () => {
@@ -95,11 +111,8 @@ describe('release-tag workflow trigger', () => {
     const tag = stepNamed('Create and push tag')
     expect(tag.run as string).toContain('git tag -a "$TAG_NAME"')
     expect(tag.run as string).toContain('git push origin "$TAG_NAME"')
-    // The pushed tag (v<base>-<build>, e.g. the shipped v1.0.0-4204) is what
-    // release.yml fires on: its push tag filter must accept that shape, and
-    // only that v-prefixed shape.
-    expect(matchesReleaseTagFilter('v1.0.0-4204')).toBe(true)
-    expect(matchesReleaseTagFilter('1.0.0-4204')).toBe(false)
+    // The pushed tag (v<base>-<build>) is what release.yml fires on.
+    assertReleaseAcceptsProducedTags()
   })
 
   // @covers: github-workflows › Every push to master cuts a commit-numbered release tag › One push lands several commits
@@ -130,9 +143,8 @@ describe('release-tag workflow build number', () => {
     expect(stepNamed('Create and push tag').if).toBe(TAG_CONDITION)
     expect(workflowText).not.toContain('git diff')
     // Without a version bump the push still receives its tag and still fires
-    // release.yml (its full four-platform release): the filter must accept the
-    // produced shape.
-    expect(matchesReleaseTagFilter('v1.0.0-4204')).toBe(true)
+    // release.yml (its full four-platform release).
+    assertReleaseAcceptsProducedTags()
   })
 
   // @covers: github-workflows › Every push to master cuts a commit-numbered release tag › Base version already carries a suffix
@@ -145,20 +157,44 @@ describe('release-tag workflow build number', () => {
   })
 
   // @covers: github-workflows › Every push to master cuts a commit-numbered release tag › Workflow re-run does not duplicate a tag
-  test('a re-run skips tag creation when the tag already exists, and the tag step only runs then', () => {
+  test('a re-run skips tag creation when the tag already exists, and the tag step only runs then', async () => {
     const script = stepNamed('Resolve version and tag').run as string
-    expect(script).toContain('if git rev-parse "$TAG_NAME"')
-    // Bind each output to its branch: the tag-exists branch writes false, the
-    // tag-missing branch writes true. Swapping them would make new releases
-    // skip tagging and re-runs try to recreate the tag.
-    const branches = script.match(
-      /if git rev-parse "\$TAG_NAME"[\s\S]*?then\s*(?<exists>[\s\S]*?)\n\s*else\s*(?<absent>[\s\S]*?)\n\s*fi/,
-    )
-    if (!branches?.groups) throw new Error('existing-tag check not found in the version script')
-    expect(branches.groups.exists).toContain('should_tag=false')
-    expect(branches.groups.exists).not.toContain('should_tag=true')
-    expect(branches.groups.absent).toContain('should_tag=true')
-    expect(branches.groups.absent).not.toContain('should_tag=false')
+    // Invariant: for each tag state, running the existing-tag block writes
+    // exactly one should_tag line, with the right value, to the file named by
+    // $GITHUB_OUTPUT. Output on stdout does not count, so the oracle reads the
+    // file, not the streams.
+    const block = script.match(/if git rev-parse "\$TAG_NAME"[\s\S]*?\n\s*fi/)
+    if (!block) throw new Error('existing-tag check not found in the version script')
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-tag-block-'))
+    try {
+      const stubDir = path.join(dir, 'bin')
+      fs.mkdirSync(stubDir)
+      const stub = path.join(stubDir, 'git')
+      fs.writeFileSync(stub, '#!/usr/bin/env bash\nexit "$GIT_STUB_EXIT"\n')
+      fs.chmodSync(stub, 0o755)
+      const runBlock = async (tagExists: boolean): Promise<string[]> => {
+        const outputFile = path.join(dir, tagExists ? 'output-exists.txt' : 'output-missing.txt')
+        const proc = Bun.spawn({
+          cmd: ['/bin/bash', '-c', block[0]],
+          env: {
+            PATH: `${stubDir}:${process.env.PATH ?? ''}`,
+            TAG_NAME: 'v1.0.0-4204',
+            GITHUB_OUTPUT: outputFile,
+            GIT_STUB_EXIT: tagExists ? '0' : '1',
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+        await new Response(proc.stdout).text()
+        await new Response(proc.stderr).text()
+        expect(await proc.exited, 'existing-tag block exit').toBe(0)
+        return fs.readFileSync(outputFile, 'utf8').split('\n').filter((line) => line !== '')
+      }
+      expect(await runBlock(true)).toEqual(['should_tag=false'])
+      expect(await runBlock(false)).toEqual(['should_tag=true'])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
     expect(stepNamed('Create and push tag').if).toBe(TAG_CONDITION)
   })
 })
