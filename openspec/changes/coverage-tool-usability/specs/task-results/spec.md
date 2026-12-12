@@ -16,7 +16,7 @@ The `coverage` input of `task_submit_result` and `task_submit_coverage` SHALL be
 - **THEN** it contains one literal clause whose `tests` entry is a valid citation, such as `` `src/a.test.ts` › `rejects a stale base` ``
 
 ### Requirement: Coverage refusals are actionable
-A refused coverage map SHALL list every violation (up to 20, then the count of the rest), naming each 1-based clause index and field at fault. Refusals SHALL call the list `tests`, name unknown clause fields on submission (while stored maps with extra keys SHALL remain readable), and end with one literal valid clause. A refused `task_submit_result` SHALL state that no result was recorded and that it may be retried fixed or without `coverage`.
+A refused coverage map SHALL list every violation (up to 20, then the rest count), naming each 1-based clause index and field. Refusals SHALL call the list `tests`, name unknown clause fields on submission (stored maps with extra keys SHALL stay readable), and end with one valid clause (JSON-encoded inside the Claude MCP issue envelope; literal on Codex). A refused `task_submit_result` SHALL state no result was recorded and that it may be retried fixed or without `coverage`.
 
 #### Scenario: Unknown field named
 - **WHEN** an agent submits a clause `{ clause: "x", citations: ["`a.ts` › `t`"] }`

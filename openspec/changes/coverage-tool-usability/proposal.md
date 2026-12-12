@@ -20,7 +20,7 @@ The fix belongs in the tool surface, where it helps every agent, model, and prov
   - names every malformed clause by its 1-based index and the field at fault (up to a cap);
   - calls the list `tests`, never "citations";
   - names an unknown field such as `citations` on submission and says the cited tests go in `tests`;
-  - ends with one literal valid clause.
+  - ends with one valid clause example (JSON-encoded inside the Claude MCP issue envelope; literal on Codex and CLI).
 - **Refusals say what happened.** A refused `task_submit_result` states that no result was recorded, and that the call can be retried with the map fixed or without `coverage`. A refused `task_submit_coverage` states that no map was recorded.
 - **Stored maps stay readable.** Unknown-field refusal applies at submission boundaries (`task_submit_result`, `task_submit_coverage`, `scripts/verify-result.ts`). Stored coverage maps read through `parseCoverage` (`src/server/team/taskResultStore.ts`) tolerate and strip extra clause keys from earlier builds instead of turning into `null`.
 - **The tool descriptions carry the shape, an example, and the fallback.** Both tool descriptions state the clause shape, the grammar (including the `›` character, U+203A), and a one-clause example. `task_submit_result`'s description also notes that nothing is recorded until the call succeeds and that after repeated refusals an agent can submit without `coverage` and say so in its report.
@@ -46,7 +46,7 @@ Unchanged: the citation grammar, the limits (200 clauses, 500 characters, 10 cit
 - `src/server/team/taskTools.ts`: a precise coverage schema and new descriptions for `task_submit_result` and `task_submit_coverage`.
 - `src/server/team/TaskResultService.ts`: refusal wording, including the "nothing recorded" statement.
 - `src/server/team/taskResultStore.ts`: `parseCoverage` reads stored maps with unknown clause keys allowed and stripped so historical rows remain readable.
-- Both runtimes: the Claude SDK MCP layer (`packages/agent-runtime/src/claude/integrations.ts` via `src/server/chat/provider/claudeRuntimeLaunch.ts`, and `createMailboxServer` in `src/server/team/mailboxTools.ts`) and Codex dynamic-tool dispatch (`packages/agent-runtime/src/codex/tools.ts` and `packages/agent-runtime/src/tools/toolSet.ts` via `src/server/chat/provider/codexRuntimeSupport.ts`) already validate against each tool's zod schema from `teamToolTable`. They now refuse malformed maps before the handler runs, with the same messages.
+- Both runtimes: the Claude SDK MCP layer (`packages/agent-runtime/src/claude/integrations.ts` via `src/server/chat/provider/claudeRuntimeLaunch.ts`, and `createMailboxServer` in `src/server/team/mailboxTools.ts`) and Codex dynamic-tool dispatch (`packages/agent-runtime/src/codex/tools.ts` and `packages/agent-runtime/src/tools/toolSet.ts` via `src/server/chat/provider/codexRuntimeSupport.ts`) already validate against each tool's zod schema from `teamToolTable`. They now refuse malformed maps before the handler runs, with the same violation messages (JSON-encoded inside Claude's MCP issue envelope, literal on Codex).
 - Tests:
   - existing tests updated for the new refusal wording: `src/shared/__tests__/coverageMaps.test.ts`, `src/server/__tests__/taskResultCoverage.test.ts`, and `src/server/__tests__/taskResultCoverageSeal.test.ts`;
   - new test file `src/server/__tests__/coverageRefusals.test.ts` covering the refusal table, property P1, stored-map read compatibility, and the production Claude MCP server and Codex dynamic-tool namespace.
