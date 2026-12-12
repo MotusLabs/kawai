@@ -106,12 +106,25 @@ export function parseCitation(citation: string): CoverageCitation | null {
   return { path, title }
 }
 
+const LINE_SEPARATOR = String.fromCharCode(0x2028)
+const PARAGRAPH_SEPARATOR = String.fromCharCode(0x2029)
+
+function escapeLineSeparators(text: string): string {
+  return text.replace(/\r/g, '\\r').replace(/\n/g, '\\n').replaceAll(LINE_SEPARATOR, '\\u2028').replaceAll(PARAGRAPH_SEPARATOR, '\\u2029')
+}
+
+function formatQuotedField(key: string): string {
+  return escapeLineSeparators(JSON.stringify(key))
+}
+
 function formatCitationValue(value: unknown): string {
   try {
-    return JSON.stringify(value ?? null) ?? String(value)
+    const serialized = JSON.stringify(value ?? null)
+    if (serialized !== undefined) return escapeLineSeparators(serialized)
   } catch {
-    return String(value)
+    // Fall through to escaped String() for circular or non-JSON values.
   }
+  return escapeLineSeparators(String(value))
 }
 
 /**
@@ -188,18 +201,22 @@ export function coverageMapViolations(input: unknown, options?: CoverageViolatio
       for (const key of Object.keys(candidate)) {
         if (KNOWN_CLAUSE_KEYS.has(key)) continue
         const hint = TESTS_ALIAS_KEYS.has(key) ? '; the cited tests go in "tests"' : ''
-        violations.push({ clause, field: null, message: `has unknown field "${key}"${hint}` })
+        violations.push({ clause, field: null, message: `has unknown field ${formatQuotedField(key)}${hint}` })
       }
     }
   }
   return violations
 }
 
-/** Render one violation line (D2). */
+/** Render one violation line (D2), keeping every violation strictly single-line. */
 export function formatCoverageViolation(violation: CoverageViolation): string {
-  if (violation.clause === null) return violation.message
-  if (violation.field === null) return `coverage clause ${violation.clause}: ${violation.message}`
-  return `coverage clause ${violation.clause} ${violation.field}: ${violation.message}`
+  const raw =
+    violation.clause === null
+      ? violation.message
+      : violation.field === null
+        ? `coverage clause ${violation.clause}: ${violation.message}`
+        : `coverage clause ${violation.clause} ${violation.field}: ${violation.message}`
+  return escapeLineSeparators(raw)
 }
 
 /**

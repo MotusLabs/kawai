@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { COVERAGE_EXAMPLE_CLAUSE } from '../../shared/coverageMaps'
 import { cleanGitEnv } from '../git/gitCommand'
 import { initDatabase, type ChatSessionRecord, type SessionDatabase } from '../db'
 import { AssignmentStore } from '../team/assignmentStore'
@@ -98,6 +99,8 @@ test('task_submit_result passes the caller\'s coverage through the tool handler 
   const task = await tasks.create(agent('lead'), { title: 'Coverage', direction: 'map it' })
   const handlers = taskHandlers(tasks, 'lead', results)
   const submit = handlers.task_submit_result!
+  const nonempty = await submit({ task_id: task.id, summary: 's', commit: 'abc', coverage: [COVERAGE_EXAMPLE_CLAUSE] })
+  expect(tasks.store.results.get(nonempty.id)!.coverage).toEqual([COVERAGE_EXAMPLE_CLAUSE])
   await expect(submit({ task_id: task.id, summary: 's', commit: 'abc', coverage: [] }))
     .resolves.toBeDefined()
   await expect(submit({ task_id: task.id, summary: 's', commit: 'abc', coverage: { clause: 'x' } }))
