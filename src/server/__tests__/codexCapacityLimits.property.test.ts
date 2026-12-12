@@ -28,7 +28,7 @@ function mulberry32(seed: number): () => number {
 
 let s: CapacityManager
 beforeAll(async () => {
-  s = await capacityManager()
+  s = await capacityManager({ database: 'memory' })
 })
 afterAll(async () => {
   await s.cleanup()
@@ -112,6 +112,14 @@ async function chain(random: () => number): Promise<void> {
   // The next chain's clock starts past any window this one fixed.
   s.clock.advance(700_000)
 }
+
+test('F1: P4 capacity fixture runs on a migrated in-memory SQLite database', () => {
+  const databases = s.db.db.prepare('PRAGMA database_list').all() as Array<{ name: string; file: string }>
+  const main = databases.find((entry) => entry.name === 'main')
+  expect(main?.file).toBe('')
+  const version = s.db.db.prepare('PRAGMA user_version').get() as { user_version: number }
+  expect(version.user_version).toBeGreaterThan(0)
+})
 
 // @covers: profile-limit-handling › Codex model capacity does not cool a shared login › Sibling profile remains eligible
 // @covers: profile-limit-handling › Codex model capacity does not cool a shared login › Exhausted quota snapshot alongside capacity
