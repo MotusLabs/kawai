@@ -60,6 +60,7 @@ test('a stale reading reads unknown at the same wall clock', () => {
   const view = dot(reading({ context: { used: 0.5, measuredAt: '2026-10-23T09:00:00.000Z' } }))
   expect(view.level()).toBe('unknown')
   expect(view.detail()).toContain(`measured ${new Date('2026-10-23T09:00:00.000Z').toLocaleString()}`)
+  expect(view.label()).toContain('context unknown (50%)')
   const withLimited = dot(reading({
     context: { used: 0.5, measuredAt: '2026-10-23T09:00:00.000Z' },
     quota: { status: 'limited', used: 1, resetsAt: null, measuredAt: fresh, source: 'provider' },
