@@ -188,4 +188,3 @@ No database schema migration. Earlier builds accepted and stored clause objects 
 - X1: Changing the citation grammar (such as accepting ASCII `>` or `::`), `COVERAGE_LIMITS`, check resolution, blind-first seal, wire protocol, database schema, or client UI.
 - X2: Editing user-level `~/.kawai/groups/` role files (moved out of the repository in commit `55adb121`) or expanding the minimal starter templates in `config/groups/`.
 - X3: Modifying `packages/agent-runtime/` or unwrapping the pinned Claude SDK MCP validation envelope (Claude refusals stay inside the SDK's JSON-serialized `MCP error -32602: Input validation error:` envelope rather than duplicating handler-side validation; if CS1 or CS2 shows `.meta()` rendering fails on a runtime, treat it as a blocker pending a design decision rather than widening scope or weakening aggregate refusals).
-
