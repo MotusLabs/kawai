@@ -37,21 +37,25 @@ other three have landed elsewhere:
 
 - **Switching back sends only what changed (D2).** A client that still
   holds a chat's transcript from this page load names its newest and oldest
-  held events, the opaque history generation the server issued with them,
-  and whether the user had loaded earlier history. The server answers with
-  only the newer events plus the window's new start while that generation
-  still matches its memo and the held range verifies, and the client
-  appends them and trims what fell out of the recomputed window. A replaced,
-  released or replayed memo (server restart, Codex retry, release) issues a
-  new generation, so a held transcript whose proof is missing, stale or
-  unverifiable falls back to a full snapshot. The ordinary reconnect of a
-  shown chat keeps today's `historyFrom` behaviour, and reopening still
-  slides the window.
+  held events and the opaque history generation the server issued with
+  them, beside the `historyFrom` it already sends when the user had loaded
+  earlier history. The server answers with only the newer events plus the
+  window's new start while that generation still matches its memo and the
+  new window starts within the held range, and the client appends them and
+  trims what fell out of the recomputed window. Anything else is today's
+  full snapshot: a replaced, released or replayed memo (server restart,
+  Codex retry, release) issues a new generation, so a held transcript whose
+  proof is missing, stale or unverifiable falls back. Because expansion
+  still travels as `historyFrom`, an older server keeps the loaded history
+  too. The ordinary reconnect of a shown chat is unchanged, and reopening
+  still slides the window.
 - **Eligible archived chats release their loaded history (D4).** An archived
   chat that no client has subscribed to for 10 minutes drops its history
   memo when exact replay is safe: no driver, no load in flight, no live
-  events and no retryable Codex mark. A memo that fails this check is kept
-  whole. The next open replays the transcript again.
+  events, no retryable Codex mark, and a verification replay of the source
+  that reproduces the memo exactly at that moment. A memo that fails any of
+  these is kept whole, so the only readable copy is never discarded. The
+  next open replays the transcript again.
 
 ## Capabilities
 
