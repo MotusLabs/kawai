@@ -23,7 +23,7 @@ import { capacityAppServer, FakeCapacityClock, type AppServer } from '../../../.
 import { ChatSessionManager } from '../../chat/ChatSessionManager'
 import { resetCodexExecutableCache } from '../../chat/codex/codexExecutable'
 import { providerOf } from '../../chat/profileCatalog'
-import type { SessionDatabase } from '../../db'
+import { initDatabase, type SessionDatabase } from '../../db'
 import { SessionRegistry } from '../../SessionRegistry'
 import { FAKE_CODEX, until } from '../codexDriverHarness'
 import { freshTestDatabase } from './testDatabase'
@@ -68,8 +68,13 @@ export interface CapacityManager {
   cleanup(): Promise<void>
 }
 
+export interface CapacityManagerOptions {
+  /** Storage backing for the fixture's SQLite database; defaults to `'file'`. */
+  database?: 'file' | 'memory'
+}
+
 /** A started Codex chat on profile `codex` in a plain-directory team. */
-export async function capacityManager(): Promise<CapacityManager> {
+export async function capacityManager(options: CapacityManagerOptions = {}): Promise<CapacityManager> {
   const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]))
   const tempDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-codex-capacity-')))
   const project = path.join(tempDir, 'project')
@@ -95,7 +100,9 @@ export async function capacityManager(): Promise<CapacityManager> {
   const clock = new FakeCapacityClock()
   const server = capacityAppServer(clock, { id: CAPACITY_THREAD, path: rollout, model: 'gpt-test' })
   active = { server, clock, options: [] }
-  const db = freshTestDatabase(path.join(tempDir, 'test.db'))
+  const db = options.database === 'memory'
+    ? initDatabase({ path: ':memory:' })
+    : freshTestDatabase(path.join(tempDir, 'test.db'))
   const events: ChatEvent[] = []
   const activities: Array<ChatActivity | null> = []
   const manager = new ChatSessionManager({
