@@ -9,7 +9,7 @@ import { workspaceContextBlock, type WorkspaceMessageContext } from '../../../sh
 import type { BackgroundTaskRecord } from '../chatBackgroundTasks'
 import type { ChatSessionDriverOptions } from './claudeDriverTypes'
 import type { ChatDriverCallbacks } from './driver'
-import { chatLimitSignal, chatNotification, chatUsageReport, pushRecoveryProvider, type ChatEventDraft } from './runtimeEvents'
+import { chatLimitSignal, chatNotification, chatUsageReport, claudeQuotaEvidence, type ChatEventDraft } from './runtimeEvents'
 
 /** A live package task as the client sees it: never its output file. */
 export function taskView(task: BackgroundTask): ChatBackgroundTask {
@@ -125,8 +125,9 @@ export function forwardedCallbacks(options: ChatDriverCallbacks, hosted: (label:
     onCompactionObservation: (o) =>
       hosted('onCompaction', () => options.onCompaction?.({ trigger: o.trigger, startedAt: o.startedAt, endedAt: o.endedAt, preTokens: o.preTokens, postTokens: o.postTokens, durationSeconds: o.durationSeconds, outcome: o.outcome }, o.sourceId ?? undefined)),
     onQuotaReport: (report) => hosted('onQuotaReport', () => {
-      if (report.source === 'push') return options.onRateLimit?.(chatUsageReport(report, 'push'), pushRecoveryProvider(report, hostLoginProviderId))
-      return options.onUsageReport?.(chatUsageReport(report, 'report'))
+      const evidence = claudeQuotaEvidence(report, hostLoginProviderId)
+      if (report.source === 'push') return options.onRateLimit?.(chatUsageReport(report, 'push'), evidence)
+      return options.onUsageReport?.(chatUsageReport(report, 'report'), evidence)
     }),
     onQuotaNoData: () => hosted('onUsageNoData', () => options.onUsageNoData?.()),
     onLimitEvent: (event) => {

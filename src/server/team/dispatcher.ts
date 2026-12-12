@@ -60,6 +60,8 @@ export interface MailRecipient {
   profileId?: string
   /** Direct mail waits for provider recovery; custom group rules may override cooling. */
   cooldownUntil?: string | null
+  cooldownTimeWindow?: true
+  cooldownRecheckAt?: number
   /** The provider whose cooldown decided that end (providers-and-workers D15), when it did. */
   cooldownProvider?: string | null
   /** That end is a credit limit's (openrouter-provider D8): out of credit, ending by then at the latest. */
@@ -100,6 +102,8 @@ export interface RouteView {
    * (fix-round-session-affinity D3: the preferred session after a rule's await).
    */
   memberNow?: (sessionId: string, now: number) => MemberExclusion[] | null
+  /** Reports an explicit rule pick, which can override group cooling. */
+  rulePicked?: () => void
 }
 
 /** `byRule`: a configured rule chose it on this attempt; its claim journals a spent preference as `rule` (fix-round-session-affinity D4). */
@@ -463,12 +467,14 @@ export class MailDispatcher {
     const router = this.options.router ?? longestIdle
     for (let attempt = 0; attempt <= 2; attempt++) {
       if (this.store.get(message.id)?.state !== 'queued') return
+      let rulePicked = false
       const result = await router.route(message, {
         eligible: this.eligibleFor(message), attempt, exclusions: this.exclusionsFor(message), ...this.ownerView(message),
         memberNow: (sessionId, now) => {
           const recipient = this.current(sessionId)
           return recipient ? memberExclusions(recipient, message, { targetWorktree: this.targetOf(message), now, startupFailed: this.failedThisPass.has(sessionId) }) : null
         },
+        rulePicked: () => { rulePicked = true },
       })
       if (result.kind === 'hold') {
         this.holds.set(message.id, result.retryAt)
@@ -484,7 +490,7 @@ export class MailDispatcher {
       if (result.kind === 'spawned') {
         const { assignment } = result
         const recipient = this.current(assignment.sessionId)
-        if (recipient) await this.push(assignment.message, recipient, false, true, result.byRule === true)
+        if (recipient) await this.push(assignment.message, recipient, false, true, rulePicked || result.byRule === true)
         // Not delivered as the first turn (the member was not ready or went
         // away): back to the queue, where the member can still pick it up.
         if (this.store.get(assignment.message.id)?.state === 'spawning') this.store.requeue(assignment.message.id)
@@ -492,7 +498,7 @@ export class MailDispatcher {
       }
       const recipient = this.current(result.sessionId)
       // A stale pick (busy, gone, parked, moved) is routed again.
-      if (recipient && await this.push(message, recipient, false, false, result.byRule === true)) return
+      if (recipient && await this.push(message, recipient, false, false, rulePicked || result.byRule === true)) return
     }
   }
 
@@ -502,10 +508,8 @@ export class MailDispatcher {
       await this.options.prepare(recipient.sessionId)
       if (this.closed) return true
       const eligible = () => {
-        // Rebuilt unchanged on the cause reporter (D2): this predicate rejects
-        // its own subset — busy unless interrupting, cooling only for direct
-        // mail, parked only for unreserved group mail — never startup failures
-        // or idle order, which belong to `eligibleFor`.
+        // A built-in group pick can have gone stale while preparing the agent.
+        // Rule picks retain their ability to override group cooling.
         const current = this.current(recipient.sessionId)
         if (!current || current.teamId !== message.teamId) return false
         const causes = memberExclusions(current, message, { targetWorktree: this.targetOf(message), now: this.now(), startupFailed: false })
@@ -514,7 +518,7 @@ export class MailDispatcher {
         // Busy only from held input still takes urgent direct mail (D5).
         if (!interrupt && has('busy') && !urgentDirectDeliverable(current, message, this.now())) return false
         if (message.excludedProfile && has('excluded-profile')) return false
-        if (message.toKind === 'session' && has('profile-cooling')) return false
+        if ((message.toKind === 'session' || (!byRule && current.cooldownTimeWindow)) && has('profile-cooling')) return false
         if (message.toKind === 'group' && (current.groupId !== message.toId || (!reserved && has('parked')))) return false
         return true
       }
@@ -532,6 +536,11 @@ export class MailDispatcher {
       }
       const task = this.options.taskContext?.(message.taskId)
       const envelope = messageEnvelope(message, message.attachThread ? this.store.thread(message.threadId) : undefined, task)
+      const beforePush = this.current(recipient.sessionId)
+      if (!byRule && beforePush?.cooldownTimeWindow && this.cooling(beforePush)) {
+        this.store.requeue(message.id)
+        return false
+      }
       // The awaited interrupt can also let a turn end or the driver die, which
       // settles the recipient and requeues this claim. A refused markPushed
       // means exactly that: the row is queued again, so delivering here would
@@ -574,7 +583,7 @@ export class MailDispatcher {
     this.timer = null
     if (this.closed) return
     const due = this.store.nextDueAt()
-    const cooldowns = this.options.recipients().map(row => Date.parse(row.cooldownUntil ?? ''))
+    const cooldowns = this.options.recipients().map(row => row.cooldownRecheckAt ?? Date.parse(row.cooldownUntil ?? ''))
       .filter(at => Number.isFinite(at) && at > this.now())
     const times = [due ? Date.parse(due) : null, ...cooldowns, ...this.holds.values(), this.options.wakeAt?.() ?? null]
       .filter((at): at is number => at !== null)

@@ -697,7 +697,8 @@ test('a fresh database opened by this build has the same shape plus each migrati
   const messages = expected.tables.team_messages!
   // Migration 18's: the sender's worker choice (dispatch-worker-choice D1);
   // migration 27's: the affinity task (group-mail-task-affinity D1).
-  const withProfiles = { ...messages, columns: [...messages.columns, optional('allowed_profiles'), optional('worker_choice'), optional('affinity_task'), optional('preferred_session')] }
+  const withProfiles = { ...messages, columns: [...messages.columns, optional('allowed_profiles'), optional('worker_choice'), optional('affinity_task'), optional('preferred_session'), optional('cooldown_event_id')],
+    indexes: [...messages.indexes, { name: 'team_messages_cooldown_wait', unique: 0, columns: ['cooldown_event_id'] }].sort((a, b) => a.name.localeCompare(b.name)) }
   // Migration 27's: the task owner (group-mail-task-affinity D7), after the plan link.
   const tasks = expected.tables.team_tasks!
   const withOwner = { ...tasks, columns: [...tasks.columns, optional('owner_session')] }

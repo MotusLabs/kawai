@@ -27,8 +27,7 @@ export { readToolMeasurementStatus } from './toolMeasurementStatus'
 import type { ToolMeasurementStatus } from '../../shared/processMetrics'
 import { loadToolMetricInputs, type ToolMetricInputs } from './toolMetricInputs'
 import type { Database } from 'bun:sqlite'
-import type { LimitEvent } from '../../shared/routing'
-import { LIMIT_EVENT_READ_WINDOW_MS } from '../team/routing/limitEvents'
+import { LIMIT_EVENT_READ_WINDOW_MS, type CooldownEvent } from '../team/routing/limitEvents'
 import { mapStart, type AgentStartRow } from './provenanceRecorder'
 import { mapTurnUsage, TURN_USAGE_RETENTION_MS, type TurnUsageRow } from '../chat/chatTurnUsageStore'
 import { acceptanceMechanism, LANDING_OF_RESULT } from './observations/reconcile'
@@ -135,7 +134,7 @@ export interface MetricsInputs {
   starts: AgentStartRow[]
   manifests: Map<string, Record<string, string>>
   /** Per profile, `(at, rowid)` order, from `loadFrom − 24 h`. */
-  limitEvents: Map<string, LimitEvent[]>
+  limitEvents: Map<string, CooldownEvent[]>
   /** Each loaded profile's provider (providers-and-workers D8); identity when unresolved. */
   providerIds: Map<string, string>
   /** A session's profile when no start names it (chat_sessions). */
@@ -202,11 +201,13 @@ const mapMessage = (row: Record<string, unknown>): MetricMessage => ({
 const mapEvent = (row: Record<string, unknown>): MetricMessageEvent => ({
   messageId: String(row.message_id), kind: String(row.kind), at: String(row.created_at), prevClaimedBy: text(row.prev_claimed_by),
 })
-const mapLimit = (row: Record<string, unknown>): LimitEvent => ({
+const mapLimit = (row: Record<string, unknown>): CooldownEvent => ({
   id: String(row.id), profileId: String(row.profile_id), sessionId: String(row.session_id), groupId: text(row.group_id),
   at: String(row.at), kind: String(row.kind), final: Number(row.final) === 1, status: row.status === null ? null : Number(row.status),
   message: text(row.message), resetsAt: text(row.resets_at),
   providerId: text(row.provider_id), window: text(row.limit_window),
+  recordingOrder: Number(row.recording_order),
+  ...(typeof row.recovered_at_ms === 'number' ? { recoveredAt: row.recovered_at_ms } : {}),
 })
 
 /** Park-episode event kinds: `parked` opens one, the rest close it. */
@@ -306,9 +307,9 @@ export function loadMetricsInputs(db: Database, teamId: string, loadFrom: number
     const profiles = new Set(byIds(db, p => `SELECT DISTINCT profile_id FROM profile_limit_events WHERE session_id IN (${p})`, teamSessions,
       row => String(row.profile_id)))
     const limitFrom = iso(loadFrom - LIMIT_EVENT_READ_WINDOW_MS)
-    const limitEvents = new Map<string, LimitEvent[]>()
+    const limitEvents = new Map<string, CooldownEvent[]>()
     for (const profile of profiles) {
-      limitEvents.set(profile, (db.prepare('SELECT * FROM profile_limit_events WHERE profile_id = ? AND at >= ? AND at < ? ORDER BY at, rowid')
+      limitEvents.set(profile, (db.prepare('SELECT *, rowid AS recording_order FROM profile_limit_events WHERE profile_id = ? AND at >= ? AND at < ? ORDER BY at, rowid')
         .all(profile, limitFrom, to) as Record<string, unknown>[]).map(mapLimit))
     }
 

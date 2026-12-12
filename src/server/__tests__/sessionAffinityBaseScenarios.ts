@@ -5,7 +5,7 @@
 // its own run with it. Each scenario's written rows are normalized here
 // without dropping a link: every id keeps one token by its first appearance,
 // clocks read `<time>`, the bench's temporary root reads `<root>`, the
-// preference column (absent at base) is left out, and each written attempt's
+// preference column and null cooldown anchors (absent at base) are left out. Each written attempt's
 // manifest hash, which covers fixture ids, is checked against the production
 // hasher over its own raw manifest before every digest takes a token by its
 // first appearance (so an instruction keeps naming its attempt's hash).
@@ -16,11 +16,15 @@ import { hashManifest } from '../plans/execution/manifestHash'
 import type { ApplyBench } from './applyBench'
 import type { PauseResolveBench } from './pauseResolveBench'
 
-/** Every row of every table, the preference column left out (the base has none). */
+/** Every row of every table projected onto the archived fixture's columns. */
 function snapshot(db: Database): Map<string, string[]> {
   const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>).map(row => row.name)
   return new Map(tables.map(table => [table, (db.prepare(`SELECT * FROM "${table}"`).all() as Array<Record<string, unknown>>)
-    .map(row => { const { preferred_session: _absentAtBase, ...rest } = row; return JSON.stringify(rest) })]))
+    .map(row => {
+      const { preferred_session: _absentAtBase, ...rest } = row
+      if (table === 'team_messages' && rest.cooldown_event_id === null) delete rest.cooldown_event_id
+      return JSON.stringify(rest)
+    })]))
 }
 
 /** The rows the command wrote (and the earlier versions of rows it changed, under `<table> (removed)`), normalized. */

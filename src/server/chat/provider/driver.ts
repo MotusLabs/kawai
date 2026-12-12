@@ -25,6 +25,7 @@ import type { ChatLimitSignal } from '../limitSignals'
 import type { Measurement } from '../../../shared/processObservations'
 import type { WorkspaceMessageContext } from '../../../shared/planWorkspace'
 import type { TrustedChatImage } from '../images/ChatImageStore'
+import type { ReceiptProof } from '../../team/routing/cooldownReceipt'
 
 /**
  * A contextual submit's outcome (plan-workspace §4): a refusal names why
@@ -39,6 +40,11 @@ export type { ChatRuntime } from '../../../shared/chat'
 /** Reasoning effort a driver launches with: a named level or a raw number. */
 export type ChatEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | number
 
+export interface ClaudeQuotaEvidence {
+  providerId: string
+  proof: ReceiptProof
+}
+
 /** What one spawn launched with, for agent-start provenance. */
 export interface ChatSpawnInfo {
   cwd: string
@@ -49,6 +55,8 @@ export interface ChatSpawnInfo {
   model: string | null
   /** The launch environment (the server's own when the profile sets none). */
   env: Record<string, string | undefined>
+  /** The catalog provider resolved by the Claude launch itself. */
+  providerId?: string
   resumed: boolean
 }
 
@@ -104,12 +112,12 @@ export interface ChatDriverCallbacks {
    */
   onModel?: (model: string) => void
   /** Pushed plan usage, with a provider id only for a verified recovery source. */
-  onRateLimit?: (report: ChatUsageReport, recoveryProviderId?: string) => void
+  onRateLimit?: (report: ChatUsageReport, recovery?: ClaudeQuotaEvidence) => void
   /**
    * Plan usage: a structured usage report from the agent (the structured
    * twin of /usage). Not called when the report carries no limits at all.
    */
-  onUsageReport?: (report: ChatUsageReport) => void
+  onUsageReport?: (report: ChatUsageReport, recovery?: ClaudeQuotaEvidence) => void
   /** A usage pull that yielded no windows (or failed). */
   onUsageNoData?: () => void
   /** Fired once when the runtime reveals its session/thread id. */

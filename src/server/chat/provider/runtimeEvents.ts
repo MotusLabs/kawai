@@ -16,6 +16,7 @@ import { liveDiagnostic, type ListEvidence } from '../connectionDiagnostics'
 import { ConnectionRedactor, snapshotSecrets } from '../connectionRedactor'
 import { liveListEvidence } from '../modelsList'
 import type { ClaudeSpawnLaunch } from './claudeRuntimeLaunch'
+import type { ClaudeQuotaEvidence } from './driver'
 
 /** A chat event without the identity fields the sequencer adds. */
 export type ChatEventDraft = ChatEvent extends infer E ? (E extends ChatEvent ? Omit<E, 'id' | 'sequence' | 'at'> : never) : never
@@ -121,10 +122,15 @@ export function chatUsageReport(report: QuotaReport, readSource: ChatUsageSource
 }
 
 /** Proof kept with the live callback, outside the compatibility display projection. */
-export function pushRecoveryProvider(report: QuotaReport, hostLoginProviderId: string | undefined): string | undefined {
-  if (report.source === 'push' && report.accountScope === 'session' && report.statusVerified && report.status === 'allowed') {
-    return hostLoginProviderId
+export function claudeQuotaEvidence(report: QuotaReport, providerId: string | undefined): ClaudeQuotaEvidence | undefined {
+  if (providerId === undefined) return undefined
+  if ((report.source === 'push' || report.source === 'report') && report.accountScope === 'session') {
+    return { providerId, proof: { kind: 'push', allowedBySource: report.statusVerified === true } }
   }
+  if (report.source === 'host-login-pull' && report.accountScope === 'host-login') {
+    return { providerId, proof: { kind: 'pull', allowedBySource: report.issuedAt !== undefined, issuedAt: report.issuedAt } }
+  }
+  return undefined
 }
 
 /** A limit failure as Kawai's signal; the package's wait edges have no Kawai counterpart. */

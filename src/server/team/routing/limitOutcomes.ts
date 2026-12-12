@@ -43,6 +43,7 @@ import { MAX_PARKS, resolveLimit, type LimitResolution } from './limitPolicy'
 import type { RuleRegistry } from './ruleLoader'
 import { isLimitResume, limitResumeAttempt, workerLinesOf, type LimitResumeEvent, type LimitResumeTurn } from './limitResume'
 import { LimitResumeMail } from './limitResumeMail'
+import { RECOVERABLE_WINDOWS } from './cooldownReceipt'
 
 const CREATE_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS team_handoff_notes (
@@ -57,7 +58,9 @@ CREATE TABLE IF NOT EXISTS team_handoff_notes (
 );
 `
 
-const SYSTEM = { kind: 'system' } as const
+function cooldownAnchor(event: LimitEvent): string | null {
+  return event.providerId && event.window && RECOVERABLE_WINDOWS.has(event.window) ? event.id : null
+}
 
 export type HandoffTarget = { kind: 'group' | 'session'; id: string }
 
@@ -243,7 +246,7 @@ export class LimitOutcomes {
     const record = this.options.getRecord(sessionId)
     if (work.state === 'parked') {
       // Already parked: only a later reset moves the resume; the count stays.
-      if (Date.parse(work.parkedUntil ?? '') < Date.parse(resetsAt)) this.park(work, sessionId, record, resetsAt, false)
+      if (Date.parse(work.parkedUntil ?? '') < Date.parse(resetsAt)) this.park(work, sessionId, record, resetsAt, event, false)
       return
     }
     if (work.parkCount >= MAX_PARKS) {
@@ -251,7 +254,7 @@ export class LimitOutcomes {
       logger.warn('limit_agent_turn_park_cap', { sessionId, messageId: work.id, parkCount: work.parkCount })
       return
     }
-    this.park(work, sessionId, record, resetsAt)
+    this.park(work, sessionId, record, resetsAt, event)
   }
 
   /** The human hands a parked message to a group or session (spec: Users can hand off parked work). */
@@ -269,7 +272,7 @@ export class LimitOutcomes {
     const rows = this.db.prepare('SELECT * FROM team_handoff_notes WHERE notified_at IS NULL').all() as NoteRow[]
     for (const row of rows) {
       try {
-        if (this.cooldownEnd(row.profile_id, row.from_session) !== null) continue
+        if (this.cooldown(row.profile_id, row.from_session).until !== null) continue
         const forwarded = this.options.store.get(row.forwarded_id)
         const owner = forwarded?.claimedBy
         const recipient = this.options.getRecord(row.from_session)
@@ -307,7 +310,8 @@ export class LimitOutcomes {
   /** When the next note could become due (a pending note's cooldown end). */
   nextNoteAt(): number | null {
     const rows = this.db.prepare('SELECT DISTINCT profile_id, from_session FROM team_handoff_notes WHERE notified_at IS NULL').all() as Array<{ profile_id: string; from_session: string }>
-    const ends = rows.map(row => this.cooldownEnd(row.profile_id, row.from_session)).filter((end): end is string => end !== null).map(Date.parse)
+    const ends = rows.map(row => this.cooldown(row.profile_id, row.from_session))
+      .filter(state => state.until !== null).map(state => state.recheckAt ?? Date.parse(state.until!))
     return ends.length > 0 ? Math.min(...ends) : null
   }
 
@@ -316,9 +320,9 @@ export class LimitOutcomes {
    * provider resolved at its session's project path — providerOf falls back
    * to the profile id without a record or catalog entry.
    */
-  private cooldownEnd(profileId: string, fromSession: string): string | null {
+  private cooldown(profileId: string, fromSession: string) {
     const record = this.options.getRecord(fromSession)
-    return this.options.limits.cooldownFor(profileId, providerOf(profileId, catalogCtx(this.options.homeDir, record?.projectPath))).until
+    return this.options.limits.cooldownFor(profileId, providerOf(profileId, catalogCtx(this.options.homeDir, record?.projectPath)), true)
   }
 
   private markNoted(id: string) {
@@ -356,15 +360,19 @@ export class LimitOutcomes {
       progress: { toolCalls: digest.toolCalls, filesTouched: [...digest.files] },
     })
     // A manual handoff or cancel can settle parked work while an async rule is running.
-    if (!['delivered', 'parked'].includes(store.get(workId)?.state ?? '')) { this.digests.delete(workId); return }
+    const current = store.get(workId)
+    if (!current || current.state !== message.state || current.claimedBy !== sessionId || current.resumeMessageId !== message.resumeMessageId) {
+      this.digests.delete(workId)
+      return
+    }
     const resolution: LimitResolution = resolveLimit({
       toolCalls: digest.toolCalls, resetInMs: Date.parse(resetsAt) - now, parkCount: message.parkCount, policy,
       ...(ruled ? { ruled } : {}),
       ...(event.window === CREDIT_LIMIT_WINDOW ? { credit: true } : {}),
     })
-    // If recovery has already happened, retry without briefly pausing the agent.
+    // If the scheduled reset already passed, retry without briefly pausing the agent.
     if (resolution.type === 'park' && Date.parse(resetsAt) > this.now()) {
-      this.park(message, sessionId, record, resetsAt)
+      this.park(current, sessionId, record, resetsAt, event)
     } else if (resolution.type === 'forward') {
       const target = resolution.to ?? this.forwardTarget(sessionId, policy.forwardTo, groupId)
       try {
@@ -382,16 +390,19 @@ export class LimitOutcomes {
           return
         } catch (error) { this.options.onError(error) }
       }
-      this.release(message, groupId, resetsAt)
+      this.release(current, groupId, resetsAt, event)
     } else {
-      this.release(message, groupId, resetsAt)
+      this.release(current, groupId, resetsAt, event)
     }
   }
 
   /** Without a group, retry direct work on its original session after recovery. */
-  private release(message: TeamMessage, groupId: string | null, resetsAt: string) {
-    this.options.store.replaceResume(message.id)
-    this.options.store.release(message.id, groupId, groupId ? null : resetsAt)
+  private release(message: TeamMessage, groupId: string | null, resetsAt: string, event: LimitEvent) {
+    const store = this.options.store
+    store.writeWithCommittedObservations(() => {
+      store.replaceResume(message.id)
+      if (!store.release(message.id, groupId, groupId ? null : resetsAt, cooldownAnchor(event))) throw new Error('The quota release lost its work row')
+    })
     this.digests.delete(message.id)
   }
 
@@ -412,18 +423,20 @@ export class LimitOutcomes {
     return new Date(Number.isFinite(reset) ? reset : Date.parse(event.at) + DEFAULT_COOLDOWN_MS).toISOString()
   }
 
-  private park(message: TeamMessage, sessionId: string, record: ChatSessionRecord | undefined, resetsAt: string, countPark = true) {
+  private park(message: TeamMessage, sessionId: string, record: ChatSessionRecord | undefined, resetsAt: string, event: LimitEvent, countPark = true) {
     const store = this.options.store
-    this.lastWork.set(sessionId, message.id)
-    store.replaceResume(message.id)
-    const resume = store.enqueue({
-      teamId: message.teamId, toKind: 'session', toId: sessionId, fromSession: sessionId,
-      fromGroup: record?.groupId ?? null, originPath: record?.projectPath ?? message.originPath,
-      tags: ['resume'], taskId: message.taskId, deliverAt: resetsAt,
-      body: `Your provider limit has reset. Continue the work from message ${message.id}` +
-        `${message.taskId ? ` (task ${message.taskId})` : ''} where you left off; check \`git status\` first.`,
+    store.writeWithCommittedObservations(() => {
+      store.replaceResume(message.id)
+      const resume = store.enqueue({
+        teamId: message.teamId, toKind: 'session', toId: sessionId, fromSession: sessionId,
+        fromGroup: record?.groupId ?? null, originPath: record?.projectPath ?? message.originPath,
+        tags: ['resume'], taskId: message.taskId, deliverAt: resetsAt,
+        body: `Your provider limit has reset. Continue the work from message ${message.id}` +
+          `${message.taskId ? ` (task ${message.taskId})` : ''} where you left off; check \`git status\` first.`,
+      })
+      if (!store.park(message.id, resetsAt, resume.id, countPark, cooldownAnchor(event))) throw new Error('The quota park lost its work row')
     })
-    if (!store.park(message.id, resetsAt, resume.id, countPark)) store.cancel(resume.id, SYSTEM)
+    this.lastWork.set(sessionId, message.id)
   }
 
   /** Resolve a frontmatter `forwardTo`: a team group, else a team session, else the same group. */

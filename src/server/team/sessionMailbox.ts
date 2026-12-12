@@ -353,6 +353,7 @@ export class SessionMailbox {
       // then run the release pass — all awaited before routing.
       beginCycle: async () => {
         this.catalogs.clear()
+        this.reconcileCooldownWaits()
         this.outcomes.processNotes()
         await this.loadCycleDefinitions()
         await this.releases.evaluate()
@@ -595,10 +596,16 @@ export class SessionMailbox {
     // Checks left pending by a restart (or never started) run now, in their
     // own flights; the caller never awaits them (independent-verification D1).
     this.resultChecks.start()
+    this.reconcileCooldownWaits()
     this.dispatcher.release()
     this.dispatcher.notify()
     // Rules load once at start; afterwards only an explicit reload changes them.
     void this.rules.reload().then(() => this.dispatcher.notify(), this.options.onError)
+  }
+
+  private reconcileCooldownWaits() {
+    try { this.mailbox.store.reconcileCooldownWaits((this.options.now ?? Date.now)()) }
+    catch (error) { this.options.onError(error) }
   }
 
   private receipt(id: string, messageId: string): Receipt {

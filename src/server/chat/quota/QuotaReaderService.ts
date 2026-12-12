@@ -23,6 +23,12 @@ import type { ZaiUsagePull } from '../zaiUsage'
 import { accountKeyOf, readerKindOf, type QuotaTarget } from './quotaTarget'
 
 export type QuotaPull = ZaiUsagePull | OpenRouterUsagePull
+export type QuotaReadTiming = { startedAt: number; settledAt: number }
+interface QuotaReply extends QuotaReadTiming { pull: QuotaPull }
+export interface SessionQuotaTarget extends QuotaTarget {
+  /** The live launch selected for publication, held only in memory. */
+  admission?: { sessionId: string; providerId: string } | undefined
+}
 export type QuotaOutcome = 'supported' | 'unavailable' | 'auth-refused' | 'failed' | 'unsupported'
 export type QuotaReason = 'session' | 'worker' | 'both'
 
@@ -65,7 +71,7 @@ export interface QuotaReaderOptions {
   /** Jitter source in [0, 1). */
   random?: () => number
   /** A live session's target for the provider; undefined when none is live, null when it has no base URL. */
-  sessionTarget: (providerId: string) => QuotaTarget | null | undefined
+  sessionTarget: (providerId: string) => SessionQuotaTarget | null | undefined
   /**
    * Teams of the provider's live sessions. Asked only for a key a live session
    * holds: a session's own request, or the session cadence when its target
@@ -73,7 +79,7 @@ export interface QuotaReaderOptions {
    */
   sessionTeams: (target: QuotaTarget) => string[]
   /** Publish a session-cadence pull (today's refresh semantics). */
-  onSessionPull: (providerId: string, target: QuotaTarget, pull: QuotaPull) => void
+  onSessionPull: (providerId: string, target: SessionQuotaTarget, pull: QuotaPull, timing: QuotaReadTiming) => void
   /** Every settled request and every `unsupported` worker configuration, before any caller sees it. */
   onSettled: (settlement: QuotaSettlement) => void
 }
@@ -108,7 +114,7 @@ export interface WorkerSubscription {
 export class QuotaReaderService {
   private readonly workers = new Map<string, WorkerEntry>()
   private readonly sessions = new Map<string, ReturnType<typeof setInterval>>()
-  private readonly inFlight = new Map<string, { token: number; promise: Promise<QuotaPull | null>; started: Started }>()
+  private readonly inFlight = new Map<string, { token: number; promise: Promise<QuotaReply | null>; started: Started }>()
   /** `teamId\0key` of each unsupported worker configuration already reported. */
   private readonly unsupported = new Set<string>()
   private sequence = 0
@@ -156,6 +162,11 @@ export class QuotaReaderService {
    * when the service is stopped or the request was abandoned at the timeout.
    */
   request(target: QuotaTarget, origin: 'session' | 'worker' = 'session'): Promise<QuotaPull | null> {
+    return this.requestWithTiming(target, origin).then(reply => reply?.pull ?? null)
+  }
+
+  /** Session publication can use the actual shared request's timings. */
+  requestWithTiming(target: QuotaTarget, origin: 'session' | 'worker' = 'session'): Promise<QuotaReply | null> {
     if (this.stopped) return Promise.resolve(null)
     const key = accountKeyOf(target)
     const running = this.inFlight.get(key)
@@ -170,11 +181,11 @@ export class QuotaReaderService {
       return running.promise
     }
     const token = ++this.sequence
-    const startedAt = this.now()
     // The reason is the one the request started under (B3): a worker removed
     // while it runs still has its settlement recorded as a worker's.
     const initial = this.reasonOf(key, target, origin === 'session')
     const started: Started = { reason: initial.reason, teams: new Set(initial.teams), sessionJoined: false }
+    const startedAt = this.now()
     const read = this.options.read(target).catch(
       (): QuotaPull => ({ ok: false, outcome: 'unreachable', reason: 'quota read failed' })
     )
@@ -191,8 +202,9 @@ export class QuotaReaderService {
       if (timer) clearTimeout(timer)
       if (this.inFlight.get(key)?.token === token) this.inFlight.delete(key)
       if (this.stopped) return null
-      this.settle(key, target, pull, startedAt, started)
-      return pull
+      const settledAt = this.now()
+      this.settle(key, target, pull, { startedAt, settledAt }, started)
+      return pull ? { pull, startedAt, settledAt } : null
     })
     this.inFlight.set(key, { token, promise, started })
     return promise
@@ -209,7 +221,7 @@ export class QuotaReaderService {
     return { reason, teams: [...teams] }
   }
 
-  private settle(key: string, target: QuotaTarget, pull: QuotaPull | null, startedAt: number, started: Started): void {
+  private settle(key: string, target: QuotaTarget, pull: QuotaPull | null, timing: QuotaReadTiming, started: Started): void {
     const outcome = quotaOutcomeOf(pull)
     const worker = this.workers.get(key)
     if (worker) {
@@ -222,7 +234,7 @@ export class QuotaReaderService {
     const now = this.reasonOf(key, target)
     const teams = new Set([...started.teams, ...now.teams])
     const reason: QuotaReason = started.sessionJoined && started.reason === 'worker' ? 'both' : started.reason
-    this.options.onSettled({ target, reason, teams: [...teams], outcome, pull, startedAt, settledAt: this.now() })
+    this.options.onSettled({ target, reason, teams: [...teams], outcome, pull, ...timing })
   }
 
   // ------------------------------------------------------------------ sessions
@@ -245,8 +257,8 @@ export class QuotaReaderService {
       return
     }
     if (!target?.baseUrl) return
-    void this.request(target).then((pull) => {
-      if (pull && !this.stopped) this.options.onSessionPull(providerId, target, pull)
+    void this.requestWithTiming(target).then((reply) => {
+      if (reply && !this.stopped) this.options.onSessionPull(providerId, target, reply.pull, reply)
     })
   }
 

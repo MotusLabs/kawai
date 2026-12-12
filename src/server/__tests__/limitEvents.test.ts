@@ -79,6 +79,7 @@ describe('cooldownUntil', () => {
     expect(cooldownUntil('glm', null, [event({})], T0 + 1)).toBe(iso(T0 + DEFAULT_COOLDOWN_MS))
   })
 
+  // @covers: profile-limit-handling › Profiles cool down after a final limit event › Transient retry
   test('retried attempts alone never cool', () => {
     expect(cooldownUntil('glm', null, [event({ final: false }), event({ final: false })], T0)).toBeNull()
   })
@@ -112,6 +113,7 @@ describe('provider cooldown (providers-and-workers D8)', () => {
     expect(cooldownUntil('glm-flash', null, [glm], T0)).toBeNull()
   })
 
+  // @covers: profile-limit-handling › Profiles cool down after a final limit event › A model-scoped window cools one profile
   test('a model-scoped window cools one profile', () => {
     const opus = event({ profileId: 'opus', providerId: 'claude', window: 'seven_day_opus', resetsAt: iso(T0 + 3 * DAY) })
     expect(cooldownUntil('opus', 'claude', [opus], T0)).toBe(iso(T0 + 3 * DAY))
@@ -120,6 +122,7 @@ describe('provider cooldown (providers-and-workers D8)', () => {
     expect(providerCooldownUntil(null, [opus], T0)).toBeNull()
   })
 
+  // @covers: profile-limit-handling › Profiles cool down after a final limit event › A short later window does not release a weekly one
   test('a short later window does not release a weekly one', () => {
     const weekly = event({ profileId: 'opus', providerId: 'claude', window: 'seven_day', resetsAt: iso(T0 + 3 * DAY) })
     const short = event({ profileId: 'sonnet', at: iso(T0 + HOUR), providerId: 'claude', window: 'five_hour', resetsAt: iso(T0 + 2 * HOUR) })
@@ -127,6 +130,7 @@ describe('provider cooldown (providers-and-workers D8)', () => {
     expect(cooldownUntil('sonnet', 'claude', [weekly, short], T0 + 2 * HOUR)).toBe(iso(T0 + 3 * DAY))
   })
 
+  // @covers: profile-limit-handling › Profiles cool down after a final limit event › Events recorded before providers
   test('events recorded before providers cool their profile alone', () => {
     const old = event({ providerId: null })
     expect(cooldownUntil('glm', 'zai', [old], T0)).toBe(iso(T0 + DEFAULT_COOLDOWN_MS))
@@ -352,6 +356,7 @@ describe('coolingTimeline', () => {
   const event = (at: number, resetsAt: number | null, final = true, window: string | null = null): LimitEvent =>
     ({ id: `e${++n}`, ...base, at: iso(at), final, resetsAt: resetsAt === null ? null : iso(resetsAt), window })
 
+  // @covers: team-process-metrics › Cooling time follows the routing rule › A shorter reset supersedes a longer one
   test('a five-hour reset superseded a minute later by a one-minute reset counts about two minutes', () => {
     const events = [event(T0, T0 + 5 * HOUR), event(T0 + MIN, T0 + 2 * MIN)]
     expect(coolingTimeline(events)).toEqual([{ start: T0, end: T0 + 2 * MIN }])
@@ -375,6 +380,7 @@ describe('coolingTimeline', () => {
     ])
   })
 
+  // @covers: team-process-metrics › Cooling time follows the routing rule › Event outside the read cutoff
   test('a 30-hour reset is cut when the router read window drops it, and clipping to a window', () => {
     const intervals = coolingTimeline([event(T0, T0 + 30 * HOUR)])
     // The read cutoff is inclusive (`at >= t - 24 h`), so the event still

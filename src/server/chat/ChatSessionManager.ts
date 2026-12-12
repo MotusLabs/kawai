@@ -61,7 +61,7 @@ import type { SessionRegistry } from '../SessionRegistry'
 import type { ChatQueryFactory } from './provider/claudeDriverTypes'
 import type { ClaudeSpawnInput } from './provider/claudeRuntimeLaunch'
 import { createChatDriver, type ChatDriverSharedOptions } from './provider/createChatDriver'
-import type { ChatAgentDriver, ChatRuntime, ChatSendOutcome } from './provider/driver'
+import type { ChatAgentDriver, ChatRuntime, ChatSendOutcome, ClaudeQuotaEvidence } from './provider/driver'
 import { chatAuthErrorMessage, hasClaudeAuth, hasClaudeAuthIn } from './chatAuth'
 import { historyWindow } from './historyWindow'
 import { elideToolEvent, type ToolOutputDocument } from './toolOutputElision'
@@ -105,7 +105,8 @@ import { ManagerAdvice, type ManagerAdviceDeps } from './quota/managerAdvice'
 import { workerChoiceState } from '../team/routing/workerSelector'
 import { crossModelReason } from '../team/routing/workerEligibility'
 import { ManagerQuota } from './quota/managerQuota'
-import type { QuotaPull, WorkerSubscription } from './quota/QuotaReaderService'
+import type { QuotaPull, QuotaReadTiming, SessionQuotaTarget, WorkerSubscription } from './quota/QuotaReaderService'
+import type { ReceiptProof } from '../team/routing/cooldownReceipt'
 import { accountKeyOf, type QuotaTarget } from './quota/quotaTarget'
 import { teamGroupsRoots } from './quota/teamRoots'
 import type { TeamIdentity } from '../team/teamIdentity'
@@ -537,6 +538,7 @@ export class ChatSessionManager {
    * failed attempt reports no spawn and promotes nothing.
    */
   private readonly admittedLaunchEnv = new Map<string, Record<string, string>>()
+  private readonly admittedQuotaSources = new Map<string, NonNullable<SessionQuotaTarget['admission']>>()
   /** The driver generation that owns each session's admitted route (F7): a dropped driver's late spawn report is ignored. */
   private readonly admittedRouteOwner = new Map<string, symbol>()
   /**
@@ -1786,7 +1788,7 @@ export class ChatSessionManager {
    * previous process's — unless the driver that spawned was already dropped.
    * A Codex chat has no Claude route (envOfLaunch's empty projection).
    */
-  private admitSpawnedRoute(sessionId: string, owner: symbol, env: Record<string, string | undefined>): void {
+  private admitSpawnedRoute(sessionId: string, owner: symbol, env: Record<string, string | undefined>, providerId?: string): void {
     if (this.admittedRouteOwner.get(sessionId) !== owner) return
     this.endedProcesses.delete(sessionId)
     // Re-insert so the map's order is admission order (sessionQuotaTarget).
@@ -1794,6 +1796,8 @@ export class ChatSessionManager {
     this.admittedLaunchEnv.set(sessionId, Object.fromEntries(
       Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)
     ))
+    if (providerId === undefined) this.admittedQuotaSources.delete(sessionId)
+    else this.admittedQuotaSources.set(sessionId, { sessionId, providerId })
     // A new process may use another config dir: re-check its account notice.
     this.refreshAccountNotice(sessionId)
   }
@@ -2425,6 +2429,7 @@ export class ChatSessionManager {
     this.drivers.delete(sessionId)
     this.driverPromises.delete(sessionId)
     this.admittedLaunchEnv.delete(sessionId)
+    this.admittedQuotaSources.delete(sessionId)
     this.admittedRouteOwner.delete(sessionId)
     this.endedProcesses.delete(sessionId)
     this.outboundObservers.delete(sessionId)
@@ -2607,6 +2612,7 @@ export class ChatSessionManager {
     this.drivers.delete(sessionId)
     this.driverPromises.delete(sessionId)
     this.admittedLaunchEnv.delete(sessionId)
+    this.admittedQuotaSources.delete(sessionId)
     this.admittedRouteOwner.delete(sessionId)
     this.endedProcesses.delete(sessionId)
     this.outboundObservers.delete(sessionId)
@@ -3165,6 +3171,9 @@ export class ChatSessionManager {
       await this.teams.track(record.sessionId, this.records.get(record.sessionId)?.projectPath ?? record.projectPath)
       // Both runtimes build their team tools from one table (D6).
       const teamServices = this.teamServices()
+      const publishUsage = (report: ChatUsageReport, recovery?: ClaudeQuotaEvidence) => this.recordProviderReport(
+        record, report, this.admittedRouteOwner.get(record.sessionId) === routeOwner ? recovery : undefined,
+      )
       // The options both runtimes share: identity, the audit observer, the
       // prompt/effort/policy readers, and every output callback.
       const shared: ChatDriverSharedOptions = {
@@ -3198,7 +3207,7 @@ export class ChatSessionManager {
           this.records.get(record.sessionId)?.claudeProfileId ?? 'default'
         ),
         onSpawn: info => {
-          this.admitSpawnedRoute(record.sessionId, routeOwner, record.runtime === 'codex' ? {} : info.env)
+          this.admitSpawnedRoute(record.sessionId, routeOwner, record.runtime === 'codex' ? {} : info.env, info.providerId)
           this.recordAgentStart(record.sessionId, info)
         },
         // Read per request so a live policy switch reaches the next
@@ -3233,11 +3242,8 @@ export class ChatSessionManager {
         // Plan usage is recorded against the session's provider
         // (providers-and-workers 5.1); the store's change listener drives
         // the onUsage broadcast.
-        onRateLimit: (report, recoveryProviderId) => this.recordProviderReport(
-          record, report, this.admittedRouteOwner.get(record.sessionId) === routeOwner ? recoveryProviderId : undefined,
-        ),
-        onUsageReport: (report) =>
-          this.recordProviderReport(record, report),
+        onRateLimit: publishUsage,
+        onUsageReport: publishUsage,
         onUsageNoData: () =>
           this.usageLimits.recordNoData(this.providerIdOf(record.sessionId)),
         onStatus: (status) => this.applyPatch(record.sessionId, { status }),
@@ -3610,17 +3616,19 @@ export class ChatSessionManager {
     if (!target) return true
     // Through the reader service: a request already in flight for the same
     // account (a worker poll) is joined, never doubled (P1).
-    const pull = await this.quota.service.request({ providerId, ...target })
+    const requested = { providerId, ...target, admission: this.admittedQuotaSources.get(record.sessionId) }
+    const reply = await this.quota.service.requestWithTiming(requested)
     // Shutdown settles every callback: nothing publishes past it.
     if (this.isShutDown) return false
     // Abandoned at the reader's timeout: as unreachable, the SDK pull applies.
-    if (!pull) return true
+    if (!reply) return true
+    const { pull } = reply
     // Only the provider's positively selected account publishes live (B5,
     // I6): the newest live admission's key, or with none live the sole
     // worker's. A pull that outlived a credential change, a superseded or
     // ended process, or competing worker keys is history only. Checked at
     // settlement, for every publishing outcome.
-    const current = this.quota.service.isCurrentAccount({ providerId, ...target })
+    const current = this.quota.service.isCurrentAccount(requested)
     if (pull.ok && 'remainingUsd' in pull) {
       // The OpenRouter endpoint answered (openrouter-provider D6): its own
       // data decides, and no outcome of these pulls ever enables the
@@ -3651,7 +3659,7 @@ export class ChatSessionManager {
     }
     if (pull.ok) {
       this.providerUsageProfiles.add(providerId)
-      if (current) this.usageLimits.record(providerId, pull.report)
+      if (current) this.recordEndpointUsage(requested, pull.report, reply)
       this.quota.service.armSession(providerId)
       return false
     }
@@ -3712,13 +3720,11 @@ export class ChatSessionManager {
     return baseUrl !== undefined && isOpenRouterBaseUrl(baseUrl)
   }
 
-  private recordProviderReport(record: ChatSessionRecord, report: ChatUsageReport, recoveryProviderId?: string): void {
+  private recordProviderReport(record: ChatSessionRecord, report: ChatUsageReport, recovery?: ClaudeQuotaEvidence): void {
     if (this.keepsOwnEndpointPullsOnly(record)) return
     const providerId = this.providerIdOf(record.sessionId)
-    const recover = recoveryProviderId === providerId && this.isAdmittedUsageProvider(record.sessionId, providerId)
-    this.usageLimits.record(providerId, report, recover ? incoming => {
-      this.mailGuard.guard('chat_quota_recovery_failed', () => this.teamMail.limits.recoverWeekly(providerId, incoming), { providerId })
-    } : undefined)
+    this.recordLiveUsage(providerId, report,
+      recovery?.providerId === providerId && this.isAdmittedUsageProvider(record.sessionId, providerId) ? recovery.proof : undefined)
     // Quota history (D3): an agent report on a profile routed through a base
     // URL may describe the host login, never the routed account (F5).
     const target = this.providerUsageTarget(record)
@@ -3730,11 +3736,17 @@ export class ChatSessionManager {
     )
   }
 
+  private recordLiveUsage(providerId: string, report: ChatUsageReport, proof?: ReceiptProof): void {
+    this.usageLimits.record(providerId, report, proof ? incoming => {
+      this.mailGuard.guard('chat_quota_recovery_failed', () => this.teamMail.limits.recoverFromUsage(providerId, incoming, proof), { providerId })
+    } : undefined)
+  }
+
   private isAdmittedUsageProvider(sessionId: string, providerId: string): boolean {
     const live = this.records.get(sessionId)
     if (!live || live.archivedAt || this.isShutDown || this.endedProcesses.has(sessionId) || !this.admittedLaunchEnv.has(sessionId)) return false
     const profile = resolvedCatalog(this.catalogCtx(live.projectPath)).catalog.profiles.get(live.claudeProfileId ?? 'default')
-    return profile?.providerId === providerId
+    return profile?.providerId === providerId && this.admittedQuotaSources.get(sessionId)?.providerId === providerId
   }
 
   /**
@@ -3752,7 +3764,7 @@ export class ChatSessionManager {
         : Promise.resolve({ ok: false, outcome: 'not-provider', reason: 'no base URL' }),
       sessionTarget: providerId => this.sessionQuotaTarget(providerId),
       sessionTeams: target => this.sessionTeamsOn(target),
-      onSessionPull: (providerId, target, pull) => this.publishSessionPull(providerId, target, pull),
+      onSessionPull: (providerId, target, pull, timing) => this.publishSessionPull(providerId, target, pull, timing),
       publishWorkerReport: (target, report) => {
         if (this.isShutDown) return
         // A worker pull proves the provider quota-serving for its account: a
@@ -3973,7 +3985,7 @@ export class ChatSessionManager {
    * running admission; an archived sibling never serves it. `undefined`: no
    * live session; null: none admitted with a base URL.
    */
-  private sessionQuotaTarget(providerId: string): QuotaTarget | null | undefined {
+  private sessionQuotaTarget(providerId: string): SessionQuotaTarget | null | undefined {
     const live = this.liveSessionsOf(providerId)
     if (live.length === 0) return undefined
     const ids = new Set(live.map(record => record.sessionId))
@@ -3981,13 +3993,13 @@ export class ChatSessionManager {
     for (const sessionId of [...this.admittedLaunchEnv.keys()].reverse()) {
       const record = ids.has(sessionId) ? this.records.get(sessionId) : undefined
       const target = record ? this.providerUsageTarget(record) : null
-      if (target) return { providerId, ...target }
+      if (target) return { providerId, ...target, admission: this.admittedQuotaSources.get(sessionId) }
     }
     return null
   }
 
   /** Publish one session-cadence pull: a failed refresh keeps the held report (store semantics). */
-  private publishSessionPull(providerId: string, target: QuotaTarget, pull: QuotaPull): void {
+  private publishSessionPull(providerId: string, target: SessionQuotaTarget, pull: QuotaPull, timing: QuotaReadTiming): void {
     if (this.isShutDown || !pull.ok) return
     // A tick whose key is no longer the selected account: history only (B5, I6).
     if (!this.quota.service.isCurrentAccount(target)) return
@@ -3996,7 +4008,18 @@ export class ChatSessionManager {
       this.noteOpenRouterCreditsRefused(providerId, pull, target.balanceKey)
       return
     }
-    this.usageLimits.record(providerId, pull.report)
+    this.recordEndpointUsage(target, pull.report, timing)
+  }
+
+  private recordEndpointUsage(target: SessionQuotaTarget, report: ChatUsageReport, timing: QuotaReadTiming): void {
+    const { providerId, admission } = target
+    const selected = this.sessionQuotaTarget(providerId)
+    const live = admission !== undefined && selected?.admission === admission &&
+      this.isAdmittedUsageProvider(admission.sessionId, providerId)
+    this.recordLiveUsage(providerId, report, live ? {
+      kind: 'pull', issuedAt: timing.startedAt,
+      allowedBySource: report.source === 'provider' && Date.parse(report.receivedAt) <= timing.settledAt,
+    } : undefined)
   }
 
   /**

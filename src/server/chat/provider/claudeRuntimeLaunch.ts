@@ -71,6 +71,7 @@ export interface ClaudeSpawnInput {
 
 export interface ClaudeSpawnLaunch {
   launch: LaunchConfiguration
+  providerId: string
   model?: string
   settingsEnv?: Record<string, string>
   /** A known provider whose own stored login this spawn uses. */
@@ -111,6 +112,7 @@ export function claudeSpawnLaunch(input: ClaudeSpawnInput): ClaudeSpawnLaunch {
   const hostLogin = hostLoginProvider(resolvedCatalog(ctx).catalog.merged.get(profile.providerId)) &&
     credentialsPathFor(childEnv) !== null && storedLoginKey(resolved, childEnv) !== null
   return {
+    providerId: profile.providerId,
     launch: {
       cwd: input.projectPath,
       childEnv,

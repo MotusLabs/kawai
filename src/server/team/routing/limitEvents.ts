@@ -17,6 +17,7 @@ import type { Database } from 'bun:sqlite'
 import type { ChatUsageReport } from '../../../shared/chat'
 import type { LimitEvent } from '../../../shared/routing'
 import { CREDIT_LIMIT_WINDOW } from '../../chat/limitSignals'
+import { provesNewReading, RECOVERABLE_WINDOWS, type ReceiptProof } from './cooldownReceipt'
 
 export type { LimitEvent } from '../../../shared/routing'
 
@@ -46,6 +47,7 @@ export const DEFAULT_COOLDOWN_MS = 60 * 60 * 1000
 export type LimitEventInput = Omit<LimitEvent, 'id' | 'at'> & { at?: string }
 
 interface Row {
+  recording_order: number
   id: string
   profile_id: string
   session_id: string
@@ -76,9 +78,10 @@ const fromRow = (row: Row): LimitEvent => ({
   window: row.limit_window,
 })
 
-type CooldownEvent = LimitEvent & { recoveredAt?: number }
+export type CooldownEvent = LimitEvent & { recoveredAt?: number; recordingOrder?: number }
 const fromCooldownRow = (row: Row): CooldownEvent => ({
   ...fromRow(row),
+  recordingOrder: row.recording_order,
   ...(row.recovered_at_ms !== null ? { recoveredAt: row.recovered_at_ms } : {}),
 })
 
@@ -135,26 +138,33 @@ export class LimitEventStore {
     return () => this.recoveryListeners.delete(listener)
   }
 
-  /** Apply an attributed live weekly reading, keeping the first receipt for each final. */
-  recoverWeekly(providerId: string, report: ChatUsageReport): void {
-    if (report.status !== 'allowed') return
-    const weekly = report.windows.filter(window => window.key === 'seven_day')
-    const used = weekly[0]?.percentUsed
-    if (weekly.length !== 1 || used === undefined || !Number.isFinite(used) || used < 0 || used >= 100) return
+  /** Apply an attributed live reading, keeping the first receipt for each final. */
+  recoverFromUsage(providerId: string, report: ChatUsageReport, proof: ReceiptProof): void {
+    if (!providerId || !proof.allowedBySource || report.status !== 'allowed') return
+    const keys = [...RECOVERABLE_WINDOWS].filter(key => {
+      const matching = report.windows.filter(window => window.key === key)
+      const used = matching[0]?.percentUsed
+      return matching.length === 1 && used !== undefined && Number.isFinite(used) && used >= 0 && used < 100
+    })
+    if (keys.length === 0) return
     const received = Date.parse(report.receivedAt)
     if (!Number.isFinite(received) || received > this.now()) return
     const from = new Date(received - LIMIT_EVENT_READ_WINDOW_MS).toISOString()
+    const through = new Date(received).toISOString()
     if (this.db.inTransaction) throw new Error('Quota recovery needs its own transaction')
     const recover = this.db.transaction(() => {
-      const rows = this.db.prepare(`SELECT id, at, resets_at FROM profile_limit_events
-        WHERE final = 1 AND recovered_at_ms IS NULL AND provider_id = ? AND limit_window = 'seven_day'
-          AND at >= ? AND at < ?`).all(providerId, from, report.receivedAt) as Pick<Row, 'id' | 'at' | 'resets_at'>[]
+      const candidates = this.db.prepare(`SELECT id, at, resets_at FROM profile_limit_events
+        WHERE final = 1 AND recovered_at_ms IS NULL AND provider_id = ? AND limit_window = ?
+          AND at >= ? AND at <= ?`)
       const save = this.db.prepare('UPDATE profile_limit_events SET recovered_at_ms = ? WHERE id = ? AND recovered_at_ms IS NULL')
       let changed = 0
-      for (const row of rows) {
-        const at = Date.parse(row.at)
-        if (at < received && received < Math.min(advertisedEnd(at, row.resets_at), at + LIMIT_EVENT_READ_WINDOW_MS + 1)) {
-          changed += save.run(received, row.id).changes
+      for (const key of keys) {
+        const rows = candidates.all(providerId, key, from, through) as Pick<Row, 'id' | 'at' | 'resets_at'>[]
+        for (const row of rows) {
+          const at = Date.parse(row.at)
+          if (provesNewReading(proof, at, received) && received < Math.min(advertisedEnd(at, row.resets_at), at + LIMIT_EVENT_READ_WINDOW_MS + 1)) {
+            changed += save.run(received, row.id).changes
+          }
         }
       }
       return changed
@@ -238,7 +248,7 @@ export class LimitEventStore {
     // A historical read also needs an upper bound on its evidence.
     const cutoff = asOf ? ' AND at <= ?' : ''
     const times = asOf ? [from, new Date(now).toISOString()] : [from]
-    return this.db.prepare(`SELECT * FROM profile_limit_events WHERE ${column} = ? AND at >= ?${cutoff} ORDER BY at, rowid`)
+    return this.db.prepare(`SELECT *, rowid AS recording_order FROM profile_limit_events WHERE ${column} = ? AND at >= ?${cutoff} ORDER BY at, rowid`)
       .all(id, ...times) as Row[]
   }
 
@@ -247,7 +257,7 @@ export class LimitEventStore {
    * events and its provider's provider-scoped ones decide it; `provider`
    * says whose end won, `providerId` names that provider (null without one).
    */
-  cooldownFor(profileId: string, providerId: string | null = null): EffectiveCooldown {
+  cooldownFor(profileId: string, providerId: string | null = null, dispatch = false): EffectiveCooldown {
     const now = this.now()
     const own = this.readWindow('profile_id', profileId, now).map(fromCooldownRow)
     const providerEvents = providerId === null ? [] : this.readWindow('provider_id', providerId, now).map(fromCooldownRow)
@@ -259,15 +269,17 @@ export class LimitEventStore {
       provider: providerEnd !== null && until !== null && Date.parse(providerEnd) >= Date.parse(until),
       providerId,
       ...(end?.credit ? { credit: true } : {}),
+      ...(dispatch && end?.timeWindow ? { timeWindow: true as const } : {}),
+      ...(dispatch && end?.recheckAt !== undefined ? { recheckAt: end.recheckAt } : {}),
     }
   }
 
   /**
    * The profile's cooldown end as the router saw it at `atMs` (process-quota-
    * history-and-incident-advice I5), read-only: the same rule as `cooldownFor`
-   * over the events within the read window ending at `atMs`, with a credit
-   * event ending early only on readings taken at or before `atMs` and only
-   * when this process tracks it. Null when the profile was not cooling then.
+   * over the window ending at `atMs`. A saved receipt applies starting at
+   * its recorded time. The credit overlay reads observations up to `atMs`
+   * when this process tracks the event. Null when the profile was clear.
    */
   cooldownAt(profileId: string, providerId: string | null, atMs: number): string | null {
     if (!Number.isFinite(atMs)) return null
@@ -309,6 +321,9 @@ export interface EffectiveCooldown {
   providerId: string | null
   /** Set when a credit limit's end decides (openrouter-provider D8): out of credit, ending by `until` at the latest. */
   credit?: true
+  timeWindow?: true
+  /** Earliest read-window expiry before that event's advertised end. */
+  recheckAt?: number
 }
 
 /** The credit-tracking key (D8): the provider the readings are held under, and the event's time. */
@@ -358,24 +373,41 @@ type CreditReturned = (event: LimitEvent) => number | null
  * until the latest end still in the future, `credit` saying a credit event
  * set it. Retried attempts never cool. Null once over.
  */
-function latestCoolingEnd(events: readonly CooldownEvent[], now: number, creditReturned?: CreditReturned): { until: string; credit: boolean } | null {
+function latestCoolingEnd(events: readonly CooldownEvent[], now: number, creditReturned?: CreditReturned): { until: string; credit: boolean; timeWindow: boolean; recheckAt?: number } | null {
   const latest = new Map<string, CooldownEvent>()
   for (const event of events) {
     if (!event.final) continue
     const key = event.window ?? '\u0000'
     const prev = latest.get(key)
-    if (prev === undefined || Date.parse(event.at) >= Date.parse(prev.at)) latest.set(key, event)
+    if (prev === undefined || laterFinal(event, prev, key)) latest.set(key, event)
   }
   let end: { at: number; credit: boolean } | null = null
+  let timeWindow = false
+  let recheckAt = Infinity
   for (const event of latest.values()) {
     if (event.recoveredAt !== undefined && event.recoveredAt <= now) continue
     let until = advertisedEnd(Date.parse(event.at), event.resetsAt)
     const credit = event.window === CREDIT_LIMIT_WINDOW
     const returned = credit ? creditReturned?.(event) ?? null : null
     if (returned !== null) until = Math.min(until, returned)
+    if (until > now && event.window !== null && RECOVERABLE_WINDOWS.has(event.window)) {
+      timeWindow = true
+      const expires = Date.parse(event.at) + LIMIT_EVENT_READ_WINDOW_MS + 1
+      if (expires > now && expires < until) recheckAt = Math.min(recheckAt, expires)
+    }
     if (Number.isFinite(until) && until > now && (end === null || until > end.at)) end = { at: until, credit }
   }
-  return end === null ? null : { until: new Date(end.at).toISOString(), credit: end.credit }
+  return end === null ? null : { until: new Date(end.at).toISOString(), credit: end.credit, timeWindow,
+    ...(Number.isFinite(recheckAt) ? { recheckAt } : {}) }
+}
+
+function laterFinal(event: CooldownEvent, previous: CooldownEvent, key: string): boolean {
+  const at = Date.parse(event.at)
+  const prior = Date.parse(previous.at)
+  if (at === prior && RECOVERABLE_WINDOWS.has(key) && event.recordingOrder !== undefined && previous.recordingOrder !== undefined) {
+    return event.recordingOrder > previous.recordingOrder
+  }
+  return at >= prior
 }
 
 /** The profile's effective cooldown end (D8) over a read window's events. */
@@ -404,35 +436,41 @@ export interface CoolingInterval {
  * window, with none as one group — `latestCoolingEnd`'s key — and a later
  * final event replaces only an earlier event of its OWN window; each event
  * decides from its `at` until the earliest of the next same-window event's
- * `at`, its own cooldown end (reset, else one hour after it), and one
+ * `at`, its saved receipt, its reset or one-hour fallback, and one
  * millisecond past `at + 24 h` — the read window's inclusive edge, where the
  * router stops reading it (`at >= t - 24 h`). The union of the groups'
  * intervals is returned in order, non-overlapping, with empty ones dropped.
  * Retried attempts never cool.
  */
-export function coolingTimeline(events: readonly LimitEvent[]): CoolingInterval[] {
-  const groups = new Map<string, { event: LimitEvent; index: number; at: number }[]>()
+export function coolingTimeline(events: readonly CooldownEvent[]): CoolingInterval[] {
+  const groups = new Map<string, { event: CooldownEvent; index: number; at: number }[]>()
+  const seen = new Set<string>()
   events.forEach((event, index) => {
     if (!event.final) return
     const at = Date.parse(event.at)
     if (!Number.isFinite(at)) return
     const key = event.window ?? '\u0000'
+    if (RECOVERABLE_WINDOWS.has(key) && event.recordingOrder !== undefined) {
+      if (seen.has(event.id)) return
+      seen.add(event.id)
+    }
     const group = groups.get(key)
     if (group) group.push({ event, index, at })
     else groups.set(key, [{ event, index, at }])
   })
   const intervals: CoolingInterval[] = []
-  for (const group of groups.values()) {
-    group.sort((a, b) => a.at - b.at || a.index - b.index)
+  for (const [key, group] of groups) {
+    group.sort((a, b) => a.at - b.at || (RECOVERABLE_WINDOWS.has(key) && a.event.recordingOrder !== undefined && b.event.recordingOrder !== undefined
+      ? a.event.recordingOrder - b.event.recordingOrder : a.index - b.index))
     // Merge within the group only: a later group's interval may overlap an
     // earlier group's tail, and absorbing it here would lose its leading
     // span — the union happens once, after every group has contributed.
     const groupIntervals: CoolingInterval[] = []
     group.forEach((entry, i) => {
-      const reset = entry.event.resetsAt ? Date.parse(entry.event.resetsAt) : NaN
-      const until = Number.isFinite(reset) ? reset : entry.at + DEFAULT_COOLDOWN_MS
+      const until = advertisedEnd(entry.at, entry.event.resetsAt)
       const next = group[i + 1]?.at ?? Infinity
-      const end = Math.min(next, until, entry.at + LIMIT_EVENT_READ_WINDOW_MS + 1)
+      const recovery = RECOVERABLE_WINDOWS.has(key) ? entry.event.recoveredAt : undefined
+      const end = Math.min(next, until, entry.at + LIMIT_EVENT_READ_WINDOW_MS + 1, recovery ?? Infinity)
       if (end <= entry.at) return
       const last = groupIntervals.at(-1)
       if (last && last.end >= entry.at) last.end = Math.max(last.end, end)

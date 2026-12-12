@@ -107,6 +107,7 @@ test('overhead: mail share by sender group, task mail per done task, friction by
   s.db.close()
 })
 
+// @covers: team-process-metrics › Cooling time follows the routing rule › A sibling model's provider-scoped event counts
 test('capacity: a provider event spreads the tax to its silent sibling; a model-scoped window does not', () => {
   const s = new Seed()
   s.member('chat-glm')
@@ -135,6 +136,7 @@ test('capacity: a provider event spreads the tax to its silent sibling; a model-
   m.db.close()
 })
 
+// @covers: team-process-metrics › Cooling time follows the routing rule › A short later window does not shorten a weekly one
 test('capacity: the tax follows the router — a weekly window outlives a later sibling window', () => {
   const s = new Seed()
   s.member('chat-opus')
