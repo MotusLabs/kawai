@@ -26,6 +26,6 @@ None.
 ## Impact
 
 - `openspec/specs/github-workflows/spec.md`, at archive time.
-- A new test file `scripts/__tests__/releaseTagWorkflow.test.ts` (the closeout contract scopes tests to `scripts/__tests__/`, beside `ciDocsTests.test.ts`). It reads the workflow file and spawns nothing.
+- A new test file `scripts/__tests__/releaseTagWorkflow.test.ts` (the closeout contract scopes tests to `scripts/__tests__/`, beside `ciDocsTests.test.ts`). It reads both workflow files and spawns only `/bin/bash` on the extracted existing-tag block, with a stub `git` and a temp `$GITHUB_OUTPUT`, and no network or real git.
 - No change to `.github/workflows/`, `release.yml`, the `kawai` updater, or the tag format users see. Tags stay `v1.0.0-<count>`, in merge order.
 - The `rename-agentboard-to-kawai` change also modified `github-workflows`, but only its build-artifact and checksum requirements; it has since archived. The two changes touch different requirements.

@@ -69,13 +69,13 @@ function tagFilterMatches(tag: string): boolean {
 }
 
 // Invariant: release.yml fires on every tag shape the workflow produces,
-// v<MAJOR.MINOR.PATCH>-<count>. Its push trigger must keep the literal 'v*'
-// filter and add no tags-ignore, and the filter must match every produced
-// shape while rejecting the unprefixed one.
+// v<MAJOR.MINOR.PATCH>-<count>. Its push trigger is pinned exactly to
+// { tags: ['v*'] } — deep equality rules out '!' exclusions, tags-ignore and
+// added filters, none of which semantic matching can cover completely — and
+// the produced shapes all match while the unprefixed one does not.
 function assertReleaseAcceptsProducedTags(): void {
-  const push = (releaseDoc.on as { push?: Record<string, unknown> } | undefined)?.push
-  expect(push?.tags).toContain('v*')
-  expect(push?.['tags-ignore'], 'on.push.tags-ignore').toBeUndefined()
+  const push = (releaseDoc.on as { push?: unknown } | undefined)?.push
+  expect(push).toEqual({ tags: ['v*'] })
   for (const tag of ['v1.0.0-1', 'v1.0.0-4204', 'v2.10.3-99999']) {
     expect(tagFilterMatches(tag), tag).toBe(true)
   }

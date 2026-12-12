@@ -12,7 +12,7 @@ See proposal.md, "Why". `.github/workflows/create-release-tag.yml` on master (si
 
 Its first run tagged `v1.0.0-4204` on 3d43cc6d, and `release.yml` published all four platform builds from that tag. The workflow already does what the delta spec says. This change brings the spec up to date and adds a guard against regressions.
 
-The one test reading this workflow (`src/server/__tests__/ciCoverageOnPush.test.ts`) checks only the tag job's runner; it asserts no trigger, tagged commit, or build-number property. `ciCoverageOnPush.test.ts` shows the pattern to follow: read the workflow with `Bun.YAML.parse`, declare it with `@reads`, and spawn nothing. The closeout task scopes the new test to `scripts/__tests__/`, beside `ciDocsTests.test.ts`.
+The one test reading this workflow (`src/server/__tests__/ciCoverageOnPush.test.ts`) checks only the tag job's runner; it asserts no trigger, tagged commit, or build-number property. `ciCoverageOnPush.test.ts` shows the pattern to follow: read the workflow with `Bun.YAML.parse` and declare it with `@reads`; unlike that file, the guard test spawns only `/bin/bash` on the extracted existing-tag block, with a stub `git` and a temp `$GITHUB_OUTPUT`, and no network or real git. The closeout task scopes the new test to `scripts/__tests__/`, beside `ciDocsTests.test.ts`.
 
 ## Goals / Non-Goals
 
@@ -57,7 +57,7 @@ Docs and test only. Archive syncs the delta into `openspec/specs/github-workflow
 Superseded where it differs by the closeout task's contract (r1#5ce0c8d1e823), which lands this change as an archive with the spec sync: it scopes the test to `scripts/__tests__/` and forbids workflow edits (the workflow's header comment keeps its historical mention of the old trigger). The clauses below are corrected to what landed.
 
 ### Acceptance
-- A1: `scripts/__tests__/releaseTagWorkflow.test.ts` exists, declares `// @reads: .github/workflows/create-release-tag.yml`, spawns nothing, and passes on master's workflow.
+- A1: `scripts/__tests__/releaseTagWorkflow.test.ts` exists, declares `// @reads: .github/workflows/create-release-tag.yml, .github/workflows/release.yml`, spawns only `/bin/bash` on the extracted existing-tag block, with a stub `git` and a temp `$GITHUB_OUTPUT`, and no network or real git, and passes on master's workflow.
 - A2: Each scenario of "Every push to master cuts a commit-numbered release tag", and "Tag creation runs on hosted runners", has a `// @covers: github-workflows › <requirement> › <scenario>` annotation directly above a test that asserts it.
 - A3: Each of these edits makes at least one test in the file fail, recorded per edit: the trigger set to `pull_request_target: {types: [closed], branches: [master]}`; the checkout `ref` set to `${{ github.event.pull_request.merge_commit_sha }}`; `rev-list --count` applied to `HEAD` of a re-fetched master instead of the tagged commit; the plain-base check removed.
 - A4: The workflow is untouched: `git diff` shows no `.github/workflows/` path, and the trigger check works on the parsed YAML so the shipped header comment does not trip it.
