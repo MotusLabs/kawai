@@ -5,9 +5,10 @@
 // tags sort in merge order. The workflow never triggers on pull_request_target
 // (the trigger map is checked as parsed YAML: the header comment names the old
 // trigger for history), refuses a base that already carries a suffix, skips a
-// tag that already exists, and runs its tag job on ubuntu-latest. Reads the
-// workflow file as YAML; spawns nothing.
-// @reads: .github/workflows/create-release-tag.yml
+// tag that already exists, and runs its tag job on ubuntu-latest. release.yml
+// must keep accepting the produced tag on push. Reads both workflow files as
+// YAML; spawns nothing.
+// @reads: .github/workflows/create-release-tag.yml, .github/workflows/release.yml
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -36,6 +37,34 @@ function stepNamed(name: string): Step {
 }
 
 const TAG_CONDITION = "steps.check_version.outputs.should_tag == 'true'"
+
+const releaseText = fs.readFileSync(
+  path.join(repoRoot, '.github/workflows/release.yml'),
+  'utf8',
+)
+const releaseDoc = Bun.YAML.parse(releaseText) as Record<string, unknown>
+
+function releaseTagFilters(): string[] {
+  const on = releaseDoc.on as { push?: { tags?: string[] | string } } | undefined
+  const tags = on?.push?.tags
+  if (typeof tags === 'string') return [tags]
+  if (!Array.isArray(tags) || tags.length === 0) {
+    throw new Error('release.yml does not declare on.push.tags')
+  }
+  return tags
+}
+
+// Whether a produced tag would fire release.yml: each filter is a glob where
+// '*' matches any run of characters.
+function matchesReleaseTagFilter(tag: string): boolean {
+  return releaseTagFilters().some((pattern) => {
+    const regex = pattern
+      .split('*')
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('.*')
+    return new RegExp(`^${regex}$`).test(tag)
+  })
+}
 
 describe('release-tag workflow trigger', () => {
   // @covers: github-workflows › Every push to master cuts a commit-numbered release tag › Pull-request trigger is not used
@@ -66,6 +95,11 @@ describe('release-tag workflow trigger', () => {
     const tag = stepNamed('Create and push tag')
     expect(tag.run as string).toContain('git tag -a "$TAG_NAME"')
     expect(tag.run as string).toContain('git push origin "$TAG_NAME"')
+    // The pushed tag (v<base>-<build>, e.g. the shipped v1.0.0-4204) is what
+    // release.yml fires on: its push tag filter must accept that shape, and
+    // only that v-prefixed shape.
+    expect(matchesReleaseTagFilter('v1.0.0-4204')).toBe(true)
+    expect(matchesReleaseTagFilter('1.0.0-4204')).toBe(false)
   })
 
   // @covers: github-workflows › Every push to master cuts a commit-numbered release tag › One push lands several commits
@@ -95,6 +129,10 @@ describe('release-tag workflow build number', () => {
     expect(conditions[0]!.if).toBe(TAG_CONDITION)
     expect(stepNamed('Create and push tag').if).toBe(TAG_CONDITION)
     expect(workflowText).not.toContain('git diff')
+    // Without a version bump the push still receives its tag and still fires
+    // release.yml (its full four-platform release): the filter must accept the
+    // produced shape.
+    expect(matchesReleaseTagFilter('v1.0.0-4204')).toBe(true)
   })
 
   // @covers: github-workflows › Every push to master cuts a commit-numbered release tag › Base version already carries a suffix
@@ -110,8 +148,17 @@ describe('release-tag workflow build number', () => {
   test('a re-run skips tag creation when the tag already exists, and the tag step only runs then', () => {
     const script = stepNamed('Resolve version and tag').run as string
     expect(script).toContain('if git rev-parse "$TAG_NAME"')
-    expect(script).toContain('should_tag=false')
-    expect(script).toContain('should_tag=true')
+    // Bind each output to its branch: the tag-exists branch writes false, the
+    // tag-missing branch writes true. Swapping them would make new releases
+    // skip tagging and re-runs try to recreate the tag.
+    const branches = script.match(
+      /if git rev-parse "\$TAG_NAME"[\s\S]*?then\s*(?<exists>[\s\S]*?)\n\s*else\s*(?<absent>[\s\S]*?)\n\s*fi/,
+    )
+    if (!branches?.groups) throw new Error('existing-tag check not found in the version script')
+    expect(branches.groups.exists).toContain('should_tag=false')
+    expect(branches.groups.exists).not.toContain('should_tag=true')
+    expect(branches.groups.absent).toContain('should_tag=true')
+    expect(branches.groups.absent).not.toContain('should_tag=false')
     expect(stepNamed('Create and push tag').if).toBe(TAG_CONDITION)
   })
 })
