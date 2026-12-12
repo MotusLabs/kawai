@@ -16,7 +16,7 @@ The `coverage` input of `task_submit_result` and `task_submit_coverage` SHALL be
 - **THEN** it contains one literal clause whose `tests` entry is a valid citation, such as `` `src/a.test.ts` › `rejects a stale base` ``
 
 ### Requirement: Coverage refusals are actionable
-A refused coverage map SHALL list every violation (up to 20, then the rest count) naming each 1-based clause index and field, then a valid clause example, then any tool suffix (JSON-encoded in Claude's MCP issue envelope; literal in Codex's refusal body). Refusals SHALL call the list `tests` and name unknown fields on submission (stored maps with extra keys SHALL stay readable when unsealed). A refused `task_submit_result` payload SHALL end with its no-result-recorded and retry suffix.
+A refused coverage map SHALL list every violation (up to 20, then rest count) with 1-based clause index and field, then a valid clause example, then any tool suffix (JSON-encoded in Claude MCP; literal in Codex). Refusals SHALL call the list `tests` and name unknown fields on submission; stored maps with extra clause keys hydrate to `clause`, `tests`, `note?` before the unchanged per-map seal. A refused `task_submit_result` payload SHALL end with its no-result-recorded and retry suffix.
 
 #### Scenario: Unknown field named
 - **WHEN** an agent submits a clause `{ clause: "x", citations: ["`a.ts` › `t`"] }`
@@ -35,5 +35,5 @@ A refused coverage map SHALL list every violation (up to 20, then the rest count
 - **THEN** the refusal names the `tests` field of that clause and shows a valid clause
 
 #### Scenario: Stored map with extra clause keys remains readable
-- **WHEN** a stored result or reviewer coverage map carries an extra clause key that submission refuses
-- **THEN** a reader admitted by the blind-first seal receives that map with its `clause`, `tests`, and optional `note` fields instead of null, while a sealed review-handoff holder who has not recorded its own map still receives the withheld stub
+- **WHEN** stored result or reviewer coverage maps carry an extra clause key that submission refuses
+- **THEN** each stored map hydrates to its `clause`, `tests`, and optional `note` fields before the unchanged per-map blind-first seal: while sealed, each submitter map reads `{ withheld: true, clauses: n }`, other reviewers' legacy rows are omitted, and the sealed reader's own legacy row on another result stays present and normalized with `comparison: null`; when unsealed, every stored result and reviewer map (including other reviewers' rows) reads normalized with extra keys stripped instead of `null` or skipped
