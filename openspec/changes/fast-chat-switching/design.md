@@ -190,10 +190,14 @@ included (R13).
 
 **The size of a resume.** A resume's events are exactly the suffix after
 `h₁` of the full window the server would send for the same attach, with
-the same projection. So a resume is never larger than that full snapshot,
-and it is within 500 events and 512 KiB exactly when that full window is.
-The base admits two windows over the budget, and a resume inherits both
-rather than inventing a fallback:
+the same projection. So a resume is never larger than that full snapshot:
+whenever the full window is within 500 events and 512 KiB, the resume is
+too. The converse does not hold. A resume can fit while its full window
+does not, as in R15 (a 501-event full window whose 500-event suffix fits),
+and the server resumes there rather than falling back. A resume exceeds the
+budget only when its full window does, and the base admits a full window
+over the budget only in two cases, which a resume inherits rather than
+inventing a fallback:
 
 - **`historyFrom` widening.** `historyWindow` applies the budget and then
   moves the start back to the part holding `fromId`
@@ -205,8 +209,9 @@ rather than inventing a fallback:
 - **One oversized part.** Main keeps a single part that alone exceeds the
   budget whole ("The history window has a size budget"; "A page may carry
   one oversized part"). When that part is the window and starts at or
-  after `h₀`, the resume carries its suffix after `h₁`, over the event cap
-  exactly as the full window is (probe (b), R14).
+  after `h₀`, the resume carries its suffix after `h₁`, which is over the
+  event cap when that suffix alone exceeds it (probe (b), R14) and within
+  it otherwise (probe (d), R15).
 
 **Client tracking.** `ChatTranscript` gains:
 
@@ -278,8 +283,8 @@ restore and kill. When it fires, it re-checks table L rather than trusting
 the deadline; on release it deletes the memo, `liveEvents` and the
 retryable mark together.
 
-Release is conservative: it never discards the only readable copy of a
-transcript or its payloads. A memo is a release candidate only when the
+Release is conservative: as of its final path check (step 3 below), it
+never discards the only readable copy of a transcript or its payloads. A memo is a release candidate only when the
 archived chat has no driver, no load in flight, an empty `liveEvents`, and
 no retryable Codex mark (table L). An archived stop emits its policy notice
 and other driver events into `liveEvents` without writing them to the
@@ -288,9 +293,11 @@ this process run is normally kept. In practice D4 releases archived chats
 opened after a restart, such as the 527 MB lead transcript that prompted
 it. A retryable memo exists because its last replay failed and is kept too.
 
-**Invariant L-source: verified replay through an unchanged path.** The
-memo is released only if, at the release instant, the source path still
-names the unchanged file whose replay equalled the memo. Eligibility alone
+**Invariant L-source: verified replay through an unchanged path, as of
+the final path check.** The memo is released only if, at step 3 below, the
+source path still names the unchanged file whose replay equalled the memo:
+the transcript is readable and unchanged as of the final path check before
+the synchronous release. Eligibility alone
 proves nothing about the source: a loaded memo outlives a transcript or
 rollout that is later deleted, truncated, rewritten or made unreadable, and
 the base keeps serving reopen and tool payloads from the memo in that state
@@ -318,8 +325,18 @@ unreadable source is not replayed every ten minutes. Step 3 is the last
 await: the table L re-check and the eviction then run synchronously in the
 same callback, so nothing the server does can interleave between the proof
 and the release, and an attach, load or live event that arrived during
-verification keeps the memo (L12). A change to the file after step 3 is the
-post-release case below. A chat with no source (never started) has an
+verification keeps the memo (L12).
+
+The guarantee stops at step 3's observation. Step 3 reads the path's
+identity before its continuation runs, so another process can delete or
+rewrite the file after that observation and before the synchronous
+eviction; the reviewer's base probe saw `await stat(path)` return the
+original identity after a separate process had already unlinked the path.
+No user-space check closes that window. A change racing it reads exactly
+like one just after release (L13 or L17), an outcome this design already
+accepts, so it adds no new state; row L18 pins it. Source protection
+spanning the observation and the eviction (a hard link or a held copy) is
+rejected: it adds file management for a window of one continuation. A chat with no source (never started) has an
 empty memo that replays as empty with no file to check, and is released on
 eligibility alone. Steps 1–3 cover every file a replay reads today; a
 future replay that reads more than one file must apply them to each, or
@@ -329,7 +346,7 @@ file after a successful replay (L14–L16). The verification costs one replay
 per release, the same as the next open would have paid.
 
 **Invariant L-post: after a release, equality holds while the source is
-unchanged.** The release proves the file at the release instant; nothing
+unchanged.** The release proves the file as of step 3; nothing
 keeps it as it was afterwards, exactly as for an archived chat never opened
 since a restart. While the source path still names that unchanged file, a
 reopen shows the same entries and a withheld payload serves the same body
@@ -399,22 +416,25 @@ falls in exactly one row above:
 | R10 | interior rewrite: memo replaced by release, retry or restart, both held endpoint ids survive | R2 | full snapshot (the stale epoch decides) |
 | R12 | as R9 with 600 events after `h₁` | R7a | resume with all 600 events, equal to the suffix after `h₁` of the base's widened full snapshot |
 | R13 | probe (a): 502 single-event turns; held `h₀ = 0`, `h₁ = 501`; the call at 0 and its result at 500 in a later turn; no tail; no `historyFrom` | R11 | full snapshot. Base output: `S = 2`, a 500-event window holding the result `e500` but not its call `e0`, nothing after `h₁` |
-| R14 | probe (b): one turn of 502 `assistant_delta` events of one message (one part, no quiet point); held `h₀ = h₁ = 0`; no `historyFrom` | R7a | resume with 501 events, the full window's suffix after `h₁`, over the event cap exactly as that window is. Base output: `S = 0`, a 502-event window, `hasOlder` false |
+| R14 | probe (b): one turn of 502 `assistant_delta` events of one message (one part, no quiet point); held `h₀ = h₁ = 0`; no `historyFrom` | R7a | resume with 501 events, the full window's suffix after `h₁`, over the event cap as that window is. Base output: `S = 0`, a 502-event window, `hasOlder` false |
+| R15 | probe (d), the 501/500 boundary: one turn of 501 `assistant_delta` events of one message; held `h₀ = h₁ = 0`; no `historyFrom` | R7a | resume with 500 events, which fit the budget although the 501-event full window does not; never a fallback for the full window's size. Base output: `S = 0`, a 501-event window over the 500 cap, a 500-event suffix of 55,893 serialized bytes, `hasOlder` false |
 
 Unreachable: `h₁ < h₀` (the client's newest is never older than its start;
 it would fall in R5 or R6), an epoch match over a rewritten range (the
 epoch changes whenever the memo is replaced, so R10's ids can only
 co-occur with a stale epoch), and `S > h₀` under `historyFrom` = `h₀` (the
 widening moves the start to `h₀` itself or earlier). A resume is within
-500 events and 512 KiB exactly when the full window is; the two base
-exceptions are the widening (R9, R12) and the single oversized part (R14).
+500 events and 512 KiB whenever the full window is, not conversely (R15);
+it exceeds the budget only in the two base exceptions, the widening (R9,
+R12) and the single oversized part (R14).
 The plain reconnect `historyFrom` lower bound, older than the budgeted
 start, widens without fallback; it is asserted beside R and never routed
 through `resumeDecision`.
 
 The probes ran at the base (7fe23b2c) under Bun 1.4.5 from a scratch
 directory outside the repository, importing `historyWindow` and
-`readLines` from the checkout: (a) and (b) as above, and (c) under L14.
+`readLines` from the checkout: (a), (b) and (d) as above, and (c) under
+L14.
 
 ### A — client resume apply (`applyResume`)
 
@@ -472,6 +492,7 @@ After a release (L6 with every step passing):
 |---|---|---|
 | L13 | becomes missing or unreadable | reopen shows the replay's unavailable notice and a withheld payload answers 404 ("Full output unavailable"), as for any cold chat at the base |
 | L17 | is rewritten with different content | reopen and the payload show the rewritten source, as for any cold chat at the base |
+| L18 | is deleted or rewritten by another process after step 3's observation and before the synchronous eviction (driven by a step 3 identity read that returns the step 1 identity after the file changed, as the reviewer's probe observed) | released; reopen and the payload then read as L13 (deleted) or L17 (rewritten) |
 
 A driver on an archived chat exists only while archive's stop is in
 progress (L3).
@@ -511,15 +532,16 @@ progress (L3).
   released (the memo is gone, and the next attach replays equal entries
   under a new `historyEpoch`); a cancelled attach whose `loadHistory`
   completes after the detach leaves a timed memo that the same clock
-  releases; and a chat whose fixture transcript is deleted after its memo
-  loaded is not released when the timer fires (L10), and a chat whose
-  fixture transcript is unlinked at the seam after a successful replay is
-  not released either (L14), so reopen and a withheld payload still return
-  the memo's content in both. Mutants: `noteWatched` never called;
-  population never arms the timer; eviction skipped while reporting
-  success; the verification replay skipped (L10 then shows the unavailable
-  notice); the path re-check skipped (L14 then releases, and reopen shows
-  the unavailable notice).
+  releases; and a chat is not released when the timer fires if its
+  fixture transcript was deleted after its memo loaded (L10), was rewritten
+  with different content before the fire and then left stable (L11), or
+  is unlinked at the seam after a successful replay (L14), so reopen and a
+  withheld payload still return the memo's content in each. Mutants:
+  `noteWatched` never called; population never arms the timer; eviction
+  skipped while reporting success; the verification replay skipped (L11
+  then releases, since its stable file passes steps 1 and 3, and reopen
+  shows the rewritten content); the path re-check skipped (L14 then
+  releases, and reopen shows the unavailable notice).
 
 ## Risks / Trade-offs
 
@@ -545,7 +567,8 @@ progress (L3).
   retryable mark, or a source that no longer replays to it is never
   released; its heap cost remains until restore, kill, or restart.
 - **A source changed after release is read as changed.** D4 proves the
-  source only at the release instant; afterwards the chat depends on its
+  source only as of its final path check (step 3); a change racing that
+  check reads the same as one after release (L18), and afterwards the chat depends on its
   transcript as any cold chat does (L13, L17). Keeping a private copy
   would need durable storage, which this change excludes.
 - **File identity, not content hashing, closes the gap.** Device, inode,
@@ -582,7 +605,7 @@ None.
 - A3: The server computes the window as at the base (with `fromId` from
   `historyFrom` when present), then `resumeDecision` implements table R
   rows R1–R11 (R7a, R7, R7b, R8a, R8b as the resume rows) exactly, one row
-  per input, including named cases R5′, R6′, R9, R10 and R12–R14; a resume
+  per input, including named cases R5′, R6′, R9, R10 and R12–R15; a resume
   sends exactly the full window's projected events after `held.newestId`
   with the recomputed `historyStartId` and `historyHasOlder`, a fallback
   sends the base's full snapshot, and every non-event field stays whole.
@@ -597,7 +620,7 @@ None.
   `noteWatched` on attach, detach and connection close.
 - A7: The manager arms, cancels and fires one release timer per archived
   chat as D4 states, including on memo population for an unwatched archived
-  chat, and implements table L rows L1–L17 with a ten-minute deadline.
+  chat, and implements table L rows L1–L18 with a ten-minute deadline.
 - A8: A release happens only when D4's steps 1–3 pass for every file the
   replay reads: the path's identity (device, inode, size, modification
   time, change time) read before the replay, a transient replay equal to the memo event
@@ -618,8 +641,10 @@ None.
 - I2: A reopen never loses earlier history the user loaded, whatever the
   server or client version (table M).
 - I3: A release never discards the only readable copy of an archived
-  transcript or its payloads: at the release instant the source path still
-  names the unchanged file whose replay equalled the memo (L-source).
+  transcript or its payloads as of the final path check: at step 3 the
+  source path still names the unchanged file whose replay equalled the
+  memo, and a change racing that check reads as one just after release
+  (L-source, L18).
 - I4: After a release, reopen and the payload route show the pre-release
   content while the source is unchanged, and read as any cold chat once it
   changes (L-post).
@@ -656,9 +681,10 @@ None.
 
 ### Verification
 
-- V1: Tables R (R1–R11 with named cases R5′, R6′, R9, R10, R12–R14), A
+- V1: Tables R (R1–R11 with named cases R5′, R6′, R9, R10, R12–R15), A
   (A1–A5) and M (M1–M5) are committed verbatim as table-driven tests, with
-  R13 and R14 built from the reviewer's base probes (a) and (b); removing
+  R13, R14 and R15 built from the base probes (a), (b) and (d); a fallback
+  for a full window over the budget fails R15; removing
   the epoch check, either range bound, the straddling-pair check (or
   moving it after the empty-tail rows), the empty-delta trim, or the
   `historyFrom` sent beside `held` each fails a row.
@@ -674,12 +700,13 @@ None.
 - V4: A store test through the real `chatHistoryPages` prepend loads a page,
   resumes a reopen, then loads the next page with no skipped or duplicated
   entry and the page's first raw id as `held.startId`.
-- V5: Table L (L1–L17) is committed verbatim, L14 built from the
-  reviewer's base probe (c) and L14–L16 driven through the seam between
-  steps 2 and 3; OW3 with a hand-advanced scheduler fails when
-  `noteWatched` is never called, when population never arms the timer,
-  when eviction is skipped, when the verification replay is skipped (L10),
-  or when the path re-check is skipped (L14).
+- V5: Table L (L1–L18) is committed verbatim, L14 built from the
+  reviewer's base probe (c), L14–L16 driven through the seam between
+  steps 2 and 3, and L18 through a step 3 identity read that returns the
+  step 1 identity after the file changed; OW3 with a hand-advanced
+  scheduler fails when `noteWatched` is never called, when population
+  never arms the timer, when eviction is skipped, when the verification
+  replay is skipped (L11), or when the path re-check is skipped (L14).
 - V6: `bun run check` passes on the clean committed tree, and
   `openspec validate fast-chat-switching --strict` passes.
 
