@@ -483,6 +483,12 @@ witness on the final commit.
 - `docs/architecture/metrics.md`
 - `docs/recovery-matrix.md`
 - `openspec/changes/provider-cooldown-recovery/**`
+- `src/shared/routing.ts`
+- `src/server/team/messageSchema.ts`
+- `src/server/team/messageRow.ts`
+- `packages/agent-runtime/__tests__/usage.test.ts`
+- `src/server/metrics/computeMetrics.ts`
+- `src/server/team/teamCapacity.ts`
 
 ### Verification
 - V1: Commit E, H and W verbatim as table-driven tests, expand each axis product and U1, and run S, C and P1–P5 with the stated seeds and full case counts.
