@@ -55,8 +55,8 @@ other three have landed elsewhere:
 - **Eligible archived chats release their loaded history (D4).** An archived
   chat that no client has subscribed to for 10 minutes drops its history
   memo when exact replay is safe: no driver, no load in flight, no live
-  events, no retryable Codex mark, and a verification replay of the source
-  that reproduces the memo exactly, with the source file's identity (device,
+  events, no retryable Codex mark, and, for a chat with a source, a
+  verification replay of the source that reproduces the memo exactly, with the source file's identity (device,
   inode, size, mtime, ctime) unchanged from before that replay to a final
   path check just after it. A chat that never started has no source and an
   empty memo, and is released on eligibility alone. A memo that fails any

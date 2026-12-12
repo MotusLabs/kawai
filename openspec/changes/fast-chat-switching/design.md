@@ -295,11 +295,14 @@ opened after a restart, such as the 527 MB lead transcript that prompted
 it. A retryable memo exists because its last replay failed and is kept too.
 
 **Invariant L-source: verified replay through an unchanged path, as of
-the final path check.** The memo is released only if, at step 3 below, the
-source path still names the unchanged file whose replay equalled the memo:
-the transcript is readable and unchanged as of the final path check before
-the synchronous release. Eligibility alone
-proves nothing about the source: a loaded memo outlives a transcript or
+the final path check.** A memo is discarded only when either (a) the chat
+has a source and, at step 3 below, the source path still names the
+unchanged file whose replay equalled the memo, so the transcript is
+readable and unchanged as of the final path check before the synchronous
+release; or (b) the chat never started (no source, empty memo, L19) and
+table L eligibility holds. A chat with a source whose file is missing or
+unreadable keeps its memo (L10). For a chat with a source, eligibility
+alone proves nothing about the source: a loaded memo outlives a transcript or
 rollout that is later deleted, truncated, rewritten or made unreadable, and
 the base keeps serving reopen and tool payloads from the memo in that state
 (`ChatSessionManager.ts:1711,1741`), while a cold replay of it yields only
@@ -307,7 +310,8 @@ an unavailable notice (`transcriptReplay.ts:724-729`,
 `codexRollout.ts:182-185`). A successful replay is not enough either: it
 reads through the descriptor it opened, so a path unlinked or replaced
 mid-replay still replays in full (probe (c)). When the timer fires on a
-candidate, the manager therefore runs, for the one file the replay reads:
+candidate that has a source, the manager therefore runs, for the one file
+the replay reads:
 
 1. Resolve the source path as a cold open would (`findTranscriptPathAsync`
    for Claude, the record's rollout path for Codex) and read its identity
@@ -474,8 +478,9 @@ Eligibility when the timer fires:
 | L8 | yes | no | no | no | * | yes | yes | keep; retryable memo |
 | L9 | yes | no | no | no | empty | no | timer armed at memo population (attach cancelled before subscription) | eligible; its fire re-enters the table by deadline |
 
-Verification of an L6 candidate (D4 steps 1–3). Each failure keeps the
-memo whole, unarmed, and reopen and the withheld payload keep serving it
+Verification of an L6 candidate (D4 steps 1–3 for a chat with a source;
+L19, a chat with no source, skips them and is released). Each failure keeps
+the memo whole, unarmed, and reopen and the withheld payload keep serving it
 unchanged. L14–L16 run through the deterministic seam between steps 2 and
 3:
 
@@ -561,7 +566,8 @@ progress (L3).
 - **Rare late-result fallback.** R11 sends a full snapshot whenever the new
   start separates a held call from its result. This costs one full window
   in an uncommon case.
-- **Release costs one verification replay.** The fire replays the source
+- **Release costs one verification replay.** For a chat with a source
+  (a never-started chat has none to replay, L19), the fire replays the source
   once to prove it still reproduces the memo; the 527 MB transcript took
   about 4 s off the event loop when measured for the original proposal.
 - **Release then restore.** A restore right after a release pays one
@@ -624,13 +630,16 @@ None.
 - A7: The manager arms, cancels and fires one release timer per archived
   chat as D4 states, including on memo population for an unwatched archived
   chat, and implements table L rows L1–L19 with a ten-minute deadline.
-- A8: A release happens only when D4's steps 1–3 pass for every file the
+- A8: A memo is discarded only when table L eligibility holds and either
+  (a) the chat has a source and D4's steps 1–3 pass for every file the
   replay reads: the path's identity (device, inode, size, modification
-  time, change time) read before the replay, a transient replay equal to the memo event
-  by event, and the same resolved path with the same identity read again
-  as the last await; the table L re-check and the eviction then run
-  synchronously. Any failure keeps the memo, unarmed until the next arming
-  event.
+  time, change time) read before the replay, a transient replay equal to
+  the memo event by event, and the same resolved path with the same
+  identity read again as the last await; or (b) the chat never started
+  (no source, empty memo, L19), so steps 1–3 are skipped. The table L
+  re-check and the eviction then run synchronously. A chat with a source
+  whose file is missing or unreadable keeps its memo (L10), and any other
+  failure of steps 1–3 keeps it too, unarmed until the next arming event.
 - A9: Every scenario of the change's `chat-sessions` delta has a test
   annotated with its `// @covers:` name.
 - A10: `docs/architecture/chat.md`, `AGENTS.md` and `docs/recovery-matrix.md`
