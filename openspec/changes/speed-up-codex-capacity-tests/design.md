@@ -18,8 +18,12 @@ test's external events. P4 observes quota state during the manager's lifetime.
 At `origin/master` (`7fe23b2c`, Bun `1.4.5`), P4 took 134.54 s in an isolated
 reduced-profile run (250 cases, 1,331 assertions, load ~6.7). The shared
 full-check timing record (`<git-common-dir>/kawai-checks/timings.json`) is
-last-writer-wins across linked worktrees, moves with every full run, and
-stores no commit SHA; as dated samples, P4 took 105.16 s (rank #4) in
+last-writer-wins across linked worktrees, and stores no commit SHA. It holds
+the last published full run: a filtered run never rewrites it, and a full run
+that passes after a main-batch rerun with a stale snapshot keeps the previous
+record (`scripts/runPlan.ts:307-310`), so its figures may come from an earlier
+run on another worktree's tree. As dated samples, P4 took 105.16 s (rank #4)
+in
 `timings-20261211T193902Z-3544245.json` (`2026-12-11T19:39:02Z`) and 137.31 s
 (rank #5) in `timings-20261211T224947Z-805244.json` (`2026-12-11T22:49:47Z`,
 from the full check on the docs-only commit `af5996ff` whose code and tests

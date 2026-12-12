@@ -7,8 +7,12 @@ long-running part of the full check. At `origin/master` (`7fe23b2c`, pinned
 Bun `1.4.5`), an isolated reduced-profile run (250 cases, 1,331 assertions,
 load ~6.7) took 134.54 seconds. The shared full-check timing record
 (`<git-common-dir>/kawai-checks/timings.json`) is last-writer-wins across
-linked worktrees, moves with every full run, and stores no commit SHA; in two
-dated snapshots from 2026-12-11, P4 recorded 105.16 seconds (rank #4) in
+linked worktrees, and stores no commit SHA. It holds the last published full
+run: a filtered run never rewrites it, and a full run that passes after a
+main-batch rerun with a stale snapshot keeps the previous record
+(`scripts/runPlan.ts:307-310`), so its figures may come from an earlier run on
+another worktree's tree. As dated samples from 2026-12-11, P4 recorded 105.16
+seconds (rank #4) in
 `timings-20261211T193902Z-3544245.json` (`2026-12-11T19:39:02Z`) and
 137.31 seconds (rank #5) in `timings-20261211T224947Z-805244.json`
 (`2026-12-11T22:49:47Z`, from the full check on the docs-only commit
