@@ -4,6 +4,20 @@ All notable changes to `@motuslabs/agent-runtime`. Versions follow semver,
 independently of Kawai's application versions. Any breaking change to the
 documented API takes a new major version, even after 0.x.
 
+## 0.1.2
+
+- Codex drivers can opt into bounded recovery from `serverOverloaded`. Retries
+  continue the same logical turn with a single continuation message per
+  attempt, keep usage across attempts, and stop scheduling after ten minutes.
+  Capacity retry activity exposes the next retry time and deadline.
+- Claude and Codex turns accept optional image inputs. Codex can also attach
+  images when steering an active turn. Capacity continuations do not resend
+  the original images.
+- Claude failures can carry structured provider evidence for host diagnostics.
+- Native launches reject an own `__proto__` environment entry.
+- Packed consumer checks support Bun 1.4.4 and retain the Bun 1.3.0 minimum
+  target. The matching no-CLI companion remains empty.
+
 ## 0.1.1
 
 Unreleased corrected candidate. Real native, publication and authenticated
