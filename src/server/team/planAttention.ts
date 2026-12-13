@@ -20,6 +20,7 @@ import type { ExecutionStore } from '../plans/execution/executionStore'
 import type { IntegrationStore } from '../plans/landing/integration/integrationStore'
 import type { PlanStore } from '../plans/planStore'
 import type { StallAlertStore } from '../plans/supervision/stallAlertStore'
+import type { LeadRevisionReads, LeadRevisionRow } from './leadRevisionRows'
 
 /** One change of the plan's newest execution, with the facts its items read. */
 export interface PlanChangeFact {
@@ -314,6 +315,8 @@ export interface PlanSummaryRows {
   decisions: Array<PlanSummaryRow & { decisionId: string; createdAt: string }>
   /** Decisions of kind override, by created_at. */
   overrides: Array<PlanSummaryRow & { decisionId: string; createdAt: string }>
+  /** Task revisions the plan's Lead role published, by created_at (plan-lead-task-publication D5). */
+  leadRevisions: LeadRevisionRow[]
 }
 
 /** What the summary's plan rows read: the durable stores' window queries. */
@@ -322,6 +325,8 @@ export interface PlanSummaryRowReads {
   executions: Pick<ExecutionStore, 'landingsSince' | 'stoppedChangesSince'>
   decisions: Pick<DecisionStore, 'decisionsSince'>
   alerts: Pick<StallAlertStore, 'raisedSince'>
+  /** The Lead publications' window query (plan-lead-task-publication D5); none without it. */
+  leadRevisions?: Pick<LeadRevisionReads, 'leadRevisionsSince'>
 }
 
 /** The window's plan rows for one team, from durable records only. */
@@ -346,11 +351,12 @@ export function planSummaryRows(reads: PlanSummaryRowReads, teamId: string, sinc
     overrides: windowed
       .filter(decision => decision.kind === 'override')
       .map(decision => ({ ...titled(decision.planId), decisionId: decision.id, createdAt: decision.createdAt })),
+    leadRevisions: reads.leadRevisions?.leadRevisionsSince(teamId, since) ?? [],
   }
 }
 
-/** The summary's plan items (plan-supervision D13): every row links to its plan. */
-export function planSummaryItems(rows: PlanSummaryRows): Record<'landings' | 'stops' | 'stallAlerts' | 'decisions' | 'overrides', SummaryItem[]> {
+/** The summary's plan items (plan-supervision D13): plan rows link to their plan, Lead revisions to their task. */
+export function planSummaryItems(rows: PlanSummaryRows): Record<'landings' | 'stops' | 'stallAlerts' | 'decisions' | 'overrides' | 'leadRevisions', SummaryItem[]> {
   const planItem = (id: string, label: string, planId: string, change?: string): SummaryItem =>
     ({ id, label, link: { kind: 'plan', id: planId, planId, ...(change === undefined ? {} : { change }) } })
   return {
@@ -366,5 +372,11 @@ export function planSummaryItems(rows: PlanSummaryRows): Record<'landings' | 'st
       planItem(`decision:${row.decisionId}`, `Decision recorded on plan "${row.planTitle ?? row.planId}"`, row.planId)),
     overrides: rows.overrides.map(row =>
       planItem(`override:${row.decisionId}`, `Decision overridden on plan "${row.planTitle ?? row.planId}"`, row.planId)),
+    // A Lead publication links to its task (plan-lead-task-publication D5).
+    leadRevisions: rows.leadRevisions.map(row => ({
+      id: `lead-revision:${row.taskId}:${row.revision}`,
+      label: `Lead published revision ${row.revision} of "${row.taskTitle}"`,
+      link: { kind: 'task', id: row.taskId },
+    })),
   }
 }

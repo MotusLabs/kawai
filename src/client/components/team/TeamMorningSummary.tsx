@@ -1,9 +1,9 @@
-// The morning summary (team-workspace D8): the last 24 hours in eleven
-// buckets from the workspace snapshot — six workspace buckets plus the five
-// durable plan buckets (plan-supervision D13, none runtime-only). A finished
-// turn with no submitted result sits only in its own bucket; the runtime-only
-// capacity bucket states its bound. Items link to where the existing action
-// lives, like the attention queue.
+// The morning summary (team-workspace D8): the last 24 hours in twelve
+// buckets from the workspace snapshot — six workspace buckets plus the six
+// durable plan buckets (plan-supervision D13; plan-lead-task-publication D5,
+// none runtime-only). A finished turn with no submitted result sits only in
+// its own bucket; the runtime-only capacity bucket states its bound. Items
+// link to where the existing action lives, like the attention queue.
 import type { MorningSummary, SummaryBucket, SummaryItem } from '@shared/teamWorkspace'
 
 const BUCKETS: Array<{ key: keyof Omit<MorningSummary, 'since'>; title: string; note?: string }> = [
@@ -19,6 +19,7 @@ const BUCKETS: Array<{ key: keyof Omit<MorningSummary, 'since'>; title: string; 
   { key: 'stallAlerts', title: 'Stall alerts' },
   { key: 'decisions', title: 'Lead decisions' },
   { key: 'overrides', title: 'Overridden decisions' },
+  { key: 'leadRevisions', title: 'Lead task revisions' },
 ]
 
 const RUNTIME_ONLY_NOTE = 'Runtime only — lists only waits the running server has observed.'

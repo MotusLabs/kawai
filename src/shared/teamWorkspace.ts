@@ -342,9 +342,9 @@ export interface SummaryBucket {
 /**
  * The morning summary's 24-hour window (D8, Q1/Q9): a rolling window ending
  * at read time, recomputed while the workspace is open. A finished turn with
- * no submitted result never lands in a completion bucket (E13). The five
- * plan buckets (plan-supervision D13) read durable rows only — a restart
- * never empties them.
+ * no submitted result never lands in a completion bucket (E13). The six
+ * plan buckets (plan-supervision D13; plan-lead-task-publication D5) read
+ * durable rows only — a restart never empties them.
  */
 export interface MorningSummary {
   /** Window start (read time minus 24 h), ISO. */
@@ -374,6 +374,8 @@ export interface MorningSummary {
   decisions: SummaryBucket
   /** Recorded decisions of kind override (plan-supervision D13). */
   overrides: SummaryBucket
+  /** Task revisions the plan's Lead role published (plan-lead-task-publication D5), durable. */
+  leadRevisions: SummaryBucket
 }
 
 /** What `team-workspace-open` answers and every change push replaces (D1). */

@@ -62,7 +62,7 @@ beforeEach(() => {
   pendingRequests = new Map()
   turnEndRows = []
   planFacts = []
-  planRows = { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [] }
+  planRows = { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }
   messages = []
   connection = { send: message => messages.push(message) }
   // Known team paths (team-workspace-pages D1): this repository (two paths,
@@ -94,7 +94,7 @@ beforeEach(() => {
     recordOf: (sessionId: string) => records.find(record => record.sessionId === sessionId),
     exhaustionEpisodes: () => [],
     planAttentionFacts: (teamId: string) => (teamId === 'team' ? planFacts : []),
-    planSummaryRows: (teamId: string) => (teamId === 'team' ? planRows : { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [] }),
+    planSummaryRows: (teamId: string) => (teamId === 'team' ? planRows : { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }),
     validationDetail: { invalidate: () => {} },
     outboundAudit: { violationGroups: () => [], windowCounts: () => ({ allowed: 0, unknown: 0, violations: 0 }) },
     teams: {

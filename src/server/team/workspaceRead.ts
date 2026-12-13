@@ -473,7 +473,7 @@ export class WorkspaceRead {
         outboundCounts: manager.outboundAudit.windowCounts(teamId, since, now),
         // The window's durable plan rows (plan-supervision D13).
         plans: manager.planSummaryRows?.(teamId, since) ?? {
-          landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [],
+          landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [],
         },
       }),
       directory,

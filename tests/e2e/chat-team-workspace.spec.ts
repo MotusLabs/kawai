@@ -11,7 +11,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createChat, createTask, openTaskId, resultsTeam, say, seedResult, spawnedSession } from './support/taskResults'
-import { discardMail, seedMail } from './support/workspaceSeed'
+import { discardMail, seedLeadRevision, seedMail } from './support/workspaceSeed'
 import { ensureSessions, openSession, openToday } from './support/teamAreas'
 
 test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
@@ -87,6 +87,7 @@ test('E13 + Phase 2: the morning summary fills each bucket, an accepted result i
     await page.goto('/')
     const lead = await createChat(page, team.root, 'WS lead summary', 'leads')
     await createChat(page, team.root, 'WS solo member', 'solo')
+    const leadTaskId = seedLeadRevision({ root: team.root, authorSession: lead, title: 'WS lead plan task' })
     await openTab(page, team.root, 'tasks')
     // A task dispatched to the full Solo group waits on its cap.
     await createTask(page, { title: 'WS cap wait', direction: 'Wait for a slot', worktree: team.worktree, assign: 'solo' })
@@ -120,7 +121,11 @@ test('E13 + Phase 2: the morning summary fills each bucket, an accepted result i
     await expect(await items('finishedTurnsWithoutResult')).toContainText(['finished with no result'])
     // A finished turn is never a completion: the result belongs to the other bucket.
     await expect(await items('completedResults')).toHaveCount(1)
+    await expect(await items('leadRevisions')).toContainText(['Lead published revision 2 of "WS lead plan task"'])
     await page.screenshot({ path: info.outputPath('workspace-summary.png') })
+    // Clicking a Lead task revision opens the task it links to (plan-lead-task-publication 3.2).
+    await (await items('leadRevisions')).first().click()
+    await expect(page.getByTestId('task-detail')).toHaveAttribute('data-task-id', leadTaskId)
     // Phase 2: the unaccepted result is a stage and a human-required item.
     await openTab(page, team.root, 'tasks')
     await toTaskList(page)

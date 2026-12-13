@@ -30,7 +30,7 @@ function snapshot(input: Partial<TeamWorkspaceSnapshot> = {}): TeamWorkspaceSnap
     summary: {
       since: '2026-10-17T00:00:00.000Z', completedResults: bucket, capacityWaits: bucket, approvals: bucket,
       uncertainDeliveries: bucket, finishedTurnsWithoutResult: bucket, outbound: bucket, landings: bucket,
-      stops: bucket, stallAlerts: bucket, decisions: bucket, overrides: bucket,
+      stops: bucket, stallAlerts: bucket, decisions: bucket, overrides: bucket, leadRevisions: bucket,
     }, ...input,
   }
 }

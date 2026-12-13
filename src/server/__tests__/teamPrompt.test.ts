@@ -95,6 +95,9 @@ describe('buildTeamPrompt', () => {
       expect(prompt).toContain('or receive a revision notice (mail tagged `task-revision`), call `mcp__kawai-team__task_acknowledge` with the revision in the task header')
       expect(prompt).toContain('Delivery is not acknowledgement')
       expect(prompt).toContain('optional `rationale` saying why; `notify: true` also sends the assignment\'s claimed agent a revision notice')
+      // plan-lead-task-publication D6: the ordinary Lead right, its bounds, and the distinct handoff_id rule.
+      expect(prompt).toContain('On an open plan\'s task Kawai created, the plan\'s Lead role may make an ordinary amendment too, with a rationale: direction, Scope, and Verification text or new Verification clauses only; anything else goes through `mcp__kawai-team__task_request_publication`. Publishing a prepared revision with `handoff_id` stays owner-only.')
+      expect(prompt).toContain('prepared handoffs stay owner or human only')
     }
   })
 

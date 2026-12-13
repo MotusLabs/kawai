@@ -6,7 +6,8 @@
 // 2. a fix or correction task (`plan_fix_tasks`): that plan, no change;
 // 3. else the Lead role naming `plan_id`: no task, no change, no revision.
 // Anything else is refused with D4's message; another team's plan reads as
-// not found. `leadOf` reads the Lead role off the current approved revision.
+// not found. `leadOf` reads the Lead role off the current approved revision;
+// `planOfTask` (rules 1–2) is shared with the Lead's publication right.
 import type { Database } from 'bun:sqlite'
 import type { ChatSessionRecord } from '../../db'
 import type { Plan } from '../../../shared/plans'
@@ -34,6 +35,21 @@ export interface ScopeDeps {
 /** The current approved revision's Lead group, or null. */
 export function leadOf(plans: PlanStore, planId: string): string | null {
   return plans.approvedRevision(planId)?.content.leadGroup ?? null
+}
+
+/** Where a task's plan comes from: its plan link, else its fix or correction row. */
+export type TaskPlanSource = { planId: string; via: 'link' | 'fix' }
+
+/**
+ * The plan a task belongs to (D4 rules 1–2; plan-lead-task-publication D1):
+ * its own `planId`, else the plan of its `plan_fix_tasks` row, else null.
+ * Decision cards and the Lead's publication right both read it here, so the
+ * two never disagree on a task's plan.
+ */
+export function planOfTask(task: { id: string; teamId: string; planId?: string | null }, fixPlanOf: (teamId: string, taskId: string) => string | null): TaskPlanSource | null {
+  if (task.planId) return { planId: task.planId, via: 'link' }
+  const fixPlan = fixPlanOf(task.teamId, task.id)
+  return fixPlan ? { planId: fixPlan, via: 'fix' } : null
 }
 
 /** A plan of the team, or a not-found refusal. */
@@ -66,16 +82,13 @@ export function taskScope(deps: ScopeDeps, teamId: string, task: { id: string; t
 export function cardScope(deps: ScopeDeps, teamId: string, session: ChatSessionRecord, planId: string | undefined): CardScope {
   const task = session.taskId ? deps.taskStore.get(session.taskId) : null
   if (task && task.teamId === teamId) {
-    if (task.planId) {
-      refuseOtherPlan(task.planId, task.id, planId)
-      const plan = teamPlan(deps.plans, teamId, task.planId)
-      return { plan, revision: executionRevision(deps.db, task.id) ?? plan.currentApprovedRevision, change: task.planChange ?? null, taskId: task.id }
-    }
-    const fix = deps.decisions.fixTask(teamId, task.id)
-    if (fix) {
-      refuseOtherPlan(fix.planId, task.id, planId)
-      const plan = teamPlan(deps.plans, teamId, fix.planId)
-      return { plan, revision: plan.currentApprovedRevision, change: null, taskId: task.id }
+    const source = planOfTask(task, (team, id) => deps.decisions.fixTask(team, id)?.planId ?? null)
+    if (source) {
+      refuseOtherPlan(source.planId, task.id, planId)
+      const plan = teamPlan(deps.plans, teamId, source.planId)
+      return source.via === 'link'
+        ? { plan, revision: executionRevision(deps.db, task.id) ?? plan.currentApprovedRevision, change: task.planChange ?? null, taskId: task.id }
+        : { plan, revision: plan.currentApprovedRevision, change: null, taskId: task.id }
     }
   }
   if (planId) {

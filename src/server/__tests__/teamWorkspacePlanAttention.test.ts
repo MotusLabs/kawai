@@ -396,6 +396,7 @@ const summaryReads = (db: Database): PlanSummaryRowReads => ({
 const SINCE = '2026-10-19T12:00:00.000Z' // the 24-hour edge before 2026-10-20T12:00:00Z
 
 describe('planSummaryRows over the durable stores (9.3, D13)', () => {
+  // @covers: plan-supervision › The morning summary covers plans › After a night away
   test('the window holds the rows at its edge and excludes the older ones', () => {
     const db = schemaDb()
     const planId = seedWindowRows(db, 'team-a')
@@ -418,6 +419,7 @@ describe('planSummaryRows over the durable stores (9.3, D13)', () => {
     }
   })
 
+  // @covers: plan-supervision › The morning summary covers plans › Survives a restart
   test('the rows survive a restart: a reopened database reads them again', () => {
     const path = join(tmpdir(), `kawai-plan-summary-${crypto.randomUUID()}.db`)
     try {
