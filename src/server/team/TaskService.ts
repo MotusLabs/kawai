@@ -6,6 +6,8 @@
 // - create: the human, or an agent whose current group sets canCreateTasks;
 // - amend direction/acceptance and revision notices: the task's owner or the
 //   human (the owner starts as the creating agent; group-mail-task-affinity D7);
+//   a Kawai-created plan task's revision also by the plan's Lead role, within
+//   the Lead bounds (plan-lead-task-publication, `leadAuthority.ts`);
 // - journal notes and active/blocked: any member of the team, and the human;
 // - done/cancelled: the owner; every status (including reopening): the human;
 // - transfer ownership (`ownership`, taskOwnership.ts): the owner, or its
@@ -39,6 +41,7 @@ import { contractInput } from './taskContractRows'
 import { canonicalRequestKey, isReservedRequestKey } from '../../shared/taskHandoffs'
 import { RESERVED_KEY_REFUSAL, TaskHandoffService, type PublicationLink } from './taskHandoffService'
 import { linkedDraftPublish } from './taskHandoffDrafts'
+import { checkLeadBounds, checkLeadRationale, isGrant, leadAuthority, leadStaleRefusal, type LeadGrant } from './leadAuthority'
 export { statusRefusal } from './taskStatusRights'
 
 export interface TaskCreateInput {
@@ -148,6 +151,8 @@ export class TaskService {
     plans?: PlanStore
     /** What a running execution owns (plan-execution D7); the default owns nothing. */
     ownership?: ExecutionOwnership
+    /** Test seam (plan-lead-task-publication S1): runs after a Lead publication's checks, before its write. */
+    leadWriteSeam?: (taskId: string) => void | Promise<void>
   }) {
     this.worktrees = options.worktrees ?? new TeamWorktrees()
     this.ownership = new TaskOwnership(this, options.getSession)
@@ -247,7 +252,9 @@ export class TaskService {
   }
 
   /**
-   * Publish the next revision (D2): the owner or the human only. The human
+   * Publish the next revision (D2): the owner, the human, or the plan's Lead
+   * role on a Kawai-created plan task (checked, then pinned to the revision
+   * it was checked against; plan-lead-task-publication D1–D4). The human
    * UI sends the draft's base revision and a command key, so a resend is a
    * replay and a stale base is refused; the agent tool sends neither. A
    * human publication drops the draft it came from. Announced once after a
@@ -261,8 +268,15 @@ export class TaskService {
     if (input.requireRationale && !input.rationale?.trim()) throw new Error('A publication needs a rationale')
     const { team, actor } = await this.revisionPublisher(caller)
     const task = this.sameTeamTask(team, taskId)
+    // The plan Lead's right (plan-lead-task-publication D1): never for a prepared handoff (X1).
+    let lead: LeadGrant | null = null
     if (actor.kind === 'agent' && taskOwner(task) !== actor.sessionId) {
-      throw new Error(`Only the task's owner or the human can amend its direction. Add a journal note with task_note, or message ${ownerLabel(task)} instead.`)
+      const authority = link ? { refusal: null } : leadAuthority(task, this.options.getSession(actor.sessionId), this.options.plans, this.store)
+      if (!isGrant(authority)) {
+        throw new Error(authority.refusal ?? `Only the task's owner or the human can amend its direction. Add a journal note with task_note, or message ${ownerLabel(task)} instead.`)
+      }
+      lead = authority
+      checkLeadRationale(input)
     }
     if (input.direction !== undefined && !input.direction.trim()) throw new Error('A task needs a direction')
     // Parsed before anything is written (C5); only the human's blank text clears (C6, C7).
@@ -270,39 +284,48 @@ export class TaskService {
     if (input.direction === undefined && input.acceptance === undefined && contract === undefined) {
       throw new Error('Nothing to amend: give a direction, acceptance criteria, or a contract')
     }
+    if (lead) checkLeadBounds(task, input, contract)
     // Refused before anything is written, as notify() refuses: never a notify revision without its notices.
     if (input.notify && !this.store.notices) throw new Error('Revision notices are not available')
+    if (lead) await this.options.leadWriteSeam?.(task.id)
     const sender = this.noticeSender(team, actor)
     let sent: SentNotice[] = []
-    const outcome = this.store.publish(taskId, {
-      ...(input.direction !== undefined ? { direction: input.direction.trim() } : {}),
-      ...(input.acceptance !== undefined ? { acceptance: emptyToNull(input.acceptance) } : {}),
-      ...(contract !== undefined ? { contract } : {}),
-      rationale: emptyToNull(input.rationale),
-      ...(input.baseRevision !== undefined ? { baseRevision: input.baseRevision } : {}),
-      ...(requestKey ? { requestKey } : {}),
-      ...(link ? { handoffId: link.handoffId } : {}),
-      ...(link?.approval ? { freshGuard: link.approval.guard } : {}),
-      notify: input.notify === true,
-      // Only the publication that came from the draft discards it (D2); a
-      // linked draft's publish fulfills its handoff (owner-publication-handoff D3).
-      discardDraft: actor.kind === 'human' && input.fromDraft === true,
-      ...(!link && actor.kind === 'human' && input.fromDraft === true ? linkedDraftPublish(this, taskId, input, actor, team.groupsRoot) : {}),
-      // Publish, re-map open findings (review-findings-ledger D9), and notify
-      // (D3): the events and notices commit or roll back with the revision.
-      within: (revision, current) => {
-        remapFindings(this.store, taskId, revision)
-        if (input.notify && this.store.notices) {
-          sent = this.store.notices.write(current, revision, {
-            sender, requestKey: requestKey ?? `publish-r${revision.revision}`, sessionExists: id => !!this.options.getSession(id),
-          })
-        }
-        if (link) {
-          const wakeupMessageId = link.within(revision, current)
-          link.approval?.complete(revision, { wakeupMessageId, noticeMessageIds: sent.map(notice => notice.messageId) })
-        }
-      },
-    }, actor)
+    // D3: a Lead publication lands only on the revision its bounds were checked against.
+    const baseRevision = lead ? lead.baseRevision : input.baseRevision
+    let outcome: PublishOutcome | null
+    try {
+      outcome = this.store.publish(taskId, {
+        ...(input.direction !== undefined ? { direction: input.direction.trim() } : {}),
+        ...(input.acceptance !== undefined ? { acceptance: emptyToNull(input.acceptance) } : {}),
+        ...(contract !== undefined ? { contract } : {}),
+        rationale: emptyToNull(input.rationale),
+        ...(baseRevision !== undefined ? { baseRevision } : {}),
+        ...(requestKey ? { requestKey } : {}),
+        ...(link ? { handoffId: link.handoffId } : {}),
+        ...(link?.approval ? { freshGuard: link.approval.guard } : {}),
+        notify: input.notify === true,
+        // Only the publication that came from the draft discards it (D2); a
+        // linked draft's publish fulfills its handoff (owner-publication-handoff D3).
+        discardDraft: actor.kind === 'human' && input.fromDraft === true,
+        ...(!link && actor.kind === 'human' && input.fromDraft === true ? linkedDraftPublish(this, taskId, input, actor, team.groupsRoot) : {}),
+        // Publish, re-map open findings (review-findings-ledger D9), and notify
+        // (D3): the events and notices commit or roll back with the revision.
+        within: (revision, current) => {
+          remapFindings(this.store, taskId, revision)
+          if (input.notify && this.store.notices) {
+            sent = this.store.notices.write(current, revision, {
+              sender, requestKey: requestKey ?? `publish-r${revision.revision}`, sessionExists: id => !!this.options.getSession(id),
+            })
+          }
+          if (link) {
+            const wakeupMessageId = link.within(revision, current)
+            link.approval?.complete(revision, { wakeupMessageId, noticeMessageIds: sent.map(notice => notice.messageId) })
+          }
+        },
+      }, actor)
+    } catch (error) {
+      throw lead ? leadStaleRefusal(error, lead.baseRevision) : error
+    }
     if (!outcome) throw new Error(`Task not found in this team: ${taskId}`)
     if (!outcome.replay) this.announce(outcome)
     await this.restoreRecipients(sent)
