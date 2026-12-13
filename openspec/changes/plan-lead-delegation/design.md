@@ -24,7 +24,18 @@ Line numbers below are at `origin/master` 0c8fbc1a.
   holds the actor or a rationale. Start awaits `gather` and
   `prepareStanding` before its transaction (`ExecutionService.ts:108–111`),
   and `revision-current` checks the requested revision against the current
-  approved one only at commit (`startPreconditions.ts:87–95`).
+  approved one only at commit (`startPreconditions.ts:87–95`). A replayed
+  Start returns `priorExecution`: the newest execution whose seq-1
+  revision row matches the revision and hash (`ExecutionService.ts:150–154`,
+  `:215–223`; `executionsOf` is newest first, `executionStore.ts:129–130`).
+  Start writes that seq-1 row with `commandId: null`
+  (`ExecutionService.ts:138–142`). `one-execution` excludes only a running
+  execution (`startPreconditions.ts:119–124`), so a stopped execution's
+  revision can start again.
+- **Standing targets.** `validationTarget` refuses a decision on a revision
+  that is not `in_review` or `approved` (`validationAssess.ts:50–60`), while
+  landing and supervision keep reading a running execution's revision until
+  Apply moves it (`planComposition.ts:262–269`).
 - **The Lead role.** `leadOf(plans, planId)` (`src/server/plans/decisions/decisionScope.ts:36`)
   reads `leadGroup` from the current approved revision. `decision_ask`
   compares it with `session.groupId`, and `plan-lead-task-publication` uses
@@ -91,12 +102,12 @@ Line numbers below are at `origin/master` 0c8fbc1a.
 - One pure delegation module in `src/shared/` (normalization, the
   operational diff, the domain rules, the effective decision), so the
   client can preview it later.
-- One server authority check shared by the three Lead paths, run again in
-  each committing transaction.
+- Authority inputs that are immutable content or read at commit (AU), so
+  no pre-read can grant a Lead write.
 - One chain-aware reader of a revision's records, used by every reader in
   the list above and by the dry run.
 - No change for a plan without `delegate`: its hashes, readiness, replay
-  payloads, and refusals are unchanged.
+  payloads, and refusals are unchanged, apart from the two exceptions in I1.
 
 **Non-Goals:**
 - Delegation before the first approval: the first revision always needs the
@@ -125,6 +136,8 @@ The Lead agrees with each; the owner has not ruled:
 6. New in fix round 1: a resend of a settled Lead command replays its
    recorded outcome even after the delegation, the revision, or the owner's
    decision has changed since (D6–D8), as the human's commands do today.
+7. New in fix round 2: the owner may decide and revoke on a superseded
+   revision while a running execution reads it (OR, D3).
 
 ## Decisions
 
@@ -140,8 +153,25 @@ The Lead agrees with each; the owner has not ruled:
   `leadGroup` and names it.
 - **The single reader.** `delegationOf(plans, planId)` sits beside `leadOf`.
   It returns `{ revision, lead, delegate }` from the current approved
-  revision, or null. Every Lead path reads it inside its committing
-  transaction (D6–D8), and nothing caches a grant.
+  revision, or null. Nothing caches a grant.
+
+**Invariant AU (authority inputs).** Every input to a Lead write's authority
+is either the immutable content of a named revision or read inside the
+committing transaction, by the new check or by a base in-transaction check.
+A check before the pre-reads is advisory: it only saves work. A grant counts
+only while its revision is the plan's current approved revision at commit.
+
+| Path | Input | Source at commit |
+|---|---|---|
+| decide (D6) | the grant | `delegationOf`, read in `decide`'s transaction (new; L24) |
+| decide | plan open, target revision standing | `validationTarget` in the same transaction (base, `ValidationService.ts:137`) |
+| decide | owner decisions in the family, the effective decision | read in the same transaction (new; L22, L23) |
+| assess (D6) | the grant | `delegationOf`, read in the assessment transaction (new; L20d) |
+| publish (D7) | the grant | the content of `inherits_from(N)`, immutable |
+| publish | that base is still current | base `approved-revision-unchanged` with `expectedApprovedRevision = inherits_from(N)` (`planPreconditions.ts:99–102`, a strict equality; tests `planPreconditions.test.ts` › `approved-revision-unchanged fails alone for a stale expectation`, `planApproval.test.ts` › `the partial unique index refuses a second approval the stale check missed`; new P11) |
+| publish | N in review, plan open | base `revision-in-review`, `plan-open` |
+| Start (D8) | the grant | the requested revision's content, immutable |
+| Start | the requested revision is current, plan open | base `revision-current`, `plan-open` in Start's transaction (`startPreconditions.ts:81–95`; test `startPreconditions.test.ts` › `revision-current: missing, stale hash, and not the approved revision`) |
 
 *Alternatives.* A per-plan switch set by a human command outside content was
 rejected, because it would not be pinned to what the owner approved. A
@@ -194,8 +224,16 @@ target whose effective decision in the revision's view exists and is not a
 `revoke`.
 
 **Where a decision acts.** A decision written on `W` reaches the views that
-read `W`: `W` and every revision inheriting from it. To change a running
-execution's conditions, the owner decides on that execution's revision.
+read `W`: `W` and every revision inheriting from it.
+
+**Invariant OR (owner reach).** The owner can always decide on the revision a
+running execution reads. So an owner decision (any kind, `revoke`
+included) may target a superseded revision when it is the current revision
+of a running execution of the plan, the revision landing and supervision
+read until Apply moves it. `validationTarget` gains this owner-only
+allowance, read in the decision's transaction. The Lead keeps the standing
+guard (D6 step 4), so a Lead publication can't leave a running execution's
+Lead resolution beyond the owner's reach (R12).
 
 **What a revoke reaches.** A revoke changes reports only through
 revalidation. Landing and supervision read decisions live, so revoking an
@@ -225,8 +263,8 @@ acceptance-condition resolution holds the change again at once.
   decides ties. Concatenating per-revision lists is not allowed. The chain
   ends because `inherits_from < revision`.
 - **Every reader.** Every site listed in Context moves to `records`,
-  including `conditionsOf` in `planComposition.ts`. The dry run reads the
-  predicted base's view (D4a). The decision target check accepts targets
+  including `conditionsOf` in `planComposition.ts`. The dry run reads
+  the view submission would give (D4a). The decision target check accepts targets
   anywhere in the chain.
 - **Hashing.** The validation input hash's record ids cover the whole view,
   so a decision or assessment recorded on an ancestor after a descendant's
@@ -243,19 +281,22 @@ inputs would change, and the report would go out of date at Start.
 *Alternative.* Copying rows into `N` was rejected. It duplicates authorship
 and needs a copy at a moment approval has not reached yet.
 
-### D4a — Dry runs predict inheritance
+### D4a — Dry runs read what validating the submission would read
 
-A dry run predicts the base that submission would record, without storing
-anything:
-- when the draft's hash equals a standing revision `S` (the dedupe path),
-  the predicted base is `S.inherits_from`;
-- otherwise it is `inheritanceOf(current approved, draft, pin)`, with the
-  pin the dry run already computes.
+**Invariant DR.** A dry run reads the same records that validating its
+submission would read.
+- When the draft's hash equals a standing revision `S` (the dedupe path,
+  `PlanService.ts:247–249`), submission returns `S`, so the dry run reads
+  `V(S)`: `S`'s own assessments and decisions and its inherited ones.
+- Otherwise submission creates a revision with no records of its own, so
+  the dry run reads `V(base)` for the predicted base
+  `inheritanceOf(current approved, draft, pin)`, with the pin the dry run
+  already computes, or no records when there is no base.
 
-The dry run then reads `V(base)` as inherited records, plus no own records,
-because a draft has none. A plan without `delegate` never inherits, so its
-dry run keeps empty records (I1). A dry run still never stores a revision,
-a report, or an event, and never satisfies a gate.
+A plan without `delegate` never inherits, so a fresh draft's dry run keeps
+empty records. A deduped draft's dry run now reads `S`'s own records, on
+every plan (I1's one exception, W5). A dry run still never stores a
+revision, a report, or an event, and never satisfies a gate.
 
 ### D5 — The operational diff
 
@@ -305,7 +346,8 @@ owner's decision has changed since.
 2. `delegationOf` names the caller's group and delegates
    `deliveryDecisions`.
 3. The kind is `answer`, `accept-warning`, or `resolve-condition`.
-4. The target revision is `in_review` or the current approved revision.
+4. The target revision is `in_review` or the current approved revision
+   (the standing guard; the owner's allowance of D3 does not apply).
 5. The target resolves in the chain, using the existing target check.
 6. The item's domain is `delivery`.
 7. The author is not in the Lead group: a human author or no author passes,
@@ -334,27 +376,23 @@ reaches `PlanService.approve` through a new internal agent-authority entry
 that shares its transaction.
 
 - **Identity.** Team, session, plan in team, and a non-blank command id.
-- **Advisory check (before the pre-reads).** When the command id is not yet
-  recorded, the plan must be open, `delegationOf` must name the caller's
-  group and delegate `operationalRevisions`, and the rationale must not be
-  blank. This only saves the pre-reads. When the id is recorded, the call
-  goes straight to the transaction.
+- **Grant (fresh writes; immutable inputs).** The rationale is not blank,
+  `N.inherits_from` is set, and the content of that base revision names the
+  caller's group as `leadGroup` and delegates `operationalRevisions`. When
+  `N` inherits nothing, the refusal names each `operationalDiff` violation
+  against the current approved revision. These inputs never change, so
+  checking them before the pre-reads is enough. A recorded command id skips
+  them and goes straight to the transaction.
 - **Replay (first in the transaction, `runPlanCommand`).** The compared
   payload is `{command: 'approve', revision, contentHash,
   expectedApprovedRevision, rationale, actor: {kind: 'agent', sessionId}}`.
-  `expectedApprovedRevision` is the revision's `inherits_from`. The human's
-  approve payload is unchanged.
-- **Authority (same transaction, fresh writes only).** Re-read the plan and
-  its current approved revision `A'`:
-  - the plan is `open`;
-  - `A'` names the caller's group as `leadGroup` and delegates
-    `operationalRevisions`;
-  - the rationale is not blank;
-  - the revision is `in_review` and its `inherits_from` equals `A'`.
-    Otherwise the refusal names each `operationalDiff` violation against
-    `A'`, or the superseded base.
-
-  Then every approval precondition runs as for the human. The `approved`
+  `expectedApprovedRevision` is `N.inherits_from`. The human's approve
+  payload is unchanged.
+- **Currency (same transaction, base checks).** Every approval precondition
+  runs as for the human. With `expectedApprovedRevision = N.inherits_from`,
+  the base `approved-revision-unchanged` refuses at commit unless the base
+  that holds the grant is still the current approved revision (AU, P2,
+  P11). `revision-in-review` and `plan-open` cover the rest. The `approved`
   event records the agent actor, and its payload records the rationale.
 
 ### D8 — Lead Start (`plan_start`)
@@ -363,21 +401,29 @@ that shares its transaction.
 `{ kind: 'lead', team, sessionId, groupId }`, built by the tool handler from
 the session.
 
-- **Advisory check (before the pre-reads).** When the command id is not
-  recorded, the requested revision must be the current approved revision,
-  and it must name the caller's group and delegate `start`. Otherwise the
-  call is refused and no pre-read runs. A recorded id skips this check.
+- **Grant (fresh writes; immutable input).** The requested revision's
+  content must name the caller's group as `leadGroup` and delegate `start`.
+  It is read from that revision, never from `delegationOf`, before the
+  pre-reads; a refusal runs no pre-read. A recorded command id skips it.
 - **Replay (first in the transaction).** Start's compared payload gains
   `actor: {kind: 'agent', sessionId}` for the Lead. The human's payload is
   unchanged.
-- **Authority (same transaction, fresh writes only).** Inside
-  `recordExecutionEvent`'s body, before `evaluateStartPreconditions`, the
-  plan's current approved revision must equal the requested revision, and
-  that revision's content must name the caller's group and delegate `start`.
-  So the grant is bound to the revision being started, as it stands at
-  commit. Then every Start precondition runs.
+- **Currency (same transaction, base checks).** `revision-current` and
+  `plan-open` run in Start's transaction, so the grant counts only if its
+  revision is current at commit (AU). No new check is added. Then every
+  other Start precondition runs.
 
 `recordExecutionEvent` gains an agent actor.
+
+**Invariant SL (Start link).** A replayed Start returns the execution its own
+command created, for the human and the Lead alike. Start writes its command
+id into the seq-1 row's `command_id`, which is null today and is not read by
+Apply's `byCommand`, because a plan's command ids are unique across its
+events. `priorExecution` selects the execution whose seq-1 `command_id`
+equals the resent id. Only when no seq-1 row carries that id does it fall
+back to the base lookup, restricted to seq-1 rows whose `command_id` is null
+(executions started before this change). The link is a replay key, so the
+change adds its recovery-matrix row (task 4.3, S5c).
 
 ### D9 — Visibility and the summary
 
@@ -395,7 +441,8 @@ The Plans view shows:
 - each item's domain;
 - the decider of every effective decision, and the source revision of
   inherited rows;
-- **Revoke** on any effective decision that is not a revoke.
+- **Revoke** on any effective decision that is not a revoke, including on
+  the superseded revision a running execution reads (OR).
 
 These sit in `PlanValidationSection.tsx` after `resolve-carried-conditions`
 lands.
@@ -428,7 +475,7 @@ the composed service, commit the interleaved write, then resume.
 | id | A.leadGroup | A.delegate | N.delegate | caller | outcome |
 |---|---|---|---|---|---|
 | G1 | lead | all three | * | L | each Lead path is past authority |
-| G2 | lead | none | all three | L | every Lead path refused: no delegation |
+| G2 | lead | none | all three | L | every Lead path refused: no delegation (Start names A) |
 | G3 | none | — | * | L | refused: no Lead role |
 | G4 | change-leads | all three | * | L | refused: not the Lead role |
 | G5 | — (no approved) | — | all three | L | refused: no delegation |
@@ -463,7 +510,7 @@ stated otherwise:
 | L19 | L1, another team's plan id | — | — | — | — | not found |
 | L22 | resolve-condition on A, fresh command id | A's V condition | delivery | V | L resolved on A, then owner revoked on N | refused: owner decided; N still reads the condition unresolved |
 | L23 | resolve-condition on A | A's V condition | delivery | V | owner resolved on N | refused: owner decided; N's effective decision is the owner's |
-| L24 | resolve-condition on N, race | V's condition | delivery | V | none at the pre-read; the owner approves A2 without `deliveryDecisions` before commit | refused: no delegation, no row |
+| L24 | resolve-condition on N, race: the call is held at its team resolution (before the transaction), the human approves A2 without `deliveryDecisions`, resume | V's condition | delivery | V | none | refused: no delegation, no row |
 
 L22 is the F1 sequence: the old text let D3's newest-wins read L's second
 row as effective on `N`. L23 is its owner-decision variant.
@@ -488,6 +535,7 @@ row as effective on `N`. L23 is its owner-decision variant.
 | L20a | start only | L, `aligned` on A | refused; a following Lead Start is refused `start-conditions-resolved` |
 | L20b | operationalRevisions only | L, `aligned` on inheriting N | refused; N's report keeps the condition |
 | L20c | all three | L, question and finding | recorded |
+| L20d | none at the call; race: the assessment is held at its team resolution, the human approves A2 delegating `start`, resume | L, `aligned` on A2 | refused, nothing written |
 | L21 | none | L, `aligned` | recorded (unchanged) |
 
 L20a is the F2 sequence: the old text let the Lead append `aligned`,
@@ -506,6 +554,9 @@ one view:
 | R6 | owner accept, owner revoke, owner accept | yes |
 | R7 | owner revoke on an undecided target | refused by the service, nothing written |
 | R8 | R5 on an acceptance condition of a running change | the change is held on `condition` again without revalidation |
+| R12 | an execution of A runs; L resolves its delivery acceptance condition on A; L publishes inheriting N, so A is superseded; the owner revokes on A from the Plans view's decision action | the revoke is recorded on A, and A's change is held on `condition` without Apply or revalidation |
+| R12a | the owner decides on a superseded revision that no running execution reads | refused: revision, nothing written |
+| R12b | L decides on R12's superseded A | refused: revision (the standing guard) |
 | R9 | owner revoke, then a newer L accept (written past the service) | no |
 | R10 | owner accept on A, newer L2 accept on N, view of N | yes, effective decision is the owner's |
 | R11 | L accept, L2 accept | yes, effective decision is L2's |
@@ -554,10 +605,16 @@ one view:
 |---|---|---|
 | T1 | A's assessment `a` inserted, then N's assessment `n` with other carried conditions | `n`: the report, the detail, and the live conditions all name `n`'s conditions |
 | T2 | N's `n` inserted, then a new assessment `a2` on still-approved A | `a2` in all three readers |
-| T3 | L's decision on A, then L2's decision on N, same target | L2's decision in all three readers |
+| T3 | the owner resolves `c1` on A, then revokes it on N, both at one `created_at`, the revoke inserted last; an execution of N runs | `c1` unresolved: N's report carries it unresolved, and landing holds the change on it |
+| T3a | the owner resolves `c1` on A, revokes it on A, then resolves it again on N, the last two at one `created_at` | `c1` resolved: the report counts it resolved, and landing does not hold |
+| T3b | L resolves `c1` on A, then L2 resolves it on N, at one `created_at` | `plan_validation_get` names L2 as `c1`'s decider |
 
 T1 is the F9 sequence: concatenating N's rows, then A's, under the stable
-sort picks `a`.
+sort picks `a`. T3 and T3a give the gate readers (readiness and landing)
+tied inputs whose effective states differ, so a reader that breaks the tie
+the other way changes the gate outcome. The old T3 resolved the condition
+both ways and could not tell. T3b reads the winning actor where it is
+shown, in the detail's decider (D9).
 
 **Readers agree (C)**. On H6's chain, `V`'s assessment on `A0` is
 `aligned-with-conditions` with a delivery `start` condition `c0` and a
@@ -581,20 +638,28 @@ delivery `acceptance` condition `c1`. L resolves `c0` on `N`:
   and validating it gives the same readiness, alignment, and carried
   conditions. Neither the dry run nor its predicted base stores a
   revision, a report, or an event.
-- W2: a draft whose hash equals the standing inheriting `N`. The dry run
-  reads `V(A)` and agrees with `N`'s validation while `N` has no own rows.
+- W2: `A` is `aligned` and delegates `operationalRevisions`. The standing
+  inheriting `N` carries a reviewer's unanswered mandatory question. A
+  draft with `N`'s hash dry-runs as not ready, naming that question, the
+  same as validating `N`, which is what submitting the draft returns.
+  Neither stores anything.
 - W3: H2's draft (no delegation). The dry run reports alignment not
   assessed, as on the base.
 - W4: H4's goal-edited draft. The dry run reports not assessed.
+- W5: a plan without `delegate`. A draft with the hash of standing `S`,
+  which carries an unanswered mandatory question, dry-runs as not ready,
+  naming it (I1's exception; the base returned no records).
 
-W1 is the F8 sequence: the old dry run returned not assessed.
+W1 is the F8 sequence of round 1: the old dry run returned not assessed. W2
+is round 2's: reading `V(S.inherits_from)` dropped `N`'s question and
+reported ready.
 
 **Operational publication (P)**:
 
 | id | situation | outcome |
 |---|---|---|
 | P1 | L publishes N (H1), report current and ready | N approved, A superseded, event actor L with rationale |
-| P2 | the human approved A' after N's submission | refused naming the superseded base |
+| P2 | the human approved A' after N's submission | refused `approved-revision-unchanged`, naming the base |
 | P3 | N inherits nothing (O20) | refused naming `goal`, `extraChecks`, `landing` |
 | P4 | caller V | refused: not the Lead role |
 | P5 | N's report out of date | refused `validation-current` |
@@ -607,7 +672,8 @@ W1 is the F8 sequence: the old dry run returned not assessed.
 | P8d | P1's reply lost, the human approves A2, L resends P1 | replay of P1's event, nothing written |
 | P9 | plan cancelled | refused `plan-open` |
 | P10 | the human approves N (H1) from the view | approved as today, actor human, payload without actor or rationale |
-| P11 | race: pre-read passes, then the human approves A2 (still delegating) before commit | refused naming the superseded base, nothing written |
+| P11 | race: the call is held in its approval pre-reads, the human approves A2 (still delegating), resume | refused `approved-revision-unchanged`, nothing written |
+| P12 | V's `conflicting` assessment on inheriting N; the owner records an alignment exception, N is revalidated, L publishes N | after the exception N is still `in_review` with no approval event; the publication then approves N, event actor L |
 
 P8 is the F4 sequence: the old text checked `inherits_from` against the
 current approved revision before replay and refused.
@@ -623,14 +689,19 @@ current approved revision before replay and refused.
 | S5 | S1 resent | the same execution |
 | S5a | S1's reply lost, the human approves a revision without `start`, L resends | the same execution, nothing written |
 | S5b | S1's id resent by L2 | refused naming `actor` |
+| S5c | L starts A with `k1` (E1), the reply is lost, the human stops E1, L starts A again with `k2` (E2), then resends `k1` | E1 is returned, nothing written |
+| S5d | S5c with the human's Starts | E1 is returned, nothing written |
+| S5e | an execution started before this change (seq-1 `command_id` null) and its Start resent | that execution, by the base lookup |
 | S6 | revision not current | refused `revision-current` |
 | S7 | human Start | unchanged, payload without actor |
-| S8 | race: A delegates start, B is in review without it and ready; L starts naming B while A is current, the pre-reads are held, the human approves B, resume | refused: no delegation, no execution or event |
-| S8a | race: L starts A; after the pre-reads, the human approves B, which also delegates start; resume | refused `revision-current`, no execution or event |
+| S8 | A delegates start, B is in review without it and ready; L starts naming B while A is current. The test arms a barrier in the pre-reads: if the call reaches it, the human approves B there and the call resumes | refused: no delegation, no execution or event |
 
-S8 is the F3 sequence: the old text read the grant from the current
-approved revision `A` before the pre-reads, and at commit `B` was current,
-so every precondition passed.
+S8 is the F3 sequence. The correct path reads the grant from B's content and
+refuses before the barrier. A path that reads it from the current approved
+revision (M-j) passes the grant check on A, reaches the barrier, and after
+B's approval passes `revision-current`, so it starts B. S5c is the F10
+sequence: the base lookup returns the newest execution at A's revision and
+hash, E2.
 
 **Migration (M)**:
 - M1: the registry with the new migration passes `checkMigrations`, at
@@ -646,8 +717,10 @@ so every precondition passed.
   modified `plans`, `plan-approval`, `plan-alignment`, `plan-validation`,
   and `plan-execution` requirements and the `resolve-carried-conditions`
   scenario each carry the scoped exception.
-- K2: each exception traces to its tool oracle: approval to P1 and P10,
-  assessment to L20–L21, resolution to L1, L4, and C3a, Start to S1.
+- K2: each exception traces to its tool oracle: approval to P1, P10, and
+  P12 (an exception approves nothing, and a later delegated approval
+  works), assessment to L20–L21, resolution to L1, L4, and C3a, Start to
+  S1.
 
 **Summary (Y)**, over `planSummaryRows` with real stores:
 - Y1: L1, P1, and S1 inside the window are listed with L and plan links.
@@ -700,9 +773,12 @@ so every precondition passed.
   identical. Any doubt means a new assessment on `N`, whose newer row
   replaces the inherited one.
 - **[A Lead Start races a human hold or approval.]** Holds are checked by
-  the Start preconditions as today, and the grant is checked again at
-  commit, bound to the revision being started (S8). Stop stays with the
-  owner.
+  the Start preconditions as today. The grant comes from the requested
+  revision's content, and `revision-current` holds that revision current at
+  commit (AU, S8). Stop stays with the owner.
+- **[A Lead publication strands a running execution's revision.]** The
+  owner can still decide and revoke on the superseded revision a running
+  execution reads (OR, R12).
 - **[A replay outlives its authority.]** A settled Lead command replays its
   recorded outcome after the delegation changes (L18b, P8d, S5a). It writes
   nothing, and the effective state is read fresh.
@@ -739,10 +815,10 @@ owner's and the Lead's plan actions by hand.
 
 - A1: Rows G1–G5 and the structure checks hold through `plan_save_draft` and each Lead tool.
 - A2: Rows L1–L24, LR (L18–L18e), and LA (L20–L21) hold through `plan_validation_decide` and `plan_assess` over composed services, with every refusal writing nothing.
-- A3: Rows R1–R11 hold. R1–R6 and R9–R11 are pure. R7 runs through the owner's decision action. R8 runs through landing and supervision over a real store.
+- A3: Rows R1–R12b hold. R1–R6 and R9–R11 are pure. R7 runs through the owner's decision action. R8 runs through landing and supervision over a real store. R12–R12b run through the owner's decision action, `plan_validation_decide`, and landing over composed services.
 - A4: Rows O1–O20 hold over `operationalDiff`, and H1–H7 through `plan_submit_for_review`.
-- A5: Rows T1–T3 and C1–C5 hold through validation, the detail, Start, and the landing and supervision readers on one chain. Rows W1–W4 hold through the dry run.
-- A6: Rows P1–P11 hold through `plan_publish_operational` and the human approve action. Rows S1–S8a hold through `plan_start` and the human Start.
+- A5: Rows T1–T3b and C1–C5 hold through validation, the detail, Start, and the landing and supervision readers on one chain. Rows W1–W5 hold through the dry run.
+- A6: Rows P1–P12 hold through `plan_publish_operational`, the owner's decision action, and the human approve action. Rows S1–S8 hold through `plan_start` and the human Start.
 - A7: Rows Y1–Y4 hold over `planSummaryRows`, and the Team page summary renders `leadPlanActions` with plan links.
 - A8: The Plans view shows the delegation, item domains, deciders, inherited sources, and an owner Revoke control that records a `revoke`.
 - A9: The plan note and the docs named in D10 state the rights and limits, and K1–K2 hold.
@@ -750,10 +826,10 @@ owner's and the Lead's plan actions by hand.
 
 ### Invariants
 
-- I1: A plan without `delegate` behaves exactly as before: same hashes, readiness, dry runs, replay payloads, refusals, and tool results.
-- I2: Delegation is read only from the current approved revision, inside each Lead path's committing transaction.
+- I1: A plan without `delegate` behaves exactly as before: same hashes, readiness, replay payloads, refusals, and tool results. Two exceptions apply to every plan: a deduped draft's dry run reads the standing revision's records (D4a, W5), and a replayed Start returns the execution its command created (SL, S5d).
+- I2: Every authority input follows AU: a named revision's immutable content, or a read in the committing transaction. A grant counts only while its revision is current at commit.
 - I3: Every reader of a revision's assessments and decisions goes through the one chain-aware store reader, in its total order, and the one effective-decision function.
-- I4: OP holds: no Lead decision outranks an owner decision in any view.
+- I4: OP holds: no Lead decision outranks an owner decision in any view. OR holds: the owner can decide on every revision a running execution reads.
 - I5: Exceptions, exploration authorizations, revokes, strategy impact dispositions, Stop, Retry, Apply, holds, pause, promotion, and plan close stay human-only.
 - I6: The Lead's approval and Start run every precondition the human's do, and replay precedes every mutable check.
 
@@ -778,6 +854,7 @@ owner's and the Lead's plan actions by hand.
 - docs/architecture/plans.md
 - docs/architecture/plan-execution.md
 - docs/architecture/team-page.md
+- docs/recovery-matrix.md
 - src/server/__tests__/**
 - src/shared/__tests__/**
 - src/client/__tests__/**
@@ -793,16 +870,23 @@ owner's and the Lead's plan actions by hand.
   - M-c: use existence instead of the effective decision, killed by R5;
   - M-d: read only the revision's own records in the landing reader, killed by C3;
   - M-e: accept a removed `dependsOn` edge, killed by O9;
-  - M-f: read the delegation from the target revision, killed by G2;
+  - M-f: a Lead decision reads the delegation from the target revision, killed by G2;
   - M-g: skip preconditions on the Lead Start, killed by S4;
   - M-h: concatenate per-revision lists instead of the chain order, killed by T1;
   - M-i: hash only the revision's own record ids, killed by C5;
-  - M-j: take the Start grant from the current approved revision before the pre-reads, not from the requested revision at commit, killed by S8;
+  - M-j: take the Start grant from the current approved revision (`delegationOf`) instead of the requested revision's content, killed by S8;
   - M-k: newest decision of any actor wins, killed by L22 and R9;
   - M-l: confine the owner-decision check to the chain, killed by L22;
   - M-m: refuse Lead assessments only under `deliveryDecisions`, killed by L20a;
   - M-n: run the authority check before replay, killed by P8;
-  - M-o: dry run with empty records, killed by W1.
+  - M-o: dry run with empty records, killed by W1;
+  - M-o2: a deduped dry run reads only `V(S.inherits_from)`, killed by W2;
+  - M-p: equal timestamps break ties against insertion order, killed by T3 and T3a;
+  - M-q: a replayed Start returns the newest execution at its revision and hash, killed by S5c;
+  - M-r: the owner keeps the standing guard, killed by R12;
+  - M-s: the Lead decision's grant read before the team resolution, killed by L24; the assessment's likewise, killed by L20d;
+  - M-t: the publication's `expectedApprovedRevision` taken from the current approved revision at commit, killed by P11;
+  - M-u: a revision whose view holds an owner decision refuses a Lead publication, killed by P12.
 - V4: `openspec validate plan-lead-delegation --strict` exits 0.
 - V5: The Plans e2e spec shows a Lead-decided condition with its session, and the owner's Revoke turns it unresolved.
 
@@ -812,4 +896,4 @@ owner's and the Lead's plan actions by hand.
 - X2: Delegating Stop, Retry, Apply, holds, pause, promotion, plan close, or strategy impact decisions.
 - X3: A group-file right for any of the three switches.
 - X4: Changing who may record alignment assessments on plans without `delegate`.
-- X5: A recovery-matrix row: the change reuses the existing command-id replay keys and adds no startup reconciliation, inspector, or exclusive slot. If implementation adds one, it adds its row (AGENTS.md).
+- X5: Any recovery mechanism beyond the Start link (SL). The link is a replay key and adds its `docs/recovery-matrix.md` row, citing S5c. The decision and approval replays reuse existing keys.

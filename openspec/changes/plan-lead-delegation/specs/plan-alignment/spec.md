@@ -54,3 +54,18 @@ The newest alignment assessment of a revision, inherited ones included, by creat
 #### Scenario: Inherited assessment is effective
 - **WHEN** revision 4 inherits from revision 3, has no alignment assessment of its own, and revision 3's newest assessment is `aligned`
 - **THEN** revision 4's report passes alignment
+
+### Requirement: Alignment never authorizes anything
+An alignment assessment or owner alignment decision SHALL authorize no tool, grant no permission, approve no plan, and change no strategy revision. It SHALL be an input to validation readiness only. A later, separate approval, by the human or by a delegated Lead role for an operational revision, SHALL stay possible under every precondition.
+
+#### Scenario: Exception does not approve
+- **WHEN** the owner records an alignment exception
+- **THEN** the revision stays `in_review`, and no approval is recorded until a separate approval by the human, or by a delegated Lead role for an operational revision, under every precondition
+
+#### Scenario: Exploration grants nothing
+- **WHEN** the owner authorizes bounded exploration for a revision
+- **THEN** no tool permission, task, or message is created
+
+#### Scenario: Delegated approval after an exception
+- **WHEN** the owner records an alignment exception on an inheriting revision of a plan that delegates `operationalRevisions`, the revision is validated again, and the Lead publishes it
+- **THEN** the exception itself recorded no approval, and the Lead's publication approves the revision

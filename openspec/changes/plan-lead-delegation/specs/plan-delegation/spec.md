@@ -6,7 +6,7 @@ Lets the owner delegate a plan's delivery work to its Lead role: deciding delive
 ## ADDED Requirements
 
 ### Requirement: Plan content may delegate to the Lead role
-Plan content SHALL accept an optional `delegate` with the switches `deliveryDecisions`, `operationalRevisions`, and `start`. Saving SHALL refuse a `delegate` without a `leadGroup`. A delegation SHALL be read only from the plan's current approved revision, inside each Lead action's committing transaction. Content without a delegation, or with every switch off, SHALL normalize and hash exactly as before.
+Plan content SHALL accept an optional `delegate` with the switches `deliveryDecisions`, `operationalRevisions`, and `start`. Saving SHALL refuse a `delegate` without a `leadGroup`. A grant SHALL come only from approved revision content and SHALL count only while that revision is the plan's current approved revision when the Lead action commits. Content without a delegation, or with every switch off, SHALL normalize and hash exactly as before.
 
 #### Scenario: Delegation without a Lead role refused
 - **WHEN** a draft sets `delegate.start` and names no `leadGroup`
@@ -116,7 +116,7 @@ A submitted revision SHALL inherit from the current approved revision when that 
 - **THEN** landing and supervision hold the change on that condition until it is resolved
 
 ### Requirement: The Lead role publishes operational revisions
-When the current approved revision delegates `operationalRevisions`, a session of its Lead role SHALL be able to approve an `in_review` revision that inherits from it, naming the revision, its content hash, a rationale, and a command id, under every approval precondition. The grant and the base SHALL be checked again in the approval's transaction. The event SHALL record the agent actor and the rationale. Any other revision SHALL be refused, naming why.
+When the current approved revision delegates `operationalRevisions`, a session of its Lead role SHALL be able to approve an `in_review` revision that inherits from it, naming the revision, its content hash, a rationale, and a command id, under every approval precondition. The grant SHALL come from the revision it inherits from, which SHALL be current at commit. The event SHALL record the agent actor and the rationale. Any other revision SHALL be refused, naming why.
 
 #### Scenario: Lead publishes a roles fix
 - **WHEN** the Lead publishes revision 4, which inherits from approved revision 3, and revision 4's report is current and ready
@@ -136,7 +136,7 @@ When the current approved revision delegates `operationalRevisions`, a session o
 
 #### Scenario: Base superseded before commit
 - **WHEN** the human approves another revision after the Lead's publication began and before it commits
-- **THEN** the publication is refused naming the superseded base, and nothing is written
+- **THEN** the publication is refused as `approved-revision-unchanged`, and nothing is written
 
 ### Requirement: The Lead role starts the approved revision
 When the current approved revision delegates `start`, a session of its Lead role SHALL be able to start that revision with the human's Start inputs, under every Start precondition. The grant SHALL be read from the requested revision, which SHALL be current at commit. The `execution-started` event SHALL record the agent actor. Stop, Retry, Apply, holds, pause, and promotion SHALL stay human-only.
@@ -158,7 +158,7 @@ When the current approved revision delegates `start`, a session of its Lead role
 - **THEN** the call is refused naming the missing delegation, and no execution or event exists
 
 ### Requirement: The owner sees and revokes what the Lead did
-Lead decisions, Lead publications, and Lead Starts SHALL name the acting session wherever they are shown. The morning summary SHALL list the Lead's plan actions in its window, each linked to its plan. The Plans view SHALL offer the owner **Revoke** on any effective decision that is not a revoke.
+Lead decisions, Lead publications, and Lead Starts SHALL name the acting session wherever they are shown. The morning summary SHALL list the Lead's plan actions in its window, each linked to its plan. The Plans view SHALL offer the owner **Revoke** on any effective decision that is not a revoke. The owner SHALL be able to decide on a superseded revision that a running execution reads.
 
 #### Scenario: Lead action in the summary
 - **WHEN** the Lead resolved a condition and started the plan within the summary window
@@ -167,6 +167,10 @@ Lead decisions, Lead publications, and Lead Starts SHALL name the acting session
 #### Scenario: Owner revokes a Lead resolution
 - **WHEN** the owner revokes the Lead's resolution of an acceptance condition
 - **THEN** the condition reads unresolved again, and a change waiting on it stays held
+
+#### Scenario: Revoke on a running revision the Lead superseded
+- **WHEN** an execution of revision 3 runs, the Lead resolved its acceptance condition on revision 3 and then published inheriting revision 4, and the owner revokes that resolution on revision 3
+- **THEN** the revoke is recorded, and revision 3's change is held on the condition without Apply
 
 ### Requirement: The Lead asks the owner about product scope
 The system prompt's plan note SHALL tell the Lead role what its delegation allows. It SHALL tell agents to tag each question, finding, and condition `product` or `delivery` honestly. It SHALL tell the Lead to ask product questions that block its plan with `decision_ask`, which reaches the owner.

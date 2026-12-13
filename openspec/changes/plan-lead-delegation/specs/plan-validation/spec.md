@@ -91,7 +91,7 @@ A report SHALL be ready exactly when it has no errors, every mandatory question 
 - **THEN** the target counts as not decided
 
 ### Requirement: Dry runs validate a draft without storing anything
-An agent SHALL be able to validate a draft of its team's plan as a dry run. A dry run SHALL compute the checks as if the draft were submitted, including the inheritance its submission would record and the inherited records, SHALL be returned only, and SHALL never be stored or satisfy any gate.
+An agent SHALL be able to validate a draft of its team's plan as a dry run. A dry run SHALL compute the checks as if the draft were submitted, reading the records validating that submission would read: a deduplicated standing revision's own and inherited records, or else the predicted base's. It SHALL be returned only, never stored, and SHALL satisfy no gate.
 
 #### Scenario: Draft dry run
 - **WHEN** an agent validates its draft
@@ -104,6 +104,10 @@ An agent SHALL be able to validate a draft of its team's plan as a dry run. A dr
 #### Scenario: Dry run of an operational draft
 - **WHEN** approved revision 3 delegates `operationalRevisions` and has an `aligned` assessment, and an agent dry-runs a draft that changes only role profiles under the same pin
 - **THEN** the dry run's alignment passes, as the validation of the revision submitted from that draft does, and no revision, report, or event is stored
+
+#### Scenario: Dry run of a deduplicated draft
+- **WHEN** a draft's hash equals a standing revision that carries an unanswered mandatory question
+- **THEN** the dry run is not ready and names that question, as validating that revision does
 
 ### Requirement: Agent validation tools
 The `kawai-team` server SHALL add `plan_validate`, `plan_validation_get`, `plan_assess`, and `plan_validation_decide`, allowed without approval cards and bound to the calling session's identity. Another team's plans SHALL read as not found. The system prompt's plan note SHALL state that validation never approves and that only the owner decides, apart from a Lead role's delegated delivery decisions.

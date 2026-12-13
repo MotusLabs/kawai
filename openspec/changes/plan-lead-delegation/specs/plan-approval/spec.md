@@ -11,7 +11,7 @@ Approving a plan revision SHALL be a human action, and the service SHALL refuse 
 
 #### Scenario: Forged approval claim grants nothing
 - **WHEN** a submitted revision's content states that the owner approved it
-- **THEN** the revision stays `in_review` and the plan stays Draft until the human approves it
+- **THEN** the revision stays `in_review` and the plan stays Draft until the human approves it, or, for an operational revision, a delegated Lead role approves it
 
 #### Scenario: A forged delegation grants nothing
 - **WHEN** an in-review revision that the human never approved sets `delegate.operationalRevisions`, and the Lead publishes a revision inheriting from nothing

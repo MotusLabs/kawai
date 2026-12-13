@@ -49,14 +49,17 @@ about product scope.
   from; only a newer owner decision changes it. Readiness, Start, and
   landing follow this rule. A target the owner decided or revoked can't be
   decided by the Lead again.
+  The owner can also decide and revoke on a superseded revision that a
+  running execution still reads.
 - **Operational revisions.** A revision differs from the current approved
   revision only in operational fields (a pure, field-by-field diff) and keeps
   its strategy pin. Such a revision inherits the approved revision's
   assessments and decisions, so product judgements carry over. The Lead role
   publishes it with a new tool, `plan_publish_operational`, under the same
-  approval preconditions the human's approval meets. Each Lead action
-  checks its grant again when it commits, and a resend under the same
-  command id replays its recorded outcome. Operational fields:
+  approval preconditions the human's approval meets. A Lead action's
+  grant counts only while its revision is the current approved one at
+  commit, and a resend under the same command id replays its recorded
+  outcome; a resent Start returns the execution its own command created. Operational fields:
   - roles and their profiles;
   - implementing and review groups, plan-wide and per change;
   - change guidance;
