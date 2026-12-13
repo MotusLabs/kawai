@@ -134,6 +134,7 @@ describe('the state ladder', () => {
       .toEqual({ kind: 'fixes-requested' })
   })
 
+  // @covers: plan-workspace › Checklist completion and execution outcomes stay distinct › All boxes checked before review
   test('12/12 checked sits beside In review and never labels the change landed', () => {
     const view = workspaceRuntime({
       displayed: content([{ change: 'api' }]),
@@ -197,6 +198,7 @@ describe('holders and history', () => {
     expect(shaped.history).toEqual([{ sessionId: 'old-dev', name: null, stage: 'implementing', source: 'former-claimant' }])
   })
 
+  // @covers: plan-workspace › Assignments are shown at change level › Review handoff
   test('a prior claimant and the result submitter appear as history with identity and stage, carrying no readings', () => {
     const shaped = workspaceTaskHolders({
       ...baseInput,

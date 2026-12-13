@@ -213,6 +213,7 @@ describe('active sources', () => {
     expect(agentStarts).toBe(0)
   })
 
+  // @covers: plan-workspace › Plan documents render with provenance › Canonical worktree lacks an artifact
   test('missing in its convention worktree reads missing-in-worktree; main is never substituted', async () => {
     const { planId } = await bench.draftInReview()
     const convention = conventionOf('alpha')

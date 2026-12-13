@@ -192,6 +192,7 @@ describe('chatWorkspaceSend', () => {
     expect(recorded.map(row => row.messageUuid)).toEqual(uuids)
   })
 
+  // @covers: plan-workspace › Workspace messages explicitly carry plan context › Shared Lead receives plan-specific messages
   test('I2 two messages in one active turn keep their own distinct contexts', async () => {
     const recorded: Array<{ sessionId: string; messageUuid: string; turnId: string; context: WorkspaceMessageContext }> = []
     const harness = createHarness({

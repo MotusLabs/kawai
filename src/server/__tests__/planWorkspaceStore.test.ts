@@ -50,6 +50,7 @@ describe('bindings', () => {
     expect(store.binding('team-1', 'lead')).toBeNull()
   })
 
+  // @covers: plan-workspace › Architect and Lead reuse distinct repository chat sessions › Separate Architect
   test('one session cannot hold both roles; the duplicate bind is refused naming the session', () => {
     bind('b1', 'lead', 's1', null)
     const refused = bind('b2', 'architect', 's1', null)

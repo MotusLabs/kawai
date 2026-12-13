@@ -271,6 +271,7 @@ describe('passive workspace composition', () => {
     expect(forbiddenCalls).toEqual([])
   })
 
+  // @covers: plan-workspace › Assignments are shown at change level › Group assignment awaits staffing
   test('no execution: holders, requested groups, and waiting reasons still show (LC4)', async () => {
     const planId = await approvedPlan()
     const task = sup.tasks.create({ teamId: world.team.teamId, title: 'api task', direction: 'Build', creator: { kind: 'human', sessionId: null }, planId, planChange: 'api' })
@@ -311,6 +312,7 @@ describe('passive workspace composition', () => {
     expect(forbiddenCalls).toEqual([])
   })
 
+  // @covers: plan-workspace › Health observation does not start workers › Worker has no running process
   test('exposing a bound worker starts no process, and missing telemetry is unknown, never zero', async () => {
     const planId = await approvedPlan()
     const bound = new PlanWorkspaceStore(sup.db.db)
@@ -338,6 +340,7 @@ describe('passive workspace composition', () => {
     expect(messages.length).toBe(pushesAfterOpen)
   })
 
+  // @covers: plan-workspace › Agent health is compact and explainable › Shared quota constraint
   test('two sessions of one provider read the same limited report; both dots derive red (B6)', async () => {
     const planId = await approvedPlan()
     const executionId = sup.start(planId)
