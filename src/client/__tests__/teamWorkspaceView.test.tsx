@@ -172,7 +172,7 @@ test('a pushed approval appears in the attention queue on every tab without a re
       type, teamPath: '/repo', teamId: 'team', tasks: [], attention, members: [], approvalDefault: null, autoRequestedBy: [], directory: [],
       summary: { since: '2026-10-14T00:00:00.000Z', completedResults: empty, capacityWaits: empty, approvals: empty,
         uncertainDeliveries: empty, finishedTurnsWithoutResult: empty, outbound: empty,
-        landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty },
+        landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty, leadRevisions: empty },
     })
   })
   push([], 'team-workspace-snapshot')
@@ -210,7 +210,7 @@ test('R1–R4: mounted Today and Agents resolve only unloaded references and sum
       tasks: [], attention: [], members: [], approvalDefault: null, autoRequestedBy: ['requesting-group'],
       directory: Array.from({ length: 1071 }, (_, i) => ({ sessionId: `archive-${i}`, name: 'Archived', group: null })),
       summary: { since: '2026-10-14T00:00:00Z', completedResults: empty, capacityWaits: empty, approvals: empty,
-        uncertainDeliveries: empty, outbound: empty, landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty,
+        uncertainDeliveries: empty, outbound: empty, landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty, leadRevisions: empty,
         finishedTurnsWithoutResult: { items: [{ id: 'summary', label: 'Summary chat', link: { kind: 'chat', id: 'summary-only' } }] } },
     }
     const wire = async (type: 'team-workspace-snapshot' | 'team-workspace', snapshot: TeamWorkspaceSnapshot) => {

@@ -68,7 +68,7 @@ const snapshot = { tasks: [row('a', 'implementing'), row('b', 'in-review'), row(
   approvalDefault: null, autoRequestedBy: [], directory: [], reworkAlertRounds: 3,
   summary: { since: '2026-10-14T00:00:00.000Z', completedResults: empty, capacityWaits: empty, approvals: empty,
     uncertainDeliveries: empty, finishedTurnsWithoutResult: empty, outbound: empty,
-    landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty } } as unknown as TeamWorkspaceSnapshot
+    landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty, leadRevisions: empty } } as unknown as TeamWorkspaceSnapshot
 const card: DecisionCard = {
   id: 'card-1', kind: 'question', teamId: 't', planId: 'plan-1', revision: 1, change: null, taskId: null,
   question: 'Keep v1?', options: ['keep', 'drop'], context: null, askedBy: { session: 'dev', group: 'devs', profile: 'glm' },

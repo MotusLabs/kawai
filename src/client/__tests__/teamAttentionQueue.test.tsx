@@ -36,7 +36,7 @@ const summary = (extra: Partial<MorningSummary> = {}): MorningSummary => ({
   since: '2026-10-14T00:00:00.000Z',
   completedResults: { items: [] }, capacityWaits: { items: [], runtimeOnly: true }, approvals: { items: [] },
   uncertainDeliveries: { items: [] }, finishedTurnsWithoutResult: { items: [] }, outbound: { items: [] },
-  landings: { items: [] }, stops: { items: [] }, stallAlerts: { items: [] }, decisions: { items: [] }, overrides: { items: [] },
+  landings: { items: [] }, stops: { items: [] }, stallAlerts: { items: [] }, decisions: { items: [] }, overrides: { items: [] }, leadRevisions: { items: [] },
   ...extra,
 })
 const snapshotOf = (attention: AttentionItem[], extra: Partial<MorningSummary> = {}): TeamWorkspaceSnapshot =>
@@ -116,7 +116,7 @@ test('a plan link opens the named plan, preferring planId over the item id', () 
   expect(attentionLinkLabel({ kind: 'plan', id: 'plan-1' })).toBe('Open plan')
 })
 
-test('the summary shows all eleven buckets, the runtime-only label, and links', () => {
+test('the summary shows all twelve buckets, the runtime-only label, and links', () => {
   const opened: string[] = []
   let renderer!: TestRenderer.ReactTestRenderer
   act(() => {
@@ -129,7 +129,7 @@ test('the summary shows all eleven buckets, the runtime-only label, and links', 
   const buckets = byId(renderer, 'summary-bucket')
   expect(buckets.map(bucket => bucket.props['data-bucket'])).toEqual([
     'Completed results', 'Capacity waits', 'Approvals', 'Uncertain deliveries', 'Finished turns without a result', 'Outbound sends',
-    'Landings', 'Stopped changes', 'Stall alerts', 'Lead decisions', 'Overridden decisions',
+    'Landings', 'Stopped changes', 'Stall alerts', 'Lead decisions', 'Overridden decisions', 'Lead task revisions',
   ])
   expect(textOf(buckets[1]!)).toContain('Runtime only')
   expect(textOf(buckets[0]!)).toContain('None.')
@@ -221,6 +221,7 @@ test('the plan buckets render their items, none runtime-only (plan-supervision D
       stallAlerts: { items: [{ id: 'stall-alert:a', label: 'Stall alert (no-progress) on change api of plan "Wave D"', link: { kind: 'plan', id: 'p', planId: 'p', change: 'api' } }] },
       decisions: { items: [{ id: 'decision:d', label: 'Decision recorded on plan "Wave D"', link: { kind: 'plan', id: 'p', planId: 'p' } }] },
       overrides: { items: [{ id: 'override:d', label: 'Decision overridden on plan "Wave D"', link: { kind: 'plan', id: 'p', planId: 'p' } }] },
+      leadRevisions: { items: [{ id: 'lead-revision:t-api:4', label: 'Lead published revision 4 of "API"', link: { kind: 'task', id: 't-api' } }] },
     })} />)
   })
   const buckets = byId(renderer, 'summary-bucket')
@@ -229,7 +230,43 @@ test('the plan buckets render their items, none runtime-only (plan-supervision D
   expect(textOf(buckets[8]!)).toContain('Stall alert (no-progress)')
   expect(textOf(buckets[9]!)).toContain('Decision recorded')
   expect(textOf(buckets[10]!)).toContain('Decision overridden')
+  expect(textOf(buckets[11]!)).toContain('Lead published revision 4 of "API"')
   expect(byId(renderer, 'summary-runtime-only')).toHaveLength(1) // capacity waits only
+})
+
+// @covers: plan-supervision › The morning summary covers plans › Lead publications listed
+test('Lead task revisions bucket renders its item and opens the task in TeamMorningSummary and TodayView (plan-lead-task-publication 3.2)', () => {
+  const leadItem = { id: 'lead-revision:task-42:4', label: 'Lead published revision 4 of "API"', link: { kind: 'task' as const, id: 'task-42' } }
+  const navigated: TeamLocation[] = []
+  const navigate = (location: TeamLocation) => navigated.push(location)
+  let summaryRenderer!: TestRenderer.ReactTestRenderer
+  act(() => {
+    summaryRenderer = TestRenderer.create(<TeamMorningSummary
+      onOpen={entry => openAttentionLink('/repo', entry.link, navigate)}
+      summary={summary({ leadRevisions: { items: [leadItem] } })} />)
+  })
+  const summaryBucket = byId(summaryRenderer, 'summary-bucket').find(node => node.props['data-bucket'] === 'Lead task revisions')!
+  expect(textOf(summaryBucket)).toContain('Lead task revisions (1)')
+  expect(textOf(summaryBucket)).toContain('Lead published revision 4 of "API"')
+  expect(summaryBucket.findAll(node => node.props['data-testid'] === 'summary-runtime-only')).toHaveLength(0)
+  act(() => { summaryBucket.findAll(node => node.props['data-testid'] === 'summary-item')[0]!.props.onClick() })
+  expect(navigated).toEqual([{ teamKey: '/repo', tab: 'tasks', id: 'task-42' }])
+  act(() => { summaryRenderer.unmount() })
+
+  const todayNavigated: TeamLocation[] = []
+  let todayRenderer!: TestRenderer.ReactTestRenderer
+  act(() => {
+    todayRenderer = TestRenderer.create(<TodayView teamKey="/repo" navigate={loc => todayNavigated.push(loc)}
+      sendMessage={() => {}} connected connectionEpoch={0} sessions={[]} groups={[]}
+      snapshot={snapshotOf([], { leadRevisions: { items: [leadItem] } })} />)
+  })
+  const todayBucket = todayRenderer.root.findAll(node => node.props['data-bucket'] === 'leadRevisions' && typeof node.type === 'string')[0]!
+  expect(textOf(todayBucket)).toBe('Lead task revisions: 1')
+  act(() => { todayBucket.findAll(node => node.props['data-testid'] === 'today-bucket')[0]!.props.onClick() })
+  expect(textOf(todayBucket)).toContain('Lead published revision 4 of "API"')
+  act(() => { todayBucket.findAll(node => node.props['data-testid'] === 'today-bucket-item')[0]!.props.onClick() })
+  expect(todayNavigated).toEqual([{ teamKey: '/repo', tab: 'tasks', id: 'task-42' }])
+  act(() => { todayRenderer.unmount() })
 })
 
 test('a decision card carrying its plan opens the plan, labelled Open plan (plan-supervision D13, S1)', () => {

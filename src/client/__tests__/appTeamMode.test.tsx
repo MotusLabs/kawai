@@ -80,7 +80,7 @@ const teamSnapshot = (attention: TeamWorkspaceSnapshot['attention'], tasks: Team
   tasks, attention, members: [], approvalDefault: null, autoRequestedBy: [], directory: [],
   summary: { since: '2026-10-14T00:00:00.000Z', completedResults: empty, capacityWaits: empty, approvals: empty,
     uncertainDeliveries: empty, finishedTurnsWithoutResult: empty, outbound: empty,
-    landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty },
+    landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty, leadRevisions: empty },
 })
 const approvalItem = (sessionId: string) => ({ id: `approval:${sessionId}:r1`, kind: 'approval', cause: 'Approval requested: Bash',
   owner: { kind: 'session' as const, id: sessionId, label: sessionId }, impact: {}, nextAction: 'Answer approval',

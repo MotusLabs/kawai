@@ -214,7 +214,7 @@ describe('WorkspaceRead.snapshot carries the plan facts (B3, 9.2/9.3 wiring)', (
     }],
     openCards: [], fixes: [], failedPromotion: null, correctionOpen: false,
   }]
-  const planRows = { landings: [], stops: [{ planId: 'plan-1', planTitle: 'Wave D', change: 'api', stoppedAt: '2026-10-20T10:00:00.000Z', reason: 'ci-timeout' }], stallAlerts: [], decisions: [], overrides: [] }
+  const planRows = { landings: [], stops: [{ planId: 'plan-1', planTitle: 'Wave D', change: 'api', stoppedAt: '2026-10-20T10:00:00.000Z', reason: 'ci-timeout' }], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }
 
   test('the manager seam plan facts reach the snapshot attention and summary (M5)', () => {
     const manager = {
@@ -234,7 +234,7 @@ describe('WorkspaceRead.snapshot carries the plan facts (B3, 9.2/9.3 wiring)', (
       turnEnds: { finishedForTeam: () => [] }, exhaustionEpisodes: () => [],
       outboundAudit: { violationGroups: () => [], windowCounts: () => ({ allowed: 0, unknown: 0, violations: 0 }) },
       planAttentionFacts: (teamId: string) => (teamId === 'team' ? planFacts : []),
-      planSummaryRows: (teamId: string) => (teamId === 'team' ? planRows : { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [] }),
+      planSummaryRows: (teamId: string) => (teamId === 'team' ? planRows : { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }),
     }
     const snapshot = new WorkspaceRead(manager as never).snapshot({ teamId: 'team', groupsRoot: '/nonexistent-kawai-groups-root' } as never)
     expect(snapshot.attention.map(item => item.id)).toEqual(['plan-stop:exec-1:api:0'])

@@ -74,7 +74,7 @@ export function morningSummary(input: SummaryInput): MorningSummary {
   // tables (plan-supervision D13); without the manager seam they stay empty.
   const planItems = input.plans
     ? planSummaryItems(input.plans)
-    : { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [] }
+    : { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }
 
   const approvals = sessions.flatMap(({ record, requests }) =>
     requests.flatMap(request => {
@@ -149,5 +149,6 @@ export function morningSummary(input: SummaryInput): MorningSummary {
     stallAlerts: bucket(planItems.stallAlerts),
     decisions: bucket(planItems.decisions),
     overrides: bucket(planItems.overrides),
+    leadRevisions: bucket(planItems.leadRevisions),
   }
 }

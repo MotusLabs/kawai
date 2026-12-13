@@ -64,3 +64,28 @@ export function discardMail(id: string): void {
     db.close();
   `], { cwd: process.cwd(), input: JSON.stringify([isolatedDb(), id]), encoding: 'utf8' })
 }
+
+/** Seed a Kawai-created task and a Lead-authored revision 2; returns the task id. */
+export function seedLeadRevision(input: { root: string; authorSession: string; title: string }): string {
+  return execFileSync('bun', ['-e', `
+    import { Database } from 'bun:sqlite';
+    import { AssignmentStore } from './src/server/team/assignmentStore';
+    import { MailboxStore } from './src/server/team/mailboxStore';
+    import { TaskStore } from './src/server/team/taskStore';
+    import { retryOnSqliteBusy } from './src/server/__tests__/sqliteBusyRetry';
+    const [file, seed] = JSON.parse(await Bun.stdin.text());
+    const db = new Database(file); db.exec('PRAGMA busy_timeout = 5000');
+    const mail = new MailboxStore(db);
+    const store = new TaskStore(db, mail, new AssignmentStore(db, mail));
+    const id = await retryOnSqliteBusy(() => db.transaction(() => {
+      const task = store.create({
+        teamId: seed.root + '/.git', title: seed.title, direction: 'Initial direction',
+        acceptance: 'ok', creator: { kind: 'system', sessionId: null },
+      });
+      const published = store.publish(task.id, { direction: 'Clarified by Lead', acceptance: 'ok', rationale: 'Detail' }, { kind: 'agent', sessionId: seed.authorSession });
+      if (!published) throw new Error('lead revision seed failed');
+      return task.id;
+    }).immediate());
+    console.log(id); db.close();
+  `], { cwd: process.cwd(), input: JSON.stringify([isolatedDb(), input]), encoding: 'utf8' }).trim()
+}

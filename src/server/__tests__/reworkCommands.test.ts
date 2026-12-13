@@ -55,7 +55,7 @@ beforeEach(() => {
     getPendingRequests: () => [], groupProfileCounts: () => ({}),
     teamApprovalDefault: (teamId: string) => approvalDefaults.get(teamId),
     turnEnds: { finishedForTeam: () => [], since: () => [] }, recordOf: () => undefined, exhaustionEpisodes: () => [],
-    planAttentionFacts: () => [], planSummaryRows: () => ({ landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [] }),
+    planAttentionFacts: () => [], planSummaryRows: () => ({ landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }),
     validationDetail: { invalidate: () => {} },
     outboundAudit: { violationGroups: () => [], windowCounts: () => ({ allowed: 0, unknown: 0, violations: 0 }) },
     teams: { catalogForTeam: () => catalog, teamOf: () => undefined },
