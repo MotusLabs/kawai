@@ -9,7 +9,7 @@ import { workspaceContextBlock, type WorkspaceMessageContext } from '../../../sh
 import type { BackgroundTaskRecord } from '../chatBackgroundTasks'
 import type { ChatSessionDriverOptions } from './claudeDriverTypes'
 import type { ChatDriverCallbacks } from './driver'
-import { chatLimitSignal, chatNotification, chatUsageReport, type ChatEventDraft } from './runtimeEvents'
+import { chatLimitSignal, chatNotification, chatUsageReport, claudeQuotaEvidence, type ChatEventDraft } from './runtimeEvents'
 
 /** A live package task as the client sees it: never its output file. */
 export function taskView(task: BackgroundTask): ChatBackgroundTask {
@@ -117,15 +117,18 @@ export function callKey(tool: string, input: unknown): string {
 }
 
 /** Host callbacks forwarded as-is through `hosted`, which owns a returned promise (A10). */
-export function forwardedCallbacks(options: ChatDriverCallbacks, hosted: (label: string, fn: () => unknown) => void) {
+export function forwardedCallbacks(options: ChatDriverCallbacks, hosted: (label: string, fn: () => unknown) => void, hostLoginProviderId: string | undefined) {
   return {
     onModel: (model) => hosted('onModel', () => options.onModel?.(model)),
     onActivity: (activity) => hosted('onActivity', () => options.onActivity?.(activity)),
     onContextUsage: (usage, meta) => hosted('onContextUsage', () => options.onContextUsage?.(usage, meta)),
     onCompactionObservation: (o) =>
       hosted('onCompaction', () => options.onCompaction?.({ trigger: o.trigger, startedAt: o.startedAt, endedAt: o.endedAt, preTokens: o.preTokens, postTokens: o.postTokens, durationSeconds: o.durationSeconds, outcome: o.outcome }, o.sourceId ?? undefined)),
-    onQuotaReport: (report) =>
-      hosted('onQuotaReport', () => (report.source === 'push' ? options.onRateLimit?.(chatUsageReport(report, 'push')) : options.onUsageReport?.(chatUsageReport(report, 'report')))),
+    onQuotaReport: (report) => hosted('onQuotaReport', () => {
+      const evidence = claudeQuotaEvidence(report, hostLoginProviderId)
+      if (report.source === 'push') return options.onRateLimit?.(chatUsageReport(report, 'push'), evidence)
+      return options.onUsageReport?.(chatUsageReport(report, 'report'), evidence)
+    }),
     onQuotaNoData: () => hosted('onUsageNoData', () => options.onUsageNoData?.()),
     onLimitEvent: (event) => {
       const signal = chatLimitSignal(event)

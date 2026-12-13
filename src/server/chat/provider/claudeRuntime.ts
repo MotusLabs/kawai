@@ -365,11 +365,11 @@ class ClaudeChatDriver implements ChatAgentDriver {
       },
       composePrompt: (submission) => promptEnvelope(submission, this.peers.get(submission.messageUuid)),
       auditHooks: { onHook: (event) => this.audit(event.kind, event.input) },
-      callbacks: this.callbacks(),
+      callbacks: this.callbacks(spawn),
     }
   }
 
-  private callbacks(): ClaudeDriverOptions['callbacks'] {
+  private callbacks(spawn: ReturnType<typeof claudeSpawnLaunch>): ClaudeDriverOptions['callbacks'] {
     const options = this.options
     const hosted = (label: string, fn: () => unknown) => this.owned.hosted(label, fn)
     return {
@@ -386,7 +386,7 @@ class ClaudeChatDriver implements ChatAgentDriver {
         this.sessionId = checkpoint.runtimeSessionId
         return outsideRuntime(() => options.onSdkSessionId?.(checkpoint.runtimeSessionId)) as void
       },
-      ...forwardedCallbacks(options, hosted),
+      ...forwardedCallbacks(options, hosted, spawn.hostLoginProviderId),
       // The respawn mirror (claudeContextMirror.ts) is updated before the host sees the reading.
       onContextUsage: (usage, meta) => {
         this.contextMirror.observe(usage, meta)
@@ -411,7 +411,7 @@ class ClaudeChatDriver implements ChatAgentDriver {
         // A later process's first spawn re-anchors the retained reading before any of its frames (GAP8).
         const correction = this.contextMirror.spawned(info.generation, info.childEnv)
         if (correction) hosted('onContextUsage', () => options.onContextUsage?.(correction.usage, correction.meta))
-        hosted('onSpawn', () => options.onSpawn?.({ cwd: info.cwd, systemPromptAppend: info.systemPromptAppend, effort: info.effort, model: info.model, env: { ...info.childEnv }, resumed: info.resumed }))
+        hosted('onSpawn', () => options.onSpawn?.({ cwd: info.cwd, systemPromptAppend: info.systemPromptAppend, effort: info.effort, model: info.model, env: { ...info.childEnv }, providerId: spawn.providerId, resumed: info.resumed }))
       },
       onProcessEnd: (report) => {
         this.boot.exited(report)

@@ -44,8 +44,8 @@
 // migration 31 (`process-quota-history-and-advice`) the quota history and the
 // recommendation, assessment, evidence, and gap tables; migration 32
 // (`team-rework-settings`) the team settings and rework acknowledgement tables;
-// migration 35 (`preferred-session`) the nullable `preferred_session` on
-// `team_messages`.
+// migration 35 (`preferred-session`) adds `team_messages.preferred_session`;
+// migration 36 (`provider-cooldown-recovery`) adds the receipt and its matching index.
 import { expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { initDatabase } from '../db'
@@ -697,7 +697,8 @@ test('a fresh database opened by this build has the same shape plus each migrati
   const messages = expected.tables.team_messages!
   // Migration 18's: the sender's worker choice (dispatch-worker-choice D1);
   // migration 27's: the affinity task (group-mail-task-affinity D1).
-  const withProfiles = { ...messages, columns: [...messages.columns, optional('allowed_profiles'), optional('worker_choice'), optional('affinity_task'), optional('preferred_session')] }
+  const withProfiles = { ...messages, columns: [...messages.columns, optional('allowed_profiles'), optional('worker_choice'), optional('affinity_task'), optional('preferred_session'), optional('cooldown_event_id')],
+    indexes: [...messages.indexes, { name: 'team_messages_cooldown_wait', unique: 0, columns: ['cooldown_event_id'] }].sort((a, b) => a.name.localeCompare(b.name)) }
   // Migration 27's: the task owner (group-mail-task-affinity D7), after the plan link.
   const tasks = expected.tables.team_tasks!
   const withOwner = { ...tasks, columns: [...tasks.columns, optional('owner_session')] }
@@ -736,8 +737,11 @@ test('a fresh database opened by this build has the same shape plus each migrati
   }
   const limitEvents = expected.tables.profile_limit_events!
   const withLimitContext = {
-    columns: [...limitEvents.columns, optional('provider_id'), optional('limit_window')],
-    indexes: [{ name: 'profile_limit_events_at', unique: 0, columns: ['at'] }, ...limitEvents.indexes],
+    columns: [...limitEvents.columns, optional('provider_id'), optional('limit_window'), optionalInteger('recovered_at_ms')],
+    indexes: [
+      { name: 'profile_limit_events_at', unique: 0, columns: ['at'] }, ...limitEvents.indexes,
+      { name: 'profile_limit_events_recoverable', unique: 0, columns: ['provider_id', 'limit_window', 'at'] },
+    ],
   }
   // Migration 24's: structured findings' columns and the rounds' regate_of.
   const findings = expected.tables.team_task_findings!

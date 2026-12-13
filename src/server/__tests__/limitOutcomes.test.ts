@@ -101,6 +101,7 @@ const work = (sessionId = 'dev', calls = 2) => {
 }
 
 describe('resolution', () => {
+  // @covers: profile-limit-handling › Limit failures on claimed messages are resolved › Close reset parks
   test('close reset with progress parks on the same agent with a resume at the reset', async () => {
     const m = deliver()
     work()
@@ -120,6 +121,7 @@ describe('resolution', () => {
     expect(store.get(m.id)?.parkedUntil).toBe(iso(T0 + 60 * MIN))
   })
 
+  // @covers: profile-limit-handling › Limit failures on claimed messages are resolved › Far reset forwards
   test('far reset with progress forwards to the group with a handoff package excluding the profile', async () => {
     const m = deliver()
     store.setClaimCommit(m.id, 'abc1234')
@@ -137,6 +139,7 @@ describe('resolution', () => {
     })
   })
 
+  // @covers: profile-limit-handling › Limit failures on claimed messages are resolved › No progress releases
   test('no progress releases the message to its group queue', async () => {
     const m = deliver()
     await hitLimit(10 * MIN)
@@ -252,6 +255,7 @@ describe('credit limits (openrouter-provider D8)', () => {
 })
 
 describe('parking', () => {
+  // @covers: profile-limit-handling › Parked work resumes on the same agent › Resume after reset
   test('the resume turn continues the parked work; success unparks it', async () => {
     const m = deliver()
     work()
@@ -279,6 +283,7 @@ describe('parking', () => {
     expect(store.get(m.id)).toMatchObject({ state: 'queued', claimedBy: null })
   })
 
+  // @covers: profile-limit-handling › Parked work resumes on the same agent › Human message to parked agent
   test('a successful human turn cancels the scheduled resume and unparks', async () => {
     const m = deliver()
     work()

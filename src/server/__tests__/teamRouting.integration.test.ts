@@ -28,6 +28,7 @@ const waitFor = async (check: () => boolean, label: string) => {
 
 const frame = (fields: Record<string, unknown>) => ({ uuid: crypto.randomUUID(), session_id: 'fixture', ...fields }) as SDKMessage
 
+// @covers: profile-limit-handling › Profiles cool down after a final limit event › Only the limited profile cools
 test('a glm limit forwards progressed work to the default member, and later mail skips the cooling profile', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-routing-integration-'))
   const repo = path.join(root, 'repo')
@@ -135,6 +136,7 @@ test('a glm limit forwards progressed work to the default member, and later mail
   }
 }, 20_000)
 
+// @covers: profile-limit-handling › Profiles cool down after a final limit event › Profiles of one provider cool together
 test('a glm limit keeps juniors mail off glm-flash while its provider cools', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-routing-provider-'))
   const repo = path.join(root, 'repo')

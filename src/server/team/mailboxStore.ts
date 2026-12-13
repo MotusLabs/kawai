@@ -13,6 +13,7 @@ import { MessageEventLog, storeActor, type StoreActor } from './messageEvents'
 import { retryMessage } from './mailboxRetry'
 import { ParkedCancel, actionReason, type CancelResult } from './parkedCancel'
 import { MailboxCommitObservers } from './mailboxCommitObservers'
+import { advanceRecoveredWaits, hasRecoveredWaits } from './mailboxCooldownWaits'
 import { claimOutcome, spendPreference, type PreferenceJournal, type PreferenceReason } from './preferenceSpend'
 export type { CancelResult } from './parkedCancel'
 
@@ -341,17 +342,18 @@ export class MailboxStore {
   }
 
   /** Keep handled work on its agent after a limit, with a resume scheduled. */
-  park(id: string, until: string, resumeMessageId: string, countPark = true): boolean {
+  park(id: string, until: string, resumeMessageId: string, countPark = true, cooldownEventId: string | null = null): boolean {
     const message = this.get(id)
     if (!message) return false
     return this.transition(id, ['delivered', 'parked'], {
       state: 'parked', parked_until: until, resume_message_id: resumeMessageId, park_count: message.parkCount + (countPark ? 1 : 0),
+      cooldown_event_id: cooldownEventId,
     }, 'parked')
   }
 
   /** The parked agent worked again successfully: the work is simply delivered. */
   unpark(id: string): boolean {
-    return this.transition(id, ['parked'], { state: 'delivered', parked_until: null, resume_message_id: null }, 'unparked')
+    return this.transition(id, ['parked'], { state: 'delivered', parked_until: null, resume_message_id: null, cooldown_event_id: null }, 'unparked')
   }
 
   /**
@@ -359,12 +361,20 @@ export class MailboxStore {
    * and direct mail is retargeted to the group of the agent that held it.
    * With no group, keep the direct target and schedule it after recovery.
    */
-  release(id: string, groupId: string | null, deliverAt: string | null = null): boolean {
+  release(id: string, groupId: string | null, deliverAt: string | null = null, cooldownEventId: string | null = null): boolean {
     return this.transition(id, ['delivered', 'parked'], {
       state: 'queued', ...(groupId ? { to_kind: 'group', to_id: groupId } : {}),
       deliver_at: deliverAt, claimed_by: null, claimed_at: null, pushed_at: null,
-      delivered_at: null, parked_until: null, resume_message_id: null, claim_commit: null,
+      delivered_at: null, parked_until: null, resume_message_id: null, claim_commit: null, cooldown_event_id: groupId ? null : cooldownEventId,
     }, 'released')
+  }
+
+  /** Publish date changes after both writes commit, leaving the park episode open. */
+  reconcileCooldownWaits(now: number): void {
+    if (!hasRecoveredWaits(this.db, now)) return
+    this.writeWithCommittedObservations(() => {
+      for (const id of advanceRecoveredWaits(this.db, now)) this.changed(id, true)
+    })
   }
 
   /** Handed off: `reason` names the message that carries the work on. */

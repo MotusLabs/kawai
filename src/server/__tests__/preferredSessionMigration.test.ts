@@ -47,10 +47,9 @@ function atPreviousVersion(): void {
   session.close()
 }
 
-test('preferred-session is the registered, dense, newest migration at version 35', () => {
+test('preferred-session is the registered, dense migration at version 35', () => {
   expect(AT).toBeGreaterThan(0)
   expect(MIGRATIONS[AT]).toBe(preferredSessionMigration)
-  expect(MIGRATIONS.at(-1)).toBe(preferredSessionMigration)
   expect(PREFERRED_SESSION_MIGRATION_VERSION).toBe(35)
   expect(MIGRATIONS[AT]!.version).toBe(MIGRATIONS[AT - 1]!.version + 1)
 })
@@ -60,8 +59,8 @@ test('a file database at the previous version gains the column alone, with a usa
   const before = schema(dbPath)
   expect(columns(dbPath, 'team_messages')).not.toContain('preferred_session')
 
-  // The real runner, the full registry: the production start path.
-  initDatabase({ path: dbPath }).close()
+  // Isolate this version's schema diff from changes in later migrations.
+  initDatabase({ path: dbPath, migrations: MIGRATIONS.slice(0, AT + 1) }).close()
 
   expect(columns(dbPath, 'team_messages')).toContain('preferred_session')
   const after = schema(dbPath)

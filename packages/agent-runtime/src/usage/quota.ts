@@ -95,7 +95,9 @@ export function parseRateLimitEvent(info: unknown, receivedAt = new Date().toISO
   if (isObject(slice.unifiedWindows)) for (const [key, value] of Object.entries(slice.unifiedWindows)) fraction(key, value)
   fraction(slice.rateLimitType, slice)
   const status: QuotaStatus = slice.status === 'allowed_warning' ? 'warning' : slice.status === 'rejected' ? 'limited' : 'allowed'
-  return report(status, windows, receivedAt, 'push')
+  const quota = report(status, windows, receivedAt, 'push')
+  if (slice.status === 'allowed' || slice.status === 'allowed_warning' || slice.status === 'rejected') quota.statusVerified = true
+  return quota
 }
 
 /**
@@ -108,6 +110,7 @@ export function parseUsageReport(usageReport: unknown, receivedAt = new Date().t
   if (!Array.isArray(limits)) return null
   const windows: QuotaWindow[] = []
   let status: QuotaStatus = 'allowed'
+  let verified = true
   for (const row of limits) {
     if (!isObject(row)) continue
     const percent = percentValue(row.percent)
@@ -118,9 +121,12 @@ export function parseUsageReport(usageReport: unknown, receivedAt = new Date().t
     const key = scopeLabel ? `${row.kind}:${scopeLabel}` : row.kind
     const label = scopeLabel ?? (typeof row.label === 'string' && row.label ? row.label : windowLabel(key))
     windows.push(planWindow(key, label, percent, row.resets_at, typeof row.group === 'string' ? row.group : undefined))
+    if (row.severity !== 'normal' && row.severity !== 'warning' && row.severity !== 'critical') verified = false
     status = worst(status, row.severity === 'warning' ? 'warning' : row.severity === 'critical' ? 'limited' : 'allowed')
   }
-  return report(status, windows, receivedAt, 'report')
+  const quota = report(status, windows, receivedAt, 'report')
+  if (windows.length > 0 && verified) quota.statusVerified = true
+  return quota
 }
 
 const PULL_WINDOW_KINDS = ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet', 'seven_day_oauth_apps'] as const

@@ -49,6 +49,10 @@ export type QuotaSource = 'push' | 'report' | 'host-login-pull' | 'host-supplied
 /** A normalized quota report, independent of turn state (R04). */
 export interface QuotaReport {
   status: QuotaStatus
+  /** The source explicitly supplied a recognized status. Display status may be defaulted. */
+  statusVerified?: true
+  /** Server clock at invocation of the live SDK control for this reply. */
+  issuedAt?: number
   windows: readonly QuotaWindow[]
   /** ISO receipt time. */
   receivedAt: string
