@@ -136,8 +136,11 @@ The Lead agrees with each; the owner has not ruled:
 6. New in fix round 1: a resend of a settled Lead command replays its
    recorded outcome even after the delegation, the revision, or the owner's
    decision has changed since (D6–D8), as the human's commands do today.
-7. New in fix round 2: the owner may decide and revoke on a superseded
-   revision while a running execution reads it (OR, D3).
+7. New in fix round 2, narrowed in round 3: the owner may decide and
+   revoke on a superseded revision while a running execution reads it, when
+   that revision's content delegates or its view holds a Lead decision (OR,
+   D3). Plans that never delegated keep the base refusal; extending OR to
+   every plan is a possible follow-up.
 
 ## Decisions
 
@@ -226,14 +229,28 @@ target whose effective decision in the revision's view exists and is not a
 **Where a decision acts.** A decision written on `W` reaches the views that
 read `W`: `W` and every revision inheriting from it.
 
-**Invariant OR (owner reach).** The owner can always decide on the revision a
-running execution reads. So an owner decision (any kind, `revoke`
-included) may target a superseded revision when it is the current revision
-of a running execution of the plan, the revision landing and supervision
-read until Apply moves it. `validationTarget` gains this owner-only
-allowance, read in the decision's transaction. The Lead keeps the standing
-guard (D6 step 4), so a Lead publication can't leave a running execution's
-Lead resolution beyond the owner's reach (R12).
+**Invariant OR (owner reach).** Whatever the Lead role did to a running
+execution's revision `R`, the owner can still decide on `R`. The Lead can
+touch `R` in two ways only, by the grant sources of D1's AU table:
+- it supersedes `R` by publishing an operational revision, which needs
+  `R`'s own content to delegate (`R` is the inherited base);
+- it decides a target that `V(R)` reads, which leaves a Lead decision in
+  `V(R)`. Such a decision may sit on an `R` whose content does not delegate:
+  the Lead decided on `R` while `R` was in review under a delegating
+  current revision.
+
+So the allowance applies exactly when `R`'s content carries any `delegate`
+switch or `V(R)` holds a Lead decision. Then an owner decision (any kind,
+`revoke` included) may target a superseded `R` that is the current
+revision of a running execution of the plan, the revision landing and
+supervision read until Apply moves it. `validationTarget` gains this
+owner-only allowance, read in the decision's transaction. Otherwise the
+base standing-target refusal holds, so a plan that never delegated is
+unchanged (I1, R12d). This predicate is the Lead's "the running revision's
+content delegates" widened by the second way, which that predicate alone
+misses (R12c). The Lead keeps the standing guard (D6 step 4), so a Lead
+publication can't leave a running execution's Lead resolution beyond the
+owner's reach (R12).
 
 **What a revoke reaches.** A revoke changes reports only through
 revalidation. Landing and supervision read decisions live, so revoking an
@@ -425,6 +442,13 @@ back to the base lookup, restricted to seq-1 rows whose `command_id` is null
 (executions started before this change). The link is a replay key, so the
 change adds its recovery-matrix row (task 4.3, S5c).
 
+SL holds only for Starts recorded after this change. A legacy Start keeps the
+base outcome: its replay returns the newest legacy execution at its revision
+and hash, which is not its own when the same revision was started again
+before the upgrade (S5f). No backfill pairs events with executions: a replay
+answers a lost reply, and a reply lost before an upgrade is not resent after
+it. Refusing an ambiguous legacy replay would change base behavior further.
+
 ### D9 — Visibility and the summary
 
 `leadPlanActionsSince(teamId, since)` reads three sources:
@@ -557,6 +581,11 @@ one view:
 | R12 | an execution of A runs; L resolves its delivery acceptance condition on A; L publishes inheriting N, so A is superseded; the owner revokes on A from the Plans view's decision action | the revoke is recorded on A, and A's change is held on `condition` without Apply or revalidation |
 | R12a | the owner decides on a superseded revision that no running execution reads | refused: revision, nothing written |
 | R12b | L decides on R12's superseded A | refused: revision (the standing guard) |
+| R12c | A delegates `deliveryDecisions`; L resolves an acceptance condition on in-review B, whose content has no `delegate`; the human approves and starts B, then approves C; the owner revokes on B | the revoke is recorded, and B's change is held on `condition` without Apply |
+| R12d | no revision delegates; the human starts A with an unresolved acceptance condition and approves B without Apply; the owner resolves the condition on A | refused: revision, nothing written; A's change stays held |
+
+R12d is the F13 sequence: the round-2 text let the owner's resolution through
+on a plan without delegation and released the hold.
 | R9 | owner revoke, then a newer L accept (written past the service) | no |
 | R10 | owner accept on A, newer L2 accept on N, view of N | yes, effective decision is the owner's |
 | R11 | L accept, L2 accept | yes, effective decision is L2's |
@@ -692,6 +721,10 @@ current approved revision before replay and refused.
 | S5c | L starts A with `k1` (E1), the reply is lost, the human stops E1, L starts A again with `k2` (E2), then resends `k1` | E1 is returned, nothing written |
 | S5d | S5c with the human's Starts | E1 is returned, nothing written |
 | S5e | an execution started before this change (seq-1 `command_id` null) and its Start resent | that execution, by the base lookup |
+| S5f | before the upgrade, the human starts A with `k1` (E1), stops E1, and starts A with `k2` (E2); after it, `k1` is resent | E2, the base outcome, nothing written |
+
+S5f is the F10 legacy sequence: the round-2 text promised E1, which the null
+links cannot identify.
 | S6 | revision not current | refused `revision-current` |
 | S7 | human Start | unchanged, payload without actor |
 | S8 | A delegates start, B is in review without it and ready; L starts naming B while A is current. The test arms a barrier in the pre-reads: if the call reaches it, the human approves B there and the call resumes | refused: no delegation, no execution or event |
@@ -815,7 +848,7 @@ owner's and the Lead's plan actions by hand.
 
 - A1: Rows G1–G5 and the structure checks hold through `plan_save_draft` and each Lead tool.
 - A2: Rows L1–L24, LR (L18–L18e), and LA (L20–L21) hold through `plan_validation_decide` and `plan_assess` over composed services, with every refusal writing nothing.
-- A3: Rows R1–R12b hold. R1–R6 and R9–R11 are pure. R7 runs through the owner's decision action. R8 runs through landing and supervision over a real store. R12–R12b run through the owner's decision action, `plan_validation_decide`, and landing over composed services.
+- A3: Rows R1–R12d hold. R1–R6 and R9–R11 are pure. R7 runs through the owner's decision action. R8 runs through landing and supervision over a real store. R12–R12d run through the owner's decision action, `plan_validation_decide`, and landing over composed services.
 - A4: Rows O1–O20 hold over `operationalDiff`, and H1–H7 through `plan_submit_for_review`.
 - A5: Rows T1–T3b and C1–C5 hold through validation, the detail, Start, and the landing and supervision readers on one chain. Rows W1–W5 hold through the dry run.
 - A6: Rows P1–P12 hold through `plan_publish_operational`, the owner's decision action, and the human approve action. Rows S1–S8 hold through `plan_start` and the human Start.
@@ -826,10 +859,10 @@ owner's and the Lead's plan actions by hand.
 
 ### Invariants
 
-- I1: A plan without `delegate` behaves exactly as before: same hashes, readiness, replay payloads, refusals, and tool results. Two exceptions apply to every plan: a deduped draft's dry run reads the standing revision's records (D4a, W5), and a replayed Start returns the execution its command created (SL, S5d).
+- I1: A plan without `delegate` behaves exactly as before: same hashes, readiness, replay payloads, refusals, and tool results. Two exceptions apply to every plan: a deduped draft's dry run reads the standing revision's records (D4a, W5), and a replayed Start recorded after this change returns the execution its command created (SL, S5d; legacy Starts keep the base outcome, S5f).
 - I2: Every authority input follows AU: a named revision's immutable content, or a read in the committing transaction. A grant counts only while its revision is current at commit.
 - I3: Every reader of a revision's assessments and decisions goes through the one chain-aware store reader, in its total order, and the one effective-decision function.
-- I4: OP holds: no Lead decision outranks an owner decision in any view. OR holds: the owner can decide on every revision a running execution reads.
+- I4: OP holds: no Lead decision outranks an owner decision in any view. OR holds: the owner can decide on every running execution's revision that the Lead superseded or decided on.
 - I5: Exceptions, exploration authorizations, revokes, strategy impact dispositions, Stop, Retry, Apply, holds, pause, promotion, and plan close stay human-only.
 - I6: The Lead's approval and Start run every precondition the human's do, and replay precedes every mutable check.
 
@@ -884,6 +917,8 @@ owner's and the Lead's plan actions by hand.
   - M-p: equal timestamps break ties against insertion order, killed by T3 and T3a;
   - M-q: a replayed Start returns the newest execution at its revision and hash, killed by S5c;
   - M-r: the owner keeps the standing guard, killed by R12;
+  - M-r2: the owner's allowance applies to every plan, killed by R12d;
+  - M-r3: the allowance needs the running revision's own content to delegate, killed by R12c;
   - M-s: the Lead decision's grant read before the team resolution, killed by L24; the assessment's likewise, killed by L20d;
   - M-t: the publication's `expectedApprovedRevision` taken from the current approved revision at commit, killed by P11;
   - M-u: a revision whose view holds an owner decision refuses a Lead publication, killed by P12.

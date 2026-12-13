@@ -158,7 +158,7 @@ When the current approved revision delegates `start`, a session of its Lead role
 - **THEN** the call is refused naming the missing delegation, and no execution or event exists
 
 ### Requirement: The owner sees and revokes what the Lead did
-Lead decisions, Lead publications, and Lead Starts SHALL name the acting session wherever they are shown. The morning summary SHALL list the Lead's plan actions in its window, each linked to its plan. The Plans view SHALL offer the owner **Revoke** on any effective decision that is not a revoke. The owner SHALL be able to decide on a superseded revision that a running execution reads.
+Lead decisions, Lead publications, and Lead Starts SHALL name the acting session wherever they are shown. The morning summary SHALL list the Lead's plan actions in its window, each linked to its plan. The Plans view SHALL offer the owner **Revoke** on any effective decision that is not a revoke. The owner SHALL be able to decide on a superseded revision a running execution reads when its content delegates or its view holds a Lead decision.
 
 #### Scenario: Lead action in the summary
 - **WHEN** the Lead resolved a condition and started the plan within the summary window
@@ -171,6 +171,10 @@ Lead decisions, Lead publications, and Lead Starts SHALL name the acting session
 #### Scenario: Revoke on a running revision the Lead superseded
 - **WHEN** an execution of revision 3 runs, the Lead resolved its acceptance condition on revision 3 and then published inheriting revision 4, and the owner revokes that resolution on revision 3
 - **THEN** the revoke is recorded, and revision 3's change is held on the condition without Apply
+
+#### Scenario: A plan that never delegated keeps the standing guard
+- **WHEN** no revision delegates, an execution of revision 3 runs with an unresolved acceptance condition, the human approves revision 4, and the owner resolves that condition on revision 3
+- **THEN** the decision is refused, nothing is written, and revision 3's change stays held
 
 ### Requirement: The Lead asks the owner about product scope
 The system prompt's plan note SHALL tell the Lead role what its delegation allows. It SHALL tell agents to tag each question, finding, and condition `product` or `delivery` honestly. It SHALL tell the Lead to ask product questions that block its plan with `decision_ask`, which reaches the owner.
