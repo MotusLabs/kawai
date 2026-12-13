@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { COVERAGE_EXAMPLE_CLAUSE } from '../../shared/coverageMaps'
 import { cleanGitEnv } from '../git/gitCommand'
 import { initDatabase, type ChatSessionRecord, type SessionDatabase } from '../db'
 import { AssignmentStore } from '../team/assignmentStore'
@@ -75,8 +76,8 @@ test('each malformed coverage refusal names its clause index', async () => {
   const cases: Array<[unknown, RegExp]> = [
     ['not a list', /coverage must be a list of clauses/],
     [{ clause: 'x', tests: 'none' }, /coverage must be a list of clauses/],
-    [[{ clause: 'x', tests: 'none' }], /coverage clause 1 needs a list of citations/],
-    [[{ clause: 'ok', tests: [] }, { clause: 'x', tests: ['no backticks here'] }], /coverage clause 2: "no backticks here" is not a citation/],
+    [[{ clause: 'x', tests: 'none' }], /coverage clause 1 tests: needs a list of cited tests/],
+    [[{ clause: 'ok', tests: [] }, { clause: 'x', tests: ['no backticks here'] }], /coverage clause 2 tests\[1\]: "no backticks here" is not a citation/],
   ]
   for (const [coverage, message] of cases) {
     expect(results.submit(agent('lead'), task.id, submission(coverage))).rejects.toThrow(message)
@@ -98,6 +99,8 @@ test('task_submit_result passes the caller\'s coverage through the tool handler 
   const task = await tasks.create(agent('lead'), { title: 'Coverage', direction: 'map it' })
   const handlers = taskHandlers(tasks, 'lead', results)
   const submit = handlers.task_submit_result!
+  const nonempty = await submit({ task_id: task.id, summary: 's', commit: 'abc', coverage: [COVERAGE_EXAMPLE_CLAUSE] })
+  expect(tasks.store.results.get(nonempty.id)!.coverage).toEqual([COVERAGE_EXAMPLE_CLAUSE])
   await expect(submit({ task_id: task.id, summary: 's', commit: 'abc', coverage: [] }))
     .resolves.toBeDefined()
   await expect(submit({ task_id: task.id, summary: 's', commit: 'abc', coverage: { clause: 'x' } }))

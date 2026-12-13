@@ -238,7 +238,7 @@ async function main(): Promise<never> {
     try {
       coverage = validateCoverageMap(JSON.parse(text))
     } catch (error) {
-      console.error(`verify-result: invalid coverage map: ${(error as Error).message}`)
+      console.error(`verify-result: invalid coverage map:\n${(error as Error).message}`)
       process.exit(2)
     }
   }

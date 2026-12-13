@@ -16,7 +16,7 @@ import {
   makeCheckGit,
 } from '../../src/server/verification/resultChecks'
 import { readTreeTestList } from '../../src/server/verification/treeTestList'
-import { validateCoverageMap } from '../../src/shared/coverageMaps'
+import { COVERAGE_EXAMPLE_CLAUSE_JSON, COVERAGE_MAP_REFUSAL_SUFFIX, COVERAGE_RESULT_REFUSAL_SUFFIX, validateCoverageMap } from '../../src/shared/coverageMaps'
 import type { ResultCheckFacts } from '../../src/shared/teamTasks'
 import {
   exitCodeFor,
@@ -478,4 +478,20 @@ test('a usage error exits 2: an unknown flag, and an unreadable --coverage file 
   const unreadable = await runScript(['--worktree', repo, '--commit', sha, '--coverage', missing])
   expect(unreadable.code).toBe(2)
   expect(unreadable.stderr).toContain('cannot read the coverage file')
+}, 30_000)
+
+test('a coverage file with unknown or multiline clause keys exits 2 naming the field on one line with no tool suffix', async () => {
+  const sha = commitFile('src/a.test.ts', "import { test } from 'bun:test'\ntest('adds numbers', () => {})\n")
+  const runMap = (name: string, payload: unknown) => {
+    const file = path.join(tempDir, name); fs.writeFileSync(file, JSON.stringify(payload))
+    return runScript(['--worktree', repo, '--commit', sha, '--coverage', file])
+  }
+  const res1 = await runMap('decorated.json', [{ clause: 'adds', tests: [cite('src/a.test.ts', 'adds numbers')], status: 'done' }])
+  expect(res1.code).toBe(2)
+  expect(res1.stderr.trimEnd()).toBe(`verify-result: invalid coverage map:\ncoverage clause 1: has unknown field "status"\nA valid clause: ${COVERAGE_EXAMPLE_CLAUSE_JSON}`)
+  expect(res1.stderr).not.toContain(COVERAGE_RESULT_REFUSAL_SUFFIX); expect(res1.stderr).not.toContain(COVERAGE_MAP_REFUSAL_SUFFIX)
+  const key = `meta${'\nextra'.repeat(24)}`
+  const res2 = await runMap('multiline.json', [{ clause: 'x', tests: [], [key]: true }])
+  expect(res2.code).toBe(2)
+  expect(res2.stderr.trimEnd().split('\n')).toEqual(['verify-result: invalid coverage map:', `coverage clause 1: has unknown field ${JSON.stringify(key)}`, `A valid clause: ${COVERAGE_EXAMPLE_CLAUSE_JSON}`])
 }, 30_000)

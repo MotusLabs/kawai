@@ -5,7 +5,8 @@
 // malformed shape is one row.
 import { describe, expect, test } from 'bun:test'
 import {
-  CITATION_OUTCOMES, COVERAGE_LIMITS, clauseStatus, compareCoverageMaps, isSealed, normalizeCitation, normalizeClause,
+  CITATION_OUTCOMES, COVERAGE_EXAMPLE_CLAUSE_JSON, COVERAGE_LIMITS, clauseStatus, compareCoverageMaps,
+  coverageMapViolations, formatCoverageRefusal, formatCoverageViolation, isSealed, normalizeCitation, normalizeClause,
   parseCitation, validateCoverageMap, withheldCoverage,
 } from '../coverageMaps'
 
@@ -54,13 +55,13 @@ describe('validateCoverageMap', () => {
     expect(() => validateCoverageMap(many)).toThrow(/coverage holds 201 clauses; at most 200 are allowed/)
 
     const long = clause('x'.repeat(COVERAGE_LIMITS.maxClauseLength + 1))
-    expect(() => validateCoverageMap([clause('ok'), long])).toThrow(/coverage clause 2 is 501 characters/)
+    expect(() => validateCoverageMap([clause('ok'), long])).toThrow(/coverage clause 2 clause: is 501 characters/)
 
     const cited = clause('x', Array.from({ length: COVERAGE_LIMITS.maxCitations + 1 }, (_, i) => `\`f${i}.ts\` › \`t\``))
-    expect(() => validateCoverageMap([cited])).toThrow(/coverage clause 1 cites 11 tests; at most 10 are allowed/)
+    expect(() => validateCoverageMap([cited])).toThrow(/coverage clause 1 tests: cites 11 tests; at most 10 are allowed/)
 
     expect(() => validateCoverageMap([{ clause: 'x', tests: [], note: 'n'.repeat(COVERAGE_LIMITS.maxNoteLength + 1) }]))
-      .toThrow(/coverage clause 1's note must be a string of at most 500 characters/)
+      .toThrow(/coverage clause 1 note: must be text of at most 500 characters/)
   })
 
   test('at the exact limits the map is accepted', () => {
@@ -71,18 +72,55 @@ describe('validateCoverageMap', () => {
 
   test('a malformed citation refuses naming its clause index', () => {
     expect(() => validateCoverageMap([clause('ok'), clause('bad', ['src/a.test.ts › title'])]))
-      .toThrow(/coverage clause 2: "src\/a.test.ts › title" is not a citation/)
+      .toThrow(/coverage clause 2 tests\[1\]: "src\/a.test.ts › title" is not a citation/)
     expect(() => validateCoverageMap([{ clause: 'bad', tests: [42] }]))
-      .toThrow(/coverage clause 1: 42 is not a citation/)
+      .toThrow(/coverage clause 1 tests\[1\]: 42 is not a citation/)
     expect(() => validateCoverageMap([{ clause: 'x', tests: '`f.ts` › `t`' }]))
-      .toThrow(/coverage clause 1 needs a list of citations/)
+      .toThrow(/coverage clause 1 tests: needs a list of cited tests/)
   })
 
   test('a clause that is not an object, or has no text, refuses naming the clause', () => {
-    expect(() => validateCoverageMap(['clause', clause('ok')])).toThrow(/coverage clause 1 must be an object/)
-    expect(() => validateCoverageMap([clause('ok'), { tests: [] }])).toThrow(/coverage clause 2 needs a non-empty clause/)
-    expect(() => validateCoverageMap([clause('   ')])).toThrow(/coverage clause 1 needs a non-empty clause/)
-    expect(() => validateCoverageMap([{ clause: 'x', tests: [], note: 7 }])).toThrow(/coverage clause 1's note/)
+    expect(() => validateCoverageMap(['clause', clause('ok')])).toThrow(/coverage clause 1: must be an object with clause and tests/)
+    expect(() => validateCoverageMap([clause('ok'), { tests: [] }])).toThrow(/coverage clause 2 clause: needs non-empty text/)
+    expect(() => validateCoverageMap([clause('   ')])).toThrow(/coverage clause 1 clause: needs non-empty text/)
+    expect(() => validateCoverageMap([{ clause: 'x', tests: [], note: 7 }])).toThrow(/coverage clause 1 note: must be text of at most 500 characters/)
+  })
+
+  test('unknown keys and malformed citations are quoted and escaped on one line so line caps hold (F1)', () => {
+    const ls = String.fromCharCode(0x2028)
+    const ps = String.fromCharCode(0x2029)
+    const lineSepRe = new RegExp(`[\\r${ls}${ps}]`)
+    const example = `A valid clause: ${COVERAGE_EXAMPLE_CLAUSE_JSON}`
+    const keyCases: Array<{ key: string; expected: string; hasHint: boolean }> = [
+      { key: `meta${'\nextra'.repeat(24)}`, expected: `has unknown field ${JSON.stringify(`meta${'\nextra'.repeat(24)}`)}`, hasHint: false },
+      { key: 'a\r\nb', expected: 'has unknown field "a\\r\\nb"', hasHint: false },
+      { key: `a${ls}b${ps}c`, expected: 'has unknown field "a\\u2028b\\u2029c"', hasHint: false },
+      { key: 'bad"key\\path\t!', expected: 'has unknown field "bad\\"key\\\\path\\t!"', hasHint: false },
+      { key: '', expected: 'has unknown field ""', hasHint: false },
+      { key: 'citations', expected: 'has unknown field "citations"; the cited tests go in "tests"', hasHint: true },
+      { key: 'citations\n', expected: 'has unknown field "citations\\n"', hasHint: false },
+    ]
+    for (const row of keyCases) {
+      const violations = coverageMapViolations([{ clause: 'x', tests: [], [row.key]: true }])
+      expect(violations).toHaveLength(1)
+      const formatted = formatCoverageRefusal(violations)
+      const lines = formatted.split('\n')
+      expect(lines).toEqual([`coverage clause 1: ${row.expected}`, example])
+      expect(formatted).not.toMatch(lineSepRe)
+      expect(formatted.includes('the cited tests go in "tests"')).toBe(row.hasHint)
+    }
+    const circular: Record<string, unknown> = { toString: () => `circ\nline2\r\nline3${ls}line4` }
+    circular.self = circular
+    const multilineFn = function fn() {
+      return 1
+    }
+    for (const badCitation of ['bad\ncite', 'bad\r\ncite', `bad${ls}cite${ps}end`, circular, multilineFn]) {
+      const formatted = formatCoverageRefusal(coverageMapViolations([{ clause: 'x', tests: [badCitation] }]))
+      expect(formatted.split('\n')).toHaveLength(2)
+      expect(formatted).not.toMatch(lineSepRe)
+    }
+    expect(formatCoverageViolation({ clause: 1, field: 'clause', message: `a\nb\rc${ls}d${ps}e` }))
+      .toBe('coverage clause 1 clause: a\\nb\\rc\\u2028d\\u2029e')
   })
 })
 
