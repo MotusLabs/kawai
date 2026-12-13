@@ -20,16 +20,24 @@ human owner only, so the gap is the view alone. Two owners are stranded:
 
 ## What Changes
 
-- The Validation section offers **Resolve condition** for each unresolved
-  `start` and `acceptance` condition of the revision's effective
-  assessment: the newest alignment assessment, when it is
-  `aligned-with-conditions`. That is the assessment whose conditions
-  Start and landing read. The dialog names the condition's text and gate
-  and requires the owner's rationale, as the `ready` dialog does.
-- `ready` conditions keep today's control on every assessment, unchanged.
-- A resolved condition, of any gate, shows that it is resolved and the
-  owner's rationale, read from the revision's decisions, so the
+- The Validation section gains a "Start and acceptance conditions" list.
+  It holds each `start` and `acceptance` condition of the revision's
+  effective assessment: the newest alignment assessment, when it is
+  `aligned-with-conditions`. That is the assessment whose conditions Start
+  and landing read. Each unresolved one offers **Resolve condition**, whose
+  dialog names the condition's text and gate and requires the owner's
+  rationale, as the `ready` dialog does. The list renders with or without
+  a validation report, because a condition decision can be recorded before
+  the first report.
+- `ready` conditions keep today's control on every assessment, inside the
+  report, unchanged. A resolved `ready` condition now shows its rationale.
+- A resolved `start` or `acceptance` condition shows that it is resolved
+  and the owner's rationale, read from the revision's decisions, so the
   resolution stays visible after a reload.
+- Inside the report, a `start` or `acceptance` condition that is not
+  carried says why in plain words: a newer alignment assessment replaces
+  its assessment, or its assessment's value (such as `aligned`) carries no
+  conditions. A newest assessment never reads as superseded.
 - No server change. The decision kind, its target grammar
   (`<assessment id>#<n>`), its owner-only authorization, and its
   idempotence under a command id are reused as shipped.
@@ -38,9 +46,10 @@ human owner only, so the gap is the view alone. Two owners are stranded:
     (plan-validation, "Readiness is derived from the report"). A `start`
     resolution on an approved revision therefore turns its standing Out
     of date, naming assessments or decisions. The owner validates again,
-    and the new report carries the condition as resolved. Start then
-    passes `validation-current` and `start-conditions-resolved`. The
-    view says so beside the resolved condition.
+    and the new report carries the condition as resolved. Only then does
+    the Start dialog's standing drop `validation-current` and
+    `start-conditions-resolved`; until then its Start button stays
+    disabled. The view says so beside the resolved condition.
   - An `acceptance` resolution releases a held change without
     revalidation, because landing and supervision read the revision's
     decisions live.
@@ -54,9 +63,10 @@ None.
 ### Modified Capabilities
 
 - `plan-validation`: adds the requirement "The owner resolves conditions
-  of every gate from the view": the condition controls for every gate,
-  the effective assessment rule, the resolved-condition display, and the
-  report a `start` resolution needs before Start.
+  of every gate from the view": the carried-conditions list with or
+  without a report, the effective assessment rule, the resolved-condition
+  display, the not-carried wording, and the report a `start` resolution
+  needs before Start.
 
 ## Impact
 
@@ -68,7 +78,7 @@ None.
   a server test proving an owner resolution releases an `acceptance`
   hold through the live read, and a walkthrough in
   `tests/e2e/plan-validation.spec.ts` taking two `start` conditions
-  through Start.
+  through the Start dialog's standing.
 - `docs/architecture/plans.md` ("Plan validation" bullet) names the
   condition controls by gate.
 - No database, protocol, agent tool, or server behaviour change.
