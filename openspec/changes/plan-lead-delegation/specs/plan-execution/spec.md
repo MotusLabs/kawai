@@ -3,11 +3,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: Only the human starts an execution
-The human SHALL be able to start an open plan's current approved revision, naming it and its content hash under a command id, and so SHALL its Lead role's sessions when that revision delegates `start`. A same-id, same-payload retry SHALL first return the execution that command created, or for a Start recorded before this change the newest at its revision and hash; another payload or actor SHALL be refused naming the field. No other agent SHALL start, and no agent SHALL stop or retry.
+The human SHALL be able to start an open plan's current approved revision, naming it and its content hash under a command id, and so SHALL its Lead role's sessions when that revision delegates `start`. A same-id, same-payload retry SHALL return the execution that command created, or for a pre-change Start the newest pre-change execution at its revision and hash; another payload or actor SHALL be refused naming the field. No other agent SHALL start, and no agent SHALL stop or retry.
 
 #### Scenario: A lost Start result replays
-- **WHEN** the human's Start succeeds, its result is lost, and the dialog resends it under the same command id
-- **THEN** the same execution is returned and no second execution, task, or mail exists
+- **WHEN** the human's Start succeeds after this change, its result is lost, and the dialog resends it under the same command id
+- **THEN** the execution that Start created is returned and no second execution, task, or mail exists
 
 #### Scenario: No agent can start
 - **WHEN** an agent outside a delegating plan's Lead role calls `plan_start` or the service path directly, or any agent looks for a tool to stop or retry an execution
@@ -24,6 +24,10 @@ The human SHALL be able to start an open plan's current approved revision, namin
 #### Scenario: Replay of a Start recorded before the change
 - **WHEN** E1 and then E2 were started from the same revision and hash before this change, and the command that created E1 is resent after it
 - **THEN** E2 is returned, as before the change, and nothing is written
+
+#### Scenario: Replay across the upgrade
+- **WHEN** E1 was started before this change and stopped, E2 is started from the same revision and hash after it under another command id, and the command that created E1 is resent
+- **THEN** E1 is returned, because an execution whose Start recorded a command id is never another command's replay, and nothing is written
 
 #### Scenario: Another session reuses a Lead Start's id
 - **WHEN** a second Lead session resends a Lead Start's command id with the same revision and hash

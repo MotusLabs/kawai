@@ -442,10 +442,13 @@ back to the base lookup, restricted to seq-1 rows whose `command_id` is null
 (executions started before this change). The link is a replay key, so the
 change adds its recovery-matrix row (task 4.3, S5c).
 
-SL holds only for Starts recorded after this change. A legacy Start keeps the
-base outcome: its replay returns the newest legacy execution at its revision
-and hash, which is not its own when the same revision was started again
-before the upgrade (S5f). No backfill pairs events with executions: a replay
+SL holds only for Starts recorded after this change. A legacy Start's replay
+applies the base lookup to legacy executions only: the newest execution at
+its revision and hash whose seq-1 `command_id` is null. A linked execution is
+therefore never another command's replay, even when it shares the legacy
+Start's revision and hash (S5g). Among several legacy executions the result
+is not the command's own when the same revision was started again before the
+upgrade (S5f), as in the base. No backfill pairs events with executions: a replay
 answers a lost reply, and a reply lost before an upgrade is not resent after
 it. Refusing an ambiguous legacy replay would change base behavior further.
 
@@ -720,11 +723,9 @@ current approved revision before replay and refused.
 | S5b | S1's id resent by L2 | refused naming `actor` |
 | S5c | L starts A with `k1` (E1), the reply is lost, the human stops E1, L starts A again with `k2` (E2), then resends `k1` | E1 is returned, nothing written |
 | S5d | S5c with the human's Starts | E1 is returned, nothing written |
-| S5e | an execution started before this change (seq-1 `command_id` null) and its Start resent | that execution, by the base lookup |
-| S5f | before the upgrade, the human starts A with `k1` (E1), stops E1, and starts A with `k2` (E2); after it, `k1` is resent | E2, the base outcome, nothing written |
-
-S5f is the F10 legacy sequence: the round-2 text promised E1, which the null
-links cannot identify.
+| S5e | an execution started before this change (seq-1 `command_id` null) and its Start resent | that execution, by the legacy lookup |
+| S5f | before the upgrade, the human starts A with `k1` (E1), stops E1, and starts A with `k2` (E2); after it, `k1` is resent | E2, the newest legacy execution, as in the base; nothing written |
+| S5g | before the upgrade, the human starts A with `k1` (E1) and stops E1; after it, A is started with `k2` (E2, linked); then `k1` is resent | E1: the linked E2 is not a legacy candidate; nothing written |
 | S6 | revision not current | refused `revision-current` |
 | S7 | human Start | unchanged, payload without actor |
 | S8 | A delegates start, B is in review without it and ready; L starts naming B while A is current. The test arms a barrier in the pre-reads: if the call reaches it, the human approves B there and the call resumes | refused: no delegation, no execution or event |
@@ -734,7 +735,10 @@ refuses before the barrier. A path that reads it from the current approved
 revision (M-j) passes the grant check on A, reaches the barrier, and after
 B's approval passes `revision-current`, so it starts B. S5c is the F10
 sequence: the base lookup returns the newest execution at A's revision and
-hash, E2.
+hash, E2. S5f is the F10 legacy sequence: the round-2 text promised E1,
+which the null links cannot identify. S5g is the mixed-upgrade sequence: a
+fallback over every execution at the revision and hash (M-q2) returns the
+linked E2, while the legacy-only fallback returns E1.
 
 **Migration (M)**:
 - M1: the registry with the new migration passes `checkMigrations`, at
@@ -859,7 +863,7 @@ owner's and the Lead's plan actions by hand.
 
 ### Invariants
 
-- I1: A plan without `delegate` behaves exactly as before: same hashes, readiness, replay payloads, refusals, and tool results. Two exceptions apply to every plan: a deduped draft's dry run reads the standing revision's records (D4a, W5), and a replayed Start recorded after this change returns the execution its command created (SL, S5d; legacy Starts keep the base outcome, S5f).
+- I1: A plan without `delegate` behaves exactly as before: same hashes, readiness, replay payloads, refusals, and tool results. Two exceptions apply to every plan: a deduped draft's dry run reads the standing revision's records (D4a, W5), and a replayed Start recorded after this change returns the execution its command created (SL, S5d). A legacy Start's replay chooses among legacy executions only: as in the base when every candidate is legacy (S5f), and never a linked one (S5g).
 - I2: Every authority input follows AU: a named revision's immutable content, or a read in the committing transaction. A grant counts only while its revision is current at commit.
 - I3: Every reader of a revision's assessments and decisions goes through the one chain-aware store reader, in its total order, and the one effective-decision function.
 - I4: OP holds: no Lead decision outranks an owner decision in any view. OR holds: the owner can decide on every running execution's revision that the Lead superseded or decided on.
@@ -916,6 +920,7 @@ owner's and the Lead's plan actions by hand.
   - M-o2: a deduped dry run reads only `V(S.inherits_from)`, killed by W2;
   - M-p: equal timestamps break ties against insertion order, killed by T3 and T3a;
   - M-q: a replayed Start returns the newest execution at its revision and hash, killed by S5c;
+  - M-q2: a legacy Start's fallback considers every execution at its revision and hash, linked ones included, killed by S5g;
   - M-r: the owner keeps the standing guard, killed by R12;
   - M-r2: the owner's allowance applies to every plan, killed by R12d;
   - M-r3: the allowance needs the running revision's own content to delegate, killed by R12c;

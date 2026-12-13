@@ -61,7 +61,8 @@ about product scope.
   grant counts only while its revision is the current approved one at
   commit, and a resend under the same command id replays its recorded
   outcome; a resent Start returns the execution its own command created
-  (Starts recorded before the change keep today's lookup). Operational
+  (a Start recorded before the change keeps today's lookup, over executions
+  started before the change only). Operational
   fields:
   - roles and their profiles;
   - implementing and review groups, plan-wide and per change;
