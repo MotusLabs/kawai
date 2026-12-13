@@ -159,7 +159,7 @@ The team attention queue SHALL hold one item per open decision card, owned by th
 - **THEN** the queue shows it as needing the human, linked to the card
 
 ### Requirement: The morning summary covers plans
-The team's summary SHALL add, over its window of the last 24 hours, the changes landed, the changes stopped, the stall alerts raised, the decisions recorded, and the overrides made, each linking to its plan. These buckets SHALL be read from durable records only.
+The team's summary SHALL add, over its window of the last 24 hours, the changes landed, the changes stopped, the stall alerts raised, the decisions recorded, and the overrides made, each linking to its plan. It SHALL also list the task revisions a plan's Lead role published during the same window, each linking to its task. These buckets SHALL be read from durable records only.
 
 #### Scenario: After a night away
 - **WHEN** two changes landed, one stopped, and the Lead recorded three decisions overnight, all within the last 24 hours
@@ -168,6 +168,10 @@ The team's summary SHALL add, over its window of the last 24 hours, the changes 
 #### Scenario: Survives a restart
 - **WHEN** the server restarted during the night
 - **THEN** the plan buckets still list everything in the last 24 hours
+
+#### Scenario: Lead publications listed
+- **WHEN** a member of the Lead role published revision 4 of Kawai's task for change `api` within the last 24 hours, and the human published revision 5 of it
+- **THEN** the summary lists revision 4 as a Lead publication linked to the task, and does not list revision 5 there
 
 ### Requirement: Kawai records usage per completed turn
 Plan usage SHALL read the per-turn `chat_turn_usage` record that `team-process-metrics` writes: session, group, profile, model, input, output, cache-read, and cache-creation tokens, steps, and success. A mail-started turn SHALL belong to that mail's task, none when it has none; any other turn to the session's task. Mail delivered during a turn SHALL not change it. A turn on no task SHALL have a null task and be outside every plan read; nothing SHALL be backfilled.

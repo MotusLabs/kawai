@@ -33,7 +33,7 @@ A task SHALL optionally reference a parent task of the same team, a target workt
 - **THEN** creation is refused with an error naming the path
 
 ### Requirement: Only the creator or the human amends direction
-The task's direction and acceptance criteria SHALL be changeable only by the task's owner or the human; a task without an owner, only by the human or Kawai as before. A change SHALL become a new numbered revision only when published; the human's saved drafts are not revisions. Earlier revisions SHALL remain viewable. Other agents' attempts SHALL be refused with an error suggesting a journal note or a message to the owner.
+The task owner and the human SHALL retain the right to amend direction and acceptance criteria. Unowned tasks SHALL keep existing human and Kawai rights and allow ordinary Lead amendments under `task-revision-publication`. A change SHALL become a new numbered revision only when published; the human's saved drafts are not revisions. Earlier revisions SHALL remain viewable. Other agents' attempts SHALL be refused with an error suggesting a journal note or a message to the owner.
 
 #### Scenario: Creator amends
 - **WHEN** the creating team lead amends the direction
@@ -50,6 +50,14 @@ The task's direction and acceptance criteria SHALL be changeable only by the tas
 #### Scenario: New owner amends, former owner cannot
 - **WHEN** ownership of `A`'s task moved to `B`, and then both try to amend it
 - **THEN** `B`'s amendment becomes the next revision and `A`'s is refused naming `B` as the owner
+
+#### Scenario: Lead role amends Kawai's plan task
+- **WHEN** a member of plan `P`'s Lead role amends the direction of the task Kawai created for change `api` of `P`, with a rationale
+- **THEN** the task shows the new direction as its next revision, authored by that member
+
+#### Scenario: Lead role cannot amend the human's task
+- **WHEN** a member of plan `P`'s Lead role amends a task the human created and linked to change `api` of `P`
+- **THEN** the tool returns an error and the direction is unchanged
 
 ### Requirement: Tasks have an append-only journal
 Any team member and the human SHALL be able to append journal entries to a task. The system itself SHALL also append entries for actions it takes on a task's behalf, authored as kawai. Entries SHALL record author, time, and text and SHALL NOT be editable or deletable.
