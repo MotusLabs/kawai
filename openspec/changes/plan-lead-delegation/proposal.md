@@ -38,16 +38,25 @@ about product scope.
   rationale. The author of the item must not be a session of the Lead group,
   and the target must not already carry an owner decision. Exceptions,
   exploration authorizations, and product items stay the owner's.
-- **The owner can revoke.** A new owner decision kind, `revoke`, cancels the
-  current decision on a target. The newest decision on a target wins, as the
-  spec already states. Readiness, Start, and landing follow it. A target the
-  owner revoked can't be decided by the Lead again.
+- **The Lead does not assess alignment on a delegating plan.** While the
+  approved revision delegates anything, the Lead group's alignment
+  assessments are refused, so the Lead can't replace the assessment whose
+  conditions it acts on. Questions and findings stay allowed.
+- **The owner can revoke, and the owner's decisions take precedence.** A
+  new owner decision kind, `revoke`, cancels the current decision on a
+  target. No Lead decision outranks an owner decision on the same target,
+  whatever its recency, across a revision and the revisions it inherits
+  from; only a newer owner decision changes it. Readiness, Start, and
+  landing follow this rule. A target the owner decided or revoked can't be
+  decided by the Lead again.
 - **Operational revisions.** A revision differs from the current approved
   revision only in operational fields (a pure, field-by-field diff) and keeps
   its strategy pin. Such a revision inherits the approved revision's
   assessments and decisions, so product judgements carry over. The Lead role
   publishes it with a new tool, `plan_publish_operational`, under the same
-  approval preconditions the human's approval meets. Operational fields:
+  approval preconditions the human's approval meets. Each Lead action
+  checks its grant again when it commits, and a resend under the same
+  command id replays its recorded outcome. Operational fields:
   - roles and their profiles;
   - implementing and review groups, plan-wide and per change;
   - change guidance;
@@ -87,22 +96,28 @@ about product scope.
 - `plan-validation`:
   - the domain tag on questions and findings;
   - Lead decisions and the owner's `revoke`;
-  - the newest decision wins in readiness;
-  - inherited records;
+  - the effective decision in readiness: the owner's newest, else the
+    Lead's newest;
+  - inherited records in one creation order, in the input hash, and in dry
+    runs;
+  - the actor in the decision replay payload;
   - the new tool;
-  - the decider shown in the view.
+  - the decider shown in the view, and the scoped exception to
+    `resolve-carried-conditions`' agent refusal.
 - `plan-alignment`: the domain tag on conditions, Lead resolution of
-  delivery conditions, and inherited assessments.
+  delivery conditions, inherited assessments, and no Lead-group assessments
+  on a delegating plan.
 - `plan-approval`: the Lead role's approval of an operational revision is the
-  one exception to human-only approval.
+  one exception to human-only approval, with its actor and rationale in the
+  replay payload.
 - `plan-execution`: the Lead role's Start under `delegate.start`.
-- `plans`: the agent tool list, and `delegate` in content and structure
-  checks.
+- `plans`: the approver in the plan record, the agent tool list, and
+  `delegate` in content and structure checks.
 
 ## Impact
 
 - `src/shared/plans.ts`, `src/shared/planChecks.ts`: `delegate` content and
-  its structure rule. A new pure `src/shared/planOperationalDiff.ts`.
+  its structure rule. A new pure `src/shared/planDelegation.ts`.
 - `src/shared/planValidation.ts`: domain tags, `revoke`, newest-decision
   readiness, inherited inputs.
 - `src/server/plans/validation/`: Lead decisions in their own module, new
@@ -111,8 +126,11 @@ about product scope.
   submission and the Lead's operational publication.
 - `src/server/plans/execution/ExecutionService.ts` and `planTools.ts`: the
   agent Start path and `plan_start`.
-- A schema migration adds `plan_revisions.inherits_from` and
-  `plan_validation_decisions.actor_session`.
+- A schema migration at the next free version (37 at base 0c8fbc1a) adds
+  `plan_revisions.inherits_from` and
+  `plan_validation_decisions.actor_session`. Rolling back means restoring
+  the pre-migration backup, because an older build refuses the newer
+  database.
 - `src/server/team/planAttention.ts` and the Team page's summary: the Lead
   actions bucket. `PlanValidationSection.tsx` and the plan detail: domain,
   decider, Revoke, delegation.
@@ -120,5 +138,7 @@ about product scope.
   `plan-execution.md`, `team-page.md`.
 - Sequencing:
   - Lands after `resolve-carried-conditions`, whose condition list this
-    change extends with the decider and Revoke.
+    change extends with the decider and Revoke, and whose "agents cannot
+    resolve" scenario this change scopes. Archiving this change needs that
+    change archived first.
   - Reuses `plan-lead-task-publication`'s `leadOf` and summary pattern.
