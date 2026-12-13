@@ -54,7 +54,7 @@ test('README recipes match the shipped examples and all eight published consumer
   }
   const manifest = JSON.parse(readme.split('```json\n')[1]!.split('\n```')[0]!)
   expect(Object.keys(manifest.overrides).sort()).toEqual([...platformNames].sort())
-  expect(new Set(Object.values(manifest.overrides))).toEqual(new Set(['npm:@motuslabs/claude-agent-sdk-no-cli@0.1.1']))
+  expect(new Set(Object.values(manifest.overrides))).toEqual(new Set(['npm:@motuslabs/claude-agent-sdk-no-cli@0.1.2']))
   expect(readme).toContain('//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}')
 })
 
@@ -134,7 +134,7 @@ test('M-pack: the native-content oracle accepts exactly Bun install bookkeeping 
   const project = fixture.fresh('marker-controls')
   const directory = join(project, alias)
   mkdirSync(directory, { recursive: true })
-  writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: '@motuslabs/claude-agent-sdk-no-cli', version: '0.1.1' }))
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: '@motuslabs/claude-agent-sdk-no-cli', version: '0.1.2' }))
   writeFileSync(join(directory, '.bun-tag'), valid)
   expect(nativeContent(project)).toEqual([])
   mkdirSync(join(directory, 'bin'))
