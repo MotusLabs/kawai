@@ -347,33 +347,48 @@ const BOUNDS: BoundsRow[] = [
 ]
 
 describe('bounds through task_amend (design D2, rows B1–B17)', () => {
-  for (const row of BOUNDS) {
-    // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Scope widened
-    // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Verification clause edited
-    // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Verification clause added
-    // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Verification clause removed
-    // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Acceptance clause edited
-    // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Task acceptance criteria changed
-    // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Every violation named
-    // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Contract added to a task without one
-    // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Contract omitted
-    test(`${row.id}: ${row.edit}`, async () => {
-      const task = kawaiTask(await approvedPlan(LEAD_PLAN), row.baseContract === null ? null : BASE)
-      const input = {
-        direction: 'Build it', rationale: `row ${row.id}`,
-        ...(row.input.contract ? { contract: contractText(row.input.contract) } : {}),
-        ...(row.input.acceptance !== undefined ? { acceptance: row.input.acceptance } : {}),
-      }
-      if (row.refused === null) {
-        const before = service.store.get(task.id)!
-        const next = await amendOk('lead', task.id, input)
-        expect(next.revision).toBe(2)
-        if (!row.input.contract) expect(next.contractHash ?? null).toBe(before.contractHash ?? null)
-      } else {
-        await expectRefused('lead', task.id, input, `it changed: ${row.refused}.`)
-      }
-    })
+  const checkBounds = async (id: string) => {
+    const row = BOUNDS.find(entry => entry.id === id)!
+    const task = kawaiTask(await approvedPlan(LEAD_PLAN), row.baseContract === null ? null : BASE)
+    const input = {
+      direction: 'Build it', rationale: `row ${row.id}`,
+      ...(row.input.contract ? { contract: contractText(row.input.contract) } : {}),
+      ...(row.input.acceptance !== undefined ? { acceptance: row.input.acceptance } : {}),
+    }
+    if (row.refused === null) {
+      const before = service.store.get(task.id)!
+      const next = await amendOk('lead', task.id, input)
+      expect(next.revision).toBe(2)
+      if (!row.input.contract) expect(next.contractHash ?? null).toBe(before.contractHash ?? null)
+    } else {
+      await expectRefused('lead', task.id, input, `it changed: ${row.refused}.`)
+    }
   }
+  // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Contract omitted
+  test('B1: direction only, no contract', () => checkBounds('B1'))
+  // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Scope widened
+  test('B2: Scope adds t/**', () => checkBounds('B2'))
+  test('B3: Scope removes s/**, adds u/**', () => checkBounds('B3'))
+  // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Verification clause edited
+  test('B4: V2 text changed', () => checkBounds('B4'))
+  // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Verification clause added
+  test('B5: V3 added', () => checkBounds('B5'))
+  // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Verification clause removed
+  test('B6: V2 removed', () => checkBounds('B6'))
+  // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Acceptance clause edited
+  test('B7: A1 text changed', () => checkBounds('B7'))
+  test('B8: A3 added', () => checkBounds('B8'))
+  test('B9: I1 removed', () => checkBounds('B9'))
+  test('B10: X2 added', () => checkBounds('B10'))
+  test('B11: X1 removed', () => checkBounds('B11'))
+  test('B12: A1 and A2 swapped', () => checkBounds('B12'))
+  // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Task acceptance criteria changed
+  test('B13: acceptance text ok2', () => checkBounds('B13'))
+  test('B14: acceptance text "  ok  "', () => checkBounds('B14'))
+  // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Every violation named
+  test('B15: A1 edited, V2 removed, X2 added', () => checkBounds('B15'))
+  // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Contract added to a task without one
+  test('B16: base has no contract; one supplied', () => checkBounds('B16'))
 
   // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Notify with an in-bounds publication
   test('B17: notify sends one notice from Lead, refuses prepared handoff_id, and turns an open handoff stale', async () => {

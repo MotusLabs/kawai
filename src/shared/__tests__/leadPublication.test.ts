@@ -43,12 +43,27 @@ const ROWS: Row[] = [
 ]
 
 describe('Lead bounds (design D2, rows B1–B16)', () => {
-  for (const row of ROWS) {
-    test(`${row.id}: ${row.edit}`, () => {
-      const violations = leadBoundsViolations(row.baseOverride ?? base, row.next)
-      expect(violations.length === 0 ? null : describeViolations(violations)).toBe(row.refused)
-    })
+  const check = (id: string) => {
+    const row = ROWS.find(entry => entry.id === id)!
+    const violations = leadBoundsViolations(row.baseOverride ?? base, row.next)
+    expect(violations.length === 0 ? null : describeViolations(violations)).toBe(row.refused)
   }
+  test('B1: direction only, no contract', () => check('B1'))
+  test('B2: Scope adds t/**', () => check('B2'))
+  test('B3: Scope removes s/**, adds u/**', () => check('B3'))
+  test('B4: V2 text changed', () => check('B4'))
+  test('B5: V3 added', () => check('B5'))
+  test('B6: V2 removed', () => check('B6'))
+  test('B7: A1 text changed', () => check('B7'))
+  test('B8: A3 added', () => check('B8'))
+  test('B9: I1 removed', () => check('B9'))
+  test('B10: X2 added', () => check('B10'))
+  test('B11: X1 removed', () => check('B11'))
+  test('B12: A1 and A2 swapped', () => check('B12'))
+  test('B13: acceptance text ok2', () => check('B13'))
+  test('B14: acceptance text "  ok  "', () => check('B14'))
+  test('B15: A1 edited, V2 removed, X2 added', () => check('B15'))
+  test('B16: base has no contract; one supplied', () => check('B16'))
 
   test('the refusal names every violation and the review paths', () => {
     const text = leadBoundsRefusal(leadBoundsViolations(base, ROWS.find(row => row.id === 'B15')!.next))
@@ -168,7 +183,7 @@ function forbiddenEdit(
   return { recorded: { part, kind: 'edited', subject: list[at]!.id } }
 }
 
-test(`P1: Lead bounds soundness, seed ${P1_SEED.toString(16)}, ${P1_CASES} cases`, () => {
+test('P1: Lead bounds soundness, seed 1ead, 200 cases', () => {
   const rand = mulberry32(P1_SEED)
   const seen = new Set<ForbiddenPart>()
   for (let index = 0; index < propertyCases(P1_CASES); index++) {
