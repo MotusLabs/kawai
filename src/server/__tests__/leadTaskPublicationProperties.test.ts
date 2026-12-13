@@ -257,14 +257,34 @@ describe('morning summary Lead publications (design D5, rows Y1–Y5)', () => {
   test('Y2: a human publication on the same Kawai task is not listed in leadRevisions', async () => {
     const task = kawaiTask(await approvedPlan(LEAD_PLAN), 'API change')
     const before = new Date(Date.now() - 60_000).toISOString()
+    const human = { kind: 'human', sessionId: null } as const
     await service.publish(bench.human, task.id, { direction: 'Human r2', rationale: 'h2' })
     await service.publish(bench.human, task.id, { direction: 'Human r3', rationale: 'h3' })
     const leadRes = await amendTool('lead', task.id, { direction: 'Lead r4', rationale: 'Clarify step' })
     expect(leadRes.isError).toBeUndefined()
+    wsReplies.length = 0
     await ws.handle({ send: (message: Record<string, unknown>) => wsReplies.push(message) } as never, {
       type: 'team-task-publish', teamPath: world.repo, requestId: `y2-${++serial}`, taskId: task.id,
       direction: 'Human r5', acceptance: 'ok', rationale: 'Human override', baseRevision: 4, requestKey: `y2-key-${serial}`, notify: false,
     })
+
+    // The human's r5 was published through the human publish action: its reply
+    // succeeded and the store holds it, authored by the human. The exclusion
+    // below is of a revision that exists, not of a request that never landed.
+    expect(wsReplies).toHaveLength(1)
+    const reply = wsReplies[0]!
+    expect(reply.type).toBe('team-task-result')
+    expect(reply.error).toBeUndefined()
+    expect(reply.replay).toBe(false)
+    expect(reply.revision).toBe(5)
+    expect(service.store.revisions(task.id).map(row => [row.revision, row.direction, row.author])).toEqual([
+      [1, 'Build', { kind: 'system', sessionId: null }],
+      [2, 'Human r2', human],
+      [3, 'Human r3', human],
+      [4, 'Lead r4', { kind: 'agent', sessionId: 'lead' }],
+      [5, 'Human r5', human],
+    ])
+    expect(service.store.get(task.id)).toMatchObject({ revision: 5, direction: 'Human r5', acceptance: 'ok' })
 
     const rows = planSummaryRows(summaryReads(bench.db.db), world.team.teamId, before)
     expect(rows.leadRevisions.map(row => [row.taskId, row.revision, row.author])).toEqual([[task.id, 4, 'lead']])

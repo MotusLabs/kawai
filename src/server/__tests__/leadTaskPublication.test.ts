@@ -3,7 +3,9 @@
 // R1–R13 (R1 & R3 also through SessionMailbox composition, R13 through the
 // existing human publish action), bounds rows B1–B17 (hazard M1: the same
 // bounds as the pure table, over a real TaskService and store, plus the B17
-// handoff regression), and stale rows S1–S3 with a deterministic seam.
+// handoff regression), and stale rows S1–S3 with a deterministic seam. A
+// published row asserts what the store holds (the whole contract and its
+// hash), never only that the revision advanced.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import type { ChatAgentDriver } from '../chat/provider/driver'
@@ -12,183 +14,61 @@ import { DecisionStore } from '../plans/decisions/decisionStore'
 import { createMailboxServer } from '../team/mailboxTools'
 import { SessionMailbox } from '../team/sessionMailbox'
 import { SessionTeams } from '../team/sessionTeams'
-import { TaskConnections } from '../team/taskConnections'
-import { TaskService } from '../team/TaskService'
 import { taskDescriptions } from '../team/taskTools'
-import { TeamMailbox } from '../team/TeamMailbox'
-import { parseContract } from '../../shared/implementationContract'
-import type { TeamTask } from '../../shared/teamTasks'
-import { BASE_PARTS, contractText } from '../../shared/__tests__/leadPublicationFixtures'
+import { BASE_PARTS, contractText, type Parts } from '../../shared/__tests__/leadPublicationFixtures'
 import { planInput } from '../../shared/__tests__/planFixtures'
-import { createPlanBench, createPlanWorld, sessionRow, writeGroup, type PlanBench, type PlanWorld } from './planHarness'
-
-type ToolEnvelope = { isError?: boolean; content: Array<{ type: string; text: string }> }
-type RegisteredTool = { handler: (args: unknown, extra: unknown) => Promise<ToolEnvelope> }
+import {
+  BASE, CL_PLAN, createLeadBench, createLeadWorld, LEAD_PLAN, OWNER_OR_HUMAN,
+  type LeadPublicationBench, type RegisteredTool,
+} from './helpers/leadPublicationHarness'
+import type { PlanWorld } from './planHarness'
 
 let world: PlanWorld
-let bench: PlanBench
-let service: TaskService
-let mailbox: TeamMailbox
-let ws: TaskConnections
-let wsReplies: Array<Record<string, unknown>>
-let seam: ((taskId: string) => void | Promise<void>) | undefined
-let published: number
-let servers: Array<{ close: () => Promise<void> }>
-let mcpHandlers: Map<string, RegisteredTool['handler']>
-let serial = 0
+let h: LeadPublicationBench
 
-const LEAD_PLAN = {
-  roles: [...(planInput().roles as unknown[]), { group: 'leads', profiles: ['opus'] }, { group: 'senior-devs', profiles: ['opus'] }],
-  leadGroup: 'leads',
-}
-const CL_PLAN = { roles: [...(planInput().roles as unknown[]), { group: 'change-leads', profiles: ['opus'] }], leadGroup: 'change-leads' }
-
-beforeAll(async () => {
-  world = await createPlanWorld('kawai-lead-publication-')
-  writeGroup(world, 'leads', '---\ncanCreatePlans: true\ncanCreateTasks: true\n---\nLead.')
-  writeGroup(world, 'change-leads', '---\ncanCreateTasks: true\n---\nCoordinate.')
-  writeGroup(world, 'senior-devs', 'Senior.')
-})
+beforeAll(async () => { world = await createLeadWorld('kawai-lead-publication-') })
 afterAll(() => fs.rmSync(world.root, { recursive: true, force: true }))
-
-beforeEach(() => {
-  bench = createPlanBench(world, {}, { database: 'template' })
-  bench.records.set('cl', sessionRow('cl', 'change-leads', world.repo))
-  bench.records.set('senior', sessionRow('senior', 'senior-devs', world.repo))
-  seam = undefined
-  published = 0
-  servers = []
-  mcpHandlers = new Map()
-  wsReplies = []
-  service = new TaskService(bench.tasks, {
-    getSession: id => bench.records.get(id), homeDir: world.home, plans: bench.plans,
-    leadWriteSeam: taskId => seam?.(taskId),
-  })
-  service.onRevisionPublished(() => { published++ })
-  mailbox = new TeamMailbox(bench.mail, { getSession: id => bench.records.get(id), homeDir: world.home, tasks: bench.tasks })
-  ws = new TaskConnections({
-    teamScopes: { resolve: async (teamPath: string) => (teamPath === world.repo ? world.team : null) },
-    tasks: service,
-    directory: { list: () => [] },
-  } as never)
-})
-afterEach(async () => {
-  for (const server of servers) await server.close()
-  bench.assignmentStore.close()
-  bench.db.close()
-})
-
-async function approvedPlan(content: Record<string, unknown>): Promise<string> {
-  const { planId, revision } = await bench.draftInReview(content)
-  const approved = await bench.approve(planId, revision)
-  if (!approved.ok) throw new Error(approved.message)
-  return planId
-}
-
-const BASE = contractText()
-
-/** A task Kawai created: linked to change `api` of `planId`, or unlinked (a fix/correction task's shape). */
-function kawaiTask(planId: string | null, contract: string | null = BASE): TeamTask {
-  return bench.tasks.create({
-    teamId: world.team.teamId, title: 'api task', direction: 'Build', acceptance: 'ok',
-    creator: { kind: 'system', sessionId: null }, planId, planChange: planId ? 'api' : null,
-    contract: contract ? parseContract(contract).contract : null,
-  })
-}
-
-async function amendRaw(session: string, taskId: string, input: Record<string, unknown>): Promise<ToolEnvelope> {
-  let handler = mcpHandlers.get(session)
-  if (!handler) {
-    const server = await createMailboxServer(mailbox, session, { tasks: service })
-    const instance = server.instance as unknown as { close: () => Promise<void>; _registeredTools: Record<string, RegisteredTool> }
-    servers.push(instance)
-    handler = instance._registeredTools.task_amend!.handler
-    mcpHandlers.set(session, handler)
-  }
-  return handler({ task_id: taskId, ...input }, {})
-}
-
-async function amendOk(session: string, taskId: string, input: Record<string, unknown>): Promise<TeamTask> {
-  const envelope = await amendRaw(session, taskId, input)
-  expect(envelope.isError).toBeUndefined()
-  expect(envelope.content).toHaveLength(1)
-  expect(envelope.content[0]!.type).toBe('text')
-  return JSON.parse(envelope.content[0]!.text) as TeamTask
-}
-
-/** Drive the existing human publish action (`team-task-publish`) through TaskConnections. */
-async function humanPublish(taskId: string, input: {
-  direction?: string; acceptance?: string | null; contract?: string; rationale: string; baseRevision: number
-}): Promise<{ error?: string; revision?: number; task?: TeamTask }> {
-  const task = service.store.get(taskId)!
-  const acceptance = input.acceptance !== undefined ? input.acceptance : task.acceptance
-  await ws.handle({ send: (message: Record<string, unknown>) => wsReplies.push(message) } as never, {
-    type: 'team-task-publish', teamPath: world.repo, requestId: `req-${++serial}`, taskId,
-    direction: input.direction ?? task.direction, ...(acceptance !== null ? { acceptance } : {}),
-    ...(input.contract !== undefined ? { contract: input.contract } : {}),
-    rationale: input.rationale, baseRevision: input.baseRevision, requestKey: `pub-${serial}`, notify: false,
-  })
-  const reply = wsReplies.at(-1)!
-  expect(reply.type).toBe('team-task-result')
-  return reply as { error?: string; revision?: number; task?: TeamTask }
-}
-
-const revisions = (taskId: string) => service.store.revisions(taskId).length
-const notices = (taskId: string) => bench.mail.forTask(taskId).filter(message => message.tags.includes('task-revision'))
-
-/** Every refusal asserts the same MCP tool error envelope as R3 and zero writes (revision, notice, fact). */
-async function expectRefused(session: string, taskId: string, input: Record<string, unknown>, text: string | RegExp): Promise<ToolEnvelope> {
-  const before = { revisions: revisions(taskId), notices: notices(taskId).length, published }
-  const envelope = await amendRaw(session, taskId, input)
-  expect(Object.keys(envelope).sort()).toEqual(['content', 'isError'])
-  expect(envelope.isError).toBe(true)
-  expect(envelope.content).toHaveLength(1)
-  expect(envelope.content[0]!.type).toBe('text')
-  expect(envelope.content[0]!.text).toMatch(text)
-  expect({ revisions: revisions(taskId), notices: notices(taskId).length, published }).toEqual(before)
-  return envelope
-}
-
-const OWNER_OR_HUMAN = /Only the task's owner or the human can amend its direction/
+beforeEach(() => { h = createLeadBench(world) })
+afterEach(() => h.close())
 
 describe('rights (design D1, rows R1–R13)', () => {
   // @covers: task-revision-publication › The plan's Lead role publishes Kawai's plan tasks › Lead publishes a change task's revision
   // @covers: team-tasks › Only the creator or the human amends direction › Lead role amends Kawai's plan task
   test('R1: the Lead role publishes a Kawai change task of its open plan', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    const next = await amendOk('lead', task.id, { direction: 'Build it twice', rationale: 'Clarify' })
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    const next = await h.amendOk('lead', task.id, { direction: 'Build it twice', rationale: 'Clarify' })
     expect(next.revision).toBe(2)
-    expect(service.store.revisions(task.id).at(-1)).toMatchObject({ revision: 2, direction: 'Build it twice', author: { kind: 'agent', sessionId: 'lead' } })
-    expect(published).toBe(1)
+    expect(h.service.store.revisions(task.id).at(-1)).toMatchObject({ revision: 2, direction: 'Build it twice', author: { kind: 'agent', sessionId: 'lead' } })
+    expect(h.published).toBe(1)
   })
 
   // @covers: task-revision-publication › The plan's Lead role publishes Kawai's plan tasks › Lead publishes a fix task's revision
   test('R2: the Lead role publishes a fix or correction task of its plan', async () => {
-    const planId = await approvedPlan(LEAD_PLAN)
+    const planId = await h.approvedPlan(LEAD_PLAN)
     for (const sourceKind of ['override', 'promotion'] as const) {
-      const task = kawaiTask(null, null)
-      new DecisionStore(bench.db.db).insertFixTask({
+      const task = h.kawaiTask(null, null)
+      new DecisionStore(h.bench.db.db).insertFixTask({
         taskId: task.id, teamId: world.team.teamId, planId, sourceKind, sourceId: `source-${sourceKind}`,
       })
-      const next = await amendOk('lead', task.id, { direction: `Fix ${sourceKind}`, rationale: `Scope ${sourceKind}` })
+      const next = await h.amendOk('lead', task.id, { direction: `Fix ${sourceKind}`, rationale: `Scope ${sourceKind}` })
       expect(next.revision).toBe(2)
-      expect(service.store.revisions(task.id).at(-1)).toMatchObject({ revision: 2, author: { kind: 'agent', sessionId: 'lead' } })
+      expect(h.service.store.revisions(task.id).at(-1)).toMatchObject({ revision: 2, author: { kind: 'agent', sessionId: 'lead' } })
     }
   })
 
   // @covers: task-revision-publication › The plan's Lead role publishes Kawai's plan tasks › Group outside the Lead role
   test('R3: a role of the plan (senior-devs) that is not its Lead role is refused', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    await expectRefused('senior', task.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    await h.expectRefused('senior', task.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
   })
 
   test('R1 and R3 through production SessionMailbox composition', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
     const teams = new SessionTeams({ homeDir: world.home })
-    for (const id of ['lead', 'senior']) await teams.track(id, bench.records.get(id)!.projectPath)
-    const runtime = new SessionMailbox(bench.db.db, {
+    for (const id of ['lead', 'senior']) await teams.track(id, h.bench.records.get(id)!.projectPath)
+    const runtime = new SessionMailbox(h.bench.db.db, {
       ownership: NULL_OWNERSHIP, onTaskResultWrite: () => {},
-      teams, records: () => bench.records.values(), getRecord: id => bench.records.get(id), available: record => !record.archivedAt,
+      teams, records: () => h.bench.records.values(), getRecord: id => h.bench.records.get(id), available: record => !record.archivedAt,
       getDriver: () => ({ getPendingRequests: () => [], deliver: () => {} }) as unknown as ChatAgentDriver,
       prepare: async () => {}, restore: () => {}, watchReceipt: () => {}, archive: () => ({ ok: true }), hasLiveWorkers: () => false,
       hasRunningBackgroundTasks: () => false, transcriptFor: () => null, homeDir: world.home, onError: error => { throw error },
@@ -197,7 +77,7 @@ describe('rights (design D1, rows R1–R13)', () => {
       const call = async (session: string, args: Record<string, unknown>) => {
         const server = await createMailboxServer(runtime.mailbox, session, { tasks: runtime.tasks })
         const instance = server.instance as unknown as { close: () => Promise<void>; _registeredTools: Record<string, RegisteredTool> }
-        servers.push(instance)
+        h.servers.push(instance)
         return instance._registeredTools.task_amend!.handler({ task_id: task.id, ...args }, {})
       }
       // R3 refused through real SessionMailbox wiring
@@ -215,112 +95,97 @@ describe('rights (design D1, rows R1–R13)', () => {
 
   // @covers: task-revision-publication › The plan's Lead role publishes Kawai's plan tasks › Plan without a Lead role
   test('R4: a plan without a Lead role refuses everyone', async () => {
-    const task = kawaiTask(await approvedPlan({}))
-    await expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
+    const task = h.kawaiTask(await h.approvedPlan({}))
+    await h.expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
   })
 
   // @covers: task-revision-publication › The plan's Lead role publishes Kawai's plan tasks › Lead role of another plan
   // @covers: task-revision-publication › The plan's Lead role publishes Kawai's plan tasks › Lead role read at call time
   test('R5: the Lead role of another plan is refused, and Lead role changes take effect at call time', async () => {
-    const planP = await approvedPlan(LEAD_PLAN)
-    const taskQ = kawaiTask(await approvedPlan(CL_PLAN))
-    await expectRefused('lead', taskQ.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
-    expect((await amendOk('cl', taskQ.id, { direction: 'x', rationale: 'y' })).revision).toBe(2)
+    const planP = await h.approvedPlan(LEAD_PLAN)
+    const taskQ = h.kawaiTask(await h.approvedPlan(CL_PLAN))
+    await h.expectRefused('lead', taskQ.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
+    expect((await h.amendOk('cl', taskQ.id, { direction: 'x', rationale: 'y' })).revision).toBe(2)
 
     // Transition from R1: approve a new revision of P naming change-leads as Lead, then retry as lead.
-    const taskP = kawaiTask(planP)
-    expect((await amendOk('lead', taskP.id, { direction: 'Before change', rationale: 'r1' })).revision).toBe(2)
-    const draft = bench.plans.getDraft(planP, 'lead')!
-    const saved = await bench.service.saveDraft(bench.agent('lead'), { plan_id: planP, content: planInput(CL_PLAN), expected_draft_hash: draft.contentHash })
+    const taskP = h.kawaiTask(planP)
+    expect((await h.amendOk('lead', taskP.id, { direction: 'Before change', rationale: 'r1' })).revision).toBe(2)
+    const draft = h.bench.plans.getDraft(planP, 'lead')!
+    const saved = await h.bench.service.saveDraft(h.bench.agent('lead'), { plan_id: planP, content: planInput(CL_PLAN), expected_draft_hash: draft.contentHash })
     if (!saved.ok) throw new Error(saved.message)
-    const submitted = await bench.service.submit(bench.agent('lead'), { plan_id: planP })
+    const submitted = await h.bench.service.submit(h.bench.agent('lead'), { plan_id: planP })
     if (!submitted.ok) throw new Error(submitted.message)
-    const approved = await bench.approve(planP, submitted.revision.revision)
+    const approved = await h.bench.approve(planP, submitted.revision.revision)
     if (!approved.ok) throw new Error(approved.message)
-    await expectRefused('lead', taskP.id, { direction: 'After change', rationale: 'r2' }, OWNER_OR_HUMAN)
-    expect((await amendOk('cl', taskP.id, { direction: 'New lead', rationale: 'r2' })).revision).toBe(3)
+    await h.expectRefused('lead', taskP.id, { direction: 'After change', rationale: 'r2' }, OWNER_OR_HUMAN)
+    expect((await h.amendOk('cl', taskP.id, { direction: 'New lead', rationale: 'r2' })).revision).toBe(3)
   })
 
   // @covers: task-revision-publication › The plan's Lead role publishes Kawai's plan tasks › Closed plan
   test('R6: a completed plan refuses its Lead naming the state', async () => {
-    const planId = await approvedPlan(LEAD_PLAN)
-    const task = kawaiTask(planId)
-    bench.plans.setLifecycle(planId, 'completed')
-    await expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, /is completed; the Lead role publishes only the tasks of an open plan/)
+    const planId = await h.approvedPlan(LEAD_PLAN)
+    const task = h.kawaiTask(planId)
+    h.bench.plans.setLifecycle(planId, 'completed')
+    await h.expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, /is completed; the Lead role publishes only the tasks of an open plan/)
   })
 
   test('R7: a cancelled plan refuses its Lead naming the state', async () => {
-    const planId = await approvedPlan(LEAD_PLAN)
-    const task = kawaiTask(planId)
-    bench.plans.setLifecycle(planId, 'cancelled')
-    await expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, /is cancelled/)
+    const planId = await h.approvedPlan(LEAD_PLAN)
+    const task = h.kawaiTask(planId)
+    h.bench.plans.setLifecycle(planId, 'cancelled')
+    await h.expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, /is cancelled/)
   })
 
   // @covers: team-tasks › Only the creator or the human amends direction › Lead role cannot amend the human's task
   test('R8: a human-created task linked to the plan is refused', async () => {
-    const planId = await approvedPlan(LEAD_PLAN)
-    const task = await service.create(bench.human, { title: 'api', direction: 'Build', plan_id: planId, plan_change: 'api' })
-    await expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
+    const planId = await h.approvedPlan(LEAD_PLAN)
+    const task = await h.service.create(h.bench.human, { title: 'api', direction: 'Build', plan_id: planId, plan_change: 'api' })
+    await h.expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
   })
 
   test('R9: a Kawai task with no plan link and no fix row is refused', async () => {
-    await approvedPlan(LEAD_PLAN)
-    const task = kawaiTask(null)
-    await expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
+    await h.approvedPlan(LEAD_PLAN)
+    const task = h.kawaiTask(null)
+    await h.expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, OWNER_OR_HUMAN)
   })
 
   test('R10: another agent\'s plan task stays its owner\'s', async () => {
-    const planId = await approvedPlan(LEAD_PLAN)
-    const task = await service.create(bench.agent('lead2'), { title: 'api', direction: 'Build', plan_id: planId, plan_change: 'api' })
-    await expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, /the owner \(lead2\)/)
+    const planId = await h.approvedPlan(LEAD_PLAN)
+    const task = await h.service.create(h.bench.agent('lead2'), { title: 'api', direction: 'Build', plan_id: planId, plan_change: 'api' })
+    await h.expectRefused('lead', task.id, { direction: 'x', rationale: 'y' }, /the owner \(lead2\)/)
   })
 
   test('R11: the owner keeps its unbounded right, without a rationale', async () => {
-    const planId = await approvedPlan(LEAD_PLAN)
-    const task = await service.create(bench.agent('lead'), { title: 'api', direction: 'Build', plan_id: planId, plan_change: 'api', contract: BASE })
+    const planId = await h.approvedPlan(LEAD_PLAN)
+    const task = await h.service.create(h.bench.agent('lead'), { title: 'api', direction: 'Build', plan_id: planId, plan_change: 'api', contract: BASE })
     const edited = contractText({ a: ['- A1: Lists all tasks', '- A2: Shows owners'] })
-    expect((await amendOk('lead', task.id, { contract: edited })).revision).toBe(2)
+    expect((await h.amendOk('lead', task.id, { contract: edited })).revision).toBe(2)
   })
 
   // @covers: task-revision-publication › The plan's Lead role publishes Kawai's plan tasks › Rationale required
   test('R12: a Lead publication without a rationale is refused', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    await expectRefused('lead', task.id, { direction: 'x' }, /needs a rationale/)
-    await expectRefused('lead', task.id, { direction: 'x', rationale: '   ' }, /needs a rationale/)
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    await h.expectRefused('lead', task.id, { direction: 'x' }, /needs a rationale/)
+    await h.expectRefused('lead', task.id, { direction: 'x', rationale: '   ' }, /needs a rationale/)
   })
 
   test('R13: the human publishes a Kawai task beyond the Lead bounds through the human publish action', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    const reply = await humanPublish(task.id, {
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    const reply = await h.humanPublish(task.id, {
       contract: contractText({ a: ['- A1: Other', '- A2: Shows owners'] }), rationale: 'Human update', baseRevision: 1,
     })
     expect(reply.error).toBeUndefined()
     expect(reply.revision).toBe(2)
-    expect(service.store.get(task.id)!.contract!.acceptance[0]).toEqual({ id: 'A1', text: 'Other' })
+    expect(h.service.store.get(task.id)!.contract!.acceptance[0]).toEqual({ id: 'A1', text: 'Other' })
   })
 
   test('Kawai creates initial revisions and cannot amend them (I2)', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    await expect(service.publish({ kind: 'system', team: world.team, origin: { kind: 'execution', executionId: 'exec-1' } }, task.id, { direction: 'System edit', rationale: 'r' })).rejects.toThrow(/Kawai never publishes/)
-    expect(revisions(task.id)).toBe(1)
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    await expect(h.service.publish({ kind: 'system', team: world.team, origin: { kind: 'execution', executionId: 'exec-1' } }, task.id, { direction: 'System edit', rationale: 'r' })).rejects.toThrow(/Kawai never publishes/)
+    expect(h.revisions(task.id)).toBe(1)
   })
 })
 
-/** The developer claims the task's instruction, so a notice goes to it. */
-function claimedByDev(task: TeamTask) {
-  const { assignment } = bench.assignmentStore.insert({
-    teamId: world.team.teamId, taskId: task.id, requestKey: 'assign-1', targetKind: 'session',
-    targetId: 'dev', role: 'middle-devs', instruction: 'Build it', creator: { kind: 'system', sessionId: null },
-  })
-  const instruction = bench.mail.enqueue({
-    teamId: world.team.teamId, toKind: 'session', toId: 'dev', fromSession: null, fromGroup: null,
-    originPath: world.repo, body: 'Build it', taskId: task.id,
-  })
-  bench.assignmentStore.setMessage(assignment.id, instruction.id)
-  bench.mail.claim(instruction.id, 'dev')
-}
-
-type Parts = Parameters<typeof contractText>[0]
 interface BoundsRow { id: string; edit: string; input: { contract?: Parts; acceptance?: string }; baseContract?: null; refused: string | null }
 
 const BOUNDS: BoundsRow[] = [
@@ -349,19 +214,25 @@ const BOUNDS: BoundsRow[] = [
 describe('bounds through task_amend (design D2, rows B1–B17)', () => {
   const checkBounds = async (id: string) => {
     const row = BOUNDS.find(entry => entry.id === id)!
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN), row.baseContract === null ? null : BASE)
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN), row.baseContract === null ? null : BASE)
     const input = {
       direction: 'Build it', rationale: `row ${row.id}`,
       ...(row.input.contract ? { contract: contractText(row.input.contract) } : {}),
       ...(row.input.acceptance !== undefined ? { acceptance: row.input.acceptance } : {}),
     }
     if (row.refused === null) {
-      const before = service.store.get(task.id)!
-      const next = await amendOk('lead', task.id, input)
+      const before = h.service.store.get(task.id)!
+      const next = await h.amendOk('lead', task.id, input)
       expect(next.revision).toBe(2)
       if (!row.input.contract) expect(next.contractHash ?? null).toBe(before.contractHash ?? null)
+      // Published: the store holds the row's contract (else the base's, carried forward) and its edit, not merely a new revision.
+      h.expectStored(task.id, 2, {
+        contract: row.input.contract ?? {}, direction: input.direction,
+        ...(row.input.acceptance !== undefined ? { acceptance: row.input.acceptance.trim() } : {}),
+        author: { kind: 'agent', sessionId: 'lead' }, rationale: input.rationale, returned: next,
+      })
     } else {
-      await expectRefused('lead', task.id, input, `it changed: ${row.refused}.`)
+      await h.expectRefused('lead', task.id, input, `it changed: ${row.refused}.`)
     }
   }
   // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Contract omitted
@@ -392,48 +263,50 @@ describe('bounds through task_amend (design D2, rows B1–B17)', () => {
 
   // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Notify with an in-bounds publication
   test('B17: notify sends one notice from Lead, refuses prepared handoff_id, and turns an open handoff stale', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    claimedByDev(task)
-    const { handoff } = await service.handoffs.request(bench.agent('cl'), task.id, {
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    h.claimedByDev(task)
+    const { handoff } = await h.service.handoffs.request(h.bench.agent('cl'), task.id, {
       baseRevision: 1, rationale: 'Edit A1', contract: contractText({ a: ['- A1: Lists all tasks', '- A2: Shows owners'] }),
       notify: true, requestKey: 'b17-handoff',
     })
     // Prepared-publication path remains owner-or-human only; handoff stays open.
-    await expectRefused('lead', task.id, { handoff_id: handoff.id }, /Only the task's owner or the human can publish a prepared revision/)
-    expect(service.handoffs.store.get(handoff.id)!.state).toBe('open')
+    await h.expectRefused('lead', task.id, { handoff_id: handoff.id }, /Only the task's owner or the human can publish a prepared revision/)
+    expect(h.service.handoffs.store.get(handoff.id)!.state).toBe('open')
 
     // Ordinary in-bounds Lead amendment publishes rev 2, notifies holder dev once, and turns the open handoff stale.
-    const next = await amendOk('lead', task.id, { contract: contractText({ s: ['- s/**', '- t/**'] }), rationale: 'Widen scope', notify: true })
+    const next = await h.amendOk('lead', task.id, { contract: contractText({ s: ['- s/**', '- t/**'] }), rationale: 'Widen scope', notify: true })
     expect(next.revision).toBe(2)
-    expect(notices(task.id)).toMatchObject([{ toId: 'dev', fromSession: 'lead', revisionNotice: { revision: 2 } }])
+    // The revision the notice announces and the handoff goes stale on carries the widened Scope, and changes nothing else.
+    h.expectStored(task.id, 2, { contract: { s: ['- s/**', '- t/**'] }, author: { kind: 'agent', sessionId: 'lead' }, rationale: 'Widen scope', returned: next })
+    expect(h.notices(task.id)).toMatchObject([{ toId: 'dev', fromSession: 'lead', revisionNotice: { revision: 2 } }])
 
-    const afterHandoff = service.handoffs.store.get(handoff.id)!
+    const afterHandoff = h.service.handoffs.store.get(handoff.id)!
     expect(afterHandoff.state).toBe('stale')
-    const staleEvent = service.handoffs.store.events(handoff.id).at(-1)!
+    const staleEvent = h.service.handoffs.store.events(handoff.id).at(-1)!
     expect(staleEvent).toMatchObject({ from: 'open', to: 'stale', revision: 2, reason: 'revision 2 was published' })
-    const wakeups = bench.db.db.prepare('SELECT message_id FROM team_task_handoff_wakeups WHERE handoff_id = ?').all(handoff.id) as Array<{ message_id: string }>
+    const wakeups = h.bench.db.db.prepare('SELECT message_id FROM team_task_handoff_wakeups WHERE handoff_id = ?').all(handoff.id) as Array<{ message_id: string }>
     expect(wakeups).toHaveLength(1)
-    expect(bench.mail.get(wakeups[0]!.message_id)).toMatchObject({ toKind: 'session', toId: 'cl' })
-    const assoc = bench.db.db.prepare('SELECT handoff_id FROM team_task_revisions WHERE task_id = ? AND revision = 2').get(task.id) as { handoff_id: string | null }
+    expect(h.bench.mail.get(wakeups[0]!.message_id)).toMatchObject({ toKind: 'session', toId: 'cl' })
+    const assoc = h.bench.db.db.prepare('SELECT handoff_id FROM team_task_revisions WHERE task_id = ? AND revision = 2').get(task.id) as { handoff_id: string | null }
     expect(assoc.handoff_id).toBeNull()
   })
 
   // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Invariant added
   test('an added invariant is refused naming it', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    await expectRefused('lead', task.id, { contract: contractText({ i: [...BASE_PARTS.i, '- I4: Stays'] }), rationale: 'r' }, 'it changed: I4 added.')
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    await h.expectRefused('lead', task.id, { contract: contractText({ i: [...BASE_PARTS.i, '- I4: Stays'] }), rationale: 'r' }, 'it changed: I4 added.')
   })
 
   // @covers: task-revision-publication › Lead publications stay within the Lead bounds › Excluded clause added or removed
   test('an added or removed excluded clause is refused naming it', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    await expectRefused('lead', task.id, { contract: contractText({ x: [...BASE_PARTS.x, '- X3: No CLI'] }), rationale: 'r' }, 'X3 added')
-    await expectRefused('lead', task.id, { contract: contractText({ x: [] }), rationale: 'r' }, 'X1 removed')
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    await h.expectRefused('lead', task.id, { contract: contractText({ x: [...BASE_PARTS.x, '- X3: No CLI'] }), rationale: 'r' }, 'X3 added')
+    await h.expectRefused('lead', task.id, { contract: contractText({ x: [] }), rationale: 'r' }, 'X1 removed')
   })
 
   test('every Lead bounds refusal points to task_request_publication and the scoped decision_ask path', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    const env = await expectRefused('lead', task.id, { contract: contractText({ i: [] }), rationale: 'r' }, /Prepare it with task_request_publication for human review/)
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    const env = await h.expectRefused('lead', task.id, { contract: contractText({ i: [] }), rationale: 'r' }, /Prepare it with task_request_publication for human review/)
     expect(env.content[0]!.text).toContain('publication_handoff_id')
     expect(env.content[0]!.text).toContain('persisted plan-change task')
     expect(env.content[0]!.text).toContain('fix and correction tasks')
@@ -441,39 +314,110 @@ describe('bounds through task_amend (design D2, rows B1–B17)', () => {
 })
 
 describe('stale (design D3, rows S1–S3)', () => {
-  // @covers: task-revision-publication › A Lead publication pins its base revision › Human publishes first
-  test('S1: a publication landing between the Lead\'s check and write refuses it as stale, and keeps the newer A1', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    const human = contractText({ a: ['- A1: Lists every task', '- A2: Shows owners'] })
-    seam = async () => {
-      seam = undefined
-      await service.publish(bench.human, task.id, { contract: human })
-    }
-    const beforeNotices = notices(task.id).length
-    const env = await amendRaw('lead', task.id, { contract: contractText({ s: ['- s/**', '- t/**'] }), rationale: 'Widen' })
+  /** The human's revision in S1: the base with A1 changed. */
+  const HUMAN = { a: ['- A1: Lists every task', '- A2: Shows owners'] }
+  /** The Lead's edit throughout S1 and S2: Scope widened, notified to the holder. */
+  const LEAD_EDIT = { contract: contractText({ s: ['- s/**', '- t/**'] }), rationale: 'Widen', notify: true }
+
+  /**
+   * S1's attempt: dev holds the task, and the human publishes `HUMAN` (with
+   * `notify: true`) in the seam between the Lead's checks and its write while
+   * the Lead's notified Scope edit is in flight. With a claimed recipient and
+   * `notify: true` the refusal's "only the human's revision and its side
+   * effects; no Lead notice" is an observable outcome, not an empty fixture.
+   */
+  async function staleAttempt() {
+    const task = h.kawaiTask(await h.approvedPlan(LEAD_PLAN))
+    h.claimedByDev(task)
+    h.setSeam(async () => {
+      h.setSeam(undefined)
+      await h.service.publish(h.bench.human, task.id, { contract: contractText(HUMAN), notify: true })
+    })
+    const before = { revisions: h.revisions(task.id), published: h.published }
+    const env = await h.amendRaw('lead', task.id, LEAD_EDIT)
+    return { task, env, before }
+  }
+
+  /** The stale refusal in the same tool envelope as every refusal, leaving only the human's revision 2 and its side effects. */
+  function expectStaleRefusal({ task, env, before }: Awaited<ReturnType<typeof staleAttempt>>) {
     expect(Object.keys(env).sort()).toEqual(['content', 'isError'])
     expect(env.isError).toBe(true)
+    expect(env.content).toHaveLength(1)
     expect(env.content[0]!.text).toMatch(/^Stale: revision 2 was published since revision 1, which this Lead publication was checked against; nothing was published/)
-    expect(revisions(task.id)).toBe(2)
-    expect(published).toBe(1) // only the human's revision 2 published
-    expect(notices(task.id).length).toBe(beforeNotices)
-    expect(service.store.get(task.id)!.contract!.acceptance[0]).toEqual({ id: 'A1', text: 'Lists every task' })
+    // Only the human's revision and its side effects: dev holds the human's notice and nothing from the Lead, and only the human's was announced.
+    expect({ revisions: h.revisions(task.id), published: h.published }).toEqual({ revisions: before.revisions + 1, published: before.published + 1 })
+    const sent = h.notices(task.id)
+    expect(sent).toHaveLength(1)
+    expect(sent).toMatchObject([{ toId: 'dev', fromSession: null, revisionNotice: { revision: 2 } }])
+    // Revision 2 is the human's whole contract; the Lead's Scope is not in it.
+    h.expectStored(task.id, 2, { contract: HUMAN, author: { kind: 'human', sessionId: null } })
+  }
+
+  // @covers: task-revision-publication › A Lead publication pins its base revision › Human publishes first
+  test('S1: a publication landing between the Lead\'s check and write refuses it as stale, and keeps the newer A1', async () => {
+    expectStaleRefusal(await staleAttempt())
   })
 
   // @covers: task-revision-publication › A Lead publication pins its base revision › Retry on the new base
   test('S2: the retry with the newer A1 publishes the next revision', async () => {
-    const task = kawaiTask(await approvedPlan(LEAD_PLAN))
-    const human = { a: ['- A1: Lists every task', '- A2: Shows owners'] }
-    await service.publish(bench.human, task.id, { contract: contractText(human) })
-    const next = await amendOk('lead', task.id, { contract: contractText({ ...human, s: ['- s/**', '- t/**'] }), rationale: 'Widen' })
+    const attempt = await staleAttempt()
+    expectStaleRefusal(attempt) // the refusal S2's retry follows
+    const { task } = attempt
+
+    // The same text again would edit the human's A1: the bounds refuse it and write nothing.
+    await h.expectRefused('lead', task.id, LEAD_EDIT, 'it changed: A1 edited.')
+
+    // Retried on the human's A1: the same Scope edit lands as the next revision.
+    const next = await h.amendOk('lead', task.id, { ...LEAD_EDIT, contract: contractText({ ...HUMAN, s: ['- s/**', '- t/**'] }) })
     expect(next.revision).toBe(3)
+    h.expectStored(task.id, 3, {
+      contract: { ...HUMAN, s: ['- s/**', '- t/**'] }, author: { kind: 'agent', sessionId: 'lead' }, rationale: 'Widen', returned: next,
+    })
+    // Dev has only the human's rev 2 notice and the Lead's retry rev 3 notice; neither refused attempt sent one.
+    const sent = h.notices(task.id)
+    expect(sent).toHaveLength(2)
+    expect(sent).toMatchObject([
+      { toId: 'dev', fromSession: null, revisionNotice: { revision: 2 } },
+      { toId: 'dev', fromSession: 'lead', revisionNotice: { revision: 3 } },
+    ])
   })
 
   test('S3: an owner publication carries no base pin', async () => {
-    const task = await service.create(bench.agent('lead'), { title: 'own', direction: 'Build' })
-    seam = () => { throw new Error('the seam runs only for Lead publications') }
-    await service.publish(bench.human, task.id, { direction: 'Human edit' })
-    expect((await amendOk('lead', task.id, { direction: 'Owner edit' })).revision).toBe(3)
+    const task = await h.service.create(h.bench.agent('lead'), { title: 'own', direction: 'Build' })
+    h.setSeam(() => { throw new Error('the seam runs only for Lead publications') })
+    const announced: number[] = []
+    h.service.onRevisionPublished(event => announced.push(event.revision))
+    // A human publication lands between the owner's read and its write. The
+    // owner's path awaits nothing there, so a competing publication can only
+    // land in that window by re-entering the store's write call: the double
+    // publishes the human's revision through the store, once, inside the
+    // owner's own write.
+    const original = h.service.store.publish.bind(h.service.store)
+    let competing = 0
+    h.service.store.publish = (id, input, author, now) => {
+      if (author.kind === 'agent' && author.sessionId === 'lead') {
+        expect(id).toBe(task.id)
+        expect(input.direction).toBe('Owner edit')
+        competing++
+        expect(original(id, { direction: 'Human edit', notify: false }, { kind: 'human', sessionId: null })).toMatchObject({ replay: false, revision: { revision: 2 } })
+      }
+      return original(id, input, author, now)
+    }
+    try {
+      // No stale refusal: the owner publishes on top of the human's revision.
+      expect((await h.amendOk('lead', task.id, { direction: 'Owner edit' })).revision).toBe(3)
+    } finally {
+      h.service.store.publish = original
+    }
+    expect(competing).toBe(1)
+    // Both publications landed, each as the next revision of its own, and the owner's was announced.
+    expect(h.service.store.revisions(task.id).map(row => [row.revision, row.direction, row.author])).toEqual([
+      [1, 'Build', { kind: 'agent', sessionId: 'lead' }],
+      [2, 'Human edit', { kind: 'human', sessionId: null }],
+      [3, 'Owner edit', { kind: 'agent', sessionId: 'lead' }],
+    ])
+    expect(h.service.store.get(task.id)).toMatchObject({ revision: 3, direction: 'Owner edit' })
+    expect(announced).toContain(3)
   })
 })
 
