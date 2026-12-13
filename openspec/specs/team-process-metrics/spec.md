@@ -83,7 +83,7 @@ Kawai SHALL report, per profile, limit tax (hours in the window routing treated 
 - **THEN** their tokens count in the group totals but in no task's tokens per task
 
 ### Requirement: Cooling time follows the routing rule
-Cooling time SHALL be reconstructed from the same rule routing applies at each instant: final limit events group by window, a later final event SHALL replace only an earlier event of its own window, and the profile cools until the latest end still ahead across windows — each event's reset, else one hour after it. A profile's events are its own final events plus its provider's provider-scoped final events, so a provider cooldown shows in the cooling time of every profile it covers.
+Cooling time SHALL reconstruct routing at each instant from a profile's own final events and its provider's provider-scoped finals. Each window's latest final decides its end at the earliest of reset (one hour after the event if unknown), qualifying receipt or routing read boundary. The latest active end decides the profile cooldown. The union SHALL count once within each metric or baseline window.
 
 #### Scenario: A shorter reset supersedes a longer one
 - **WHEN** a final event resetting in five hours is followed a minute later by a final event resetting a minute after that
@@ -100,6 +100,22 @@ Cooling time SHALL be reconstructed from the same rule routing applies at each i
 #### Scenario: A sibling model's provider-scoped event counts
 - **WHEN** `glm` of provider `zai` has a final provider-scoped event and `glm-flash` of the same provider has no event of its own
 - **THEN** `glm-flash`'s cooling time includes that event's cooldown, while a model-scoped window event on `glm` would count in `glm`'s cooling time alone
+
+#### Scenario: A fresh receipt cuts off historical cooling at receipt
+- **WHEN** a final event at 09:00 has a reset later that day and matching headroom is received at 09:10
+- **THEN** a read ending at 09:05 counts five minutes, one ending at 09:10 counts ten minutes, and a later read spanning the same event counts only ten minutes for it, including after restart
+
+#### Scenario: Overlap and renewed limits use their own intervals
+- **WHEN** another window stays active past a recovery receipt and a new final event of the recovered window arrives later
+- **THEN** cooling is the union of the applicable intervals, clipped separately to the metric and baseline windows, and the new event starts its own interval
+
+#### Scenario: Recovery and actual park time are counted separately
+- **WHEN** a receipt ends cooling and advances a parked resume whose holder remains busy
+- **THEN** cooling time is cut at receipt but parked time continues until the work's park episode actually closes
+
+#### Scenario: A later receipt leaves a frozen report alone
+- **WHEN** a report snapshot has already been stored and a later receipt ends a time-window cooldown
+- **THEN** fresh metric reads use the receipt when within their cutoff, and the stored snapshot remains unchanged
 
 ### Requirement: Guard metrics are paired and shown together
 Each efficiency metric SHALL be shown beside its fixed guard: task lead time with the share of done tasks that have an accepted result; group mail share, fix iterations, and finding fail rate with reopen rate; tokens per task with first-pass review yield for the same slice. No surface or tool SHALL change a metric's definition or its guard.
