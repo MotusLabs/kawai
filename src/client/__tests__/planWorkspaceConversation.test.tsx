@@ -377,6 +377,7 @@ describe('PlanWorkspaceConversation binding (§6.2)', () => {
     expect(panel.has('conversation-lead-mismatch')).toBe(false)
   })
 
+  // @covers: plan-workspace › Navigation cannot silently retarget a message › Reset bound conversation
   test('an embedded local reset transfers the binding by the same CAS bind, exactly once, leaving the other role untouched', () => {
     seedBindings('/repo', [binding('architect', 's-old', 2), binding('lead', 's-lead', 1)])
     act(() => {
@@ -502,13 +503,16 @@ describe('PlanWorkspaceConversation captured scope (§6.3)', () => {
       .toEqual({ kind: 'revision', revision: 1, contentHash: 'hash-1-0123456789' })
   })
 
+  // @covers: plan-workspace › Navigation cannot silently retarget a message › Switch plans while drafting
   test('the mismatch is explained and replaced only by the explicit Replace attachment action', () => {
     const panel = boundPanel()
     type(panel, 'hello')
+    const scopeBefore = usePlanWorkspaceScopeStore.getState().scopes['s-a']
     const selection2 = selectionWith([binding('architect', 's-a', 1)])
     selection2.snapshot = { ...selection2.snapshot,
       displayedVersion: { kind: 'revision', revision: 2, status: 'approved', contentHash: 'hash-2-0123456789' } }
     panel.rerender({ selection: selection2 })
+    expect(usePlanWorkspaceScopeStore.getState().scopes['s-a']).toBe(scopeBefore)
     expect(panel.textOf(panel.byId('composer-scope'))).toContain('Now showing')
     // Replace attachment adopts exactly the shown selection, and only it.
     act(() => { panel.byId('composer-scope-replace').props.onClick() })
@@ -518,9 +522,12 @@ describe('PlanWorkspaceConversation captured scope (§6.3)', () => {
       .toEqual({ kind: 'revision', revision: 2, contentHash: 'hash-2-0123456789' })
   })
 
+  // @covers: plan-workspace › Workspace messages explicitly carry plan context › Context changed before sending
   test('a refused contextual send restores the draft text and the attachment on its correlated refusal; nothing resends', () => {
     const panel = boundPanel()
     type(panel, 'hello')
+    const scopeAtSend = usePlanWorkspaceScopeStore.getState().scopes['s-a']
+    expect(scopeAtSend).toBeTruthy()
     submit(panel)
     expect(useChatStore.getState().drafts['s-a']).toBeUndefined()
     // The refusal echoes the send's client-minted requestId (Q2): that is the
@@ -529,6 +536,7 @@ describe('PlanWorkspaceConversation captured scope (§6.3)', () => {
       requestId: sentRequestId(panel), sessionId: 's-a' })
     expect(panel.renderer.root.findByType('textarea').props.value).toBe('hello')
     expect(panel.has('composer-scope')).toBe(true)
+    expect(usePlanWorkspaceScopeStore.getState().scopes['s-a']).toEqual(scopeAtSend)
     expect(sends(panel)).toHaveLength(1)
     // The pending was consumed: even a correlated-looking later error restores
     // nothing, and a generic unrelated error never did.

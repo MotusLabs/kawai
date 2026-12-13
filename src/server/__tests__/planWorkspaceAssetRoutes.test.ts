@@ -51,6 +51,7 @@ describe('GET /api/plan-workspace/asset', () => {
     expect(await response.text()).toBe('# Tasks\n')
   })
 
+  // @covers: plan-workspace › Document reading respects repository boundaries › Reference escapes the worktree
   test('refuses an escaping path without exposing the target', async () => {
     const response = await routes.request(assetUrl({ teamPath: root, worktree: root, path: '../outside/secret.md' }))
     expect(response.status).toBe(400)

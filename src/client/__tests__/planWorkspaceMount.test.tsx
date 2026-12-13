@@ -103,6 +103,7 @@ const mount = (planFixture = detail()) => {
 const opens = (sent: ClientMessage[]) => sent.filter(message => message.type === 'team-plan-workspace-open')
 const closes = (sent: ClientMessage[]) => sent.filter(message => message.type === 'team-plan-workspace-close')
 
+// @covers: plan-workspace › The displayed plan version is explicit › Planning during execution
 test('the section subscribes on mount, renders the map from the snapshot, and switches version and execution', () => {
   const { sent, rerender, byId, has } = mount()
   expect(opens(sent).map(message => message.planId)).toEqual(['p1'])

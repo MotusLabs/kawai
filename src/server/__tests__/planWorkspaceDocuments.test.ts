@@ -284,6 +284,7 @@ describe('document subscriptions', () => {
     expect(agentStarts).toBe(0)
   })
 
+  // @covers: plan-workspace › Plan documents render with provenance › Design changed since execution began
   test('a changed document reads mismatch against the pin', async () => {
     const { planId } = await bench.draftInReview()
     writeDoc('alpha content\n')
@@ -419,6 +420,7 @@ describe('checklist subscriptions', () => {
     expect(agentStarts).toBe(0)
   })
 
+  // @covers: plan-workspace › OpenSpec checklists expand beneath changes › External update
   test('a checklist reconciliation with unchanged content pushes nothing; an edit re-projects exactly once (O6)', async () => {
     const { planId } = await bench.draftInReview()
     writeChecklistFixture()

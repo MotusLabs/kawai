@@ -96,6 +96,7 @@ test('the list shows title, state, approved revision, and the pin or Alignment u
   expect(sent.at(-1)).toEqual({ type: 'team-plans-close', teamPath: '/repo' })
 })
 
+// @covers: plan-workspace › Plans have a dependency-oriented workspace › Repository without a plan
 test('an empty team explains who creates plans', () => {
   const view = mount(() => useTeamPlanStore.getState().applySnapshot({ type: 'team-plans-snapshot', teamPath: '/repo', teamId: 't', plans: [] }))
   // T1 whole: the exact text, no row, and, with no plan to filter, no search, no toggle and no filter message.

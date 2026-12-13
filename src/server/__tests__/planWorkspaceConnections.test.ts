@@ -206,6 +206,7 @@ describe('binds', () => {
   const bindMessage = (over: Partial<Extract<ClientMessage, { type: 'team-plan-workspace-bind' }>> = {}) =>
     ({ type: 'team-plan-workspace-bind', teamPath: world.repo, requestId: 'r1', commandId: 'bind-1', role: 'lead', sessionId: 'lead-chat', expectedVersion: null, ...over }) as Extract<ClientMessage, { type: 'team-plan-workspace-bind' }>
 
+  // @covers: plan-workspace › Architect and Lead reuse distinct repository chat sessions › Reuse the coordination session
   test('bind answers and pushes every subscribed plan of the team; a replay pushes nothing', async () => {
     const first = await bench.draftInReview()
     const second = await bench.draftInReview()
@@ -215,10 +216,13 @@ describe('binds', () => {
     expect(last('team-plan-workspace-result')).toMatchObject({
       requestId: 'r1', replayed: false, binding: { role: 'lead', sessionId: 'lead-chat', version: 1 },
     })
-    const pushed = await untilSnapshot(message => message.workspace.bindings.length > 0)
-    expect(pushed.workspace.bindings).toEqual([
-      { role: 'lead', sessionId: 'lead-chat', version: 1, availability: 'live', name: 'name-lead-chat' },
-    ])
+    const pushedFirst = await untilSnapshot(message => message.planId === first.planId && message.workspace.bindings.length > 0)
+    const pushedSecond = await untilSnapshot(message => message.planId === second.planId && message.workspace.bindings.length > 0)
+    const expectedBinding = [
+      { role: 'lead' as const, sessionId: 'lead-chat', version: 1, availability: 'live' as const, name: 'name-lead-chat' },
+    ]
+    expect(pushedFirst.workspace.bindings).toEqual(expectedBinding)
+    expect(pushedSecond.workspace.bindings).toEqual(expectedBinding)
     const pushes = all('team-plan-workspace-snapshot').length
     await send(bindMessage({ requestId: 'r2' }))
     expect(last('team-plan-workspace-result')).toMatchObject({ requestId: 'r2', replayed: true })
@@ -295,6 +299,7 @@ describe('binds', () => {
     expect(agentStarts).toBe(0)
   })
 
+  // @covers: plan-workspace › Architect and Lead reuse distinct repository chat sessions › Binding is unavailable
   test('a bound session reads live, archived, or unavailable as its record changes', async () => {
     const { planId } = await bench.draftInReview()
     await send({ type: 'team-plan-workspace-open', teamPath: world.repo, planId })

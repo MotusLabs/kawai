@@ -330,6 +330,7 @@ describe('ChatSurface embedded hosts', () => {
     expect(sent).toContainEqual({ type: 'chat-restore', sessionId: 'chat-a' })
   })
 
+  // @covers: plan-workspace › The conversation panel preserves ordinary chat behavior › Lead awaits an answer
   test('a pending approval renders in the embedded host and answers through the surface', () => {
     act(() => {
       useChatStore.getState().snapshot(snapshotMessage({

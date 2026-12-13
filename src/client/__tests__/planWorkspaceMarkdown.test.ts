@@ -67,6 +67,7 @@ describe('resolveReaderLink', () => {
 })
 
 describe('resolveReaderImage', () => {
+  // @covers: plan-workspace › Document reading respects repository boundaries › Relative image in Markdown
   test('a permitted relative image renders through the scoped asset route', () => {
     const resolved = resolveReaderImage(doc, 'mockup.png')
     expect(resolved.kind).toBe('image')

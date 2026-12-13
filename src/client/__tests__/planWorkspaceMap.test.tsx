@@ -123,6 +123,7 @@ test('filters narrow rows; the text alternative always lists every change', () =
   expect(renderer.root.findAllByProps({ 'data-testid': 'wbs-row-api' }).length).toBe(1)
 })
 
+// @covers: plan-workspace › OpenSpec checklists expand beneath changes › Expand work breakdown
 test('expansion is a callback with the change name; a composed checklist renders read-only', () => {
   const { renderer, calls, byId, rerender } = mount()
   useTeamPlanWorkspaceStore.getState().applyChecklist({
@@ -136,6 +137,11 @@ test('expansion is a callback with the change name; a composed checklist renders
   rerender()
   expect(calls).toContain('expand:api')
   expect(renderer.root.findAllByProps({ 'data-testid': 'wbs-checklist-api' }).length).toBe(1)
+  const list = byId('wbs-checklist-api')
+  expect(list.findAllByType('input').length).toBe(0)
+  expect(list.findAllByType('button').length).toBe(0)
+  expect(list.findAllByType('textarea').length).toBe(0)
+  expect(textOf(list)).toContain('read-only')
   const items = renderer.root.findAllByProps({ 'data-testid': 'wbs-item-api' })
   expect(textOf(items[0]!)).toContain('Land the store')
   expect(items[0]!.props['data-checked']).toBe(true)

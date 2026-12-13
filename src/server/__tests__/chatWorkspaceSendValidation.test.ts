@@ -151,6 +151,7 @@ describe('validateWorkspaceSend', () => {
     },
   ]
 
+  // @covers: plan-workspace › Workspace messages explicitly carry plan context › Cross-repository reference
   test.each(refusals)('$name', async ({ envelope: over, state: over2, error }) => {
     const outcome = await validateWorkspaceSend('/repo/example/session', envelopeOf(over), depsFor({ ...baseState(), ...over2 }))
     expect(outcome).toEqual({ ok: false, error })
