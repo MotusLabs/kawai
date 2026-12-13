@@ -912,6 +912,9 @@ owner's and the Lead's plan actions by hand.
   - M-g: skip preconditions on the Lead Start, killed by S4;
   - M-h: concatenate per-revision lists instead of the chain order, killed by T1;
   - M-i: hash only the revision's own record ids, killed by C5;
+- V4: `openspec validate plan-lead-delegation --strict` exits 0.
+- V5: The Plans e2e spec shows a Lead-decided condition with its session, and the owner's Revoke turns it unresolved.
+- V6: Mutants killed:
   - M-j: take the Start grant from the current approved revision (`delegationOf`) instead of the requested revision's content, killed by S8;
   - M-k: newest decision of any actor wins, killed by L22 and R9;
   - M-l: confine the owner-decision check to the chain, killed by L22;
@@ -920,6 +923,7 @@ owner's and the Lead's plan actions by hand.
   - M-o: dry run with empty records, killed by W1;
   - M-o2: a deduped dry run reads only `V(S.inherits_from)`, killed by W2;
   - M-p: equal timestamps break ties against insertion order, killed by T3 and T3a;
+- V7: Mutants killed:
   - M-q: a replayed Start returns the newest execution at its revision and hash, killed by S5c;
   - M-q2: a legacy Start's fallback considers every execution at its revision and hash, linked ones included, killed by S5g;
   - M-r: the owner keeps the standing guard, killed by R12;
@@ -928,8 +932,6 @@ owner's and the Lead's plan actions by hand.
   - M-s: the Lead decision's grant read before the team resolution, killed by L24; the assessment's likewise, killed by L20d;
   - M-t: the publication's `expectedApprovedRevision` taken from the current approved revision at commit, killed by P11;
   - M-u: a revision whose view holds an owner decision refuses a Lead publication, killed by P12.
-- V4: `openspec validate plan-lead-delegation --strict` exits 0.
-- V5: The Plans e2e spec shows a Lead-decided condition with its session, and the owner's Revoke turns it unresolved.
 
 ### Excluded
 
