@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: The owner resolves conditions of every gate from the view
-With or without a report, the Validation section SHALL list the effective assessment's `start` and `acceptance` conditions, from the newest alignment assessment when it is aligned-with-conditions. It SHALL offer Resolve condition on each unresolved one, naming its text and gate and requiring a rationale, and show a resolved one's rationale. `ready` conditions keep their control. Other `start` or `acceptance` conditions SHALL say why they are not carried.
+With or without a report, the Validation section SHALL list the effective assessment's `start` and `acceptance` conditions (the newest alignment assessment if aligned-with-conditions), offering Resolve condition on each unresolved one with a required rationale, and showing a resolved one's rationale. In the report's alignment list, `ready` conditions keep their control, and an uncarried `start` or `acceptance` condition SHALL say why, show any recorded rationale, and offer no control.
 
 #### Scenario: Two start conditions on an approved revision
 - **WHEN** an approved revision has a Ready report and its effective assessment carries two unresolved `start` conditions
@@ -28,12 +28,16 @@ With or without a report, the Validation section SHALL list the effective assess
 - **THEN** the change no longer names a condition wait and its Resolve condition attention item clears, with no new report
 
 #### Scenario: An older assessment's conditions are not carried
-- **WHEN** an older alignment assessment carries an unresolved `start` or `acceptance` condition and a newer alignment assessment exists
-- **THEN** that older condition offers no Resolve condition control and says a newer assessment replaces it, while its unresolved `ready` conditions still offer the control
+- **WHEN** the revision has a report, an older alignment assessment carries a `start` or `acceptance` condition, and a newer alignment assessment exists
+- **THEN** in the report's alignment list that older condition offers no Resolve condition control and says a newer assessment replaces it, showing its rationale if it was resolved, while its unresolved `ready` conditions still offer the control
 
 #### Scenario: A newest assessment that carries no conditions
-- **WHEN** the newest alignment assessment is `aligned` and holds a `start` condition
-- **THEN** that condition offers no Resolve condition control and says an `aligned` assessment carries no conditions, never that a newer assessment replaces it
+- **WHEN** the revision has a report and the newest alignment assessment is `aligned` and holds a `start` condition
+- **THEN** in the report's alignment list that condition offers no Resolve condition control and says an `aligned` assessment carries no conditions, never that a newer assessment replaces it, showing its rationale if it was resolved
+
+#### Scenario: A resolved condition becomes historical
+- **WHEN** the revision has a report, the owner has resolved a carried `start` condition, and a newer alignment assessment is then recorded
+- **THEN** the condition leaves the Start and acceptance conditions list, and its row in the report's alignment list says a newer assessment replaces it and still shows the owner's rationale, with no control and no hint
 
 #### Scenario: Agents cannot resolve a start or acceptance condition
 - **WHEN** an agent caller records a `resolve-condition` decision on a `start` condition, or on an `acceptance` condition

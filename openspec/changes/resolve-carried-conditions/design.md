@@ -106,26 +106,53 @@ empty map the list does not render.
 ### D3. Condition rows inside the report block (table C)
 
 The alignment list inside the report block keeps its place and its
-`ready` behaviour. Each condition row reads "condition <n + 1> (<gate>):
-<text>" as today, followed by the cell below. Inputs: the gate, whether
-the target is carried (D1; `ready` is never carried), whether the
+`ready` behaviour, and it renders only with a report, as today. It owns
+the `ready` controls and the rows of conditions that are not carried.
+Each condition row reads "condition <n + 1> (<gate>): <text>" as today,
+followed by a reason and a resolved line. Inputs: the gate, whether the
+target is carried (D1; `ready` is never carried), whether the
 condition's assessment is the newest alignment assessment, and whether a
-`resolve-condition` decision targets it.
+`resolve-condition` decision targets it. The resolved line reads
+"Resolved: <decision text>" from the newest decision on the target, out
+of the revision's decisions that the validation detail already sends.
 
-| id | gate | carried | newest | decided | control | text after the condition |
-|----|------|---------|--------|---------|---------|--------------------------|
-| C1 | ready | n/a | * | no | Resolve condition | none |
-| C2 | ready | n/a | * | yes | none | "Resolved: <decision text>" |
-| C3 | start, acceptance | yes | yes | * | none | "listed under Start and acceptance conditions" |
-| C4 | start, acceptance | no | no | * | none | "not carried: a newer alignment assessment replaces this one" |
-| C5 | start, acceptance | no | yes | * | none | "not carried: a <assessment value> assessment carries no conditions" |
+| id | gate | carried | newest | decided | control | reason | resolved line |
+|----|------|---------|--------|---------|---------|--------|---------------|
+| C1 | ready | n/a | * | no | Resolve condition | none | none |
+| C2 | ready | n/a | * | yes | none | none | Resolved: <decision text> |
+| C3 | start, acceptance | yes | yes | * | none | "listed under Start and acceptance conditions" | none (the K row shows it) |
+| C4 | start, acceptance | no | no | no | none | "not carried: a newer alignment assessment replaces this one" | none |
+| C5 | start, acceptance | no | no | yes | none | "not carried: a newer alignment assessment replaces this one" | Resolved: <decision text> |
+| C6 | start, acceptance | no | yes | no | none | "not carried: a <assessment value> assessment carries no conditions" | none |
+| C7 | start, acceptance | no | yes | yes | none | "not carried: a <assessment value> assessment carries no conditions" | Resolved: <decision text> |
 
 Unreachable: carried with newest = no, since D1 carries only the newest
-assessment's conditions. A decision on a C4 or C5 target is recorded but
-read by nothing, so those rows do not show it. C5 covers a newest
-assessment whose value is not `aligned-with-conditions`, which
-`validationAssess.ts:192-206` allows to hold conditions; it never reads
+assessment's conditions. C4–C7 rows never offer a control or a Start
+hint. A decision on such a target is read by nothing that gates, but its
+rationale stays visible as a record. C6 and C7 cover a newest assessment
+whose value is not `aligned-with-conditions`, which
+`validationAssess.ts:192-206` allows to hold conditions; they never read
 as superseded.
+
+### D3a. The report boundary and the historical transition (tables B and T)
+
+The two lists answer to different boundaries. The K list (D2) depends on
+D1's map alone. The alignment list (D3) depends on the report.
+
+| id | report | carried map | K list | alignment list (table C rows) |
+|----|--------|-------------|--------|-------------------------------|
+| B1 | none | non-empty | renders (K1/K2, H1 on K2 `start` rows) | absent |
+| B2 | present | non-empty | renders (K1/K2, H2 or H3) | renders, carried rows as C3 |
+| B3 | none | empty | absent | absent |
+| B4 | present | empty | absent | renders |
+
+A later alignment assessment moves a resolved carried target out of D1's
+map. The same validation detail, before and after one newer alignment
+assessment is appended with a report present:
+
+| id | before | after |
+|----|--------|-------|
+| T1 | the target is a K2 row with its resolved line (and its H hint when `start`), and its C3 row points to the list | no K row for the target; its row is C5: the "replaces" reason and the same "Resolved: <decision text>", no control, no hint |
 
 ### D4. The revalidate hint (table H)
 
@@ -191,10 +218,11 @@ re-tested here.
 
 ### Acceptance oracles
 
-Tables K (K1–K2), C (C1–C5) and H (H1–H3) are the oracles. The component
-test commits them verbatim as table-driven cases, rendering the whole
-Plans view with `report` both present and null. No property is stated:
-the inputs are at most four booleans per row, enumerated in full.
+Tables K (K1–K2), C (C1–C7), H (H1–H3), B (B1–B4) and T (T1) are the
+oracles. The component test commits them verbatim as table-driven cases,
+rendering the whole Plans view with `report` both present and null. No
+property is stated: the inputs are at most four booleans per row,
+enumerated in full.
 
 ## Migration Plan
 
@@ -204,7 +232,7 @@ None. Client-only; rollback is a revert.
 
 ### Acceptance
 
-- A1: The Validation section renders table K (K1–K2) as the carried-conditions list outside the report boundary, with or without a report; table C (C1–C5) for condition rows inside the report block; and table H (H1–H3) beside K2 `start` rows, including H1 when `report` is null. Test ids follow D6.
+- A1: The Validation section renders table K (K1–K2) as the carried-conditions list outside the report boundary, with or without a report; table C (C1–C7) for condition rows in the report-backed alignment list, where C5 and C7 show their reason and the newest targeted decision's rationale with no control or hint; table H (H1–H3) beside K2 `start` rows, including H1 when `report` is null; the report boundary of table B (B1–B4); and the historical transition T1. Test ids follow D6.
 - A2: A `start` or `acceptance` condition is carried exactly when `carriedConditionsOf(assessments, decisions)` from `src/shared/planValidation.ts` lists its `<assessment id>#<n>` target; the component defines no other rule (D1).
 - A3: Opening Resolve condition from a K1 or C1 row shows "<gate> condition: <text>", keeps Confirm disabled until the rationale is non-blank, and sends one `team-plan-validation-decide` with `kind: 'resolve-condition'`, `target: '<assessment id>#<n>'`, the revision, and the dialog's command id. A refusal keeps the dialog open as for other decisions.
 - A4: The browser walkthrough runs on an approved revision with a Ready report and two unresolved `start` conditions, reading the Start dialog's preview (D7). (a) Both K1 controls show. The preview lists `start-conditions-resolved` quoting both, and Start is disabled. (b) After resolving one and reloading, its K2 row shows the rationale and the H2 hint, the standing reads Out of date naming assessments or decisions, and the other row is still K1. The preview lists `validation-current` ("inputs changed since report" naming assessments or decisions) and `start-conditions-resolved` still quoting both from the stored report; Start is disabled. (c) After Validate, the preview has no `validation-current` and lists `start-conditions-resolved` quoting only the other condition; Start is disabled. (d) After resolving the second and validating, the preview lists neither `validation-current` nor `start-conditions-resolved`.
@@ -230,7 +258,7 @@ None. Client-only; rollback is a revert.
 
 ### Verification
 
-- V1: `src/client/__tests__/planValidationUi.test.tsx` renders `TeamPlansView` and runs K1–K2, C1–C5 and H1–H3 verbatim as table-driven cases, with H1 and K rows driven with `report: null`, and C5 on a newest `aligned` assessment that holds a `start` condition. It adds A3's dialog text, payload, refusal, and disconnected cases. It kills M1 (the carried rule re-derived as "any assessment"), M2 (the K list moved back inside the report block), and M3 (C5 rendered with C4's "replaces" copy).
+- V1: `src/client/__tests__/planValidationUi.test.tsx` renders `TeamPlansView` and runs K1–K2, C1–C7, H1–H3, B1–B4 and T1 verbatim as table-driven cases: B1 and H1 with `report: null`; C6 and C7 on a newest `aligned` assessment that holds a `start` condition; T1 by rendering one detail before and after appending a newer alignment assessment. It adds A3's dialog text, payload, refusal, and disconnected cases. It kills M1 (the carried rule re-derived as "any assessment"), M2 (the K list moved back inside the report block), M3 (C6 rendered with C4's "replaces" copy), and M7 (the resolved line dropped from C5 and C7 rows, which fails C5, C7 and T1).
 - V2: `src/server/__tests__/acceptanceConditionResolve.test.ts` proves A5 on the real-manager harness, killing M4 (`conditionsOf` in `src/server/plans/planComposition.ts` reading the newest report's `carriedConditions` instead of live decisions), M5 (the `caller.kind !== 'human'` refusal removed from `ValidationService.decide`), and M6 (the `input.conditions.length > 0` guard dropped from the condition wait in `src/shared/planSupervision.ts`).
 - V3: `tests/e2e/plan-validation.spec.ts` gains a walkthrough proving A4 (a)–(d) through the Start dialog's preview against the fixture server, with desktop and mobile screenshots.
 - V4: Each delta scenario of `specs/plan-validation/spec.md` has a `// @covers: plan-validation › The owner resolves conditions of every gate from the view › <scenario>` annotation above its test, and `scripts/__tests__/specCoverageGuard.test.ts` passes.

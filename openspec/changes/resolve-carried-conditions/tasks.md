@@ -2,8 +2,18 @@
 
 ## 1. Condition controls in the Validation section
 
-- [ ] 1.1 In `src/client/__tests__/planValidationUi.test.tsx`, render `TeamPlansView` and commit tables K (K1–K2), C (C1–C5) and H (H1–H3) from design.md verbatim as table-driven cases, using the D6 test ids. Fixtures: an older and a newer alignment assessment (C4); a newest `aligned` assessment holding a `start` condition (C5); and the K rows and H1 with the revision's `report: null`, alongside the same rows with a report. Annotate them with `// @covers: plan-validation › The owner resolves conditions of every gate from the view › Two start conditions on an approved revision`, `› A start condition resolved before any report`, `› An older assessment's conditions are not carried` and `› A newest assessment that carries no conditions`. Verify: they fail on the base component (red first).
-- [ ] 1.2 In `src/client/components/team/PlanValidationSection.tsx`, compute `carriedConditionsOf(assessments, decisions)` per revision. Render the K list after the Validate control and outside the `report && …` block, with each K2 row's resolved line from the newest `resolve-condition` decision on its target and the `start` hint by table H against the newest report's `readiness.carriedConditions` (null report: H1). Render condition rows inside the report block by table C, leaving the `ready` control where it is (D1–D4, D6). Verify: 1.1 passes; it cites K1–K2, C1–C5 and H1–H3, killing M1 (the carried rule re-derived as "any assessment"), M2 (the K list moved back inside the report block), and M3 (C5 rendered with C4's "replaces" copy).
+- [ ] 1.1 In `src/client/__tests__/planValidationUi.test.tsx`, render `TeamPlansView` and commit tables K (K1–K2), C (C1–C7), H (H1–H3), B (B1–B4) and T (T1) from design.md verbatim as table-driven cases, using the D6 test ids. Fixtures:
+  - an older and a newer alignment assessment, with the older one's `start` condition undecided (C4) and decided (C5);
+  - a newest `aligned` assessment holding a `start` condition, undecided (C6) and decided (C7);
+  - the revision with `report: null` and with a report, for B1–B4 and H1;
+  - T1: one detail whose resolved carried `start` target is a K2 row, rendered again after a newer alignment assessment is appended. The target's K row is gone, and its C5 row shows the "replaces" reason and the same rationale, with no control and no hint.
+
+  Annotate them with `// @covers: plan-validation › The owner resolves conditions of every gate from the view › Two start conditions on an approved revision`, `› A start condition resolved before any report`, `› An older assessment's conditions are not carried`, `› A newest assessment that carries no conditions` and `› A resolved condition becomes historical`. Verify: they fail on the base component (red first).
+- [ ] 1.2 In `src/client/components/team/PlanValidationSection.tsx`, compute `carriedConditionsOf(assessments, decisions)` per revision. Render the K list after the Validate control and outside the `report && …` block. Give each K2 row the resolved line from the newest `resolve-condition` decision on its target, and the `start` hint by table H against the newest report's `readiness.carriedConditions` (null report: H1). Render condition rows inside the report block by table C, leaving the `ready` control where it is. C5 and C7 rows read the same decisions for their resolved line (D1–D4, D3a, D6). Verify: 1.1 passes. It cites K1–K2, C1–C7, H1–H3, B1–B4 and T1, killing:
+  - M1: the carried rule re-derived as "any assessment";
+  - M2: the K list moved back inside the report block;
+  - M3: C6 rendered with C4's "replaces" copy;
+  - M7: the resolved line dropped from C5 and C7, which fails C5, C7 and T1.
 - [ ] 1.3 Pass "<gate> condition: <text>" as the dialog's children for every K1 and C1 control (D5), and add cases for A3: the dialog text, Confirm disabled on a blank rationale, the exact `team-plan-validation-decide` payload with its command id, an inline refusal, and every condition control disabled while disconnected. Verify: the cases pass and fail with the children or the target removed (I3, A3).
 
 ## 2. Server regression guards
@@ -17,7 +27,7 @@
 ## 4. Documentation and check
 
 - [ ] 4.1 Update the "Plan validation" bullet in `docs/architecture/plans.md` per A7. Verify: `grep -n "start" docs/architecture/plans.md` shows the new wording in that bullet.
-- [ ] 4.2 Verify I1 with `git diff --stat origin/master -- src/server src/shared` (test files only), run `openspec validate resolve-carried-conditions --strict`, and run `bun run check` on the clean committed tree. The result maps every oracle id (K1–K2, C1–C5, H1–H3) and A1–A7 to a test title and its killed mutant (M1–M6).
+- [ ] 4.2 Verify I1 with `git diff --stat origin/master -- src/server src/shared` (test files only), run `openspec validate resolve-carried-conditions --strict`, and run `bun run check` on the clean committed tree. The result maps every oracle id (K1–K2, C1–C7, H1–H3, B1–B4, T1) and A1–A7 to a test title and its killed mutant (M1–M7).
 
 ## Workflow follow-up
 

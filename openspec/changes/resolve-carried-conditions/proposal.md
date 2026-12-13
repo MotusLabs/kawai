@@ -37,7 +37,11 @@ human owner only, so the gap is the view alone. Two owners are stranded:
 - Inside the report, a `start` or `acceptance` condition that is not
   carried says why in plain words: a newer alignment assessment replaces
   its assessment, or its assessment's value (such as `aligned`) carries no
-  conditions. A newest assessment never reads as superseded.
+  conditions. A newest assessment never reads as superseded. Such a row
+  offers no control and no Start hint, but it still shows the owner's
+  rationale if the condition was resolved. So a resolution made while the
+  condition was carried stays visible after a later assessment replaces
+  it.
 - No server change. The decision kind, its target grammar
   (`<assessment id>#<n>`), its owner-only authorization, and its
   idempotence under a command id are reused as shipped.
