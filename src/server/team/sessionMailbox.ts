@@ -91,6 +91,7 @@ export class SessionMailbox {
   readonly crossModelFor: (message: TeamMessage, group: GroupDefinition) => CrossModelFilter | null
   private releaseSubscription?: () => void
   private releaseLimitSubscription?: () => void
+  private releaseRecoverySubscription?: () => void
   private releaseTaskSubscription?: () => void
 
   constructor(db: Database, private readonly options: {
@@ -352,6 +353,7 @@ export class SessionMailbox {
       // then run the release pass — all awaited before routing.
       beginCycle: async () => {
         this.catalogs.clear()
+        this.reconcileCooldownWaits()
         this.outcomes.processNotes()
         await this.loadCycleDefinitions()
         await this.releases.evaluate()
@@ -587,16 +589,23 @@ export class SessionMailbox {
       this.dispatcher.notify()
     })
     this.releaseLimitSubscription = this.limits.subscribe(() => this.dispatcher.notify())
+    this.releaseRecoverySubscription = this.limits.subscribeRecovery(() => this.dispatcher.notify())
     // A task close marks pending releases and dead-letters mail (D2): the
     // next cycle evaluates them.
     this.releaseTaskSubscription = this.tasks.store.subscribe(() => this.dispatcher.notify())
     // Checks left pending by a restart (or never started) run now, in their
     // own flights; the caller never awaits them (independent-verification D1).
     this.resultChecks.start()
+    this.reconcileCooldownWaits()
     this.dispatcher.release()
     this.dispatcher.notify()
     // Rules load once at start; afterwards only an explicit reload changes them.
     void this.rules.reload().then(() => this.dispatcher.notify(), this.options.onError)
+  }
+
+  private reconcileCooldownWaits() {
+    try { this.mailbox.store.reconcileCooldownWaits((this.options.now ?? Date.now)()) }
+    catch (error) { this.options.onError(error) }
   }
 
   private receipt(id: string, messageId: string): Receipt {
@@ -678,5 +687,14 @@ export class SessionMailbox {
     this.releases.markLateSpawn(id, taskId)
   }
 
-  close() { this.stallNotices.close(); this.dispatcher.close(); this.releases.close(); this.releaseSubscription?.(); this.releaseLimitSubscription?.(); this.releaseTaskSubscription?.(); this.rules.close() }
+  close() {
+    this.stallNotices.close()
+    this.dispatcher.close()
+    this.releases.close()
+    this.releaseSubscription?.()
+    this.releaseLimitSubscription?.()
+    this.releaseRecoverySubscription?.()
+    this.releaseTaskSubscription?.()
+    this.rules.close()
+  }
 }

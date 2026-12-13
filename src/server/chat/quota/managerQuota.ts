@@ -17,7 +17,7 @@ import type { ChatUsageReport } from '../../../shared/chat'
 import { logger } from '../../logger'
 import { QuotaObservationStore, type QuotaAccountBasis } from '../../metrics/observations/quotaObservations'
 import {
-  QuotaReaderService, type QuotaPull, type QuotaSettlement, type WorkerSubscription,
+  QuotaReaderService, type QuotaPull, type QuotaReaderOptions, type QuotaSettlement, type WorkerSubscription,
 } from './QuotaReaderService'
 import { redactPull } from './redactSecrets'
 import { accountAliasOf, accountScopeOf, type QuotaTarget } from './quotaTarget'
@@ -28,10 +28,10 @@ export interface ManagerQuotaDeps {
   db: Database
   cadenceMs: number
   read: (target: QuotaTarget) => Promise<QuotaPull>
-  sessionTarget: (providerId: string) => QuotaTarget | null | undefined
+  sessionTarget: QuotaReaderOptions['sessionTarget']
   /** Teams of the provider's live sessions (asked only for a key a live session holds). */
   sessionTeams: (target: QuotaTarget) => string[]
-  onSessionPull: (providerId: string, target: QuotaTarget, pull: QuotaPull) => void
+  onSessionPull: QuotaReaderOptions['onSessionPull']
   /** A worker-reason pull of the provider's current effective account that returned a quota report. */
   publishWorkerReport: (target: QuotaTarget, report: ChatUsageReport) => void
   /** Every configured team worker's effective target, as group files list them now. */

@@ -292,7 +292,8 @@ export class ProfileRouter implements GroupRouter {
         const retryAt = ends.length > 0 ? Math.min(...ends) : null
         // The log names the provider when its cooldown decides (providers-and-workers D15).
         const states = candidates
-          .map(candidate => this.options.limits.cooldownFor(candidate.profileId, providerOf(candidate.profileId)))
+          .map(candidate => this.options.limits.cooldownFor(candidate.profileId, providerOf(candidate.profileId), true))
+        const wakeAt = Math.min(retryAt ?? Infinity, ...states.map(state => state.recheckAt ?? Infinity))
         const providers = [...new Set(states
           .filter(state => state.provider && state.providerId !== null)
           .map(state => state.providerId!))]
@@ -302,7 +303,7 @@ export class ProfileRouter implements GroupRouter {
           ? `every candidate profile is cooling (provider ${providers.join(', ')})`
           : 'every candidate profile is cooling')
         const until = retryAt !== null ? { retryAt: new Date(retryAt).toISOString() } : {}
-        return { kind: 'hold', retryAt, diagnosis: [
+        return { kind: 'hold', retryAt: Number.isFinite(wakeAt) ? wakeAt : null, diagnosis: [
           // A cooling choice holds with the cooldown end as its retry (D5).
           ...(workerChoice ? [{ kind: 'worker-choice' as const, detail: workerChoice.selector, ...until }] : []),
           { kind: 'all-profiles-cooling', ...until, ...(credit ? { credit: true as const } : {}) },
@@ -312,6 +313,7 @@ export class ProfileRouter implements GroupRouter {
     }
     // Attribution for the preference's one outcome (D4); mail without one keeps the base result.
     const tag = byRule && (this.options.preference?.current(message.id) ?? null) !== null ? { byRule: true } : {}
+    if (byRule) view.rulePicked?.()
     if (chosen.kind === 'member') return { kind: 'member', sessionId: chosen.sessionId!, ...tag }
     const assignment = await this.options.staffing.spawnFor(message, chosen.cwd, group, chosen.profileId)
     return assignment ? { kind: 'spawned', assignment, ...tag } : { kind: 'none' }

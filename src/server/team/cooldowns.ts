@@ -28,8 +28,11 @@ export function sessionCooldown(limits: Pick<LimitEventStore, 'cooldownFor'>, ho
 
 /** A recipient row's cooldown fields (D8/D15): the effective end, the deciding provider with its catalog label (O1) when it decided, and whether the end is a credit limit's. */
 export function recipientCooldown(limits: Pick<LimitEventStore, 'cooldownFor'>, homeDir: string | undefined,
-  profileId: string, record: Pick<ChatSessionRecord, 'projectPath'>): { cooldownUntil: string | null; cooldownProvider?: string; cooldownProviderLabel?: string; cooldownCredit?: true } {
-  const cooldown = sessionCooldown(limits, homeDir, profileId, record.projectPath)
+  profileId: string, record: Pick<ChatSessionRecord, 'projectPath'>): {
+    cooldownUntil: string | null; cooldownProvider?: string; cooldownProviderLabel?: string; cooldownCredit?: true;
+    cooldownTimeWindow?: true; cooldownRecheckAt?: number
+  } {
+  const cooldown = limits.cooldownFor(profileId, providerOf(profileId, catalogCtx(homeDir, record.projectPath)), true)
   return {
     cooldownUntil: cooldown.until,
     ...(cooldown.provider && cooldown.providerId
@@ -39,5 +42,7 @@ export function recipientCooldown(limits: Pick<LimitEventStore, 'cooldownFor'>, 
         }
       : {}),
     ...(cooldown.credit ? { cooldownCredit: true as const } : {}),
+    ...(cooldown.timeWindow ? { cooldownTimeWindow: true as const } : {}),
+    ...(cooldown.recheckAt !== undefined ? { cooldownRecheckAt: cooldown.recheckAt } : {}),
   }
 }

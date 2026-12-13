@@ -71,6 +71,7 @@ export class UsageControls {
   private async pull(generation: Generation, pull: ControlInvocation): Promise<void> {
     if (typeof pull.method() !== 'function') return this.noData()
     let reply: unknown
+    const issuedAt = Date.now()
     try {
       reply = await pull.call<unknown>({ skipBehaviors: true })
     } catch (error) {
@@ -79,8 +80,10 @@ export class UsageControls {
       throw error
     }
     const quota = parseUsagePull(reply)
-    if (quota && quota.windows.length > 0) this.host.facts.quotaReport(quota)
-    else if (this.eligible(generation)) this.noData()
+    if (quota && quota.windows.length > 0) {
+      if (this.eligible(generation)) quota.issuedAt = issuedAt
+      this.host.facts.quotaReport(quota)
+    } else if (this.eligible(generation)) this.noData()
   }
 
   private noData(): void {
