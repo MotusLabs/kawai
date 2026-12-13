@@ -18,7 +18,7 @@ The human SHALL be able to start an open plan's current approved revision, namin
 - **THEN** the same execution is returned and nothing new is written
 
 #### Scenario: Replay after a later Start
-- **WHEN** a Start creates execution E1, its reply is lost, E1 is stopped, a second Start of the same revision under another command id creates E2, and the first command is resent
+- **WHEN** a Start recorded after this change creates execution E1, its reply is lost, E1 is stopped, a second Start of the same revision under another command id creates E2, and the first command is resent
 - **THEN** E1 is returned and nothing is written
 
 #### Scenario: Replay of a Start recorded before the change

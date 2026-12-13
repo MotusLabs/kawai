@@ -432,8 +432,9 @@ the session.
 
 `recordExecutionEvent` gains an agent actor.
 
-**Invariant SL (Start link).** A replayed Start returns the execution its own
-command created, for the human and the Lead alike. Start writes its command
+**Invariant SL (Start link).** A replayed Start recorded after this change
+returns the execution its own command created, for the human and the Lead
+alike. Start writes its command
 id into the seq-1 row's `command_id`, which is null today and is not read by
 Apply's `byCommand`, because a plan's command ids are unique across its
 events. `priorExecution` selects the execution whose seq-1 `command_id`
@@ -722,7 +723,7 @@ current approved revision before replay and refused.
 | S5a | S1's reply lost, the human approves a revision without `start`, L resends | the same execution, nothing written |
 | S5b | S1's id resent by L2 | refused naming `actor` |
 | S5c | L starts A with `k1` (E1), the reply is lost, the human stops E1, L starts A again with `k2` (E2), then resends `k1` | E1 is returned, nothing written |
-| S5d | S5c with the human's Starts | E1 is returned, nothing written |
+| S5d | S5c with the human's Starts, all recorded after this change | E1 is returned, nothing written |
 | S5e | an execution started before this change (seq-1 `command_id` null) and its Start resent | that execution, by the legacy lookup |
 | S5f | before the upgrade, the human starts A with `k1` (E1), stops E1, and starts A with `k2` (E2); after it, `k1` is resent | E2, the newest legacy execution, as in the base; nothing written |
 | S5g | before the upgrade, the human starts A with `k1` (E1) and stops E1; after it, A is started with `k2` (E2, linked); then `k1` is resent | E1: the linked E2 is not a legacy candidate; nothing written |
