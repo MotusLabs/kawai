@@ -5,7 +5,9 @@
 // dialog's standing with an inline validation-current refusal, and every
 // control disabled while disconnected. Then the condition controls
 // (resolve-carried-conditions): design.md's tables K, C, H, B and T are
-// committed below as data, and each row is one case on the whole Plans view.
+// committed below as data and each row is one case on the whole Plans view;
+// the report boundary, the newest decision on a target and the Resolve
+// condition dialog are each a table over both gates and every index.
 import { afterEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
@@ -255,15 +257,18 @@ test('the approve dialog shows the standing and an inline validation-current ref
 // --- resolve-carried-conditions: the condition controls ---
 
 type Gate = 'ready' | 'start' | 'acceptance'
+type AlignmentRow = Extract<AssessmentRow, { kind: 'alignment' }>
 type View = ReturnType<typeof mount>
 const at = (minute: number): string => `2026-10-14T00:${String(minute).padStart(2, '0')}:00.000Z`
 /** An alignment assessment (`conditions` are gate and text pairs); `createdAt` alone says which is newest, the order the shared rule reads. */
-const alignment = (id: string, assessment: AlignmentValue, conditions: Array<[gate: Gate, text: string]>, minute: number): AssessmentRow => ({
+const alignment = (id: string, assessment: AlignmentValue, conditions: Array<[gate: Gate, text: string]>, minute: number): AlignmentRow => ({
   id, revision: 1, kind: 'alignment', author: { kind: 'agent', sessionId: 'lead' }, createdAt: at(minute),
   payload: { assessment, outcomes: [], conditions: conditions.map(([gate, text]) => ({ gate, text })), experiment: null, conflicts: [], rationale: `${id} rationale` },
 })
 const resolution = (target: string, text: string, minute = 59): DecisionRecord =>
   ({ id: `pvd-${target}-${minute}`, kind: 'resolve-condition', target, text, scope: null, createdAt: at(minute) })
+/** Two decisions on a target, oldest first: a resolved line shows the second. */
+const decidedOn = (target: string): DecisionRecord[] => [resolution(target, 'an earlier note', 30), resolution(target, 'the dry run passed')]
 /**
  * The section holding `assessments`. With `stored` (the targets its Ready
  * report holds resolved) the report carries the shared rule's conditions;
@@ -317,7 +322,7 @@ const BOTH: Gate[] = ['start', 'acceptance']
 const cSection = (spec: CSpec, gate: Gate, decided: boolean): PlanRevisionValidation => carrying([
   alignment('pas-c', spec.newest && !spec.carried && gate !== 'ready' ? 'aligned' : 'aligned-with-conditions', [['ready', 'A dry run passes'], [gate, 'CI is green']], 10),
   ...(spec.newest ? [] : [alignment('pas-new', 'aligned-with-conditions', [['start', 'A later condition']], 20)]),
-], decided ? [resolution(`pas-c#${gate === 'ready' ? 0 : 1}`, 'the dry run passed')] : [])
+], decided ? decidedOn(`pas-c#${gate === 'ready' ? 0 : 1}`) : [])
 /** Table C's outcome for one row and gate, as the row reads: the row's own reason, its `<assessment value>` here `aligned`. */
 const cLine = (spec: CSpec, gate: Gate): string => `condition ${gate === 'ready' ? 1 : 2} (${gate}): ${gate === 'ready' ? 'A dry run passes' : 'CI is green'}`
   + (spec.reason === '' ? '' : ` — ${spec.reason.replace('a <assessment value>', 'an aligned')}`)
@@ -357,9 +362,14 @@ test('C7: a resolved condition of a newest aligned assessment says it carries no
 // design.md tables K and H: a carried row's control and resolved line, and the hint beside a resolved `start` row.
 /** The newest assessment holds two unresolved `start` conditions; its Ready report carries both unresolved. */
 const TWO_STARTS = carrying([alignment('pas-a', 'aligned-with-conditions', [['start', 'CI is green'], ['start', 'A dry run passes']], 10)])
-/** The newest assessment holds one resolved `start` condition; `stored` names what its Ready report holds resolved (null: no report). */
+/** The newest assessment holds one `start` condition resolved by two decisions; `stored` names what its Ready report holds resolved (null: no report). */
 const RESOLVED_START = (stored: string[] | null) =>
-  carrying([alignment('pas-a', 'aligned-with-conditions', [['start', 'CI is green']], 10)], [resolution('pas-a#0', 'the dry run passed')], stored)
+  carrying([alignment('pas-a', 'aligned-with-conditions', [['start', 'CI is green']], 10)], decidedOn('pas-a#0'), stored)
+/** A carried row of one `CI is green` condition as table K reads it: unresolved, it offers Resolve condition. */
+const unresolvedRow = (gate: Gate) => ({ line: `${gate} condition 1: CI is green`, control: true, resolved: false, hint: false })
+/** The same row once resolved (K2): the newest decision as its line, no control and — a `start` row — its table H hint. */
+const resolvedRow = (gate: Gate, hint: string | null = null) =>
+  ({ line: `${gate} condition 1: CI is green — Resolved: the dry run passed${hint === null ? '' : ` — ${hint}`}`, control: false, resolved: true, hint: hint !== null })
 
 // @covers: plan-validation › The owner resolves conditions of every gate from the view › Two start conditions on an approved revision
 test('K1: an approved revision\'s two unresolved start conditions each offer Resolve condition and no resolved line', () => {
@@ -397,21 +407,36 @@ test('H3: a resolved start condition the newest report holds resolved carries no
 })
 
 // design.md table B: what renders at the report boundary — the carried list, the report, the alignment list.
-const CARRIED = [alignment('pas-a', 'aligned-with-conditions', [['start', 'CI is green']], 10)]
+const LISTS = ['plan-validation-1-carried-conditions', 'plan-validation-1-report', 'plan-validation-1-assessments']
+/** The newest assessment carrying one `CI is green` condition of `gate`. */
+const CARRIED = (gate: Gate) => [alignment('pas-a', 'aligned-with-conditions', [[gate, 'CI is green']], 10)]
 const UNCARRIED = [alignment('pas-a', 'aligned', [['start', 'CI is green']], 10)]
 const lists = (detail: PlanRevisionValidation) => {
   const view = mount([detail])
-  const shown = [view.has('plan-validation-1-carried-conditions'), view.has('plan-validation-1-report'), view.has('plan-validation-1-assessments')]
+  const shown = LISTS.map(id => view.has(id))
   unmount(view)
   return shown
 }
-test('B1: with no report the carried list renders and the alignment list does not', () => {
-  expect(lists(carrying(CARRIED, [], null))).toEqual([true, false, false])
+/**
+ * One table B boundary for a carried condition of each gate, unresolved and
+ * resolved: the lists, the carried row (tables K and H) and — with a report —
+ * its alignment row (C3), read as one outcome. `stored` is what the report
+ * holds resolved (null: no report); `startHint` is a resolved start row's table H hint.
+ */
+const boundary = (shown: boolean[], stored: string[] | null, startHint: string | null) => {
+  for (const gate of BOTH) for (const resolved of [false, true]) {
+    const view = mount([carrying(CARRIED(gate), resolved ? decidedOn('pas-a#0') : [], stored)])
+    expect([LISTS.map(id => view.has(id)), conditionRow(view, 'carried', 'pas-a#0'), stored === null ? null : conditionRow(view, 'condition', 'pas-a#0')])
+      .toEqual([shown, resolved ? resolvedRow(gate, gate === 'start' ? startHint : null) : unresolvedRow(gate),
+        stored === null ? null : { line: `condition 1 (${gate}): CI is green — listed under Start and acceptance conditions`, control: false, resolved: false, hint: false }])
+    unmount(view)
+  }
+}
+test('B1: with no report the carried list renders — an unresolved condition still offers Resolve condition, a resolved one keeps its line and hint — and the alignment list does not', () => {
+  boundary([true, false, false], null, 'Validate before Start')
 })
-test('B2: with a report both lists render, and the carried condition\'s alignment row points to the list', () => {
-  expect(lists(carrying(CARRIED))).toEqual([true, true, true])
-  const view = mount([carrying(CARRIED)])
-  expect(conditionRow(view, 'condition', 'pas-a#0')).toEqual({ line: 'condition 1 (start): CI is green — listed under Start and acceptance conditions', control: false, resolved: false, hint: false })
+test('B2: with a report both lists render, the carried condition\'s alignment row points to the list, and its carried row keeps its control or its line and hint', () => {
+  boundary([true, true, true], [], 'Validate again: Start reads the newest report')
 })
 test('B3: with no report and nothing carried, neither list renders', () => expect(lists(carrying(UNCARRIED, [], null))).toEqual([false, false, false]))
 test('B4: with a report and nothing carried, only the alignment list renders', () => expect(lists(carrying(UNCARRIED))).toEqual([false, true, true]))
@@ -428,66 +453,102 @@ test('T1: a newer alignment assessment moves a resolved carried start condition 
   expect(conditionRow(view, 'condition', 'pas-a#0')).toEqual({ line: 'condition 1 (start): CI is green — not carried: a newer alignment assessment replaces this one — Resolved: the dry run passed', control: false, resolved: true, hint: false })
 })
 
-// The Resolve condition dialog (design D5), from the carried list (K1) and from a ready row (C1).
-/** Both controls at once: `pas-a` holds a `ready` condition, then a carried `start` one. */
-const WITH_CONTROLS = carrying([alignment('pas-a', 'aligned-with-conditions', [['ready', 'A dry run passes'], ['start', 'CI is green']], 10)])
-const CONTROLS = { 'plan-resolve-1-pas-a-0': 'ready condition: A dry run passes', 'plan-resolve-1-pas-a-1': 'start condition: CI is green' } as const
-const typeInto = (view: View, control: string, text: string) =>
-  act(() => { view.byId(`${control}-dialog`).findByProps({ value: '' }).props.onChange({ target: { value: text } }) })
-
-test('Resolve condition names its gate and text in the dialog, from the list and from a ready row, and Confirm waits for a rationale', () => {
-  const view = mount([WITH_CONTROLS])
-  for (const [control, line] of Object.entries(CONTROLS)) {
-    act(() => { view.byId(control).props.onClick() })
-    expect(textOf(view.byId(`${control}-dialog`))).toContain(line)
-    expect(textOf(view.byId(`${control}-dialog`))).toContain('How it is resolved (required)')
-    expect(view.byId(`${control}-confirm`).props.disabled).toBe(true)
-    typeInto(view, control, '   ')
-    expect(view.byId(`${control}-confirm`).props.disabled).toBe(true)
+// Design D2/D3: a resolved line is the newest `resolve-condition` decision on its own target. Every row that shows one — the carried
+// list's (K2) and the report's ready (C2), replaced (C5) and not carried (C7) rows — against the ways decisions can compete.
+/** An older assessment, superseded by a newest one that holds a `ready`, a `start` and an `acceptance` condition. */
+const TWO_ASSESSMENTS: AlignmentRow[] = [
+  alignment('pas-old', 'aligned-with-conditions', [['start', 'An older condition'], ['ready', 'An older check']], 5),
+  alignment('pas-a', 'aligned-with-conditions', [['ready', 'A dry run passes'], ['start', 'CI is green'], ['acceptance', 'The owner signs off']], 10),
+]
+/** A row that can show a resolved line: where it renders, its assessments, and whether it offers Resolve condition while unresolved. */
+const LINED: Array<{ kind: 'carried' | 'condition'; assessments: AlignmentRow[]; target: string; line: string; control: boolean }> = [
+  { kind: 'carried', assessments: TWO_ASSESSMENTS, target: 'pas-a#2', line: 'acceptance condition 3: The owner signs off', control: true },
+  { kind: 'condition', assessments: TWO_ASSESSMENTS, target: 'pas-a#0', line: 'condition 1 (ready): A dry run passes', control: true },
+  { kind: 'condition', assessments: TWO_ASSESSMENTS, target: 'pas-old#0', line: 'condition 1 (start): An older condition — not carried: a newer alignment assessment replaces this one', control: false },
+  { kind: 'condition', assessments: [TWO_ASSESSMENTS[0], alignment('pas-a', 'aligned', [['ready', 'A dry run passes'], ['start', 'CI is green']], 10)],
+    target: 'pas-a#1', line: 'condition 2 (start): CI is green — not carried: an aligned assessment carries no conditions', control: false },
+]
+// @covers: plan-validation › The owner resolves conditions of every gate from the view › An older assessment's conditions are not carried
+// @covers: plan-validation › The owner resolves conditions of every gate from the view › A newest assessment that carries no conditions
+test('a resolved line is the newest resolve-condition decision on its own target — the last of three, one among decisions on its siblings — and a sibling\'s or another kind\'s decision alone leaves the row unresolved', () => {
+  for (const { kind, assessments, target, line, control } of LINED) {
+    const beside = assessments.flatMap(entry => entry.payload.conditions.map((_, index) => `${entry.id}#${index}`))
+      .filter(other => other !== target).map(other => resolution(other, 'a sibling note'))
+    for (const [decisions, text] of [
+      [[...decidedOn(target), resolution(target, 'the final note')], 'the final note'],
+      [[beside[0], ...decidedOn(target), ...beside.slice(1)], 'the dry run passed'],
+      [[...beside, { ...resolution(target, 'another kind'), kind: 'accept-warning' }], null],
+    ] as Array<[DecisionRecord[], string | null]>) {
+      const view = mount([carrying(assessments, decisions, kind === 'carried' ? null : [])])
+      expect(conditionRow(view, kind, target)).toEqual(text === null ? { line, control, resolved: false, hint: false }
+        : { line: `${line} — Resolved: ${text}`, control: false, resolved: true, hint: false })
+      unmount(view)
+    }
   }
 })
 
+// The Resolve condition dialog (design D5, A3) from every row that offers the control in TWO_ASSESSMENTS: the carried list's `start` and
+// `acceptance` rows (K1) and the report's `ready` rows (C1), on the newest assessment and on an older one, at the first, a middle and the last index.
+const WITH_CONTROLS = carrying(TWO_ASSESSMENTS)
+const CONTROLS = [
+  { target: 'pas-a#0', line: 'ready condition: A dry run passes' }, { target: 'pas-a#1', line: 'start condition: CI is green' },
+  { target: 'pas-a#2', line: 'acceptance condition: The owner signs off' }, { target: 'pas-old#1', line: 'ready condition: An older check' },
+]
+const controlOf = (target: string) => `plan-resolve-1-${target.replace('#', '-')}`
+const typeInto = (view: View, target: string, text: string) =>
+  act(() => { view.byId(`${controlOf(target)}-dialog`).findByProps({ value: '' }).props.onChange({ target: { value: text } }) })
+
+test('Resolve condition names its gate and text in the dialog, from the list and from a ready row, and Confirm waits for a rationale', () => {
+  const view = mount([WITH_CONTROLS])
+  for (const { target, line } of CONTROLS) {
+    act(() => { view.byId(controlOf(target)).props.onClick() })
+    expect(textOf(view.byId(`${controlOf(target)}-dialog`))).toContain(line)
+    expect(textOf(view.byId(`${controlOf(target)}-dialog`))).toContain('How it is resolved (required)')
+    expect(view.byId(`${controlOf(target)}-confirm`).props.disabled).toBe(true)
+    typeInto(view, target, '   ')
+    expect(view.byId(`${controlOf(target)}-confirm`).props.disabled).toBe(true)
+  }
+})
+
+// @covers: plan-validation › The owner resolves conditions of every gate from the view › Acceptance condition releases a held change
 test('Resolve condition sends one decide carrying its kind, target, the revision, and the command id armed when its dialog opened', () => {
   const view = mount([WITH_CONTROLS])
-  const armedAtOpen: string[] = []
-  for (const [index, control] of Object.keys(CONTROLS).entries()) {
-    act(() => { view.byId(control).props.onClick() })
-    armedAtOpen.push(useTeamPlanStore.getState().views['/repo']!.commands[`resolve:p1:1:pas-a#${index}`]!.commandId)
-    typeInto(view, control, ' the dry run passed ')
-    act(() => { view.byId(`${control}-confirm`).props.onClick() })
+  const armed: Record<string, string> = {}
+  for (const { target } of CONTROLS) {
+    act(() => { view.byId(controlOf(target)).props.onClick() })
+    armed[target] = useTeamPlanStore.getState().views['/repo']!.commands[`resolve:p1:1:${target}`]!.commandId
+    typeInto(view, target, ' the dry run passed ')
+    act(() => { view.byId(`${controlOf(target)}-confirm`).props.onClick() })
   }
-  const decides = view.sent.filter(message => message.type === 'team-plan-validation-decide')
-  expect(decides).toHaveLength(2)
-  for (const [index, decide] of decides.entries()) {
-    expect(decide).toMatchObject({
-      type: 'team-plan-validation-decide', teamPath: '/repo', planId: 'p1', revision: 1, kind: 'resolve-condition',
-      target: `pas-a#${index}`, text: 'the dry run passed', scope: null, commandId: armedAtOpen[index],
-    })
-    expect((decide as { requestId: string }).requestId).toBeTruthy()
-  }
+  // One decide per confirm, each the whole decide of its own row: no field of another row's.
+  expect(view.sent.filter(message => message.type === 'team-plan-validation-decide')).toEqual(CONTROLS.map(({ target }) => ({
+    type: 'team-plan-validation-decide', teamPath: '/repo', requestId: expect.any(String), planId: 'p1', revision: 1,
+    kind: 'resolve-condition', target, text: 'the dry run passed', scope: null, commandId: armed[target],
+  })))
+  expect(new Set(Object.values(armed)).size).toBe(CONTROLS.length)
 })
 
 test('a refused Resolve condition keeps its dialog open with Confirm off until it is reopened', () => {
   const view = mount([WITH_CONTROLS])
-  const control = 'plan-resolve-1-pas-a-1'
-  act(() => { view.byId(control).props.onClick() })
-  typeInto(view, control, 'the dry run passed')
-  act(() => { view.byId(`${control}-confirm`).props.onClick() })
-  const requestId = (view.sent.at(-1) as { requestId: string }).requestId
-  act(() => { useTeamPlanStore.getState().applyResult({ type: 'team-plan-result', teamPath: '/repo', requestId, error: 'not a condition of this revision' }) })
-  expect(view.has(`${control}-dialog`)).toBe(true)
-  expect(textOf(view.byId(`${control}-refused`))).toContain('Refused.')
-  expect(view.byId(`${control}-confirm`).props.disabled).toBe(true)
+  for (const { target } of CONTROLS) {
+    act(() => { view.byId(controlOf(target)).props.onClick() })
+    typeInto(view, target, 'the dry run passed')
+    act(() => { view.byId(`${controlOf(target)}-confirm`).props.onClick() })
+    const requestId = (view.sent.at(-1) as { requestId: string }).requestId
+    act(() => { useTeamPlanStore.getState().applyResult({ type: 'team-plan-result', teamPath: '/repo', requestId, error: 'not a condition of this revision' }) })
+    expect([view.has(`${controlOf(target)}-dialog`), textOf(view.byId(`${controlOf(target)}-refused`)), view.byId(`${controlOf(target)}-confirm`).props.disabled])
+      .toEqual([true, 'Refused. Close and reopen this dialog to try again against the current state.', true])
+  }
 })
 
 test('every condition control disables while disconnected or busy', () => {
   const view = mount([WITH_CONTROLS])
-  const disabled = () => Object.keys(CONTROLS).map(control => view.byId(control).props.disabled)
-  expect(disabled()).toEqual([false, false])
+  const disabled = () => CONTROLS.map(({ target }) => view.byId(controlOf(target)).props.disabled)
+  expect(disabled()).toEqual([false, false, false, false])
   view.rerender({ connected: false })
-  expect(disabled()).toEqual([true, true])
+  expect(disabled()).toEqual([true, true, true, true])
   view.rerender({ connected: true })
   act(() => { useTeamPlanStore.getState().begin('/repo', 'req-validate', 'validate') })
   view.rerender()
-  expect(disabled()).toEqual([true, true])
+  expect(disabled()).toEqual([true, true, true, true])
 })
