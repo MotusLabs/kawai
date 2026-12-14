@@ -264,9 +264,10 @@ const STALE_LINE = '· validation-current: inputs changed since report 1: assess
 /**
  * Open the Start dialog, read the standing its preview fetched, and close
  * it: the preview's failure lines (none when it reads Ready to start) and
- * whether Start is enabled. The walkthrough never submits Start.
+ * whether Start is enabled. An optional capture runs while the dialog still
+ * shows what was read. The walkthrough never submits Start.
  */
-async function readStartPreview(section: Locator) {
+async function readStartPreview(section: Locator, capture?: () => Promise<void>) {
   await section.getByTestId('plan-execution-start-button').click()
   const dialog = section.getByTestId('plan-execution-start-dialog')
   await expect(dialog).toBeVisible()
@@ -275,6 +276,7 @@ async function readStartPreview(section: Locator) {
   const ready = await section.getByTestId('plan-execution-start-ready').isVisible()
   const lines = ready ? '' : await section.getByTestId('plan-execution-start-failures').innerText()
   const startEnabled = await section.getByTestId('plan-execution-start-confirm').isEnabled()
+  await capture?.()
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(dialog).toBeHidden()
   return { ready, failures: lines.split('\n').filter(line => line.startsWith('·')), startEnabled }
@@ -310,6 +312,13 @@ test('two start conditions hold Start until the owner resolves each and validate
     const assessmentId = seedStartConditions(root, lead, planId, 1, [FIRST, SECOND])
     const row = (index: number) => `plan-validation-1-carried-${assessmentId}-${index}`
     const control = (index: number) => `plan-resolve-1-${assessmentId}-${index}`
+    const shot = (name: string) => page.screenshot({ path: info.outputPath(name), fullPage: true })
+    // The plan scrolls inside its panel, so a full-page capture alone shows
+    // the top of the plan: put the Validation section at the top first.
+    const shootValidation = async (current: Locator, name: string) => {
+      await current.getByTestId('plan-validation-1').evaluate(node => node.scrollIntoView({ block: 'start' }))
+      await shot(name)
+    }
 
     // (a) A Ready report carries both unresolved: each row offers Resolve
     //     condition, and Start is held by both.
@@ -318,9 +327,9 @@ test('two start conditions hold Start until the owner resolves each and validate
     await expect(panel.getByTestId('plan-validation-1-carried-conditions')).toContainText(`start condition 1: ${FIRST}`)
     await expect(panel.getByTestId('plan-validation-1-carried-conditions')).toContainText(`start condition 2: ${SECOND}`)
     for (const index of [0, 1]) await expect(panel.getByTestId(control(index))).toBeVisible()
-    expect(await readStartPreview(panel.getByTestId('plan-execution-section')))
+    expect(await readStartPreview(panel.getByTestId('plan-execution-section'), () => shot('conditions-start-held.png')))
       .toEqual({ ready: false, failures: [gateLine(FIRST, SECOND)], startEnabled: false })
-    await page.screenshot({ path: info.outputPath('conditions-unresolved.png'), fullPage: true })
+    await shootValidation(panel, 'conditions-unresolved.png')
 
     // (b) One resolved, then the page reloaded: its row shows the rationale
     //     and says to validate again; the standing is out of date; the other
@@ -334,15 +343,15 @@ test('two start conditions hold Start until the owner resolves each and validate
     await expect(panel.getByTestId('plan-validation-1-standing')).toHaveText('Out of date (assessments or decisions)')
     await expect(panel.getByTestId(control(1))).toBeVisible()
     await expect(panel.getByTestId(`${row(1)}-resolved`)).toHaveCount(0)
-    expect(await readStartPreview(panel.getByTestId('plan-execution-section')))
+    expect(await readStartPreview(panel.getByTestId('plan-execution-section'), () => shot('conditions-start-stale.png')))
       .toEqual({ ready: false, failures: [STALE_LINE, gateLine(FIRST, SECOND)], startEnabled: false })
-    await page.screenshot({ path: info.outputPath('conditions-one-resolved.png'), fullPage: true })
+    await shootValidation(panel, 'conditions-one-resolved.png')
 
     // (c) Validated again: the standing is current, the hint is gone, and
     //     Start is held by the other condition alone.
     await validateUntilReady(panel, 1)
     await expect(panel.getByTestId(`${row(0)}-hint`)).toHaveCount(0)
-    expect(await readStartPreview(panel.getByTestId('plan-execution-section')))
+    expect(await readStartPreview(panel.getByTestId('plan-execution-section'), () => shot('conditions-start-revalidated.png')))
       .toEqual({ ready: false, failures: [gateLine(SECOND)], startEnabled: false })
 
     // (d) The second resolved and validated again: nothing holds Start,
@@ -350,9 +359,9 @@ test('two start conditions hold Start until the owner resolves each and validate
     await resolveFromList(panel, assessmentId, 1)
     await validateUntilReady(panel, 1)
     await expect(panel.getByTestId(`${row(1)}-resolved`)).toHaveText(`Resolved: ${RATIONALE}`)
-    expect(await readStartPreview(panel.getByTestId('plan-execution-section')))
+    expect(await readStartPreview(panel.getByTestId('plan-execution-section'), () => shot('conditions-start-ready.png')))
       .toEqual({ ready: true, failures: [], startEnabled: true })
-    await page.screenshot({ path: info.outputPath('conditions-resolved.png'), fullPage: true })
+    await shootValidation(panel, 'conditions-resolved.png')
 
     // Mobile: both rows resolved, no control left, Start still offered.
     await page.setViewportSize({ width: 390, height: 844 })
@@ -363,7 +372,7 @@ test('two start conditions hold Start until the owner resolves each and validate
     await expect(list).toContainText(`start condition 2: ${SECOND}`)
     await expect(mobile.locator(`[data-testid^="plan-resolve-1-${assessmentId}-"]`)).toHaveCount(0)
     await expect(mobile.getByTestId('plan-execution-start-button')).toBeVisible()
-    await page.screenshot({ path: info.outputPath('conditions-mobile.png'), fullPage: true })
+    await shootValidation(mobile, 'conditions-mobile.png')
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(origin, { recursive: true, force: true })
