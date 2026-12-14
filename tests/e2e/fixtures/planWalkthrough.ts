@@ -145,6 +145,40 @@ export function seedPlan(root: string, options: SeedPlanOptions = {}): string {
   return line.slice('PLAN:'.length)
 }
 
+/**
+ * Record, as the plan's lead agent would, an `aligned-with-conditions`
+ * assessment holding one `start` condition per text on a revision. Seeded
+ * through the store like the approved plan: the agent tool refuses an
+ * alignment on an unpinned revision. Returns the assessment's id, which the
+ * condition rows' test ids name.
+ */
+export function seedStartConditions(root: string, lead: string, planId: string, revision: number, texts: readonly string[]): string {
+  const dbPath = process.env.KAWAI_DB_PATH!
+  if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
+  const script = `
+    import { initDatabase } from './src/server/db';
+    import { ValidationStore } from './src/server/plans/validation/validationStore';
+    import { retryOnSqliteBusy } from './src/server/__tests__/sqliteBusyRetry';
+    const [file, lead, planId, revision, texts] = JSON.parse(await Bun.stdin.text());
+    const sessions = initDatabase({ path: file });
+    sessions.db.exec('PRAGMA busy_timeout = 5000');
+    const store = new ValidationStore(sessions.db);
+    const assessment = await retryOnSqliteBusy(() => store.insertAssessment({
+      planId, revision, kind: 'alignment', commandId: null, author: { kind: 'agent', sessionId: lead },
+      payload: { assessment: 'aligned-with-conditions', outcomes: [], experiment: null, conflicts: [], rationale: 'Conditions gate the start',
+        conditions: texts.map(text => ({ text, gate: 'start' })) },
+    }));
+    sessions.close();
+    console.log('ASSESSMENT:' + assessment.id);
+  `
+  const stdout = execFileSync('bun', ['-e', script], {
+    cwd: process.cwd(), input: JSON.stringify([dbPath, lead, planId, revision, texts]), encoding: 'utf8',
+  })
+  const line = stdout.split('\n').find(entry => entry.startsWith('ASSESSMENT:'))
+  if (!line) throw new Error(`seedStartConditions printed no assessment id: ${stdout}`)
+  return line.slice('ASSESSMENT:'.length)
+}
+
 /** Round options a walkthrough can specialize; the defaults keep plan-execution's shape. */
 export interface SubmitRoundOptions {
   /** The review verdict the findings carry (default pass). */

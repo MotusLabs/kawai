@@ -10,15 +10,19 @@
 // 3. an artifact edit turns the standing Out of date, and approval is
 //    refused naming that change's artifacts;
 // 4. revalidation and approval commit.
+// A second walkthrough (resolve-carried-conditions) starts from an approved
+// revision whose assessment carries two `start` conditions and reads the
+// Start dialog's preview at each step: held by both, one resolved, validated
+// again, both resolved. It never submits Start.
 // Desktop and mobile screenshots are captured. Local execution requires the
 // fixture webServer (KAWAI_CHAT_FIXTURE=1); CI runs it — never run
 // test:e2e against a live kawai server.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initPlanRepository, serveDeltas } from './fixtures/planWalkthrough'
+import { initOrigin, initPlanRepository, seedPlan, seedStartConditions, serveDeltas, validateUntilReady } from './fixtures/planWalkthrough'
 import { ensureSessions } from './support/teamAreas'
 
 test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
@@ -150,12 +154,12 @@ function resubmitOrdered(sessionId: string, planId: string) {
   }
 }
 
-async function openPlan(page: Page, root: string) {
+async function openPlan(page: Page, root: string, title = 'Validated wave') {
   await page.evaluate(teamKey => { window.location.hash = `#/team/${encodeURIComponent(teamKey)}/plans` }, root)
   await expect(page.getByTestId('team-workspace')).toBeVisible()
   const panel = page.getByTestId('team-plans')
-  await panel.getByTestId('plan-list').getByRole('button', { name: /Validated wave/ }).click()
-  await expect(panel.getByRole('heading', { name: 'Validated wave' })).toBeFocused()
+  await panel.getByTestId('plan-list').getByRole('button', { name: new RegExp(title) }).click()
+  await expect(panel.getByRole('heading', { name: title })).toBeFocused()
   return panel
 }
 
@@ -243,5 +247,125 @@ test('blocked by a conflict, ordered and answered to Ready, stale after an edit,
     await page.screenshot({ path: info.outputPath('validation-mobile.png'), fullPage: true })
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// --- resolve-carried-conditions: two `start` conditions hold Start ---
+
+/** Two condition texts; neither contains the other, so a preview line names exactly what still holds. */
+const FIRST = 'CI is green before the work starts'
+const SECOND = 'The owner signs off the rollout plan'
+const RATIONALE = 'Signed at the condition review'
+/** The preview's `start-conditions-resolved` line as the Start precondition words it. */
+const gateLine = (...texts: string[]) =>
+  `· start-conditions-resolved: Alignment conditions gate the start: ${texts.join(' ')}. Resolve them in the plan's validation view.`
+const STALE_LINE = '· validation-current: inputs changed since report 1: assessments or decisions'
+
+/**
+ * Open the Start dialog, read the standing its preview fetched, and close
+ * it: the preview's failure lines (none when it reads Ready to start) and
+ * whether Start is enabled. The walkthrough never submits Start.
+ */
+async function readStartPreview(section: Locator) {
+  await section.getByTestId('plan-execution-start-button').click()
+  const dialog = section.getByTestId('plan-execution-start-dialog')
+  await expect(dialog).toBeVisible()
+  // The dialog asks for the standing as it opens; what shows before the answer is no reading.
+  await expect(section.getByTestId('plan-execution-preview-pending')).toBeHidden({ timeout: 20_000 })
+  const ready = await section.getByTestId('plan-execution-start-ready').isVisible()
+  const lines = ready ? '' : await section.getByTestId('plan-execution-start-failures').innerText()
+  const startEnabled = await section.getByTestId('plan-execution-start-confirm').isEnabled()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  return { ready, failures: lines.split('\n').filter(line => line.startsWith('·')), startEnabled }
+}
+
+/** Resolve one carried condition from the Start and acceptance conditions list, as the owner does. */
+async function resolveFromList(panel: Locator, assessmentId: string, index: number) {
+  const control = `plan-resolve-1-${assessmentId}-${index}`
+  await panel.getByTestId(control).click()
+  await panel.getByTestId(`${control}-dialog`).locator('textarea').fill(RATIONALE)
+  await panel.getByTestId(`${control}-confirm`).click()
+  await expect(panel.getByTestId(`${control}-dialog`)).toBeHidden()
+}
+
+// @covers: plan-validation › The owner resolves conditions of every gate from the view › Two start conditions on an approved revision
+// @covers: plan-validation › The owner resolves conditions of every gate from the view › Resolving one start condition
+// @covers: plan-validation › The owner resolves conditions of every gate from the view › Start after revalidation
+// @covers: plan-validation › The owner resolves conditions of every gate from the view › Every start condition resolved
+test('two start conditions hold Start until the owner resolves each and validates again', async ({ page }, info) => {
+  test.setTimeout(120_000)
+  const root = mkdtempSync(join(tmpdir(), 'kawai-plan-conditions-e2e-'))
+  const origin = `${root}-origin.git`
+  initPlanRepository(root, ['walk-api'], {
+    devs: '---\nlabel: Developers\nmax: 2\n---\nBuild features',
+    reviewers: '---\nlabel: Reviewers\nmax: 2\n---\nReview',
+  })
+  initOrigin(root, origin)
+  try {
+    await page.goto('/')
+    const lead = await createChat(page, root, 'Condition lead', 'devs')
+    // An approved revision whose lead's assessment carries two unresolved start conditions.
+    const planId = seedPlan(root)
+    const assessmentId = seedStartConditions(root, lead, planId, 1, [FIRST, SECOND])
+    const row = (index: number) => `plan-validation-1-carried-${assessmentId}-${index}`
+    const control = (index: number) => `plan-resolve-1-${assessmentId}-${index}`
+
+    // (a) A Ready report carries both unresolved: each row offers Resolve
+    //     condition, and Start is held by both.
+    let panel = await openPlan(page, root, 'Execution walkthrough')
+    await validateUntilReady(panel, 1)
+    await expect(panel.getByTestId('plan-validation-1-carried-conditions')).toContainText(`start condition 1: ${FIRST}`)
+    await expect(panel.getByTestId('plan-validation-1-carried-conditions')).toContainText(`start condition 2: ${SECOND}`)
+    for (const index of [0, 1]) await expect(panel.getByTestId(control(index))).toBeVisible()
+    expect(await readStartPreview(panel.getByTestId('plan-execution-section')))
+      .toEqual({ ready: false, failures: [gateLine(FIRST, SECOND)], startEnabled: false })
+    await page.screenshot({ path: info.outputPath('conditions-unresolved.png'), fullPage: true })
+
+    // (b) One resolved, then the page reloaded: its row shows the rationale
+    //     and says to validate again; the standing is out of date; the other
+    //     row still offers Resolve condition; Start is still held by both,
+    //     as the stored report carries them.
+    await resolveFromList(panel, assessmentId, 0)
+    await page.reload()
+    panel = await openPlan(page, root, 'Execution walkthrough')
+    await expect(panel.getByTestId(`${row(0)}-resolved`)).toHaveText(`Resolved: ${RATIONALE}`)
+    await expect(panel.getByTestId(`${row(0)}-hint`)).toHaveText('— Validate again: Start reads the newest report')
+    await expect(panel.getByTestId('plan-validation-1-standing')).toHaveText('Out of date (assessments or decisions)')
+    await expect(panel.getByTestId(control(1))).toBeVisible()
+    await expect(panel.getByTestId(`${row(1)}-resolved`)).toHaveCount(0)
+    expect(await readStartPreview(panel.getByTestId('plan-execution-section')))
+      .toEqual({ ready: false, failures: [STALE_LINE, gateLine(FIRST, SECOND)], startEnabled: false })
+    await page.screenshot({ path: info.outputPath('conditions-one-resolved.png'), fullPage: true })
+
+    // (c) Validated again: the standing is current, the hint is gone, and
+    //     Start is held by the other condition alone.
+    await validateUntilReady(panel, 1)
+    await expect(panel.getByTestId(`${row(0)}-hint`)).toHaveCount(0)
+    expect(await readStartPreview(panel.getByTestId('plan-execution-section')))
+      .toEqual({ ready: false, failures: [gateLine(SECOND)], startEnabled: false })
+
+    // (d) The second resolved and validated again: nothing holds Start,
+    //     which this walkthrough never submits.
+    await resolveFromList(panel, assessmentId, 1)
+    await validateUntilReady(panel, 1)
+    await expect(panel.getByTestId(`${row(1)}-resolved`)).toHaveText(`Resolved: ${RATIONALE}`)
+    expect(await readStartPreview(panel.getByTestId('plan-execution-section')))
+      .toEqual({ ready: true, failures: [], startEnabled: true })
+    await page.screenshot({ path: info.outputPath('conditions-resolved.png'), fullPage: true })
+
+    // Mobile: both rows resolved, no control left, Start still offered.
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.reload()
+    const mobile = await openPlan(page, root, 'Execution walkthrough')
+    const list = mobile.getByTestId('plan-validation-1-carried-conditions')
+    await expect(list).toContainText(`start condition 1: ${FIRST}`)
+    await expect(list).toContainText(`start condition 2: ${SECOND}`)
+    await expect(mobile.locator(`[data-testid^="plan-resolve-1-${assessmentId}-"]`)).toHaveCount(0)
+    await expect(mobile.getByTestId('plan-execution-start-button')).toBeVisible()
+    await page.screenshot({ path: info.outputPath('conditions-mobile.png'), fullPage: true })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(origin, { recursive: true, force: true })
   }
 })
