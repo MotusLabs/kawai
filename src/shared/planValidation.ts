@@ -10,6 +10,7 @@
 // owner's decisions answer, accept, resolve, except, or authorize.
 import { canonicalJson } from './productStrategy'
 import type { PlanStrategyPin } from './plans'
+import { decidedAs, type DecisionActor, type ItemDomain } from './planDelegation'
 
 /** Bumped whenever a check's logic changes, so every stored report goes stale (D2). */
 export const VALIDATION_CHECKS_VERSION = 2
@@ -195,6 +196,7 @@ export type ConditionGate = 'ready' | 'start' | 'acceptance'
 export interface AlignmentCondition {
   text: string
   gate: ConditionGate
+  domain?: ItemDomain // plan-lead-delegation D2: absent reads as `product`
 }
 
 export interface AlignmentAssessment {
@@ -215,12 +217,14 @@ export interface Question {
   mandatory: boolean
   /** A change, or null. */
   subject: string | null
+  domain?: ItemDomain // plan-lead-delegation D2: absent reads as `product`
 }
 
 /** An agent's warning finding; keyed `finding:<record id>` (D5). */
 export interface AssessmentFinding {
   text: string
   subject: string | null
+  domain?: ItemDomain // plan-lead-delegation D2: absent reads as `product`
 }
 
 export type AssessmentAuthor = { kind: 'human' | 'agent'; sessionId: string | null }
@@ -233,12 +237,14 @@ export type AssessmentRow =
 
 // --- D6/D7: decisions and readiness ---
 
-export type DecisionKind = 'answer' | 'accept-warning' | 'resolve-condition' | 'alignment-exception' | 'authorize-exploration'
+export type DecisionKind = 'answer' | 'accept-warning' | 'resolve-condition' | 'alignment-exception' | 'authorize-exploration' | 'revoke'
 
-/** An owner decision as readiness reads it; append-only, and a later one on the same target supersedes. */
+/** A decision; append-only. Per target the newest owner one wins, else the newest Lead one (plan-lead-delegation D3); `revoke` undecides. */
 export interface DecisionRecord {
   id: string
   kind: DecisionKind
+  revision?: number // the revision it was recorded on: an inherited row's source
+  actor?: DecisionActor // the decider (plan-lead-delegation D9); absent reads as the owner
   /** Question id, warning key, `<assessment id>#<n>`, or assessment id. */
   target: string
   /** The answer or the rationale. */
@@ -260,12 +266,10 @@ export interface Readiness {
   carriedConditions: Array<{ target: string; text: string; gate: 'start' | 'acceptance'; resolved: boolean }>
 }
 
-const answered = (decisions: readonly DecisionRecord[], questionId: string): boolean =>
-  decisions.some(decision => decision.kind === 'answer' && decision.target === questionId)
-const accepted = (decisions: readonly DecisionRecord[], key: string): boolean =>
-  decisions.some(decision => decision.kind === 'accept-warning' && decision.target === key)
-const targeted = (decisions: readonly DecisionRecord[], kind: DecisionKind, target: string): boolean =>
-  decisions.some(decision => decision.kind === kind && decision.target === target)
+// Every reader goes through the one effective-decision rule (plan-lead-delegation D3, OP).
+const answered = (decisions: readonly DecisionRecord[], questionId: string): boolean => decidedAs(decisions, 'answer', questionId)
+const accepted = (decisions: readonly DecisionRecord[], key: string): boolean => decidedAs(decisions, 'accept-warning', key)
+const targeted = (decisions: readonly DecisionRecord[], kind: DecisionKind, target: string): boolean => decidedAs(decisions, kind, target)
 
 /**
  * Readiness, a pure function of what a report holds (D7). A report is ready
@@ -366,7 +370,6 @@ function validationCarried(
       resolved: targeted(decisions, 'resolve-condition', `${newest.id}#${index}`),
     }))
 }
-
 
 // --- D4: typed relations from spec deltas ---
 

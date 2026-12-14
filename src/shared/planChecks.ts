@@ -146,6 +146,8 @@ export function planStructureErrors(content: PlanContent): string[] {
   // plan-supervision D2: the Lead role is one of the roles; `fixes` entries are
   // task ids, unique within a change (one task may span several changes).
   missing(content.leadGroup ?? null, 'The plan Lead role')
+  // plan-lead-delegation D1: a delegation needs the Lead role it grants to.
+  if (content.delegate && !content.leadGroup) errors.push('The delegation (delegate) needs a Lead role: set leadGroup to one of the roles, or remove delegate.')
   for (const change of content.changes) errors.push(...fixesFieldErrors(change.change, change.fixes))
   for (const change of content.changes) {
     missing(change.group, `Change "${change.change}" (implementing group)`)
