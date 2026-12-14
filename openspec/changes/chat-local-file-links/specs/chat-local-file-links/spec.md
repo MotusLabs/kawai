@@ -1,0 +1,170 @@
+# Spec Delta
+
+## Purpose
+
+How the chat view renders Markdown links whose targets are local files, and
+the scoped, read-only reader that opens such a file from an assistant message.
+
+## ADDED Requirements
+
+### Requirement: Local-path links render as path chips
+In chat Markdown and the session log preview, a link whose target is a local
+path SHALL render as a path chip, not as a browser link. A local path is an absolute path, a `~/` path, a
+`file:` URL, or a relative path. The chip SHALL show the link text, the path,
+and any line reference, and SHALL offer a Copy control that copies the path.
+Web links (`http:`, `https:`, `mailto:`, `//host`) and `#` anchors SHALL keep
+their existing rendering. Paths in inline code or plain text SHALL NOT change.
+
+#### Scenario: An absolute-path link becomes a chip
+- **WHEN** assistant text contains `[r2.md](/tmp/plan07.OKrXri/r2.md)`
+- **THEN** the message shows a chip with the text `r2.md` and the path `/tmp/plan07.OKrXri/r2.md`, and no element in it navigates the browser to `/tmp/plan07.OKrXri/r2.md` on the Kawai origin
+
+#### Scenario: Copy copies the path without the line reference
+- **WHEN** the user activates Copy on the chip for `[x.ts:42](/home/coder/repo/src/x.ts:42)`
+- **THEN** the clipboard holds `/home/coder/repo/src/x.ts`
+
+#### Scenario: Web links and anchors are unchanged
+- **WHEN** assistant text contains `[docs](https://example.com/a)` and `[top](#top)`
+- **THEN** both render as they did before this change, and the web link opens in a new tab without access to the chat window
+
+#### Scenario: Paths outside link syntax are unchanged
+- **WHEN** assistant text contains `` `/tmp/x.md` `` and the plain text /tmp/y.md
+- **THEN** the inline code renders as inline code, the plain text renders as text, and neither becomes a chip
+
+#### Scenario: A file URL becomes a chip
+- **WHEN** assistant text contains `[log](file:///tmp/run.log)`
+- **THEN** the message shows a chip with the path `/tmp/run.log`
+
+### Requirement: Line references in local links are recognized
+A local link target SHALL be read as a path followed by an optional line
+reference: `:L`, `:L:C`, `:L-M`, `#LL`, `#LL-LM`, or `#LL-M`, where L, M and C
+are positive integers and M is at least L. The chip SHALL show the line or
+range apart from the path, and opening the file SHALL scroll to the first
+line. A suffix that does not match this grammar SHALL stay part of the path.
+
+#### Scenario: A colon line suffix is split from the path
+- **WHEN** the link target is `/repo/src/x.ts:42`
+- **THEN** the chip shows the path `/repo/src/x.ts` and line 42
+
+#### Scenario: A GitHub-style range is split from the path
+- **WHEN** the link target is `/repo/src/x.ts#L10-L20`
+- **THEN** the chip shows the path `/repo/src/x.ts` and lines 10 to 20
+
+#### Scenario: A non-matching suffix stays in the path
+- **WHEN** the link target is `/repo/notes:draft.md`
+- **THEN** the chip shows the path `/repo/notes:draft.md` and no line
+
+### Requirement: Assistant messages open linked files in a reader
+A path chip in a settled assistant message (its text block has finished
+streaming) SHALL offer an Open control that shows the file in a reader sheet:
+a `.md` or `.markdown` file as rendered Markdown whose images are never
+loaded, any other text file as monospace text with line numbers scrolled to
+the linked line. On a narrow screen the sheet SHALL fill the viewport. Chips
+elsewhere, including streaming messages and the preview, SHALL offer Copy only.
+
+#### Scenario: A Markdown document opens rendered
+- **WHEN** the user activates Open on an assistant chip whose file is a readable `.md` file
+- **THEN** a reader sheet shows the document as rendered Markdown with its resolved path, and the chat stays open behind it
+
+#### Scenario: A source file opens at the linked line
+- **WHEN** the user activates Open on the chip for `/repo/src/x.ts:42` and the file has 100 lines
+- **THEN** the sheet shows the file in monospace with line numbers, line 42 is visible and marked
+
+#### Scenario: The reader fills a narrow screen
+- **WHEN** the user opens a chip on a viewport 390 pixels wide
+- **THEN** the reader covers the full viewport and its close control is visible without scrolling
+
+#### Scenario: A streaming message offers Copy only
+- **WHEN** an assistant text block that links `/tmp/a/r2.md` is still streaming
+- **THEN** its chip offers Copy and no Open control, and Open appears once the block has finished
+
+#### Scenario: Images in an opened document are not loaded
+- **WHEN** the reader shows a Markdown document containing `![diagram](./d.png)` and `![badge](https://example.com/b.svg)`
+- **THEN** each image shows as an inert placeholder with its alt text and source, and the browser makes no request for either image
+
+#### Scenario: Peer messages and the preview offer Copy only
+- **WHEN** a peer message, and the session log preview, contain a local-path link
+- **THEN** each chip offers Copy and no Open control
+
+### Requirement: Only a link the cited message contains is served
+The server SHALL serve a linked file only for a request that names a chat
+session, an assistant message event of that session, and a link target that
+appears, byte for byte, among the link destinations the chat renders for that
+message's Markdown.
+Any other request SHALL get a not-found response that does not reveal whether
+the session, the event, or the file exists. Relative targets SHALL resolve
+against the session's project directory; `~/` against the server's home.
+
+#### Scenario: A target the message links is served
+- **WHEN** assistant event E of session S contains `[r2](/tmp/a/r2.md)`, the file exists, and the client requests session S, event E, target `/tmp/a/r2.md`
+- **THEN** the server returns the file's content
+
+#### Scenario: A target the message does not link is refused
+- **WHEN** event E links `/tmp/a/r2.md` and the client requests session S, event E, target `/tmp/a/other.md`
+- **THEN** the server responds not found and reads no file
+
+#### Scenario: A path mentioned only as text is refused
+- **WHEN** event E contains `/tmp/a/r2.md` only inside inline code and the client requests that target for event E
+- **THEN** the server responds not found
+
+#### Scenario: Another session's event is refused
+- **WHEN** event E belongs to session S and the client requests session T, event E
+- **THEN** the server responds not found
+
+#### Scenario: A non-assistant event is refused
+- **WHEN** a peer message event P links `/tmp/a/r2.md` and the client requests event P
+- **THEN** the server responds not found
+
+### Requirement: Secret locations are never served
+The server SHALL refuse a linked file whose path is on a fixed denylist: the
+Kawai data directory except its `groups/` folder, `~/.ssh`, `~/.gnupg`,
+`~/.aws`, `~/.kube`, `~/.docker`, `~/.config/gh`, Claude and Codex credential
+files, `~/.netrc`, `~/.npmrc`, `~/.git-credentials`, any `.env` or `.env.*`
+file, and anything under `/proc`, `/sys`, or `/dev`. The check SHALL apply to
+the requested path and to the path the kernel reports for the opened file.
+
+#### Scenario: The credential store is refused
+- **WHEN** an assistant message links `~/.kawai/credentials.json` and the user opens it
+- **THEN** the reader shows that the location is protected and no file content reaches the client
+
+#### Scenario: A symlink to a secret is refused
+- **WHEN** an assistant message links `/tmp/a/link.md`, a symlink to `~/.ssh/id_ed25519`
+- **THEN** the reader shows that the location is protected and no file content reaches the client
+
+#### Scenario: The process environment is refused
+- **WHEN** an assistant message links `/proc/self/environ`
+- **THEN** the reader shows that the location is protected and the server opens nothing
+
+#### Scenario: Role files stay readable
+- **WHEN** an assistant message links `~/.kawai/groups/reviewers.md` and the file exists
+- **THEN** the reader shows the document
+
+### Requirement: Only regular UTF-8 text is served, bounded
+The server SHALL serve only a regular file whose content is valid UTF-8
+without NUL bytes. It SHALL read at most 1 MiB plus one byte and serve at most
+1 MiB; a longer file SHALL be served as its first 1 MiB, cut back to a
+character boundary and marked truncated.
+Directories, devices, FIFOs, sockets, and binary files SHALL be refused with a
+reason. Opening SHALL never block on a FIFO or take a terminal.
+
+#### Scenario: A binary file is refused
+- **WHEN** an assistant message links a PNG file and the user opens it
+- **THEN** the reader shows that the file is not text
+
+#### Scenario: A long log is truncated
+- **WHEN** an assistant message links a 3 MiB UTF-8 log and the user opens it
+- **THEN** the reader shows the first 1 MiB and a notice that the file was truncated
+
+#### Scenario: A directory is refused
+- **WHEN** an assistant message links `/tmp/a/` and the user opens it
+- **THEN** the reader shows that the target is not a file
+
+### Requirement: Missing files are reported as gone
+When a linked file does not exist or cannot be opened, the reader SHALL say
+that the file no longer exists or is unreadable and show the path, so an
+ephemeral file that was removed is not mistaken for a broken link. Kawai SHALL
+NOT copy or keep linked files.
+
+#### Scenario: A removed temporary file
+- **WHEN** an assistant message links `/tmp/plan07.OKrXri/r2.md`, the directory was removed after a restart, and the user opens it
+- **THEN** the reader says the file no longer exists and shows `/tmp/plan07.OKrXri/r2.md`

@@ -1,0 +1,525 @@
+# Design
+
+## Context
+
+See proposal.md for the motivation. What exists today:
+
+- `src/client/components/Markdown.tsx` renders every link through one `a`
+  override as `<a href target="_blank" rel="noreferrer noopener">`. It uses
+  react-markdown's `defaultUrlTransform`, which keeps relative URLs and
+  `http(s)`, `mailto`, `irc(s)` and `xmpp`, and empties every other scheme,
+  `file:` included. An optional `resolvers` prop exists only for the plan
+  workspace reader (`src/client/utils/planWorkspaceMarkdown.ts`). The chat
+  (`ChatMessages.tsx`: assistant rows, peer rows, command output) and the
+  session log preview (`SessionPreviewContent.tsx`) pass no resolvers. The
+  `chat-sessions` spec requires the chat and the preview to render Markdown
+  the same way.
+- The client merges assistant text into one entry per text block
+  (`chatTranscript.ts`). A merged `assistant_text` takes the newer event's
+  whole `text` and `id`, so a settled entry's text equals the stored text of
+  the event whose id it carries. An entry built from `assistant_delta`
+  events carries a delta id until its `assistant_text` arrives.
+- `GET /api/chat/sessions/:sessionId/tool-output/:eventId`
+  (`src/server/routes/chatToolOutput.ts`,
+  `ChatSessionManager.getToolOutput`) is the precedent for a read-only,
+  session-scoped lookup: it finds one event by id in the memoized history,
+  the live events, or a transient replay, and returns 404 for anything
+  else.
+- `src/server/plans/workspace/documentReader.ts` is the precedent for a
+  race-safe bounded read. It opens with `O_RDONLY|O_NONBLOCK|O_NOCTTY`,
+  reads `/proc/self/fd/<fd>` for the kernel's path, fails closed when that
+  read fails, and bounds the read before reading. It is root-contained, and
+  this change has no root, so it is reused as a pattern, not as a call.
+- react-markdown 10 builds its tree with
+  `unified().use(remarkParse).use(remarkPlugins).use(remarkRehype,
+  { allowDangerousHtml: true })`. The `a` element's `href` comes from
+  mdast-util-to-hast: `normalizeUri(node.url)` for a `link`, and
+  `normalizeUri(definition.url)` for a `linkReference` whose definition
+  exists. A reference with no definition renders as text, and an unused
+  definition renders nothing. Raw HTML stays a `raw` node and never becomes
+  an `a` element. react-markdown then passes `href` through `urlTransform`.
+  `unified`, `remark-parse` and `remark-gfm` are direct dependencies;
+  `remark-rehype` 11.1.2 is installed only through react-markdown.
+- Archived chat records stay in `ChatSessionManager.records` (with
+  `archivedAt` set) until Kill deletes them, so the tool-output lookup
+  already reaches archived chats, and a killed chat's ids return 404. Both
+  routes mount under `/api/chat/sessions` in `bootstrap.ts`.
+- Access: Kawai has no authentication of its own. `bootstrap.ts` mounts
+  every route with no auth middleware, and the deployment's proxy decides
+  who reaches the server. The same server accepts `terminal-input` over its
+  WebSocket (`src/server/ws/messageRouter.ts`), so anyone who can call the
+  new route can already run shell commands. No route sets CORS headers, so
+  a page from another origin cannot read a response. The route therefore
+  adds no access; the gate and the denylist guard against one-click
+  accidents, such as an agent linking a secret.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- One pure classification of an href, used by the client to render and by
+  the server to resolve, so the two can never disagree about what a link
+  names.
+- A server gate whose only evidence is the stored text of one assistant
+  event: no transcript scans, no client-supplied path trust.
+- Secret locations unreachable even through symlinks.
+
+**Non-Goals:**
+
+- The editor ("open in code-server") button, durable attachments, and
+  watching a file for changes. The reader is a snapshot taken when it opens,
+  with a Reload control.
+- Images and HTML. The reader shows text only; `.html` and `.svg` are shown
+  as source text and never rendered.
+- Windows paths and drive letters (Kawai serves Linux hosts).
+
+## Decisions
+
+### D1 — One shared module classifies hrefs and lists link targets
+
+A new pure module, `src/shared/localLinks.ts`, exports:
+
+- `classifyHref(href)`, which returns
+  `{ kind: 'web' } | { kind: 'anchor' } | { kind: 'other' } |
+  { kind: 'local', form, path, line?, endLine?, column? }`.
+  `form` is `absolute`, `home`, `file-url` or `relative`; `path` is the
+  percent-decoded path without its line reference. Table C gives the rules.
+- `splitLineReference(target)`, the line grammar of table L.
+- `linkTargets(markdown)`, the list of `href` values of every `a` element
+  in the hast tree that
+  `unified().use(remarkParse).use(remarkGfm).use(remarkRehype,
+  { allowDangerousHtml: true })` builds. That is react-markdown's own
+  pipeline (Context), minus `remark-breaks`, which changes only line breaks
+  and no URL. So a reference link counts with its definition's normalized
+  URL, while an unused definition, a reference with no definition, a code
+  span and raw HTML count as nothing. `remark-rehype` becomes a direct
+  dependency, pinned to the 11.1.2 the lockfile already resolves, so no
+  package is added to the install.
+- `isDeniedPath(absolutePath, home)`, the denylist of table D.
+
+*Alternatives:* a regex over the raw text was rejected, because it
+disagrees with the renderer on reference links, escapes, code spans and
+autolinks. Code spans matter most, because the spec forbids treating a path
+in inline code as a mention. Raw mdast `link.url` plus every `definition`
+was also rejected: it misses `normalizeUri` (a `<my file.md>` destination
+renders as `my%20file.md`), and it admits unused definitions that render
+nothing.
+
+### D2 — The chat renders local links as chips; Open is a host option
+
+`Markdown.tsx` gets a `urlTransform` that keeps an href when
+`classifyHref` says `local` (so `file:` survives), and applies
+`defaultUrlTransform` to everything else, so `javascript:` stays emptied.
+Its default `a` override renders a `local` href as `<LocalPathChip>`
+(link text, path, line reference, Copy). A web, anchor or other href keeps
+today's anchor.
+
+A new optional prop, `onOpenLocalLink?: (href: string) => void`, adds the
+Open control. `ChatMessages.tsx` passes it only for an `assistant_text`
+entry whose newest merged event was an `assistant_text`, not a delta (the
+merge in `chatTranscript.ts` records which kind it took last), and
+it binds the session id and that event id. A still-streaming entry
+therefore shows Copy only until its text block settles. Peer rows, command
+output and the session preview pass nothing, so they get Copy only, and the
+preview and the chat still render the same elements. When `resolvers` is
+given (the plan workspace reader), its own `a` override wins as today.
+
+`href` here is the string react-markdown hands the `a` component: the hast
+`href` after `urlTransform`. For a local href the transform is the
+identity, so the client sends exactly a member of `linkTargets` (D3, P2).
+
+### D3 — The route serves only a target the cited event links
+
+`GET /api/chat/sessions/:sessionId/linked-file?event=<id>&href=<href>`,
+mounted beside the tool-output route. `ChatSessionManager` gets
+`getLinkedFile(sessionId, eventId, href)`, which:
+
+1. Validates the query: both present, `href` at most 4,096 bytes, no NUL
+   (otherwise 400).
+2. Finds the event exactly as `getToolOutput` does, then requires
+   `type === 'assistant_text'` and `linkTargets(event.text)` containing
+   `href`, byte for byte. Any failure is 404 with the same body, whether
+   the session, the event, its type or the target is wrong. No file is
+   touched before this step passes.
+3. Resolves the path: `classifyHref(href)` must be `local` (else 404).
+   `absolute` and `file-url` use the path as is; `home` joins
+   `os.homedir()`; `relative` joins the session record's project
+   directory. The result is normalized lexically (`path.posix.normalize`).
+4. Calls the bounded reader (D4) and returns 200 with JSON:
+   `{ ok: true, kind: 'markdown' | 'text', path, text, truncated, size,
+   mtimeMs, line?, endLine? }` or `{ ok: false, reason, path }`. Every
+   response carries `Cache-Control: no-store`, and none sets a CORS
+   header.
+
+The reasons are `missing` (ENOENT, ENOTDIR or EACCES on open),
+`protected`, `not-file`, `not-text`, and `unavailable` (the
+`/proc/self/fd` read failed). `path` is the lexical path the client asked
+about, never the kernel path, so a symlink's target is never revealed.
+
+*Alternatives:* scanning the whole transcript ("mentioned anywhere") was
+rejected, because the cost grows with the transcript and an old link would
+stay live forever. Path roots (worktree plus `/tmp`) were rejected, because
+they make all of `/tmp` browsable. Tool-call provenance was rejected,
+because it misses files that Codex writes through shell commands.
+
+### D4 — The bounded reader checks the denylist before and after the open
+
+`src/server/chat/linkedFileReader.ts`,
+`readLinkedFile(absolutePath, options)`:
+
+1. If `isDeniedPath(lexicalPath)`, return `protected` without opening.
+2. Open with `O_RDONLY|O_NONBLOCK|O_NOCTTY`; an open error maps to
+   `missing`.
+3. Read `/proc/self/fd/<fd>`. A failure returns `unavailable` (fail closed,
+   no realpath fallback). A ` (deleted)` suffix returns `missing`. If
+   `isDeniedPath(kernelPath)`, return `protected`.
+4. `fstat` the descriptor; anything other than a regular file returns
+   `not-file`.
+5. Read from the descriptor at most `LIMIT + 1` bytes, where `LIMIT` is
+   1,048,576 (1 MiB). If more than `LIMIT` bytes arrive, the file is
+   `truncated`: keep the first `LIMIT` bytes and drop a trailing incomplete
+   UTF-8 sequence (at most three bytes). Then, if the kept bytes contain a
+   NUL or are not valid UTF-8, return `not-text`. An incomplete sequence at
+   the end of a file that was not truncated is invalid. At most `LIMIT`
+   bytes are ever served.
+6. `kind` is `markdown` for `.md` or `.markdown`, case-insensitive,
+   otherwise `text`. The handle closes on every path.
+
+What steps 3–5 check is the open descriptor, not the path. A path swapped
+after the open cannot change which inode is read. If the swap unlinked the
+opened inode, step 3 sees ` (deleted)` and returns `missing`. A symlink
+swapped in before the open is followed by the open itself, and step 3 then
+sees the denied kernel path.
+
+The seams are test-only, stated as in the plan workspace reader:
+`onLexicalChecked()` runs between steps 1 and 2, `onOpened(fd)` between
+steps 2 and 3, and `readProcLink(fd)` replaces step 3's read.
+
+### D5 — The denylist is fixed data, matched on path segments
+
+`isDeniedPath(p, home)` is true when the normalized absolute `p` equals or
+lies under one of these entries, compared by whole segments (`/home/u/.sshx`
+is not under `/home/u/.ssh`):
+
+- `<home>/.kawai`, except paths under `<home>/.kawai/groups`;
+- `<home>/.ssh`, `<home>/.gnupg`, `<home>/.aws`, `<home>/.kube`,
+  `<home>/.docker`, `<home>/.config/gh`, `<home>/.netrc`, `<home>/.npmrc`,
+  `<home>/.git-credentials`;
+- `<home>/.claude/.credentials.json`, `<home>/.codex/auth.json`;
+- `/proc`, `/sys`, `/dev`.
+
+It is also true when the basename is `.env` or starts with `.env.`.
+`<home>` is `os.homedir()` of the server, the same home the credential
+store uses. The list lives in the shared module as data, so the tests and
+the docs cite one source.
+
+### D6 — The reader sheet
+
+`LinkedFileReader.tsx` is a dialog over the chat: full viewport below
+640 px, otherwise a right-side sheet of up to 48 rem. It shows the path,
+the line reference, Copy, Reload and Close, and Escape closes it. Markdown
+renders through `Markdown` without `onOpenLocalLink`, so links inside a
+document get Copy only. This keeps the gate at one hop: a document's own
+links are not in the cited event. The reader also passes an `img`
+override, a new optional `Markdown` prop that only the reader sets. It
+renders each image as an inert placeholder (`[image: <alt>]` with the
+source as text) and never as an `<img>`, so neither a relative nor a remote
+image is fetched. Chat rows keep today's image rendering. Text renders in
+monospace with line
+numbers; the line or range is marked and scrolled into view. A refusal
+shows its reason in words, from `missing` ("This file no longer exists or
+cannot be read") to `protected` ("This location is protected"), with the
+path.
+
+## Acceptance oracles
+
+### C — href classification (`classifyHref`)
+
+| id | href | result |
+|---|---|---|
+| C1 | `https://a.b/c` | web |
+| C2 | `http://a.b` | web |
+| C3 | `mailto:x@y.z` | web |
+| C4 | `//host/x` | web |
+| C5 | `#top` | anchor |
+| C6 | `/tmp/a/r2.md` | local absolute, path `/tmp/a/r2.md` |
+| C7 | `~/notes/x.md` | local home, path `~/notes/x.md` |
+| C8 | `file:///tmp/run.log` | local file-url, path `/tmp/run.log` |
+| C9 | `file://localhost/tmp/x` | local file-url, path `/tmp/x` |
+| C10 | `file://otherhost/tmp/x` | other |
+| C11 | `docs/a.md` | local relative, path `docs/a.md` |
+| C12 | `./a.md`, `../a.md` | local relative, path as written |
+| C13 | `/tmp/my%20file.md` | local absolute, path `/tmp/my file.md` |
+| C14 | `/tmp/bad%E0.md` (invalid percent-encoding) | other |
+| C15 | (empty string) | other |
+| C16 | `javascript:alert(1)` | other |
+| C17 | `ftp://h/x` | other |
+| C18 | `/tmp/a/r2.md:42` | local absolute, path `/tmp/a/r2.md`, line 42 |
+| C19 | `/tmp/x%00y` (decodes to NUL) | other |
+
+### L — line references (`splitLineReference`, applied after decoding)
+
+| id | target | path | line | endLine | column |
+|---|---|---|---|---|---|
+| L1 | `/r/x.ts:42` | `/r/x.ts` | 42 | – | – |
+| L2 | `/r/x.ts:42:7` | `/r/x.ts` | 42 | – | 7 |
+| L3 | `/r/x.ts:10-20` | `/r/x.ts` | 10 | 20 | – |
+| L4 | `/r/x.ts#L42` | `/r/x.ts` | 42 | – | – |
+| L5 | `/r/x.ts#L10-L20` | `/r/x.ts` | 10 | 20 | – |
+| L6 | `/r/x.ts#L10-20` | `/r/x.ts` | 10 | 20 | – |
+| L7 | `/r/x.ts:0` | `/r/x.ts:0` | – | – | – |
+| L8 | `/r/x.ts:20-10` | `/r/x.ts:20-10` | – | – | – |
+| L9 | `/r/notes:draft.md` | `/r/notes:draft.md` | – | – | – |
+| L10 | `/r/x.ts:42:` | `/r/x.ts:42:` | – | – | – |
+| L11 | `/r/x.ts#section` | `/r/x.ts#section` | – | – | – |
+| L12 | `/r/x.ts:042` | `/r/x.ts` | 42 | – | – |
+| L13 | `/r/x.ts:99999999999` (beyond 2^31-1) | `/r/x.ts:99999999999` | – | – | – |
+
+### R — route decision (`GET …/linked-file`, through the mounted app)
+
+Every row asserts the status, `Cache-Control: no-store`, the JSON shape,
+and whether the reader was called (a spy at the reader seam).
+
+| id | session | event | type | href in `linkTargets(text)` | file state | result | reader called |
+|---|---|---|---|---|---|---|---|
+| R1 | known | in session | assistant_text | yes | readable `.md` | 200 ok markdown | yes |
+| R2 | known | in session | assistant_text | yes | readable `.ts` | 200 ok text | yes |
+| R3 | unknown | * | * | * | * | 404 | no |
+| R4 | known | not in session | * | * | * | 404 | no |
+| R5 | known | another session's id | * | * | * | 404 | no |
+| R6 | known | in session | peer_message | yes (in body) | * | 404 | no |
+| R7 | known | in session | tool_result | path in output | * | 404 | no |
+| R8 | known | in session | assistant_text | no (inline code only) | * | 404 | no |
+| R9 | known | in session | assistant_text | no (different target) | * | 404 | no |
+| R10 | known | in session | assistant_text | yes, but web href | * | 404 | no |
+| R11 | missing `event` or `href`, or `href` over 4,096 bytes, or with NUL | * | * | * | * | 400 | no |
+| R12 | known | in session | assistant_text | yes (a reference link's definition URL) | readable | 200 ok | yes |
+| R13 | known | in session | assistant_text | yes, relative | readable under project dir | 200 ok, path joined to project dir | yes |
+| R14 | known | in session | assistant_text | yes | absent | 200 `{ok:false, reason:'missing'}` | yes |
+| R15 | known (archived) | in session | assistant_text | yes | readable | 200 ok | yes |
+| R16 | known | in session | assistant_text | no (only an unused definition's URL) | * | 404 | no |
+
+R3–R9 and R16 return byte-identical bodies.
+
+### F — bounded reader (`readLinkedFile`)
+
+| id | lexical path | kernel path | node | content | result |
+|---|---|---|---|---|---|
+| F1 | allowed | allowed | regular | UTF-8, 10 KiB | ok, not truncated |
+| F2 | allowed | allowed | regular | UTF-8, 3 MiB | ok, truncated, text ≤ 1 MiB, valid UTF-8 |
+| F3 | allowed | allowed | regular | 1 MiB exactly | ok, not truncated |
+| F4 | allowed | allowed | regular | multibyte char straddling 1 MiB | ok, truncated before that char |
+| F5 | allowed | allowed | regular | contains NUL | not-text |
+| F6 | allowed | allowed | regular | invalid UTF-8 | not-text |
+| F7 | allowed | allowed | directory | – | not-file |
+| F8 | allowed | allowed | FIFO with no writer | – | not-file, returns without blocking |
+| F9 | allowed | – | absent | – | missing |
+| F10 | denied | – | * | * | protected, no open |
+| F11 | allowed (symlink) | denied | regular | * | protected, no bytes read |
+| F12 | allowed | – | * | * (`readProcLink` throws) | unavailable |
+| F13 | allowed | allowed + ` (deleted)` | regular | * | missing |
+| F14 | allowed | allowed | regular, mode 000 | – | missing |
+| F15 | allowed, `.MD` | allowed | regular | UTF-8 | ok, kind markdown |
+| F16 | allowed; at `onLexicalChecked` the path is replaced by a symlink to a denied file | denied | regular | * | protected, no bytes read |
+| F17 | allowed; at `onOpened` a symlink to a denied file is renamed over the path, unlinking the opened inode | allowed + ` (deleted)` | regular | * | missing, no bytes of the denied file read |
+| F18 | allowed | allowed | regular | `LIMIT` bytes of ASCII then a NUL at byte `LIMIT` | ok, truncated, text is the first `LIMIT` bytes |
+| F19 | allowed | allowed | regular | ends with an incomplete UTF-8 sequence, under `LIMIT` | not-text |
+
+### D — denylist (`isDeniedPath`, home `/h`)
+
+| id | path | denied |
+|---|---|---|
+| D1 | `/h/.kawai/credentials.json` | yes |
+| D2 | `/h/.kawai/kawai.db` | yes |
+| D3 | `/h/.kawai/groups/reviewers.md` | no |
+| D4 | `/h/.kawai/groupsx/a.md` | yes |
+| D5 | `/h/.ssh/id_ed25519` | yes |
+| D6 | `/h/.sshx/a` | no |
+| D7 | `/h/repo/.env` | yes |
+| D8 | `/h/repo/.env.local` | yes |
+| D9 | `/h/repo/.envrc` | no |
+| D10 | `/h/repo/env.md` | no |
+| D11 | `/proc/self/environ` | yes |
+| D12 | `/proc` | yes |
+| D13 | `/processes/a` | no |
+| D14 | `/h/.claude/.credentials.json` | yes |
+| D15 | `/h/.claude/projects/x.jsonl` | no |
+| D16 | `/h/.codex/auth.json` | yes |
+| D17 | `/h/.config/gh/hosts.yml` | yes |
+| D18 | `/dev/tty` | yes |
+| D19 | `/h/.git-credentials` | yes |
+| D20 | `/tmp/a/r2.md` | no |
+
+### Properties
+
+- **P1 — gate soundness.** For any message text and any href, the route's
+  reader is called only if `linkTargets(text)` contains `href`. Generator:
+  messages built from a fixed alphabet of fragments (links, reference
+  links and definitions, inline code, fenced code, autolinks, escaped
+  brackets, plain paths) over targets drawn from a pool of 30 hrefs; the
+  queried href is drawn from the same pool. Seam: the reader spy on a test
+  manager. Seed `0x11F11E5`, 400 cases, run through `propertyCases`.
+- **P2 — client and server agree.** For the same generated messages, the
+  multiset of hrefs that react-markdown hands the `a` override (rendered
+  with the chat's plugins and `urlTransform`) and that `classifyHref` calls
+  `local` equals the local subset of `linkTargets(text)`. The generator
+  must include unused definitions, references without definitions,
+  definitions shared by two references, and destinations that need
+  `normalizeUri` (spaces in `<…>`, non-ASCII). This guards D2's claim that
+  the client sends exactly what the server compares. Seam: the real
+  `Markdown` rendered with a recording `a`. Seed `0x11F11E6`, 200 cases.
+- **P3 — no denied byte served.** Under a temporary home, build random
+  symlink chains (length 0–4) from allowed paths to targets in a mix of
+  allowed files and denied files. `readLinkedFile` never returns `ok`
+  for a chain whose final target is denied. Seed `0x11F11E7`, 200 cases.
+
+The generators use a seeded xorshift written in the test; no new
+dependency.
+
+### Production wiring
+
+- **W1.** R1 and R3 run through the app that `bootstrap.ts` builds, not a
+  hand-built Hono, so the route-not-mounted mutant fails them (hazard M1
+  and "A wiring mutant the framework absorbs": the mutant removes the
+  mount, never reorders it).
+- **W2.** A rendered `ChatMessages` test opens a chip in an assistant row
+  and asserts the request URL carries that row's event id. The
+  wrong-id mutant (it passes the entry's first event id) and the
+  Open-on-peer mutant fail it.
+
+## Risks / Trade-offs
+
+- [An agent links a sensitive file outside the denylist, for example a
+  token in a project file] → The denylist covers known credential
+  locations only. Anyone with the chat already has a terminal, so this
+  adds one click, not access. The reader shows the path before you scroll,
+  and the list is data that is easy to extend.
+- [Hard links to a denied inode from an allowed path] → They are not
+  detected, as in the plan workspace reader. Creating one needs write
+  access to the same filesystem, which the agent already has.
+- [A path is reused: a later file at the same `/tmp` path is served for an
+  old link] → Accepted. The file is ephemeral by design, and the reader
+  shows the modification time.
+- [Open on a message still streaming] → Open appears only once the entry's
+  newest merged event is an `assistant_text` (D2).
+- [`linkTargets` costs a Markdown parse per request] → One message, at most
+  a few hundred KiB; there is no cache.
+- [Relative links in old transcripts resolve against today's project
+  directory] → This matches what the agent meant in nearly every case. A
+  wrong guess shows `missing`.
+
+## Migration Plan
+
+Additive. There is no stored data or setting. Rollback reverts the commit:
+chips revert to anchors and the route disappears.
+
+## Implementation contract
+
+### Acceptance
+
+- A1: `classifyHref` and `splitLineReference` implement tables C (C1–C19)
+  and L (L1–L13) exactly, one table-driven test row per oracle id, and
+  `linkTargets` returns exactly the hast `a` hrefs of react-markdown's
+  pipeline (D1), with `remark-rehype` pinned to the locked 11.1.2.
+- A2: `isDeniedPath` implements table D (D1–D20) exactly, and the list is
+  defined once, in `src/shared/localLinks.ts`.
+- A3: In chat assistant, peer and command-output rows and in the session
+  log preview, a local href renders as a path chip with the link text, the
+  path, any line reference and Copy, and never as an anchor whose `href`
+  is the local path. Web, anchor and other hrefs render as before.
+- A4: Open appears only on chips in an `assistant_text` entry whose newest
+  merged event is an `assistant_text`, and it requests the route with that
+  event's id and the href as the `a` override received it.
+- A5: The route implements table R (R1–R16) through the bootstrap app.
+  R3–R9 and R16 return byte-identical 404 bodies without calling the reader, and
+  every response carries `Cache-Control: no-store`.
+- A6: `readLinkedFile` implements table F (F1–F19): the denylist checked
+  on the lexical path before the open and on the descriptor's
+  `/proc/self/fd` path after it, no fallback when that read fails, at most
+  1 MiB plus one byte read and at most 1 MiB served.
+- A7: The reader sheet renders Markdown with Copy-only chips and inert
+  image placeholders that make no request, renders text
+  with line numbers with the linked line or range marked and scrolled into
+  view, shows the refusal reasons in words with the path, fills a viewport
+  under 640 px wide, and closes on Escape and Close.
+- A8: Every scenario of the change's `chat-local-file-links` and
+  `chat-sessions` deltas has a test with its `// @covers:` annotation.
+- A9: `docs/architecture/chat.md` gains a "Chat local file links" bullet
+  stating the classification, the mention gate, the denylist and the
+  reader bounds, and `AGENTS.md` names the route in its chat bullets.
+
+### Invariants
+
+- I1: No byte of a file is read unless the cited `assistant_text` event of
+  the named session links that exact href (P1).
+- I2: No byte of a file whose lexical or kernel path is denied reaches the
+  client (P3, F10, F11, F16).
+- I3: The client never renders a local href as a navigable anchor, and
+  `javascript:` and other unsafe schemes stay emptied (C16, A3).
+- I4: The route never writes, copies or caches a file, and responses are
+  `no-store`.
+
+### Scope
+
+- `src/shared/localLinks.ts`
+- `src/shared/__tests__/localLinks*.test.ts`
+- `src/client/components/Markdown.tsx`
+- `src/client/components/chat/ChatMessages.tsx`
+- `src/client/stores/chatTranscript.ts`
+- `src/client/components/chat/LocalPathChip.tsx`
+- `src/client/components/chat/LinkedFileReader.tsx`
+- `src/client/__tests__/Markdown.test.tsx`
+- `src/client/__tests__/*localLink*.test.tsx`
+- `src/client/__tests__/*linkedFile*.test.tsx`
+- `src/server/chat/linkedFileReader.ts`
+- `src/server/chat/ChatSessionManager.ts`
+- `src/server/routes/chatLinkedFile.ts`
+- `src/server/bootstrap.ts`
+- `src/server/__tests__/*linkedFile*.test.ts`
+- `package.json`
+- `bun.lock`
+- `tests/e2e/chat-local-file-links.spec.ts`
+- `docs/architecture/chat.md`
+- `AGENTS.md`
+
+### Verification
+
+- V1: Table-driven tests for C, L and D, one test per row, titled with the
+  oracle id. Mutants to kill: `file:` dropped from the local forms (C8),
+  the line grammar accepting `:0` (L7), a prefix match instead of a segment
+  match (D4, D6, D13), and the `groups/` exception dropped (D3).
+- V2: Route tests for R1–R16 through the bootstrap app with a reader spy.
+  Mutants: the type check removed (R6, R7), `includes` on the raw text
+  instead of `linkTargets` (R8), the mount removed (W1, R1, R3), and an
+  `event` id lookup across sessions (R5).
+- V3: Reader tests for F1–F19 on real files under a temporary directory,
+  with the `onLexicalChecked`, `onOpened` and `readProcLink` seams for F16,
+  F17 and F12. Mutants: the kernel-path denylist check removed (F11, F16),
+  the ` (deleted)` check removed (F17), a realpath fallback on a `/proc`
+  failure (F12), `O_NONBLOCK` removed (F8 times out at 2 s), a cut not on a
+  character boundary (F4), and a NUL check over the bytes past `LIMIT`
+  (F18).
+- V4: Properties P1, P2 and P3 with their seeds and case counts. Mutants:
+  `linkTargets` reading raw mdast `link.url` plus every `definition` (P2:
+  unused definitions and `normalizeUri`), `linkTargets` skipping
+  references (R12, P2), and the client `urlTransform` re-encoding local
+  hrefs (P2).
+- V5: Component tests for A3, A4 and A7, and W2. Mutants: Open passed to
+  peer rows, the first event id sent instead of the newest, the reader
+  passing `onOpenLocalLink` to nested Markdown, and the reader rendering
+  `<img>` (a request-recording test fails).
+- V6: A Playwright spec on the fixture chat: an assistant message links a
+  temporary `.md` file and a `.ts:3` file. On a 390×844 viewport, Open
+  shows the rendered document full screen; at desktop width the `.ts`
+  file shows with line 3 marked; after the file is deleted, Reload shows
+  "no longer exists". The page URL never changes to the local path.
+
+### Excluded
+
+- X1: An editor (code-server) link or any URL template setting.
+- X2: Persisting, caching or attaching linked files.
+- X3: Chips or Open for paths in inline code or plain text.
+- X4: Open on peer, command-output or preview rows, and following links
+  inside the reader.
+- X5: Image or HTML rendering in the reader, and any change to image
+  rendering in chat rows.
