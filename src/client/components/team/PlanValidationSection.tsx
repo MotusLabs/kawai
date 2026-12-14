@@ -7,17 +7,26 @@
 // the assessment form. Every decision dialog mints one command id when it
 // opens and re-mints only when its payload changes; agents never decide, and
 // nothing here approves. Every control disables while disconnected.
+//
+// Conditions (resolve-carried-conditions): the "Start and acceptance
+// conditions" list sits outside the report block and holds what the shared
+// `carriedConditionsOf` rule carries — the newest alignment assessment's
+// `start` and `acceptance` conditions — each with its control or the newest
+// resolution's rationale, and a hint when Start cannot see a resolution yet.
+// `ready` conditions keep their control in the report's alignment list,
+// where a `start` or `acceptance` condition that is not carried says why.
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import type {
   AlignmentAssessment,
+  AlignmentCondition,
   AlignmentValue,
   AssessmentRow,
   DecisionRecord,
   PlanRevisionValidation,
   PlanValidationStanding,
 } from '@shared/planValidation'
-import { ALIGNMENT_VALUES } from '@shared/planValidation'
+import { ALIGNMENT_VALUES, carriedConditionsOf } from '@shared/planValidation'
 /** Send one owner decision from a dialog slot (D6/D11). */
 function sendDecision(teamPath: string, sendMessage: SendClientMessage, slot: string,
   payload: { planId: string; revision: number; kind: DecisionRecord['kind']; target: string; text: string; scope: string | null }) {
@@ -128,6 +137,32 @@ function DecisionDialog({ teamPath, sendMessage, planId, revision, kind, target,
       <button type="button" className="btn text-chat-meta" onClick={() => { setOpen(false); setSent(false) }}>Cancel</button>
     </div>
   </div>
+}
+
+/** The newest `resolve-condition` decision on a target; the detail's decisions come oldest first, so the last supersedes. */
+function resolutionOf(decisions: readonly DecisionRecord[], target: string): DecisionRecord | null {
+  return decisions.filter(decision => decision.kind === 'resolve-condition' && decision.target === target).at(-1) ?? null
+}
+
+/** One condition's Resolve condition control (D5, D6); its dialog names the gate and the text of what is resolved. */
+function ResolveConditionDialog({ teamPath, sendMessage, planId, revision, assessmentId, index, condition, connected, busy }: {
+  teamPath: string
+  sendMessage: SendClientMessage
+  planId: string
+  revision: number
+  assessmentId: string
+  index: number
+  condition: Pick<AlignmentCondition, 'gate' | 'text'>
+  connected: boolean
+  busy: boolean
+}) {
+  return <DecisionDialog
+    teamPath={teamPath} sendMessage={sendMessage} planId={planId} revision={revision}
+    kind="resolve-condition" target={`${assessmentId}#${index}`} slot={`resolve:${planId}:${revision}:${assessmentId}#${index}`}
+    openLabel="Resolve condition" confirmLabel="Resolve condition" textLabel="How it is resolved"
+    testId={`plan-resolve-${revision}-${assessmentId}-${index}`} connected={connected} busy={busy}>
+    <p className="text-chat-meta">{condition.gate} condition: {condition.text}</p>
+  </DecisionDialog>
 }
 
 /** The owner's Assess alignment form (D5): one assessment, one command id. */
@@ -249,6 +284,11 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
   const alignments = (entry?.assessments ?? []).filter((row): row is Extract<AssessmentRow, { kind: 'alignment' }> => row.kind === 'alignment')
   const findings = (entry?.assessments ?? []).filter((row): row is Extract<AssessmentRow, { kind: 'finding' }> => row.kind === 'finding')
   const decisions = entry?.decisions ?? []
+  // D1: the shared rule alone says which `start` and `acceptance` conditions are carried — no second definition here.
+  const carried = carriedConditionsOf(entry?.assessments ?? [], decisions)
+  const carriedTargets = new Set(carried.map(condition => condition.target))
+  // Table C's `newest` input (D3): the assessment the rule carries from, else the detail's last alignment row — assessments arrive oldest first, the order the rule's sort keeps.
+  const newestAlignmentId = carried[0]?.target.split('#')[0] ?? alignments.at(-1)?.id ?? null
   const answered = new Set(decisions.filter(decision => decision.kind === 'answer').map(decision => decision.target))
   const accepted = new Set(decisions.filter(decision => decision.kind === 'accept-warning').map(decision => decision.target))
   const rows = (Object.keys(VALIDATION_ROW_TITLES) as Array<keyof typeof VALIDATION_ROW_TITLES>)
@@ -270,6 +310,31 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
       <button type="button" className="btn text-chat-meta" data-testid={`plan-validate-${revision}`} disabled={!connected || busy}
         onClick={() => sendValidate(teamPath, sendMessage, planId, revision)}>Validate</button>
     </div>
+
+    {carried.length > 0 && <div className="mt-2" data-testid={`plan-validation-${revision}-carried-conditions`}>
+      <p className="text-chat-meta font-medium text-secondary">Start and acceptance conditions</p>
+      <ul className="text-chat-meta">
+        {carried.map(condition => {
+          const [assessmentId, index] = [condition.target.split('#')[0]!, Number(condition.target.split('#')[1])]
+          const rowId = `plan-validation-${revision}-carried-${assessmentId}-${index}`
+          const resolution = resolutionOf(decisions, condition.target)
+          // Table H: Start reads the newest report, so a resolved `start` condition says whether that report holds it yet.
+          const inReport = readiness?.carriedConditions.some(entry => entry.target === condition.target && entry.resolved) === true
+          const hint = condition.gate !== 'start' || resolution === null ? null
+            : report === null ? 'Validate before Start' : inReport ? null : 'Validate again: Start reads the newest report'
+          return <li key={condition.target} data-testid={rowId}>
+            {condition.gate} condition {index + 1}: {condition.text}
+            {resolution === null
+              ? <ResolveConditionDialog teamPath={teamPath} sendMessage={sendMessage} planId={planId} revision={revision}
+                  assessmentId={assessmentId} index={index} condition={condition} connected={connected} busy={busy} />
+              : <>
+                  {' — '}<span data-testid={`${rowId}-resolved`}>Resolved: {resolution.text}</span>
+                  {hint !== null && <span data-testid={`${rowId}-hint`}> — {hint}</span>}
+                </>}
+          </li>
+        })}
+      </ul>
+    </div>}
 
     {report && <div className="mt-2" data-testid={`plan-validation-${revision}-report`}>
       {rows.map(({ row, title, items }) => <div key={row} className="mt-2" data-testid={`plan-validation-${revision}-row-${row}`}>
@@ -323,14 +388,24 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
               openLabel="Authorize exploration" confirmLabel="Authorize exploration" textLabel="The authorization"
               testId={`plan-explore-${revision}`} connected={connected} busy={busy} needsScope />}
             {row.payload.conditions.length > 0 && <ul className="text-secondary">
-              {row.payload.conditions.map((condition, index) => <li key={index} data-testid={`plan-validation-${revision}-condition-${row.id}-${index}`}>
-                condition {index + 1} ({condition.gate}): {condition.text}
-                {condition.gate === 'ready' && !decisions.some(decision => decision.kind === 'resolve-condition' && decision.target === `${row.id}#${index}`) && <DecisionDialog
-                  teamPath={teamPath} sendMessage={sendMessage} planId={planId} revision={revision}
-                  kind="resolve-condition" target={`${row.id}#${index}`} slot={`resolve:${planId}:${revision}:${row.id}:${index}`}
-                  openLabel="Resolve condition" confirmLabel="Resolve condition" textLabel="How it is resolved"
-                  testId={`plan-resolve-${revision}-${index}`} connected={connected} busy={busy} />}
-              </li>)}
+              {row.payload.conditions.map((condition, index) => {
+                const target = `${row.id}#${index}`
+                const rowId = `plan-validation-${revision}-condition-${row.id}-${index}`
+                const isCarried = carriedTargets.has(target)
+                const resolution = resolutionOf(decisions, target)
+                // Table C: a `ready` condition keeps its control here; a carried one is resolved from the list above.
+                const reason = condition.gate === 'ready' ? ''
+                  : isCarried ? 'listed under Start and acceptance conditions'
+                  : row.id === newestAlignmentId ? `not carried: ${/^[aeiou]/.test(row.payload.assessment) ? 'an' : 'a'} ${row.payload.assessment} assessment carries no conditions`
+                  : 'not carried: a newer alignment assessment replaces this one'
+                return <li key={index} data-testid={rowId}>
+                  condition {index + 1} ({condition.gate}): {condition.text}
+                  {reason !== '' && <> — {reason}</>}
+                  {!isCarried && resolution !== null && <span data-testid={`${rowId}-resolved`}> — Resolved: {resolution.text}</span>}
+                  {condition.gate === 'ready' && resolution === null && <ResolveConditionDialog teamPath={teamPath} sendMessage={sendMessage}
+                    planId={planId} revision={revision} assessmentId={row.id} index={index} condition={condition} connected={connected} busy={busy} />}
+                </li>
+              })}
             </ul>}
           </li>)}
         </ul>
