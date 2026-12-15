@@ -56,7 +56,7 @@ The reader reaches its callers through `PlanStore`: `composePlanServices` sets i
 
 `completeIfLanded` still finishes the execution. It then reads `PlanStore.delivery` (the one derivation) and calls `completeBySystem` unless the reading is `awaiting-promotion`. In that case it writes nothing and logs `plan_execution_plan_left_open` with reason `awaiting-promotion`.
 
-The plan is completed only for `delivered`, because at this point the finished execution is the plan's last one (Start requires no running execution). So the reading is T1, T3, T4, T5 or T8. `completeBySystem`'s own checks already refuse T1 (not open) and T8 (another revision), as today. Skipping only `awaiting-promotion` therefore writes exactly what "complete only when delivered" writes. It also keeps an unwired store (reading `none`) on master's path, so the existing direct completion tests pass unchanged (A5). For a `direct` plan the reading is `delivered` whenever master completes it (T3). For an integration plan it is `delivered` only when nothing landed is unpromoted. That is reachable when an Apply removed the last unlanded change after an earlier promotion.
+The plan is completed only for `delivered`, because at this point the finished execution is the plan's last one (Start requires no running execution). So the reading is T1, T3, T3u, T4, T5 or T8. `completeBySystem`'s own checks already refuse T1 (not open) and T8 (another revision), as today. Skipping only `awaiting-promotion` therefore writes exactly what "complete only when delivered" writes. It also keeps an unwired store (reading `none`) on master's path, so the existing direct completion tests pass unchanged (A5). For a `direct` last execution the reading is `delivered` whenever master completes it (T3, and T3u when older integration work is still unpromoted), so direct completion is unchanged. For an integration plan it is `delivered` only when nothing landed is unpromoted. That is reachable when an Apply removed the last unlanded change after an earlier promotion.
 
 ### D3 — Completion inside the merged finish
 
@@ -67,13 +67,13 @@ The plan is completed only for `delivered`, because at this point the finished e
 - (d) after this promotion, no landed candidate on any of the plan's integration branches is unpromoted;
 - (e) `exec:<E>:complete` is not yet recorded.
 
-(a)–(d) are `planDelivery = delivered` (T3, T5). (e) is `completeBySystemWithin`'s replay check. Every other merged finish commits with no completion.
+(a)–(c) are `planDelivery = delivered` (T3, T3u, T5). (d) is checked on its own: the reading's `unpromoted` list must be empty, which `delivered` alone does not ensure (T3u). (e) is `completeBySystemWithin`'s replay check. Every other merged finish commits with no completion.
 
 `recordPromotionEvent` gains an optional `afterEvent` callback. It runs inside the same `runPlanCommand` transaction, after the `promotion-finished` event is inserted, and is skipped on a replay. For outcome `merged` only, `finishPromotion` passes a callback that:
 
 1. reads `PlanService.delivery(planId)` (the promotion row is already finished, so `promotedThrough` includes it);
-2. when the reading is `delivered`, writes the completion through `completeBySystemWithin(planId, executionId)` with the reading's `executionId`;
-3. otherwise, or when `completeBySystemWithin` returns a replay or a refusal, writes nothing and logs `plan_promotion_plan_left_open` with the delivery or the refusal reason.
+2. when the reading is `delivered` and its `unpromoted` list is empty, writes the completion through `completeBySystemWithin(planId, executionId)` with the reading's `executionId`;
+3. otherwise, or when `completeBySystemWithin` returns a replay or a refusal, writes nothing and logs `plan_promotion_plan_left_open` with the delivery, the `unpromoted` list, or the refusal reason.
 
 `completeBySystemWithin` is a new `PlanService` method. It holds the body of `completeBySystem` and opens no transaction and announces nothing. It uses the same command id `exec:<executionId>:complete` and the same payload `{ command: 'complete-by-system', executionId }`. It works with the existing command store, so `planCommands.ts` and `planStore.ts`'s command methods are unchanged. It runs in this order:
 
@@ -137,14 +137,15 @@ The MODIFIED and REMOVED blocks carry the main spec text of master 171c823c, edi
 |---|---|---|---|---|---|---|---|
 | T1 | closed | * | * | * | * | none | Completed / Cancelled |
 | T2 | open | no | * | * | * | none | Draft |
-| T3 | open | yes | done= | direct | * | delivered | In progress |
+| T3 | open | yes | done= | direct | no | delivered | In progress |
+| T3u | open | yes | done= | direct | yes | delivered | In progress |
 | T4 | open | yes | done= | integration | yes | awaiting-promotion | Awaiting promotion |
 | T5 | open | yes | done= | integration | no | delivered | In progress |
 | T6 | open | yes | none | * | * | none | Ready or In progress by links |
 | T7 | open | yes | running / stopped | * | * | none | Ready or In progress by links |
 | T8 | open | yes | done≠ | * | * | none | Ready or In progress by links |
 
-Unreachable: `open, no approved revision, E ≠ none` is impossible on a never-approved plan. Start needs an approved revision and approval is never undone, so such a row would fall into T2 anyway. `U` for a direct plan is always `no`, since a direct plan has no branches, and the `*` covers it. T3 and T5 show In progress only in the instant before their completion commits. The displayed state is what a read inside that window returns.
+Unreachable: `open, no approved revision, E ≠ none` is impossible on a never-approved plan. Start needs an approved revision and approval is never undone, so such a row would fall into T2 anyway. `U` can be `yes` for a direct last execution (T3u). Start takes the new revision's landing mode (`ExecutionService.ts:235`), and its prior-landing check is Git ancestry (`integrationStart.ts:46-50`). `promotedThrough` counts merged Kawai promotions only (`planIntegration.ts:166-172`). So integration work carried onto the default branch outside Kawai stays unpromoted after a later direct revision completes. T3u keeps direct completion as today, and it never shows Awaiting promotion. T3, T3u and T5 show In progress only in the instant before their completion commits. The displayed state is what a read inside that window returns.
 
 **Completion triggers.** These fix the write each trigger makes when the trigger's writes succeed. The rows' "none" outcomes are the absorbed ones of D3. A thrown error inside a finish rolls back only that finish's command instead (I1), and P3 states that.
 
@@ -162,7 +163,7 @@ Event frame of a finish:
 | C3 | promotion finishes `merged`; (a)–(e) hold | delivered | in the same transaction, after `promotion-finished`: `completed` event `exec:<E>:complete`, lifecycle `completed` |
 | C3a | promotion finishes `merged`, `exec:<E>:complete` already recorded with the same payload (inner replay) | delivered | none; (e) fails: `completeBySystemWithin` returns the replay; one `promotion-finished`, and the plan stays open |
 | C3b | promotion finishes `merged`, `exec:<E>:complete` recorded with a different payload (a test fixture: the real payload is deterministic) | delivered | none; `completeBySystemWithin` returns a `payload` refusal; one `promotion-finished`, and the plan stays open |
-| C4 | promotion of an open plan finishes `merged` | awaiting-promotion or none: (d) fails (T4: other landed work still unpromoted), (b) fails (T8: r2 approved after E (r1) completed, before the outcome is recorded, also when the restart inspection recovers the merge), or (c) fails (T7: the owner stopped E after one of two changes landed and promoted that increment) | none; one `promotion-finished`, and the plan stays open |
+| C4 | promotion of an open plan finishes `merged` | awaiting-promotion, none, or delivered with `unpromoted` not empty: (d) fails (T4: other landed work still unpromoted), (b) fails (T8: r2 approved after E (r1) completed, before the outcome is recorded, also when the restart inspection recovers the merge), or (c) fails (T7: the owner stopped E after one of two changes landed and promoted that increment) or (d) fails on its own (T3u: a direct last execution, reopened, whose promotion leaves older integration work unpromoted) | none; one `promotion-finished`, and the plan stays open |
 | C5 | promotion finishes `failed:*` or `cancelled` | * | none; the completion callback is not invoked. The summary that `runPlanCommand` builds after the body still reads delivery once |
 | C6 | any trigger on a plan that is not open ((a) fails) | * | none; a finish still commits with one `promotion-finished`; the execution-completion trigger adds no event |
 | C7 | a replayed finish (`promo:<id>:finish` already recorded) | * | none; `afterEvent` does not run |
@@ -180,21 +181,25 @@ Event frame of a finish:
 | integration-promotion › Promoting a completed plan | C6, T1 | no: (a) |
 | integration-promotion › Promoting part of a cancelled plan | C6, T1 | no: (a) |
 | integration-promotion › The promotion completes the plan | C3, T5 | yes: (a)–(e) |
-| integration-promotion › A completion write error rolls the finish back | C3 under P3's fault | rolled back, then yes on repeat |
+| integration-promotion › A completion write error rolls the finish back | C3 under P3's one-time fault | rolled back, then yes on the repeat |
+| integration-promotion › A persistent completion write error | C3 under a fault that never clears; Risks | rolled back on every pass |
 | integration-promotion › A failed promotion keeps the plan open | C5, T4 | no: the outcome is not merged |
 | integration-promotion › A newer approved revision keeps the plan open | C4, T8 | no: (b) |
 | integration-promotion › A restart before the merge is recorded | C3, T5; C7 for the repeat | yes: (a)–(e) |
 | integration-promotion › A recovered merge after a newer approval | C4, T8 | no: (b) |
 | integration-promotion › A stopped execution's increment is promoted | C4, T7 | no: (c) |
-| integration-promotion › A reopened plan's promotion merges | C3a, T5 | no: (e) |
+| integration-promotion › A reopened plan's promotion merges | C3a, T5, R3 | no: (e) |
 | integration-promotion › The owner closed the plan during the promotion | C6, T1 | no: (a) |
 | plans › Completing with unfinished changes needs a reason | R4, R5 | — |
 | plans › Completing an unpromoted plan needs a reason | R1, R2 | — |
 | plans › Cancel without a reason refused, Reopen, Close is idempotent by command id | (unchanged) | — |
 | plans › Ready becomes In progress, Draft until approved | T6, T2 | — |
 | plans › Landed but unpromoted | T4 | — |
+| plans › A direct revision after integration work merged outside Kawai | C1, T3u, then T3u after the reopen | yes, on its landing |
 | plans › A new revision leaves Awaiting promotion | T8 | — |
 | plans › the six Plans list scenarios | D4 (list filter) | — |
+
+The reviewer's F9 reproduction is a different row. A legacy completed plan is reopened, a later revision with unfinished changes is approved, and then the old execution's promotion merges. That reading is T8, so the merge is C4 with (b) failing, and Complete then follows R4: it needs a reason.
 
 C3a is the reviewer's case, and it follows from the owner's fixed command id `exec:<executionId>:complete`. An integration plan completed by the old code on its last landing, before any promotion, already holds `exec:<E>:complete`. If the owner reopens it, it shows Awaiting promotion (T4). When its first promotion merges, the reading is `delivered`, the inner command replays, and the plan stays open, showing In progress (T5 by links). The owner then completes it by hand, and no reason is needed because the reading is `delivered` (R3). The same holds for a plan the system completed under this change and the owner reopened.
 
@@ -231,7 +236,7 @@ A second fault mode makes the delivery reader throw once, on its first call insi
 ## Implementation contract
 
 ### Acceptance
-- A1: `planDelivery` returns the delivery and `planDisplayState` the displayed state of every row T1–T8, and every combination of the table's axes matches exactly one row or the stated unreachable claim.
+- A1: `planDelivery` returns the delivery and `planDisplayState` the displayed state of every row T1–T8 with T3u, and every combination of the table's axes matches exactly one row or the stated unreachable claim.
 - A2: Each completion trigger writes exactly what rows C1–C7 (with C2a, C3a and C3b) state: the event kind, actor, command id `exec:<executionId>:complete`, and its order after `promotion-finished` in C3.
 - A3: Complete follows rows R1–R6. R1's refusal names the unpromoted work and writes nothing.
 - A4: An integration plan whose last change lands stays open and shows Awaiting promotion, and a merged promotion that carries its last landed candidate completes it when D3's (a)–(e) hold (the delta scenarios "The plan awaits promotion" and "The promotion completes the plan").
@@ -241,7 +246,7 @@ A second fault mode makes the delivery reader throw once, on its first call insi
 ### Invariants
 - I1: Inside a merged finish, a non-delivered reading, a replay, or a refusal returned by `completeBySystemWithin` writes nothing and logs `plan_promotion_plan_left_open`, and the finish commits. Any error thrown inside the callback propagates and rolls back only the finish's own command (`promo:<id>:finish`). The earlier `record` step stays durable, and the runner repeats the finish. A promotion never finishes as merged without the completion that (a)–(e) require.
 - I2: Each execution has at most one system `completed` event, whichever trigger writes it.
-- I3: An `integration-branch` plan is never completed by the system while `unpromoted` is true.
+- I3: A plan whose last execution ran in `integration-branch` mode is never completed by the system while `unpromoted` is true. A direct last execution completes on landing as today, even with older integration work unpromoted (T3u).
 - I4: Every reader of delivery (summary, `completeIfLanded`, the finish callback, `closePlan`) calls `PlanStore.delivery`, the one `planDeliveryOf`/`planDelivery` derivation that `composePlanServices` sets.
 - I5: No migration, new table, or stored delivery value is added.
 
@@ -266,7 +271,7 @@ A second fault mode makes the delivery reader throw once, on its first call insi
 - `docs/architecture/plan-execution.md`
 
 ### Verification
-- V1: `src/shared/__tests__/planDelivery.test.ts` commits T1–T8 verbatim as a table-driven test plus the completeness enumeration. It kills M1 (T4 returns `delivered` when `unpromoted` ignores branches above `promotedThrough`) and M2 (T8 returns `awaiting-promotion` when the revision check is dropped).
+- V1: `src/shared/__tests__/planDelivery.test.ts` commits T1–T8 with T3u verbatim as a table-driven test plus the completeness enumeration. It kills M1 (T4 returns `delivered` when `unpromoted` ignores branches above `promotedThrough`) and M2 (T8 returns `awaiting-promotion` when the revision check is dropped).
 - V2: `src/server/__tests__/planDeliveryCompletion.test.ts` commits C1–C7, C2a, C3a and C3b as table rows over the real stores. C2a and C4 include the ineligible landing (r2 approved while E runs) and the ineligible recovered merge (r2 approved before the restart inspection records the merge). C5 asserts, through a spy on the wired reader, that the completion callback is not invoked while the summary still reads delivery. It kills M3 (`completeIfLanded` calls `completeBySystem` unconditionally), M4 (the completion runs before the `promotion-finished` insert), and M5 (`afterEvent` also runs for `failed`).
 - V3: The same file runs P1–P3 through `propertyCases` with the stated seeds and counts. P3 kills M6 (the callback catches the injected write error, either bare, which commits the finish with a `completed` lifecycle and no event, or outside a nested savepoint, which commits the finish with the plan open).
 - V4: `src/server/__tests__/planConnections.test.ts` gains R1–R6. It kills M7 (the reason check reads `somethingToPromote` instead of the derivation, so R1's running-promotion case completes without a reason).

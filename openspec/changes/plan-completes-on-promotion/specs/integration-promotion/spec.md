@@ -23,8 +23,12 @@ When a promotion finishes as merged and (a) the plan is open, (b) its last execu
 - **THEN** the plan is completed by the system with an event naming the execution, written after the promotion's finish event
 
 #### Scenario: A completion write error rolls the finish back
-- **WHEN** the plan is open, its last execution ran its current approved revision and completed, that execution's completion is not yet recorded, a promotion that leaves no landed candidate unpromoted finishes as merged, and writing the completion fails
-- **THEN** neither the finish nor the completion is recorded, the promotion stays running at its finish step with its recorded merge unchanged, and Kawai's next pass records the finish and the completion together
+- **WHEN** the plan is open, its last execution ran its current approved revision and completed, that execution's completion is not yet recorded, a promotion that leaves no landed candidate unpromoted finishes as merged, and writing the completion fails once
+- **THEN** neither the finish nor the completion is recorded, the promotion stays running at its finish step with its recorded merge unchanged, and Kawai's next pass, with the fault cleared, records the finish and the completion together
+
+#### Scenario: A persistent completion write error
+- **WHEN** the plan is open, its last execution ran its current approved revision and completed, that execution's completion is not yet recorded, a promotion that leaves no landed candidate unpromoted finishes as merged, and writing the completion fails on every attempt
+- **THEN** each pass rolls the finish back and logs `promotion_step_failed`, the promotion stays running at its finish step, this plan's Promote and Start stay refused, and other plans keep landing
 
 #### Scenario: A failed promotion keeps the plan open
 - **WHEN** a plan awaiting promotion is promoted and the promotion fails as `ci-failed`
@@ -47,7 +51,7 @@ When a promotion finishes as merged and (a) the plan is open, (b) its last execu
 - **THEN** the promotion finishes as merged, and the plan stays open with no completion event, because its last execution did not complete
 
 #### Scenario: A reopened plan's promotion merges
-- **WHEN** the system completed the plan for its last execution, the owner reopened it, and its promotion then finishes as merged
+- **WHEN** the system completed the plan for its last execution, the owner reopened it, the plan is open, that execution ran its current approved revision and completed, and its promotion then finishes as merged leaving no landed candidate unpromoted on any of its integration branches
 - **THEN** the promotion is recorded as merged, and the plan stays open with no new completion event, because that execution's completion is already recorded; the owner may complete it without a reason
 
 #### Scenario: The owner closed the plan during the promotion

@@ -26,7 +26,7 @@ The human SHALL complete, cancel, or reopen a plan. Cancelling SHALL require a r
 - **THEN** the resend returns the recorded close without a second event, and the other outcome is refused naming `outcome`
 
 ### Requirement: Plan state is derived from lifecycle, approval, and links
-While a plan is open, its displayed state SHALL be Draft without an approved revision, Awaiting promotion while its work awaits it, Ready with an approved revision and no linked tasks, and In progress with linked tasks; a closed plan shows Completed or Cancelled. Work awaits promotion when the plan's last execution ran the current approved revision and completed, and a landed candidate is left unpromoted. Only the lifecycle SHALL be stored; the displayed state SHALL be derived when read.
+While a plan is open, its displayed state SHALL be Draft without an approved revision, Awaiting promotion while its work awaits it, Ready with an approved revision and no linked tasks, and In progress with linked tasks; a closed plan shows Completed or Cancelled. Work awaits it when the last execution ran the current approved revision on an integration branch and completed, and a landed candidate is unpromoted. Only the lifecycle SHALL be stored; the displayed state SHALL be derived when read.
 
 #### Scenario: Ready becomes In progress
 - **WHEN** a task is linked to a change of a Ready plan
@@ -39,6 +39,10 @@ While a plan is open, its displayed state SHALL be Draft without an approved rev
 #### Scenario: Landed but unpromoted
 - **WHEN** an `integration-branch` plan's execution of its current approved revision completes and no promotion has carried its last landed candidate
 - **THEN** the plan shows Awaiting promotion, with lifecycle `open`, without any plan write
+
+#### Scenario: A direct revision after integration work merged outside Kawai
+- **WHEN** revision 1 landed on an integration branch, its commit reached the default branch through a merge outside Kawai, and the owner approves and starts direct revision 2, whose last change lands
+- **THEN** the system completes the plan on that landing as for any direct plan, and once the owner reopens it, it shows In progress, not Awaiting promotion
 
 #### Scenario: A new revision leaves Awaiting promotion
 - **WHEN** the owner approves a later revision of a plan that shows Awaiting promotion
