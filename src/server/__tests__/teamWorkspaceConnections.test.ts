@@ -60,7 +60,7 @@ beforeEach(() => {
   pendingRequests = new Map()
   turnEndRows = []
   planFacts = []
-  planRows = { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }
+  planRows = { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [], leadPlanActions: [] }
   messages = []
   connection = { send: message => messages.push(message) }
   // Known team paths (team-workspace-pages D1): this repository (two paths,
@@ -90,7 +90,7 @@ beforeEach(() => {
     recordOf: (sessionId: string) => records.find(record => record.sessionId === sessionId),
     exhaustionEpisodes: () => [],
     planAttentionFacts: (teamId: string) => (teamId === 'team' ? planFacts : []),
-    planSummaryRows: (teamId: string) => (teamId === 'team' ? planRows : { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }),
+    planSummaryRows: (teamId: string) => (teamId === 'team' ? planRows : { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [], leadPlanActions: [] }),
     validationDetail: { invalidate: () => {} },
     outboundAudit: { violationGroups: () => [], windowCounts: () => ({ allowed: 0, unknown: 0, violations: 0 }) },
     teams: {
@@ -246,7 +246,7 @@ test('a plan write re-pushes the workspace with its attention item and summary b
   // An execution-side write (a stopped change) lands without any task or mail
   // change: publishPlans must re-project the workspace with the new item.
   planFacts = [stoppedFact()]
-  planRows = { landings: [], stops: [{ planId: 'plan-1', planTitle: 'Wave D', change: 'api', stoppedAt: recent(30), reason: 'ci-timeout' }], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }
+  planRows = { landings: [], stops: [{ planId: 'plan-1', planTitle: 'Wave D', change: 'api', stoppedAt: recent(30), reason: 'ci-timeout' }], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [], leadPlanActions: [] }
   connections.publishPlans('team', 'plan-1')
   await connections.flushWorkspace()
   const push = last('team-workspace')!
@@ -369,7 +369,7 @@ describe('publishes coalesce and share one read per team', () => {
     summary: {
       since: '2026-10-13T00:00:00Z', completedResults: { items: [] }, capacityWaits: { items: [] },
       approvals: { items: [] }, uncertainDeliveries: { items: [] }, finishedTurnsWithoutResult: { items: [] }, outbound: { items: [] },
-      landings: { items: [] }, stops: { items: [] }, stallAlerts: { items: [] }, decisions: { items: [] }, overrides: { items: [] }, leadRevisions: { items: [] },
+      landings: { items: [] }, stops: { items: [] }, stallAlerts: { items: [] }, decisions: { items: [] }, overrides: { items: [] }, leadRevisions: { items: [] }, leadPlanActions: { items: [] },
     },
   })
   const make = () => {

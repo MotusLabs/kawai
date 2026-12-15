@@ -21,6 +21,7 @@ import type { IntegrationStore } from '../plans/landing/integration/integrationS
 import type { PlanStore } from '../plans/planStore'
 import type { StallAlertStore } from '../plans/supervision/stallAlertStore'
 import type { LeadRevisionReads, LeadRevisionRow } from './leadRevisionRows'
+import { leadPlanActionLabel, type LeadPlanActionReads, type LeadPlanActionRow } from './leadPlanActionRows'
 
 /** One change of the plan's newest execution, with the facts its items read. */
 export interface PlanChangeFact {
@@ -317,6 +318,8 @@ export interface PlanSummaryRows {
   overrides: Array<PlanSummaryRow & { decisionId: string; createdAt: string }>
   /** Task revisions the plan's Lead role published, by created_at (plan-lead-task-publication D5). */
   leadRevisions: LeadRevisionRow[]
+  /** The Lead role's decisions, publications, and Starts under a delegation, by time (plan-lead-delegation D9). */
+  leadPlanActions: LeadPlanActionRow[]
 }
 
 /** What the summary's plan rows read: the durable stores' window queries. */
@@ -327,6 +330,8 @@ export interface PlanSummaryRowReads {
   alerts: Pick<StallAlertStore, 'raisedSince'>
   /** The Lead publications' window query (plan-lead-task-publication D5); none without it. */
   leadRevisions?: Pick<LeadRevisionReads, 'leadRevisionsSince'>
+  /** The Lead plan actions' window query (plan-lead-delegation D9); none without it. */
+  leadPlanActions?: Pick<LeadPlanActionReads, 'leadPlanActionsSince'>
 }
 
 /** The window's plan rows for one team, from durable records only. */
@@ -352,11 +357,12 @@ export function planSummaryRows(reads: PlanSummaryRowReads, teamId: string, sinc
       .filter(decision => decision.kind === 'override')
       .map(decision => ({ ...titled(decision.planId), decisionId: decision.id, createdAt: decision.createdAt })),
     leadRevisions: reads.leadRevisions?.leadRevisionsSince(teamId, since) ?? [],
+    leadPlanActions: reads.leadPlanActions?.leadPlanActionsSince(teamId, since) ?? [],
   }
 }
 
 /** The summary's plan items (plan-supervision D13): plan rows link to their plan, Lead revisions to their task. */
-export function planSummaryItems(rows: PlanSummaryRows): Record<'landings' | 'stops' | 'stallAlerts' | 'decisions' | 'overrides' | 'leadRevisions', SummaryItem[]> {
+export function planSummaryItems(rows: PlanSummaryRows): Record<'landings' | 'stops' | 'stallAlerts' | 'decisions' | 'overrides' | 'leadRevisions' | 'leadPlanActions', SummaryItem[]> {
   const planItem = (id: string, label: string, planId: string, change?: string): SummaryItem =>
     ({ id, label, link: { kind: 'plan', id: planId, planId, ...(change === undefined ? {} : { change }) } })
   return {
@@ -378,5 +384,7 @@ export function planSummaryItems(rows: PlanSummaryRows): Record<'landings' | 'st
       label: `Lead published revision ${row.revision} of "${row.taskTitle}"`,
       link: { kind: 'task', id: row.taskId },
     })),
+    // A Lead plan action names its session and links to its plan (plan-lead-delegation D9).
+    leadPlanActions: rows.leadPlanActions.map(row => planItem(`lead-plan-action:${row.id}`, leadPlanActionLabel(row), row.planId)),
   }
 }

@@ -39,6 +39,7 @@ const BUCKETS: Array<{ key: keyof Omit<MorningSummary, 'since'>; title: string }
   { key: 'decisions', title: 'Lead decisions' },
   { key: 'overrides', title: 'Overridden decisions' },
   { key: 'leadRevisions', title: 'Lead task revisions' },
+  { key: 'leadPlanActions', title: 'Lead plan actions' },
 ]
 
 /** The capacity bucket's bound (team-workspace E13): it lists only what the running server observed. */

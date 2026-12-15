@@ -6,7 +6,8 @@
 // `revoke` (the service call the decision action makes; the action itself is
 // exercised by `delegationOwnerRevoke.test.ts`) brings the condition back:
 // landing's step 1 holds the change at `conditions` over the manager's own
-// store, and supervision names the wait again.
+// store, and supervision names the wait again. The Lead decision also
+// reaches the workspace snapshot's morning summary (`leadPlanActions`, D9).
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -24,6 +25,7 @@ import type { RoundRow } from '../plans/execution/executionRows'
 import { validationHandlers } from '../plans/validation/validationTools'
 import { SessionRegistry } from '../SessionRegistry'
 import type { TeamIdentity } from '../team/teamIdentity'
+import { WorkspaceRead } from '../team/workspaceRead'
 import { freshTestDatabase } from './helpers/testDatabase'
 
 const ACCEPTANCE = 'The smoke run passes on the landed tree'
@@ -135,6 +137,11 @@ test('R8: L resolves the running change\'s acceptance condition, the owner revok
   expect(resolved).toMatchObject({ ok: true, decision: { kind: 'resolve-condition', target } })
   expect(conditionWait()).toBeNull()
   expect(conditionsOf()).toEqual([])
+  // The workspace snapshot's morning summary lists it, naming the session (D9, the production wiring).
+  expect(new WorkspaceRead(manager).snapshot(team).summary.leadPlanActions.items).toEqual([{
+    id: expect.stringMatching(/^lead-plan-action:pvd-/), label: `Lead ${leadId} recorded resolve-condition on ${target} of revision 1 on "Delegated wave"`,
+    link: { kind: 'plan', id: planId, planId },
+  }])
 
   // Move the change off `conditions`, so the hold below is landing's own write.
   const store = executions()
