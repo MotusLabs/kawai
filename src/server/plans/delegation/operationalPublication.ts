@@ -5,8 +5,9 @@
 // - grant, fresh writes only, from immutable inputs: a rationale, a
 //   revision N that records `inherits_from`, and that base revision's
 //   content naming the caller's group as `leadGroup` and delegating
-//   `operationalRevisions`. N inheriting nothing is refused naming each
-//   operational-diff violation against the current approved revision. A
+//   `operationalRevisions`. N inheriting nothing is refused naming the grant
+//   the current approved revision lacks, else each operational-diff
+//   violation against it. A
 //   recorded command id skips the grant and goes straight to replay;
 // - then the human's approval commit (`approvalCommit.ts`): replay first,
 //   compared over the human payload plus the rationale and the agent actor,
@@ -18,6 +19,7 @@
 import type { ChatSessionRecord } from '../../db'
 import { loadTeamGroups } from '../../team/teamGroups'
 import { inheritanceViolations } from '../../../shared/planDelegation'
+import { leadGrantRefusal } from '../decisions/decisionScope'
 import type { PlanService } from '../PlanService'
 import type { PlanStore } from '../planStore'
 import { PlanRefusal, requireCommandId, runPlanCommand, type PlanCommandOutcome } from '../planCommands'
@@ -57,6 +59,10 @@ export async function publishOperational(deps: PublicationDeps, sessionId: strin
     if (!rationale) return refused('invalid', 'A Lead publication needs its rationale; an empty rationale is refused and nothing is written.')
     if (!revision) return refused('not-found', `Revision ${input.revision} does not exist.`)
     if (revision.inheritsFrom === undefined) {
+      // No base grants anything, so the refusal first names the grant the
+      // current approved revision lacks (G2, G3, G5), then the diff.
+      const grant = leadGrantRefusal(deps.store, plan.id, session.groupId ?? null, 'operationalRevisions')
+      if (grant) return refused('forbidden', `${grant} Revision ${input.revision} inherits nothing, so only the human approves it. Nothing was written.`)
       const violations = inheritanceViolations(deps.store.approvedRevision(plan.id), revision.content, revision.pin)
       return refused('forbidden', `Revision ${input.revision} inherits nothing, so it is not operational: ${violations.join(', ')}. Only the human approves it. Nothing was written.`)
     }
