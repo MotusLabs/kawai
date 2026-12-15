@@ -28,15 +28,8 @@ async function created() {
 const save = (planId: string, content: Record<string, unknown>, expected: string) =>
   bench.tools('lead').plan_save_draft({ plan_id: planId, content, expected_draft_hash: expected }) as Promise<SaveOutcome>
 
-const REFUSED: Array<[string, PlanDelegate]> = [
-  ['start alone', { start: true }],
-  ['deliveryDecisions alone', { deliveryDecisions: true }],
-  ['operationalRevisions alone', { operationalRevisions: true }],
-  ['all three', { deliveryDecisions: true, operationalRevisions: true, start: true }],
-]
-
-// @covers: plan-delegation › Plan content may delegate to the Lead role › Delegation without a Lead role refused
-test.each(REFUSED)('S-row: plan_save_draft refuses delegate (%s) without a leadGroup, naming the Lead role, and writes nothing', async (_label, delegate) => {
+/** The S-row oracle: `delegate` without a leadGroup is refused at save, naming the Lead role, and the stored draft is unchanged. */
+async function refusedWithoutLeadGroup(delegate: PlanDelegate) {
   const { planId, stored } = await created()
   const drafts = bench.count('plan_drafts')
   const outcome = await save(planId, bench.content(delegate, { leadGroup: undefined }), stored.contentHash)
@@ -47,7 +40,17 @@ test.each(REFUSED)('S-row: plan_save_draft refuses delegate (%s) without a leadG
   expect(outcome.stored?.contentHash).toBe(stored.contentHash)
   expect(bench.plans.getDraft(planId, 'lead')).toEqual(stored)
   expect(bench.count('plan_drafts')).toBe(drafts)
-})
+}
+
+// @covers: plan-delegation › Plan content may delegate to the Lead role › Delegation without a Lead role refused
+test('S-row: plan_save_draft refuses delegate (start alone) without a leadGroup, naming the Lead role, and writes nothing', () =>
+  refusedWithoutLeadGroup({ start: true }))
+test('S-row: plan_save_draft refuses delegate (deliveryDecisions alone) without a leadGroup, naming the Lead role, and writes nothing', () =>
+  refusedWithoutLeadGroup({ deliveryDecisions: true }))
+test('S-row: plan_save_draft refuses delegate (operationalRevisions alone) without a leadGroup, naming the Lead role, and writes nothing', () =>
+  refusedWithoutLeadGroup({ operationalRevisions: true }))
+test('S-row: plan_save_draft refuses delegate (all three) without a leadGroup, naming the Lead role, and writes nothing', () =>
+  refusedWithoutLeadGroup({ deliveryDecisions: true, operationalRevisions: true, start: true }))
 
 test('S-row boundary: every switch off without a leadGroup normalizes to no delegation and saves', async () => {
   const { planId, stored } = await created()

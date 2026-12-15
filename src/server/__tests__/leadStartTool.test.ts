@@ -214,14 +214,7 @@ describe('plan_start: the Lead Start (S1–S8)', () => {
   // while the Start waits in its pre-reads (after the grant pre-check passed)
   // is refused with no execution, no event, and no recorded command. The
   // unchanged row is the control: the seam is reached and the Start commits.
-  const RACES: Array<[string, (() => void) | null, boolean]> = [
-    ['stays in leads (control)', null, true],
-    ['is removed', () => { bench.records.delete('lead') }, false],
-    ['is moved to senior-devs', () => { bench.records.set('lead', sessionRow('lead', 'senior-devs', world.repo)) }, false],
-    ['is moved to reviewers', () => { bench.records.set('lead', sessionRow('lead', 'reviewers', world.repo)) }, false],
-    ['loses its group', () => { bench.records.set('lead', sessionRow('lead', null, world.repo)) }, false],
-  ]
-  test.each(RACES)('S8a: A delegates start; the caller %s while the Lead Start waits in its pre-reads', async (_label, change, commits) => {
+  async function raceAtPreRead(change: (() => void) | null, commits: boolean) {
     const { planId, revision, hash } = await setup()
     const restore = bench.records.get('lead')!
     let reached = false
@@ -240,5 +233,15 @@ describe('plan_start: the Lead Start (S1–S8)', () => {
     } finally {
       bench.records.set('lead', restore)
     }
-  })
+  }
+  test('S8a: A delegates start; the caller stays in leads (control) while the Lead Start waits in its pre-reads', () =>
+    raceAtPreRead(null, true))
+  test('S8a: A delegates start; the caller is removed while the Lead Start waits in its pre-reads', () =>
+    raceAtPreRead(() => { bench.records.delete('lead') }, false))
+  test('S8a: A delegates start; the caller is moved to senior-devs while the Lead Start waits in its pre-reads', () =>
+    raceAtPreRead(() => { bench.records.set('lead', sessionRow('lead', 'senior-devs', world.repo)) }, false))
+  test('S8a: A delegates start; the caller is moved to reviewers while the Lead Start waits in its pre-reads', () =>
+    raceAtPreRead(() => { bench.records.set('lead', sessionRow('lead', 'reviewers', world.repo)) }, false))
+  test('S8a: A delegates start; the caller loses its group while the Lead Start waits in its pre-reads', () =>
+    raceAtPreRead(() => { bench.records.set('lead', sessionRow('lead', null, world.repo)) }, false))
 })
