@@ -12,7 +12,11 @@ See proposal.md for the motivation. Current state, as read on master at 171c823c
 - The displayed state is derived in `planStore.summary` by `planDisplayState(plan, linkedTaskCount)`, from the lifecycle and links only.
 - The executor wakes teams that have running executions or promotions. A team with neither is not ticked, so nothing after a finished promotion would retry a completion that a separate step missed.
 - `runPlanCommand` (`planCommands.ts`) takes one command id and a body that returns one event. Inside `store.atomically` it first replays or refuses that id (`replayOrRefuse`, module-private), then runs the body. A `PlanRefusal` thrown by the body rolls the transaction back and becomes the outcome. Any other error propagates, except that `PlanCommandRaceError` on the command's own id resolves by a second replay lookup. It announces the plan once, after commit. The store's `eventByCommand`, `insertEvent` and `setLifecycle`, and `payloadDifference`, are public. So a body can look up, compare and write a second command id inside the same transaction. bun:sqlite runs that transaction synchronously on one connection, so no other writer can record the same second id between the lookup and the insert.
-- A `finishPromotion` that throws leaves the promotion `running` at its `finish` step. `PromotionRunner.advanceAll` catches the error (`promotion_step_failed`). The team stays active while a promotion runs, so the next pass repeats the finish. After a restart, the same runner pass reaches it.
+- A `finishPromotion` that throws rolls back only its own command, `promo:<id>:finish`. Earlier commits stay, and the promotion stays `running` at the step it was at:
+  - On the merged path, that step is `finish`. The `record` step committed `mergeSha`, the promotion candidate and the slot release in its own transaction (`promotionRunner.ts:185-194`), and `fast-forwarded` set the step to `finish` (`:195-201`).
+  - A failure and the move limit finish from the current step (`:176-178`, `:182-184`), which stays unchanged.
+  - The owner's Cancel is two commands (`PromotionService.ts:143-158`). `promotion-cancelled` commits `cancelReason` and cancels the effects, then `finishPromotion` runs as a second command.
+  `PromotionRunner.advanceAll` catches the runner's error (`promotion_step_failed`). The team stays active while a promotion runs, so the next pass repeats the finish. For a cancelled promotion, the planner finishes it as cancelled from `cancelReason` (`promotionPlanner.ts:86-92`). After a restart, the same runner pass reaches it.
 - `PlanStore` is constructed in `src/server/team/sessionMailbox.ts` (`new PlanStore(db)`), before `composePlanServices` (`planComposition.ts`) builds the integration store and receives the execution store. A constructor argument cannot carry a reader over those stores. `composePlanServices` already late-binds hooks it builds after `PlanService`, such as `onPlanClosed`.
 - Readers of `PlanSummary.state` on master: `planStore.summary` (it derives the state); `PLAN_STATE_LABELS` (`src/shared/plans.ts`, a `Record` over the union); `TeamPlansView.tsx`, which renders `PLAN_STATE_LABELS[plan.state]` in the list row and the detail header; `planListFilter.ts` (`CLOSED_STATES` is `completed`, `cancelled`); `shell/TeamRail.tsx` (its open count excludes the same two states); `today/TodayView.tsx` ("Plans in flight" lists `state === 'in-progress'` only); `PlanService.list`, behind the `plan_list` tool (it filters by lifecycle or state with a free string, and `planTools.ts`'s description enumerates the states). Strategy impact reads the lifecycle, not the displayed state.
 - Two integration tests assert today's completion on the integration landing: `integrationLandingScenarios.integration.test.ts` › "the plan completes on the last landing and shows as not yet promoted", and `promotionService.integration.test.ts` › "a completed plan is promoted, its lifecycle unchanged, with promotion-started recorded once", which expects the plan completed right after its `twoLandings` fixture. No `@covers` annotation names the removed scenario "The plan completes before promotion".
@@ -56,6 +60,15 @@ The plan is completed only for `delivered`, because at this point the finished e
 
 ### D3 — Completion inside the merged finish
 
+**The eligibility predicate.** A merged finish completes the plan only when all of these hold:
+- (a) the plan is open;
+- (b) its last execution ran the current approved revision;
+- (c) that execution completed, rather than running or stopped;
+- (d) after this promotion, no landed candidate on any of the plan's integration branches is unpromoted;
+- (e) `exec:<E>:complete` is not yet recorded.
+
+(a)–(d) are `planDelivery = delivered` (T3, T5). (e) is `completeBySystemWithin`'s replay check. Every other merged finish commits with no completion.
+
 `recordPromotionEvent` gains an optional `afterEvent` callback. It runs inside the same `runPlanCommand` transaction, after the `promotion-finished` event is inserted, and is skipped on a replay. For outcome `merged` only, `finishPromotion` passes a callback that:
 
 1. reads `PlanService.delivery(planId)` (the promotion row is already finished, so `promotedThrough` includes it);
@@ -70,11 +83,11 @@ The plan is completed only for `delivered`, because at this point the finished e
 
 `completeBySystem` becomes `runPlanCommand(…, () => { const r = completeBySystemWithin(…); if (!r.ok) throw new PlanRefusal(r.reason, r.message); return r.event })`. Its outcomes are unchanged. `runPlanCommand` has already replayed the id, so step 1 finds nothing there.
 
-**Absorbed and propagated failures.** The finish callback has no `try`/`catch`. It absorbs exactly these: a `none` or `awaiting-promotion` reading, and the replay or refusal that `completeBySystemWithin` returns as a value. Each of them writes nothing, so the merged finish commits alone (C3a, C3b, C4, C6, I1). Any error thrown inside the callback propagates: a SQLite error, an error from `setLifecycle` or `insertEvent`, a reader failure, or an unexpected `PlanCommandRaceError`. It goes through `recordPromotionEvent` and `runPlanCommand`, which rolls back the whole finish: the promotion row, its effects and slot writes, `promotion-finished`, and any completion write. That error is not a `PlanRefusal`. `runPlanCommand`'s race branch looks up `promo:<id>:finish` only, finds nothing, and rethrows it. The promotion stays `running` at `finish`, and the runner's next pass repeats the finish (see Context). So a merged finish never commits without the completion that its delivered reading requires (I1, P3).
+**Absorbed and propagated failures.** The finish callback has no `try`/`catch`. It absorbs exactly these: a `none` or `awaiting-promotion` reading, and the replay or refusal that `completeBySystemWithin` returns as a value. Each of them writes nothing, so the merged finish commits alone (C3a, C3b, C4, C6, I1). Any error thrown inside the callback propagates: a SQLite error, an error from `setLifecycle` or `insertEvent`, a reader failure, or an unexpected `PlanCommandRaceError`. It goes through `recordPromotionEvent` and `runPlanCommand`, which roll back only the finish's own command, `promo:<id>:finish`: its promotion-row update, its effect and slot writes, `promotion-finished`, and any completion write. Earlier commits stay, in particular the `record` step's `mergeSha`, promotion candidate and slot release (see Context). Promotion steps are unchanged (Non-Goals). That error is not a `PlanRefusal`. `runPlanCommand`'s race branch looks up `promo:<id>:finish` only, finds nothing, and rethrows it. The promotion stays `running` at `finish`, and the runner's next pass repeats the finish (see Context). So a merged finish never commits without the completion that its delivered reading requires (I1, P3).
 
 Catching a thrown error would commit the finish without its completion. With a bare `catch`, the plan's `setLifecycle('completed')` would commit without its `completed` event, a closed plan with no event. With the catch outside a savepoint (`store.atomically` nested), the plan would stay open and delivered. In both cases nothing retries the completion, because the team is no longer ticked. Both forms are mutant M6.
 
-*Alternative rejected:* absorb an unexpected throw behind a savepoint, so the finish commits alone. This is the author's first intent (task note note-3ee58bc9). It leaves a merged promotion with an open plan that it delivered, and no trigger is left to complete it. The proposal's "no restart can leave a merged promotion with an open plan that it delivered" rules that out, and propagation keeps the finish repeatable instead. The cost is that a persistent fault keeps the promotion `running` at `finish`, logged as `promotion_step_failed` on every pass. That blocks this plan's Start and Promote, but not the team's landing slot (see Risks). That fails closed and is visible. The owner chose this ("roll back and retry", proposal.md).
+*Alternative rejected:* absorb an unexpected throw behind a savepoint, so the finish commits alone. This is the author's first intent (task note note-3ee58bc9). It would let a promotion finish as merged with an open plan that it delivered, and no trigger would be left to complete it. The owner's decision, that a promotion never finishes as merged without the completion it owes, rules that out, and propagation keeps the finish repeatable instead. The cost is that a persistent fault keeps the promotion `running` at `finish`, logged as `promotion_step_failed` on every pass. That blocks this plan's Start and Promote, but not the team's landing slot (see Risks). That fails closed and is visible. The owner chose this ("roll back and retry", proposal.md).
 
 It reuses the existing command id and payload, so the triggers in D2 and D3 for one execution replay rather than duplicate (I2). One case follows: the owner reopens a plan that the system completed under `exec:<E>:complete`. Its later merged promotion then replays that id and leaves the plan open, as the owner left it. `runPlanCommand` already announces the plan after commit, so the completion needs no announce of its own.
 
@@ -133,24 +146,62 @@ The MODIFIED and REMOVED blocks carry the main spec text of master 171c823c, edi
 
 Unreachable: `open, no approved revision, E ≠ none` is impossible on a never-approved plan. Start needs an approved revision and approval is never undone, so such a row would fall into T2 anyway. `U` for a direct plan is always `no`, since a direct plan has no branches, and the `*` covers it. T3 and T5 show In progress only in the instant before their completion commits. The displayed state is what a read inside that window returns.
 
-**Completion triggers.** These fix the write each trigger makes when the trigger's writes succeed. The rows' "none" outcomes are the absorbed ones of D3. A thrown error inside a merged finish rolls the whole finish back instead (I1), and P3 states that.
+**Completion triggers.** These fix the write each trigger makes when the trigger's writes succeed. The rows' "none" outcomes are the absorbed ones of D3. A thrown error inside a finish rolls back only that finish's command instead (I1), and P3 states that.
+
+Event frame of a finish:
+- C3 adds `promotion-finished` (`promo:<id>:finish`) and then `completed` (`exec:<E>:complete`), and sets the lifecycle to `completed`.
+- C3a, C3b, C4, C5, C6 and P3's no-fault cases add exactly one `promotion-finished` and no `completed` event, and leave the lifecycle unchanged.
+- A rolled-back finish adds no event.
 
 | id | trigger | delivery after the trigger's own writes | plan write |
 |---|---|---|---|
 | C1 | execution completes (`completeIfLanded`) | delivered | `completed` event `exec:<E>:complete`, actor system |
 | C2 | execution completes | awaiting-promotion (T4: integration, E's revision still current) | none; plan stays open and shows Awaiting promotion |
 | C2a | execution completes after the owner approved r2 while E (r1) ran | none (T8) | none; `completeBySystem` refuses on the revision; plan stays open and shows In progress, not Awaiting promotion |
-| C3 | promotion finishes `merged`, `exec:<E>:complete` not yet recorded | delivered | in the same transaction, after `promotion-finished`: `completed` event `exec:<E>:complete`, lifecycle `completed` |
-| C3a | promotion finishes `merged`, `exec:<E>:complete` already recorded with the same payload (inner replay) | delivered | none; `completeBySystemWithin` returns the replay; the finish commits and the plan stays open |
-| C3b | promotion finishes `merged`, `exec:<E>:complete` recorded with a different payload (a test fixture: the real payload is deterministic) | delivered | none; `completeBySystemWithin` returns a `payload` refusal; the finish commits and the plan stays open |
-| C4 | promotion finishes `merged` | awaiting-promotion or none (e.g. T8: r2 approved after E (r1) completed, before the merge outcome is recorded, including a merge recovered by the restart inspection) | none; the finish commits |
+| C3 | promotion finishes `merged`; (a)–(e) hold | delivered | in the same transaction, after `promotion-finished`: `completed` event `exec:<E>:complete`, lifecycle `completed` |
+| C3a | promotion finishes `merged`, `exec:<E>:complete` already recorded with the same payload (inner replay) | delivered | none; (e) fails: `completeBySystemWithin` returns the replay; one `promotion-finished`, and the plan stays open |
+| C3b | promotion finishes `merged`, `exec:<E>:complete` recorded with a different payload (a test fixture: the real payload is deterministic) | delivered | none; `completeBySystemWithin` returns a `payload` refusal; one `promotion-finished`, and the plan stays open |
+| C4 | promotion finishes `merged` | awaiting-promotion or none: (d) fails (T4: other landed work still unpromoted), (b) fails (T8: r2 approved after E (r1) completed, before the outcome is recorded, also when the restart inspection recovers the merge), or (c) fails (T7: the owner stopped E after one of two changes landed and promoted that increment) | none; one `promotion-finished`, and the plan stays open |
 | C5 | promotion finishes `failed:*` or `cancelled` | * | none; the completion callback is not invoked. The summary that `runPlanCommand` builds after the body still reads delivery once |
-| C6 | any trigger on a plan that is not open | * | none; the finish still commits |
+| C6 | any trigger on a plan that is not open ((a) fails) | * | none; the finish still commits with one `promotion-finished` |
 | C7 | a replayed finish (`promo:<id>:finish` already recorded) | * | none; `afterEvent` does not run |
+
+**Scenarios to rows.** A negative names the condition that fails.
+
+| capability › scenario | row | completion? |
+|---|---|---|
+| plan-execution › The last landing completes the plan | C1, T3 | yes |
+| plan-execution › A newer approved revision keeps the plan open | C2a, T8 | no: (b) |
+| plan-execution › An integration plan's last landing leaves the plan open | C2, T4 | no: (d) |
+| integration-landing › Landing closes the task | (unchanged landing write) | — |
+| integration-landing › The plan awaits promotion | C2, T4 | no: (d) |
+| integration-landing › A newer approval during the run | C2a, T8 | no: (b) |
+| integration-promotion › Promoting a completed plan | C6, T1 | no: (a) |
+| integration-promotion › Promoting part of a cancelled plan | C6, T1 | no: (a) |
+| integration-promotion › The promotion completes the plan | C3, T5 | yes: (a)–(e) |
+| integration-promotion › A completion write error rolls the finish back | C3 under P3's fault | rolled back, then yes on repeat |
+| integration-promotion › A failed promotion keeps the plan open | C5, T4 | no: the outcome is not merged |
+| integration-promotion › A newer approved revision keeps the plan open | C4, T8 | no: (b) |
+| integration-promotion › A restart before the merge is recorded | C3, T5; C7 for the repeat | yes: (a)–(e) |
+| integration-promotion › A recovered merge after a newer approval | C4, T8 | no: (b) |
+| integration-promotion › A stopped execution's increment is promoted | C4, T7 | no: (c) |
+| integration-promotion › A reopened plan's promotion merges | C3a, T5 | no: (e) |
+| integration-promotion › The owner closed the plan during the promotion | C6, T1 | no: (a) |
+| plans › Completing with unfinished changes needs a reason | R4, R5 | — |
+| plans › Completing an unpromoted plan needs a reason | R1, R2 | — |
+| plans › Cancel without a reason refused, Reopen, Close is idempotent by command id | (unchanged) | — |
+| plans › Ready becomes In progress, Draft until approved | T6, T2 | — |
+| plans › Landed but unpromoted | T4 | — |
+| plans › A new revision leaves Awaiting promotion | T8 | — |
+| plans › the six Plans list scenarios | D4 (list filter) | — |
 
 C3a is the reviewer's case, and it follows from the owner's fixed command id `exec:<executionId>:complete`. An integration plan completed by the old code on its last landing, before any promotion, already holds `exec:<E>:complete`. If the owner reopens it, it shows Awaiting promotion (T4). When its first promotion merges, the reading is `delivered`, the inner command replays, and the plan stays open, showing In progress (T5 by links). The owner then completes it by hand, and no reason is needed because the reading is `delivered` (R3). The same holds for a plan the system completed under this change and the owner reopened.
 
-**A delivery-reader failure.** Every command that `runPlanCommand` runs reads delivery once more after its body, through `summary`. A reader that throws there propagates like any thrown error, so the command rolls back. For a finish of any outcome, the promotion stays `running` at `finish` and the runner repeats it. The owner's Cancel returns the error and changes nothing. The summary never substitutes `none` for a failed read: a substituted reading would show a wrong state and could let a merged finish commit without its completion.
+**A delivery-reader failure.** Every command that `runPlanCommand` runs reads delivery once more after its body, through `summary`. A reader that throws there propagates like any thrown error, so only that command rolls back. Earlier commits stay, and the promotion stays `running` at the step it was at (see Context):
+- merged: at `finish`, with `mergeSha` and the promotion candidate intact. The next pass repeats the finish.
+- `failed:*`: at its current step, unchanged. The next pass decides the failure again and finishes it.
+- the owner's Cancel, a throw in its second command (the finish) only: the Cancel call fails with the error. `promotion-cancelled` and `cancelReason` stay committed, and the step is unchanged. The runner then finishes the promotion as cancelled from `cancelReason`.
+- a throw in the Cancel's first command (`promotion-cancelled`'s own summary): that command rolls back, and nothing is committed. The summary never substitutes `none` for a failed read: a substituted reading would show a wrong state and could let a merged finish commit without its completion.
 
 **Complete reason rule.**
 
@@ -169,7 +220,12 @@ Completeness claim: every combination of `L × A × E × M × U` matches exactly
 
 - **P1 (never completed while unpromoted).** Generator: seeded sequences of up to 12 commands from {land candidate, complete execution, approve a new revision, Start, Promote, finish promotion merged / failed / cancelled, owner Complete with reason, owner Cancel, Reopen, replay last finish}, over a fixture plan in integration mode with 1–3 changes. Seams: the real `PlanService`, `ExecutionStore`, `IntegrationStore` and `finishPromotion` over `freshTestDatabase`, with the `PlanStore` reader set to the real `planDeliveryOf`, and no GitHub. Property: after every command, a system-actor `completed` event exists only when `planDelivery` returned `delivered` in that event's transaction. Seed `0x5eed0c0d`, 200 cases through `propertyCases`.
 - **P2 (at most once).** Same generator. Property: each execution id has at most one `completed` event, and a replayed finish changes no row.
-- **P3 (finish atomicity).** Same generator. On a random merged finish whose reading is `delivered` and whose `exec:<E>:complete` is not yet recorded (C3, a completion write is due), a plain `Error` (not a `PlanRefusal`) is injected into the completion's second write: the test's `PlanStore` throws from `insertEvent` for `exec:<E>:complete`, once, after `setLifecycle('completed')` has run. Property: the finish call throws, and the promotion stays `running` at `finish`. Neither the finish row, the `promotion-finished` event, the `completed` lifecycle, nor a `completed` event is persisted. Repeating that finish without the fault then writes the finish and the completion together, after `promotion-finished`. No fault is injected where no completion write is due: a reading that is not `delivered` (C4), an inner replay (C3a), or a returned refusal (C3b). There the finish commits with no completion, and the plan's lifecycle and events are unchanged. A second fault mode makes the delivery reader throw once inside a `failed:*` or `cancelled` finish. There the finish rolls back, and repeating it commits it (C5). Seed `0x5eed0c0e`, 100 cases.
+- **P3 (finish atomicity).** Same generator. On a random merged finish whose reading is `delivered` and whose `exec:<E>:complete` is not yet recorded (C3, a completion write is due), a plain `Error` (not a `PlanRefusal`) is injected into the completion's second write: the test's `PlanStore` throws from `insertEvent` for `exec:<E>:complete`, once, after `setLifecycle('completed')` has run. Property: the finish call throws, and the promotion stays `running` at `finish`. Neither the finish row, the `promotion-finished` event, the `completed` lifecycle, nor a `completed` event is persisted. Repeating that finish without the fault then writes the finish and the completion together, after `promotion-finished`. No fault is injected where no completion write is due: a reading that is not `delivered` (C4), an inner replay (C3a), or a returned refusal (C3b). There the finish commits with no completion: the lifecycle is unchanged, and the plan gains exactly one `promotion-finished` and no `completed` event.
+
+A second fault mode makes the delivery reader throw once, on its first call inside `promo:<id>:finish`, for a `failed:*` finish or for the owner's Cancel. Assertions:
+- No `promotion-finished` is added, and the promotion's step is unchanged.
+- For a Cancel, `promotion-cancelled` and `cancelReason` stay committed.
+- A runner pass then commits the failed or cancelled finish (C5). Seed `0x5eed0c0e`, 100 cases.
 
 ## Implementation contract
 
@@ -177,12 +233,12 @@ Completeness claim: every combination of `L × A × E × M × U` matches exactly
 - A1: `planDelivery` returns the delivery and `planDisplayState` the displayed state of every row T1–T8, and every combination of the table's axes matches exactly one row or the stated unreachable claim.
 - A2: Each completion trigger writes exactly what rows C1–C7 (with C2a, C3a and C3b) state: the event kind, actor, command id `exec:<executionId>:complete`, and its order after `promotion-finished` in C3.
 - A3: Complete follows rows R1–R6. R1's refusal names the unpromoted work and writes nothing.
-- A4: An integration plan whose last change lands stays open and shows Awaiting promotion, and a merged promotion that carries its last landed candidate completes it (the delta scenarios "The plan awaits promotion" and "The promotion completes the plan").
+- A4: An integration plan whose last change lands stays open and shows Awaiting promotion, and a merged promotion that carries its last landed candidate completes it when D3's (a)–(e) hold (the delta scenarios "The plan awaits promotion" and "The promotion completes the plan").
 - A5: A direct plan completes on its last landing exactly as before. The existing completion tests pass unchanged.
 - A6: The Plans list shows an Awaiting promotion plan by default with the label **Awaiting promotion**, and the Complete dialog requires a reason for it. In the served frontend (`dist/client`), the plan's state reads Awaiting promotion after its last landing and Completed after the merged promotion.
 
 ### Invariants
-- I1: Inside a merged finish, a non-delivered reading, a replay, or a refusal returned by `completeBySystemWithin` writes nothing and logs `plan_promotion_plan_left_open`, and the finish commits. Any error thrown inside the callback propagates and rolls the whole finish back, for the runner to repeat. A finish never commits without the completion its delivered reading requires.
+- I1: Inside a merged finish, a non-delivered reading, a replay, or a refusal returned by `completeBySystemWithin` writes nothing and logs `plan_promotion_plan_left_open`, and the finish commits. Any error thrown inside the callback propagates and rolls back only the finish's own command (`promo:<id>:finish`). The earlier `record` step stays durable, and the runner repeats the finish. A promotion never finishes as merged without the completion that (a)–(e) require.
 - I2: Each execution has at most one system `completed` event, whichever trigger writes it.
 - I3: An `integration-branch` plan is never completed by the system while `unpromoted` is true.
 - I4: Every reader of delivery (summary, `completeIfLanded`, the finish callback, `closePlan`) calls `PlanStore.delivery`, the one `planDeliveryOf`/`planDelivery` derivation that `composePlanServices` sets.
@@ -230,12 +286,12 @@ Completeness claim: every combination of `L × A × E × M × U` matches exactly
 - [`PlanStore` gains a dependency on execution and integration reads] → It is a late-bound reader that `composePlanServices` sets, with a `'none'` default, so the store keeps no import of either store, and the existing tests keep today's states.
 - [The reader is never set in production, so no plan ever shows Awaiting promotion and no merged finish completes a plan] → Task 2.2 verifies the summary through `composePlanServices`, not a bare store, and P1–P3 set the reader to the real `planDeliveryOf`.
 - [Adding a `PlanDisplayState` member breaks exhaustive `Record`s and switches] → The typecheck finds them. On master the only one is `PLAN_STATE_LABELS`. The other readers are listed in D4.
-- [A persistent completion error inside a merged finish] → The error propagates (D3), so the promotion stays `running` at `finish`. `PromotionRunner.advanceAll` retries it on every pass and logs `promotion_step_failed`. The radius, on master 171c823c, is as follows.
+- [A persistent completion error inside a merged finish] → The error propagates (D3), so only the finish's own command rolls back, and the promotion stays `running` at `finish` with its recorded merge intact. `PromotionRunner.advanceAll` retries it on every pass and logs `promotion_step_failed`. The radius, on master 171c823c, is as follows.
   - The team's landing slot is not held, so other plans keep landing. The runner releases the slot at the `record` step, in the same transaction as `mergeSha`, before `fast-forward` and `finish` (`promotionRunner.ts:185-192`).
   - A merged promotion is not a live holder: its liveness check requires `mergeSha === null` (`promotionComposition.ts:50-55`).
   - `finishPromotion`'s `releaseSlotFor` (`promotionFinish.ts:45`) is a no-op on this path.
   - What stays blocked, until the fault is fixed, is this plan's Promote (`no-promotion`, `PromotionService.ts:118`) and this plan's Start (`promotion-idle`, `startPreconditions.ts:164`, which refuses while the plan has a running promotion).
-  This is the owner's decision ("roll back and retry", recorded in proposal.md) and the Lead's (note-eceb4b3e). It is preferred to committing the merge with a delivered plan left open, which no trigger would complete.
+  This is the owner's decision ("roll back and retry", recorded in proposal.md) and the Lead's (note-eceb4b3e). It is preferred to finishing as merged with a delivered plan left open, which no trigger would complete.
 - [`afterEvent` nested inside `runPlanCommand`] → `completeBySystemWithin` opens no transaction and announces nothing. Only the outer command commits and announces. Its refusals are returned as values before any write, so the callback absorbs them without a savepoint.
 
 ## Migration Plan

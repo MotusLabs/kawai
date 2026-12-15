@@ -16,11 +16,15 @@ Promote SHALL NOT require the plan to be open, so the owner can promote a plan t
 ## ADDED Requirements
 
 ### Requirement: A merged promotion completes a delivered plan
-When a promotion of an open plan finishes as merged, Kawai SHALL complete the plan as the system if its last execution ran the current approved revision and completed, and no landed candidate is left unpromoted. Its event SHALL name that execution and commit in one transaction with the finish, after the finish event. A failed or cancelled promotion SHALL leave the plan open. A completion that cannot apply SHALL leave the finish intact; an error in its write SHALL roll the finish back.
+When a promotion finishes as merged, Kawai SHALL complete the plan as the system only if (a) the plan is open, (b) its last execution ran the current approved revision, (c) that execution completed, (d) no landed candidate on any of its integration branches is unpromoted, and (e) that execution's completion is not yet recorded. The event SHALL name the execution, after the finish event, in the finish's transaction. Otherwise, or after a failed or cancelled promotion, the plan SHALL stay open.
 
 #### Scenario: The promotion completes the plan
-- **WHEN** an open plan's execution of its current approved revision has completed, and a promotion carrying its last landed candidate finishes as merged
+- **WHEN** the plan is open, its last execution ran its current approved revision and completed, that execution's completion is not yet recorded, and a promotion that leaves no landed candidate unpromoted on any of its integration branches finishes as merged
 - **THEN** the plan is completed by the system with an event naming the execution, written after the promotion's finish event
+
+#### Scenario: A completion write error rolls the finish back
+- **WHEN** the plan is open, its last execution ran its current approved revision and completed, that execution's completion is not yet recorded, a promotion that leaves no landed candidate unpromoted finishes as merged, and writing the completion fails
+- **THEN** neither the finish nor the completion is recorded, the promotion stays running at its finish step with its recorded merge unchanged, and Kawai's next pass records the finish and the completion together
 
 #### Scenario: A failed promotion keeps the plan open
 - **WHEN** a plan awaiting promotion is promoted and the promotion fails as `ci-failed`
@@ -31,12 +35,20 @@ When a promotion of an open plan finishes as merged, Kawai SHALL complete the pl
 - **THEN** the promotion is recorded as merged and the plan stays open
 
 #### Scenario: A restart before the merge is recorded
-- **WHEN** the server stops after a promotion's merge was requested and before its outcome was recorded, the plan's last execution ran its current approved revision, and the restart's inspection finds the pull request merged with no landed candidate left unpromoted
+- **WHEN** the server stops after a promotion's merge was requested and before its outcome was recorded, the plan is open, its last execution ran its current approved revision and completed, that execution's completion is not yet recorded, and the restart's inspection finds the pull request merged with no landed candidate left unpromoted on any of its integration branches
 - **THEN** the promotion finishes as merged and the plan completes in that same write, once, and a repeated finish writes nothing
 
 #### Scenario: A recovered merge after a newer approval
 - **WHEN** the owner approves a later revision after the promotion started and before its outcome was recorded, and the restart's inspection then finds the pull request merged
 - **THEN** the promotion finishes as merged, and the plan stays open with no completion event
+
+#### Scenario: A stopped execution's increment is promoted
+- **WHEN** the owner stops the current execution after one of its two changes landed, promotes that increment, and the restart's inspection finds the pull request merged
+- **THEN** the promotion finishes as merged, and the plan stays open with no completion event, because its last execution did not complete
+
+#### Scenario: A reopened plan's promotion merges
+- **WHEN** the system completed the plan for its last execution, the owner reopened it, and its promotion then finishes as merged
+- **THEN** the promotion is recorded as merged, and the plan stays open with no new completion event, because that execution's completion is already recorded; the owner may complete it without a reason
 
 #### Scenario: The owner closed the plan during the promotion
 - **WHEN** the owner cancels the plan while its promotion runs, and the promotion then finishes as merged
