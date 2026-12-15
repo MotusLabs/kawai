@@ -20,15 +20,16 @@
 ## 2. Bounded reader
 
 - [ ] 2.1 Add `src/server/chat/linkedFileReader.ts` (`readLinkedFile`, D4
-  steps 1–6) with the test-only `onLexicalChecked`, `onOpened` and
-  `readProcLink` seams.
-  Verify: table F (F1–F19) as table-driven tests on real files under a
-  private temporary directory pass, F8 with a 2 s guard.
+  steps 1–6) with the test-only `onLexicalChecked`, `onOpened`,
+  `readProcLink` and `readAt` seams. Verify: table F (F1–F20) as
+  table-driven tests on real files under a private temporary directory
+  pass, F8 with a 2 s guard, and F20 totals the bytes its recording
+  `readAt` returned.
 - [ ] 2.2 Kill the V3 mutants: the kernel-path denylist check removed (F11,
   F16), the ` (deleted)` check removed (F17), a realpath fallback on a
   `/proc` failure (F12), `O_NONBLOCK` removed (F8 times out), a cut that is
-  not on a character boundary (F4), and a NUL check over bytes past the
-  limit (F18). Add property P3 (seed `0x11F11E7`, 200 cases, through
+  not on a character boundary (F4), a NUL check over bytes past the limit
+  (F18), and a whole-file read cut afterwards (F20). Add property P3 (seed `0x11F11E7`, 200 cases, through
   `propertyCases`). Verify: P3 passes, and the kernel-check mutant fails
   it.
 
@@ -38,8 +39,8 @@
   event lookup shared with `getToolOutput`) and
   `src/server/routes/chatLinkedFile.ts`, mounted in `bootstrap.ts` beside
   the tool-output route. Verify: table R (R1–R16) passes through the
-  bootstrap app with a reader spy, and the R3–R9 and R16 bodies are
-  byte-identical.
+  bootstrap app with a reader spy, and the R3–R11 and R16 responses
+  have byte-identical bodies and identical headers (no 400 status).
 - [ ] 3.2 Kill the V2 mutants: the event-type check removed (R6, R7),
   `includes` on the raw text instead of `linkTargets` (R8), the mount
   removed (W1: R1 and R3), and an event lookup that crosses sessions (R5).
@@ -48,13 +49,17 @@
 
 ## 4. Client chips, Open and reader
 
-- [ ] 4.1 Change `Markdown.tsx`: a `urlTransform` that keeps local hrefs
-  and applies `defaultUrlTransform` to the rest, a default `a` that
-  renders `LocalPathChip` for local hrefs, and the optional
-  `onOpenLocalLink` prop; resolvers keep precedence. Verify: the existing
-  `Markdown.test.tsx` stays green, new A3 tests pass for assistant, peer
-  and command-output rows and the session preview, and `javascript:`
-  stays emptied (C16, I3).
+- [ ] 4.1 Change `Markdown.tsx` (D2): without resolvers, a `urlTransform`
+  that keeps only local `a` `href` values and returns
+  `defaultUrlTransform` for everything else; with resolvers, today's
+  transform and `a` override; a default `a` that renders `LocalPathChip`
+  for local hrefs; and the optional `onOpenLocalLink` prop. Add
+  `localLinkSpans` and `PeerBodyText` for peer bodies. Verify: the
+  existing `Markdown.test.tsx` stays green; tables U (U1–U8) and S
+  (S1–S10) pass as table-driven tests; A3 tests pass for assistant and
+  command-output rows and the session preview. These mutants each fail a
+  named row: the unscoped transform (U4), the local exception with
+  resolvers (U6), and a peer body rendered through `Markdown` (S2, S4).
 - [ ] 4.2 Record in `chatTranscript.ts` whether an entry's newest merged
   event was an `assistant_text`, and pass `onOpenLocalLink` from
   `ChatMessages.tsx` only for such entries, bound to the session and that
@@ -64,11 +69,14 @@
   on a delta-only entry.
 - [ ] 4.3 Add `LinkedFileReader.tsx` (D6): dialog, path, line reference,
   Copy, Reload, Close and Escape; Markdown rendered without
-  `onOpenLocalLink` and with the `img` override that renders inert
-  placeholders; text with line numbers and the marked, scrolled line or
-  range; the refusal reasons in words. Verify (A7, V5): component tests
-  pass, and the mutants that pass `onOpenLocalLink` to nested Markdown, or
-  render `<img>` (a request-recording test sees a fetch), each fail one.
+  `onOpenLocalLink`, with the `img` override that renders inert
+  placeholders, and with the block-tagging plugin and the D6 target rule;
+  text with line numbers and the marked, scrolled line or range; the
+  refusal reasons in words. Verify (A7, V5): component tests pass,
+  including table N (N1–N9) on its synthetic fixtures. These mutants each
+  fail one: `onOpenLocalLink` passed to nested Markdown, `<img>` rendered
+  (a request-recording test sees a fetch), and the no-block rule taking
+  the previous block (N3).
 - [ ] 4.4 Add property P2 (seed `0x11F11E6`, 200 cases, with unused
   definitions, undefined references, shared definitions and destinations
   `normalizeUri` changes): the local hrefs the rendered chat Markdown hands
@@ -96,5 +104,5 @@
   tests/e2e/chat-local-file-links.spec.ts` passes with an empty HOME.
 - [ ] 5.4 Run `bun run check` on the clean committed tree. Verify: it
   records a pass. The result maps every oracle id (C1–C19, L1–L13,
-  D1–D20, R1–R16, F1–F19, P1–P3, W1–W2) to a test title and the mutant it
-  kills.
+  D1–D20, R1–R16, F1–F20, U1–U8, S1–S10, N1–N9, P1–P3, W1–W2) to a test
+  title and the mutant it kills.

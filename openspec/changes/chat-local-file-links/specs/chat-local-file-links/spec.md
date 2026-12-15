@@ -8,12 +8,12 @@ the scoped, read-only reader that opens such a file from an assistant message.
 ## ADDED Requirements
 
 ### Requirement: Local-path links render as path chips
-In chat Markdown and the session log preview, a link whose target is a local
-path SHALL render as a path chip, not as a browser link. A local path is an absolute path, a `~/` path, a
-`file:` URL, or a relative path. The chip SHALL show the link text, the path,
-and any line reference, and SHALL offer a Copy control that copies the path.
-Web links (`http:`, `https:`, `mailto:`, `//host`) and `#` anchors SHALL keep
-their existing rendering. Paths in inline code or plain text SHALL NOT change.
+In chat Markdown, the session log preview, and peer message bodies, a Markdown
+link to a local path (absolute, `~/`, `file:` URL, or relative) SHALL render
+as a path chip showing the link text, the path, any line reference, and a Copy
+control. A peer body SHALL otherwise stay literal text. Images, web links,
+`#` anchors, paths outside link syntax, and the plan workspace reader SHALL
+keep their existing rendering.
 
 #### Scenario: An absolute-path link becomes a chip
 - **WHEN** assistant text contains `[r2.md](/tmp/plan07.OKrXri/r2.md)`
@@ -35,6 +35,18 @@ their existing rendering. Paths in inline code or plain text SHALL NOT change.
 - **WHEN** assistant text contains `[log](file:///tmp/run.log)`
 - **THEN** the message shows a chip with the path `/tmp/run.log`
 
+#### Scenario: Images keep their existing URL handling
+- **WHEN** assistant text contains `![a](file:///tmp/a.png)` and `![b](/tmp/b.png)`
+- **THEN** each image gets the same `src` it got before this change (the `file:` source emptied, the path kept), and neither becomes a chip
+
+#### Scenario: The plan workspace reader keeps its link handling
+- **WHEN** a document shown in the plan workspace reader links `/docs/a.md` and `file:///tmp/x.md`
+- **THEN** the reader's link resolvers receive the same values as before this change, and no path chip appears
+
+#### Scenario: A peer body keeps its literal text around a chip
+- **WHEN** a peer message body is `See **this** [r2](/tmp/a/r2.md) and ![d](/tmp/d.png)` followed by a second line
+- **THEN** the body shows `See **this** ` as literal text, a Copy-only chip for `/tmp/a/r2.md`, then ` and ![d](/tmp/d.png)` and the second line as literal text, with its line breaks kept and no image element
+
 ### Requirement: Line references in local links are recognized
 A local link target SHALL be read as a path followed by an optional line
 reference: `:L`, `:L:C`, `:L-M`, `#LL`, `#LL-LM`, or `#LL-M`, where L, M and C
@@ -55,12 +67,12 @@ line. A suffix that does not match this grammar SHALL stay part of the path.
 - **THEN** the chip shows the path `/repo/notes:draft.md` and no line
 
 ### Requirement: Assistant messages open linked files in a reader
-A path chip in a settled assistant message (its text block has finished
-streaming) SHALL offer an Open control that shows the file in a reader sheet:
-a `.md` or `.markdown` file as rendered Markdown whose images are never
-loaded, any other text file as monospace text with line numbers scrolled to
-the linked line. On a narrow screen the sheet SHALL fill the viewport. Chips
-elsewhere, including streaming messages and the preview, SHALL offer Copy only.
+A chip in a settled assistant message (its text block has finished
+streaming) SHALL offer Open, which shows the file in a reader sheet: a `.md`
+or `.markdown` file rendered with images never loaded and scrolled to the
+block holding the linked line, other text in monospace with line numbers
+scrolled to that line. A line with no rendered content SHALL be stated. The
+sheet SHALL fill a narrow screen. Other chips SHALL offer Copy only.
 
 #### Scenario: A Markdown document opens rendered
 - **WHEN** the user activates Open on an assistant chip whose file is a readable `.md` file
@@ -69,6 +81,18 @@ elsewhere, including streaming messages and the preview, SHALL offer Copy only.
 #### Scenario: A source file opens at the linked line
 - **WHEN** the user activates Open on the chip for `/repo/src/x.ts:42` and the file has 100 lines
 - **THEN** the sheet shows the file in monospace with line numbers, line 42 is visible and marked
+
+#### Scenario: A Markdown document opens at the linked block
+- **WHEN** the user opens `/tmp/a/review.md:4` and lines 3 to 4 of that file form one paragraph
+- **THEN** that paragraph is scrolled into view and marked
+
+#### Scenario: A line between blocks goes to the next block
+- **WHEN** the user opens `/tmp/a/review.md:2`, line 2 is blank, and the next block starts on line 3
+- **THEN** the block starting on line 3 is scrolled into view and marked
+
+#### Scenario: A line past the end is stated
+- **WHEN** the user opens `/tmp/a/review.md:99` and the file has 11 lines
+- **THEN** the document shows from the top, no block is marked, and the reader says line 99 is past the end of the file
 
 #### Scenario: The reader fills a narrow screen
 - **WHEN** the user opens a chip on a viewport 390 pixels wide
@@ -91,8 +115,8 @@ The server SHALL serve a linked file only for a request that names a chat
 session, an assistant message event of that session, and a link target that
 appears, byte for byte, among the link destinations the chat renders for that
 message's Markdown.
-Any other request SHALL get a not-found response that does not reveal whether
-the session, the event, or the file exists. Relative targets SHALL resolve
+Any other request, including one with a missing or malformed parameter, SHALL
+get the same not-found response, before any file is touched. Relative targets SHALL resolve
 against the session's project directory; `~/` against the server's home.
 
 #### Scenario: A target the message links is served
@@ -110,6 +134,10 @@ against the session's project directory; `~/` against the server's home.
 #### Scenario: Another session's event is refused
 - **WHEN** event E belongs to session S and the client requests session T, event E
 - **THEN** the server responds not found
+
+#### Scenario: A request without its parameters is refused alike
+- **WHEN** the client requests session S with no `event` parameter, or with no `href` parameter
+- **THEN** the server responds with the same not-found response as for an unlinked target, and reads no file
 
 #### Scenario: A non-assistant event is refused
 - **WHEN** a peer message event P links `/tmp/a/r2.md` and the client requests event P
@@ -140,10 +168,11 @@ the requested path and to the path the kernel reports for the opened file.
 - **THEN** the reader shows the document
 
 ### Requirement: Only regular UTF-8 text is served, bounded
-The server SHALL serve only a regular file whose content is valid UTF-8
-without NUL bytes. It SHALL read at most 1 MiB plus one byte and serve at most
-1 MiB; a longer file SHALL be served as its first 1 MiB, cut back to a
-character boundary and marked truncated.
+The server SHALL serve only a regular file. It SHALL read at most 1 MiB plus
+one byte from it and serve at most 1 MiB; a longer file SHALL be served as its
+first 1 MiB, cut back to a character boundary and marked truncated. The
+served content SHALL be valid UTF-8 without NUL bytes; bytes beyond it are
+never checked.
 Directories, devices, FIFOs, sockets, and binary files SHALL be refused with a
 reason. Opening SHALL never block on a FIFO or take a terminal.
 
@@ -154,6 +183,10 @@ reason. Opening SHALL never block on a FIFO or take a terminal.
 #### Scenario: A long log is truncated
 - **WHEN** an assistant message links a 3 MiB UTF-8 log and the user opens it
 - **THEN** the reader shows the first 1 MiB and a notice that the file was truncated
+
+#### Scenario: Only the served prefix is checked
+- **WHEN** an assistant message links a 3 MiB file whose first 1 MiB is UTF-8 text and whose later bytes include NUL bytes
+- **THEN** the reader shows the first 1 MiB marked truncated, and the server read no more than 1 MiB plus one byte of the file
 
 #### Scenario: A directory is refused
 - **WHEN** an assistant message links `/tmp/a/` and the user opens it

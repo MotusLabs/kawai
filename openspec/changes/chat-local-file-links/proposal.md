@@ -19,17 +19,24 @@ as at a desk.
 
 - In chat Markdown (and the session log preview, which must render Markdown
   the same way), a link whose target is a local path (`/…`, `~/…`,
-  `file://…`, or a relative path, with an optional line suffix such as
+  `file://…`, or a relative path, with an optional line reference such as
   `:42`, `:42-50`, `:42:7` or `#L42`) no longer renders as a browser link.
   It renders as a path chip that shows the link text, the path and the
-  line, with a Copy control. Web links (`http:`, `https:`, `mailto:`) and
-  in-page anchors are unchanged. Only Markdown links change: paths in
-  inline code or plain text stay as they are.
+  line, with a Copy control. Web links (`http:`, `https:`, `mailto:`),
+  in-page anchors, images and the plan workspace reader are unchanged.
+  Only Markdown links change: paths in inline code or plain text stay as
+  they are.
+- Peer message bodies stay literal text, as today, except that each
+  Markdown link to a local path in the body becomes a Copy-only chip.
+  Nothing else in a peer body is rendered as Markdown, and no image
+  loads.
 - On an assistant message, the chip also has an Open control. It opens a
   reader sheet (full screen on a narrow screen) showing the file: Markdown
-  rendered with its images shown as inert placeholders (never fetched),
-  any other UTF-8 text in monospace scrolled to the linked line. Open
-  appears once the message's text block has finished streaming.
+  rendered with its images shown as inert placeholders (never fetched) and
+  scrolled to the block holding the linked line, any other UTF-8 text in
+  monospace scrolled to the linked line. A line with no rendered content is
+  stated. Open appears once the message's text block has finished
+  streaming.
 - A new read-only, session-scoped route serves the file. It serves a path
   only when that exact link target appears in the cited assistant message
   of that session (the "mentioned" rule). It refuses a fixed denylist of
@@ -60,7 +67,8 @@ as at a desk.
 - Client: `src/client/components/Markdown.tsx` (local-path chips by
   default, with an optional Open handler the chat passes for assistant
   messages; the plan workspace reader keeps its own resolvers), `src/client/components/chat/ChatMessages.tsx`, and
-  a new chip and reader sheet under `src/client/components/chat/`.
+  a new chip, peer body renderer and reader sheet under
+  `src/client/components/chat/`.
 - Shared: a new pure module that classifies hrefs, parses line suffixes,
   lists a message's link targets, and holds the denylist.
 - Dependencies: `package.json` and `bun.lock` (the `remark-rehype` pin).

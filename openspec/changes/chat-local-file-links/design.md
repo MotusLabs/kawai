@@ -9,11 +9,16 @@ See proposal.md for the motivation. What exists today:
   react-markdown's `defaultUrlTransform`, which keeps relative URLs and
   `http(s)`, `mailto`, `irc(s)` and `xmpp`, and empties every other scheme,
   `file:` included. An optional `resolvers` prop exists only for the plan
-  workspace reader (`src/client/utils/planWorkspaceMarkdown.ts`). The chat
-  (`ChatMessages.tsx`: assistant rows, peer rows, command output) and the
-  session log preview (`SessionPreviewContent.tsx`) pass no resolvers. The
-  `chat-sessions` spec requires the chat and the preview to render Markdown
-  the same way.
+  workspace reader (`src/client/utils/planWorkspaceMarkdown.ts`), whose
+  resolvers receive each href after that transform. The chat's assistant
+  rows and command output (`ChatMessages.tsx`) and the session log preview
+  (`SessionPreviewContent.tsx`) render through `Markdown` with no
+  resolvers. Peer rows do not use Markdown at all: the body is literal
+  text in a `whitespace-pre-wrap` paragraph, so its `**`, `![…](…)` and
+  link syntax show as typed. react-markdown applies `urlTransform` to
+  every URL attribute it knows (`href` on `a`, `src` on `img`, and others),
+  passing `(url, key, node)`. The `chat-sessions` spec requires the chat
+  and the preview to render Markdown the same way.
 - The client merges assistant text into one entry per text block
   (`chatTranscript.ts`). A merged `assistant_text` takes the newer event's
   whole `text` and `id`, so a settled entry's text equals the stored text of
@@ -107,22 +112,41 @@ nothing.
 
 ### D2 — The chat renders local links as chips; Open is a host option
 
-`Markdown.tsx` gets a `urlTransform` that keeps an href when
-`classifyHref` says `local` (so `file:` survives), and applies
-`defaultUrlTransform` to everything else, so `javascript:` stays emptied.
-Its default `a` override renders a `local` href as `<LocalPathChip>`
-(link text, path, line reference, Copy). A web, anchor or other href keeps
-today's anchor.
+Without `resolvers`, `Markdown.tsx` passes a `urlTransform` that keeps
+the value only when `key === 'href'`, the element is an `a`, and
+`classifyHref` says `local`, so `file:` survives for links. Every other
+call returns `defaultUrlTransform(url)`: image `src` values and every
+non-local href get exactly today's result, and `javascript:` stays
+emptied (table U). With `resolvers` (the plan workspace reader),
+`Markdown.tsx` keeps `defaultUrlTransform` unchanged and its resolver `a`
+override wins, so the resolvers receive the same values as today and no
+chip renders there. The default `a` override renders a `local` href as
+`<LocalPathChip>` (link text, path, line reference, Copy). A web, anchor
+or other href keeps today's anchor.
+
+Peer bodies stay literal text, as today. `ChatMessages.tsx` renders a
+peer body through `PeerBodyText`, which calls `localLinkSpans(body)` from
+the shared module. That function runs the D1 pipeline and returns, for
+each `a` element whose href `classifyHref` calls `local`, its source
+offsets (`position.start.offset` to `position.end.offset`), the href and
+a label. The label is the concatenated text of the element's text
+descendants, or the path when that is empty. `PeerBodyText` prints the
+body's characters between spans verbatim, in the same `whitespace-pre-wrap`
+paragraph, and replaces each span with a Copy-only chip. So `**`, image
+syntax, web links, code spans and definition lines stay literal; no image
+element is created; and a body with no local link renders exactly as
+before (table S). The task direction, journal and thread blocks of a peer
+row are unchanged.
 
 A new optional prop, `onOpenLocalLink?: (href: string) => void`, adds the
 Open control. `ChatMessages.tsx` passes it only for an `assistant_text`
 entry whose newest merged event was an `assistant_text`, not a delta (the
 merge in `chatTranscript.ts` records which kind it took last), and
 it binds the session id and that event id. A still-streaming entry
-therefore shows Copy only until its text block settles. Peer rows, command
-output and the session preview pass nothing, so they get Copy only, and the
-preview and the chat still render the same elements. When `resolvers` is
-given (the plan workspace reader), its own `a` override wins as today.
+therefore shows Copy only until its text block settles. Command output
+and the session preview pass nothing, so they get Copy only, and the
+preview and the chat render the same elements apart from Open. Peer chips
+are Copy only by construction.
 
 `href` here is the string react-markdown hands the `a` component: the hast
 `href` after `urlTransform`. For a local href the transform is the
@@ -134,13 +158,14 @@ identity, so the client sends exactly a member of `linkTargets` (D3, P2).
 mounted beside the tool-output route. `ChatSessionManager` gets
 `getLinkedFile(sessionId, eventId, href)`, which:
 
-1. Validates the query: both present, `href` at most 4,096 bytes, no NUL
-   (otherwise 400).
+1. Reads the query. A missing or repeated `event` or `href`, an `href`
+   over 4,096 bytes, or one containing NUL cannot satisfy the gate, and
+   gets the gate's 404 below. There is no 400 status.
 2. Finds the event exactly as `getToolOutput` does, then requires
    `type === 'assistant_text'` and `linkTargets(event.text)` containing
-   `href`, byte for byte. Any failure is 404 with the same body, whether
-   the session, the event, its type or the target is wrong. No file is
-   touched before this step passes.
+   `href`, byte for byte. Any failure is 404 with one fixed body and the
+   same headers, whether the query, the session, the event, its type or
+   the target is wrong. No file is touched before this step passes.
 3. Resolves the path: `classifyHref(href)` must be `local` (else 404).
    `absolute` and `file-url` use the path as is; `home` joins
    `os.homedir()`; `relative` joins the session record's project
@@ -175,13 +200,15 @@ because it misses files that Codex writes through shell commands.
    `isDeniedPath(kernelPath)`, return `protected`.
 4. `fstat` the descriptor; anything other than a regular file returns
    `not-file`.
-5. Read from the descriptor at most `LIMIT + 1` bytes, where `LIMIT` is
-   1,048,576 (1 MiB). If more than `LIMIT` bytes arrive, the file is
-   `truncated`: keep the first `LIMIT` bytes and drop a trailing incomplete
-   UTF-8 sequence (at most three bytes). Then, if the kept bytes contain a
-   NUL or are not valid UTF-8, return `not-text`. An incomplete sequence at
-   the end of a file that was not truncated is invalid. At most `LIMIT`
-   bytes are ever served.
+5. Read from the descriptor, in a loop of positioned reads into one
+   buffer of `LIMIT + 1` bytes, until that buffer is full or a read
+   returns 0. `LIMIT` is 1,048,576 (1 MiB). The total bytes acquired from
+   the descriptor never exceed `LIMIT + 1`. If `LIMIT + 1` bytes arrived,
+   the file is `truncated`: keep the first `LIMIT` bytes and drop a
+   trailing incomplete UTF-8 sequence (at most three bytes). The kept
+   bytes are the served prefix. If it contains a NUL or is not valid UTF-8,
+   return `not-text`; bytes beyond it are never examined. An incomplete
+   sequence at the end of a file that was not truncated is invalid.
 6. `kind` is `markdown` for `.md` or `.markdown`, case-insensitive,
    otherwise `text`. The handle closes on every path.
 
@@ -193,7 +220,10 @@ sees the denied kernel path.
 
 The seams are test-only, stated as in the plan workspace reader:
 `onLexicalChecked()` runs between steps 1 and 2, `onOpened(fd)` between
-steps 2 and 3, and `readProcLink(fd)` replaces step 3's read.
+steps 2 and 3, `readProcLink(fd)` replaces step 3's read, and
+`readAt(fd, buffer, offset, length, position)` performs every descriptor
+read of step 5 (production: `fs.promises` `FileHandle.read`), so a test
+can total the bytes acquired (F20).
 
 ### D5 — The denylist is fixed data, matched on path segments
 
@@ -225,8 +255,27 @@ override, a new optional `Markdown` prop that only the reader sets. It
 renders each image as an inert placeholder (`[image: <alt>]` with the
 source as text) and never as an `<img>`, so neither a relative nor a remote
 image is fetched. Chat rows keep today's image rendering. Text renders in
-monospace with line
-numbers; the line or range is marked and scrolled into view. A refusal
+monospace with line numbers; the line or range is marked and scrolled into
+view.
+
+For a Markdown document with a line reference, the reader passes one more
+reader-only `Markdown` prop: a small inline rehype plugin (no package)
+that sets `data-source-start` and `data-source-end` (the node's
+`position` lines) on each element that is a direct child of the hast
+root. Those are the top-level blocks: headings, paragraphs, lists,
+fenced code, tables, block quotes and rules. Block HTML is a `raw` node,
+not an element, so it is never a target. After the render the reader
+picks the target block for the first referenced line L (table N):
+
+- the block whose range contains L;
+- else, the first block that starts after L;
+- else, no block: the document shows from the top, with the notice
+  "Line L has no rendered content", or "Line L is past the end of the file"
+  when L exceeds the file's line count.
+
+The target block is scrolled into view, and every block overlapping
+`[L, endLine ?? L]` is marked. A text file whose L exceeds its line
+count shows from the top with the past-the-end notice. A refusal
 shows its reason in words, from `missing` ("This file no longer exists or
 cannot be read") to `protected` ("This location is protected"), with the
 path.
@@ -292,14 +341,14 @@ and whether the reader was called (a spy at the reader seam).
 | R8 | known | in session | assistant_text | no (inline code only) | * | 404 | no |
 | R9 | known | in session | assistant_text | no (different target) | * | 404 | no |
 | R10 | known | in session | assistant_text | yes, but web href | * | 404 | no |
-| R11 | missing `event` or `href`, or `href` over 4,096 bytes, or with NUL | * | * | * | * | 400 | no |
+| R11 | missing or repeated `event` or `href`, or `href` over 4,096 bytes, or with NUL | * | * | * | * | 404 | no |
 | R12 | known | in session | assistant_text | yes (a reference link's definition URL) | readable | 200 ok | yes |
 | R13 | known | in session | assistant_text | yes, relative | readable under project dir | 200 ok, path joined to project dir | yes |
 | R14 | known | in session | assistant_text | yes | absent | 200 `{ok:false, reason:'missing'}` | yes |
 | R15 | known (archived) | in session | assistant_text | yes | readable | 200 ok | yes |
 | R16 | known | in session | assistant_text | no (only an unused definition's URL) | * | 404 | no |
 
-R3–R9 and R16 return byte-identical bodies.
+R3–R11 and R16 return byte-identical bodies and identical headers.
 
 ### F — bounded reader (`readLinkedFile`)
 
@@ -324,6 +373,7 @@ R3–R9 and R16 return byte-identical bodies.
 | F17 | allowed; at `onOpened` a symlink to a denied file is renamed over the path, unlinking the opened inode | allowed + ` (deleted)` | regular | * | missing, no bytes of the denied file read |
 | F18 | allowed | allowed | regular | `LIMIT` bytes of ASCII then a NUL at byte `LIMIT` | ok, truncated, text is the first `LIMIT` bytes |
 | F19 | allowed | allowed | regular | ends with an incomplete UTF-8 sequence, under `LIMIT` | not-text |
+| F20 | allowed | allowed | regular | UTF-8, 3 MiB, every read through a recording `readAt` | ok, truncated; at least one `readAt` call, and the bytes all calls returned total at most `LIMIT + 1` |
 
 ### D — denylist (`isDeniedPath`, home `/h`)
 
@@ -349,6 +399,62 @@ R3–R9 and R16 return byte-identical bodies.
 | D18 | `/dev/tty` | yes |
 | D19 | `/h/.git-credentials` | yes |
 | D20 | `/tmp/a/r2.md` | no |
+
+### U — URL transform scope (`Markdown`, rendered)
+
+| id | element, attribute | value | `resolvers` | value the element or resolver receives |
+|---|---|---|---|---|
+| U1 | `a`, `href` | `/tmp/a.md` | none | `/tmp/a.md` (chip) |
+| U2 | `a`, `href` | `file:///tmp/a.log` | none | `file:///tmp/a.log` (chip) |
+| U3 | `a`, `href` | `javascript:alert(1)` | none | (empty string, as base) |
+| U4 | `img`, `src` | `file:///tmp/a.png` | none | (empty string, as base) |
+| U5 | `img`, `src` | `/tmp/b.png` | none | `/tmp/b.png` (as base) |
+| U6 | `a`, `href` | `file:///tmp/x.md` | given | (empty string, as base), passed to `resolveLink` |
+| U7 | `a`, `href` | `/docs/a.md` | given | `/docs/a.md` (as base), passed to `resolveLink`; no chip |
+| U8 | `img`, `src` | `./i.png` | given | `./i.png` (as base), passed to `resolveImage` |
+
+"As base" means the value the unmodified `Markdown.tsx` at 8e297c2a
+produces for the same input; the test computes it from
+`defaultUrlTransform`, which is react-markdown's public export.
+
+### S — peer body segments (`localLinkSpans` and `PeerBodyText`)
+
+| id | peer body | rendered |
+|---|---|---|
+| S1 | `see [r2](/tmp/a/r2.md) now` | text `see `, Copy chip `r2` `/tmp/a/r2.md`, text ` now` |
+| S2 | `![d](/tmp/d.png)` | the literal text, no chip, no `img` element |
+| S3 | `` `[x](/tmp/x.md)` `` | the literal text, no chip |
+| S4 | `[w](https://e.com/a)` | the literal text, no chip, no anchor |
+| S5 | `**b** [x](/tmp/x.md)` | text `**b** `, chip `x` `/tmp/x.md` |
+| S6 | `[x][1]` + blank line + `[1]: /tmp/x.md` | chip `x` `/tmp/x.md` for `[x][1]`; the blank line and the definition line stay literal |
+| S7 | `<file:///tmp/a.log>` | chip labelled `/tmp/a.log` |
+| S8 | `a
+[x](/tmp/x.md)
+
+b` | text `a
+`, chip, text `
+
+b`, line breaks shown |
+| S9 | `plain text, no links` | identical DOM to the base render |
+| S10 | `[x](/tmp/x.md) and [x](/tmp/x.md)` | two chips at their own offsets |
+
+### N — Markdown line navigation (reader)
+
+The fixture document has 11 lines: `# Title`, a blank line, a paragraph on
+lines 3–4, a blank line, a fenced block on lines 6–8, a blank line, and a
+list on lines 10–11. It ends without a trailing newline.
+
+| id | reference | target block | marked blocks | notice |
+|---|---|---|---|---|
+| N1 | `:1` | heading | heading | none |
+| N2 | `:4` | paragraph | paragraph | none |
+| N3 | `:2` (blank) | paragraph (next block) | paragraph | none |
+| N4 | `:7` | fenced block | fenced block | none |
+| N5 | `:11` | list | list | none |
+| N6 | `:99` | none (top shown) | none | past the end |
+| N7 | `:3-7` | paragraph | paragraph, fenced block | none |
+| N8 | a second fixture whose lines 1–3 are a paragraph and lines 5–6 block HTML, ending there; `:5` | none (top shown) | none | no rendered content |
+| N9 | text file of 10 lines, `:12` | – (top shown) | – | past the end |
 
 ### Properties
 
@@ -423,25 +529,29 @@ chips revert to anchors and the route disappears.
   pipeline (D1), with `remark-rehype` pinned to the locked 11.1.2.
 - A2: `isDeniedPath` implements table D (D1–D20) exactly, and the list is
   defined once, in `src/shared/localLinks.ts`.
-- A3: In chat assistant, peer and command-output rows and in the session
-  log preview, a local href renders as a path chip with the link text, the
-  path, any line reference and Copy, and never as an anchor whose `href`
-  is the local path. Web, anchor and other hrefs render as before.
+- A3: In chat assistant and command-output rows and in the session log
+  preview, a local href renders as a path chip with the link text, path,
+  line reference and Copy, never as an anchor to the local path, and the
+  URL transform implements table U (U1–U8). Peer bodies implement table S
+  (S1–S10): literal text with Copy-only chips and no image element.
 - A4: Open appears only on chips in an `assistant_text` entry whose newest
   merged event is an `assistant_text`, and it requests the route with that
   event's id and the href as the `a` override received it.
 - A5: The route implements table R (R1–R16) through the bootstrap app.
-  R3–R9 and R16 return byte-identical 404 bodies without calling the reader, and
+  R3–R11 and R16 return byte-identical 404 bodies and headers without
+  calling the reader, and
   every response carries `Cache-Control: no-store`.
-- A6: `readLinkedFile` implements table F (F1–F19): the denylist checked
+- A6: `readLinkedFile` implements table F (F1–F20): the denylist checked
   on the lexical path before the open and on the descriptor's
   `/proc/self/fd` path after it, no fallback when that read fails, at most
-  1 MiB plus one byte read and at most 1 MiB served.
+  1 MiB plus one byte acquired from the descriptor, at most 1 MiB served,
+  and UTF-8 and NUL checks over the served prefix only.
 - A7: The reader sheet renders Markdown with Copy-only chips and inert
-  image placeholders that make no request, renders text
-  with line numbers with the linked line or range marked and scrolled into
-  view, shows the refusal reasons in words with the path, fills a viewport
-  under 640 px wide, and closes on Escape and Close.
+  image placeholders that make no request, navigates a Markdown line
+  reference by table N (N1–N9), renders text with line numbers and the
+  linked line or range marked and scrolled into view, shows the refusal
+  reasons in words with the path, fills a viewport under 640 px wide, and
+  closes on Escape and Close.
 - A8: Every scenario of the change's `chat-local-file-links` and
   `chat-sessions` deltas has a test with its `// @covers:` annotation.
 - A9: `docs/architecture/chat.md` gains a "Chat local file links" bullet
@@ -468,6 +578,7 @@ chips revert to anchors and the route disappears.
 - `src/client/stores/chatTranscript.ts`
 - `src/client/components/chat/LocalPathChip.tsx`
 - `src/client/components/chat/LinkedFileReader.tsx`
+- `src/client/components/chat/PeerBodyText.tsx`
 - `src/client/__tests__/Markdown.test.tsx`
 - `src/client/__tests__/*localLink*.test.tsx`
 - `src/client/__tests__/*linkedFile*.test.tsx`
@@ -497,17 +608,20 @@ chips revert to anchors and the route disappears.
   F17 and F12. Mutants: the kernel-path denylist check removed (F11, F16),
   the ` (deleted)` check removed (F17), a realpath fallback on a `/proc`
   failure (F12), `O_NONBLOCK` removed (F8 times out at 2 s), a cut not on a
-  character boundary (F4), and a NUL check over the bytes past `LIMIT`
-  (F18).
+  character boundary (F4), a NUL check over the bytes past `LIMIT`
+  (F18), and a whole-file read cut afterwards (F20).
 - V4: Properties P1, P2 and P3 with their seeds and case counts. Mutants:
   `linkTargets` reading raw mdast `link.url` plus every `definition` (P2:
   unused definitions and `normalizeUri`), `linkTargets` skipping
   references (R12, P2), and the client `urlTransform` re-encoding local
   hrefs (P2).
-- V5: Component tests for A3, A4 and A7, and W2. Mutants: Open passed to
-  peer rows, the first event id sent instead of the newest, the reader
-  passing `onOpenLocalLink` to nested Markdown, and the reader rendering
-  `<img>` (a request-recording test fails).
+- V5: Component tests for tables U, S and N and for A4 and W2. Mutants:
+  the unscoped transform keeping local `src` (U4), the local exception
+  applied with resolvers (U6), the peer body rendered through `Markdown`
+  (S2, S4), Open on peer rows, the first event id sent instead of the
+  newest, `onOpenLocalLink` passed to nested Markdown, the reader
+  rendering `<img>` (a request-recording test fails), and the no-block
+  rule taking the previous block (N3).
 - V6: A Playwright spec on the fixture chat: an assistant message links a
   temporary `.md` file and a `.ts:3` file. On a 390×844 viewport, Open
   shows the rendered document full screen; at desktop width the `.ts`
