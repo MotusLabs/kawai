@@ -82,7 +82,7 @@ function model(view: readonly DecisionRecord[], target: string): boolean {
 
 describe('Q2 owner precedence (D3)', () => {
   const CASES = 200
-  test(`Q2: ${CASES} seeded chains agree with the fold model in readiness and the carried conditions (seed 0xde1e2)`, () => {
+  test('Q2: 200 seeded chains agree with the fold model in readiness and the carried conditions (seed 0xde1e2)', () => {
     const rand = mulberry32(0xde1e2)
     for (let i = 0; i < propertyCases(CASES); i += 1) {
       const length = 1 + Math.floor(rand() * 3)

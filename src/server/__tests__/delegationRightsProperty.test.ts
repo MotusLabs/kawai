@@ -140,7 +140,7 @@ async function mismatches(decider: Decider): Promise<Tuple[]> {
   return wrong
 }
 
-test(`Q3: ${CASES} seeded tuples through plan_validation_decide record a row exactly when the L-table predicate holds (seed 0xde1e3)`, async () => {
+test('Q3: 128 seeded tuples through plan_validation_decide record a row exactly when the L-table predicate holds (seed 0xde1e3)', async () => {
   const rand = mulberry32(SEED)
   const tuples = Array.from({ length: propertyCases(CASES) }, (_, index) => generate(rand, index))
   // The cases reach both outcomes and refuse along every axis.

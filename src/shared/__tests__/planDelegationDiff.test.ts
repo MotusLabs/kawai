@@ -48,7 +48,7 @@ describe('delegate in plan content (D1)', () => {
 
 // Rows O1–O20, verbatim: edit → result.
 const O: Array<[string, string, Edit, string[]]> = [
-  ['O1', 'role profiles changed to `[]`', c => { c.roles[0]!.profiles = [] }, []],
+  ['O1', 'role profiles changed to []', c => { c.roles[0]!.profiles = [] }, []],
   ['O2', 'role group added', c => { c.roles.push({ group: 'qa', profiles: [] }) }, []],
   ['O3', 'change group changed', c => { c.changes[0]!.group = 'senior-devs' }, []],
   ['O4', 'change reviewGroup set', c => { c.changes[0]!.reviewGroup = 'reviewers' }, []],
@@ -74,11 +74,34 @@ const O: Array<[string, string, Edit, string[]]> = [
 ]
 
 describe('operationalDiff rows O1–O20 (D5)', () => {
-  for (const [id, label, fn, expected] of O) {
-    test(`${id}: ${label}`, () => {
-      expect(operationalDiff(base(), edit(fn))).toEqual(expected)
-    })
+  // One literal title per row, so a coverage citation can name it.
+  const row = (id: string) => {
+    const [, , fn, expected] = O.find(entry => entry[0] === id)!
+    expect(operationalDiff(base(), edit(fn))).toEqual(expected)
   }
+  test('the table holds O1–O20, each with its literal test below', () => {
+    expect(O.map(entry => entry[0])).toEqual(Array.from({ length: 20 }, (_, index) => `O${index + 1}`))
+  })
+  test('O1: role profiles changed to []', () => row('O1'))
+  test('O2: role group added', () => row('O2'))
+  test('O3: change group changed', () => row('O3'))
+  test('O4: change reviewGroup set', () => row('O4'))
+  test('O5: plan reviewGroup changed', () => row('O5'))
+  test('O6: guidance changed', () => row('O6'))
+  test('O7: dependsOn edge added', () => row('O7'))
+  test('O8: plan check added; change check added', () => row('O8'))
+  test('O9: dependsOn edge removed', () => row('O9'))
+  test('O10: plan check removed', () => row('O10'))
+  test('O11: check command edited', () => row('O11'))
+  test('O12: goal edited', () => row('O12'))
+  test('O13: change added', () => row('O13'))
+  test('O14: changes reordered', () => row('O14'))
+  test('O15: change acceptance edited', () => row('O15'))
+  test('O16: fixes edited', () => row('O16'))
+  test('O17: landing changed', () => row('O17'))
+  test('O18: leadGroup changed', () => row('O18'))
+  test('O19: delegate changed', () => row('O19'))
+  test('O20: goal, landing, and a removed check', () => row('O20'))
 })
 
 describe('inheritance (D4)', () => {
@@ -151,7 +174,7 @@ function generated(rand: () => number): PlanContent {
 
 describe('Q1 diff soundness (D5)', () => {
   const CASES = 200
-  test(`Q1: ${CASES} seeded edit sequences match the recorded kinds (seed 0xde1e)`, () => {
+  test('Q1: 200 seeded edit sequences match the recorded kinds (seed 0xde1e)', () => {
     const rand = mulberry32(0xde1e)
     for (let i = 0; i < propertyCases(CASES); i += 1) {
       const original = generated(rand)

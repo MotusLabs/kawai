@@ -189,10 +189,7 @@ describe('plan_publish_operational (P1–P12)', () => {
   // AU: the caller's group is re-read in the approval transaction, after
   // replay; a session removed or moved out of the Lead group while the
   // publication waits in its pre-reads is refused with nothing written.
-  test.each([
-    ['removed', () => { bench.records.delete('lead') }],
-    ['moved to senior-devs', () => { bench.records.set('lead', sessionRow('lead', 'senior-devs', world.repo)) }],
-  ] as const)('P11a: the caller is %s while the publication waits in its pre-reads; refused, N in review, no approval event', async (_label, change) => {
+  async function callerChangesDuringPrepare(change: () => void) {
     const { planId, a, n } = await setup()
     const restore = bench.records.get('lead')!
     leadActionsOf(bench.service)!.seams.publishAfterPrepare = change
@@ -206,7 +203,11 @@ describe('plan_publish_operational (P1–P12)', () => {
     } finally {
       bench.records.set('lead', restore)
     }
-  })
+  }
+  test('P11a: the caller is removed while the publication waits in its pre-reads; refused, N in review, no approval event', () =>
+    callerChangesDuringPrepare(() => { bench.records.delete('lead') }))
+  test('P11a: the caller is moved to senior-devs while the publication waits in its pre-reads; refused, N in review, no approval event', () =>
+    callerChangesDuringPrepare(() => { bench.records.set('lead', sessionRow('lead', 'senior-devs', world.repo)) }))
 
   // @covers: plan-alignment › Alignment never authorizes anything › Delegated approval after an exception
   test('P12: V\'s conflicting assessment on N; the owner records an exception, N is revalidated, L publishes N', async () => {
