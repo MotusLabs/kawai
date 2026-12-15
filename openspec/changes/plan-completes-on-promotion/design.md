@@ -150,7 +150,8 @@ Unreachable: `open, no approved revision, E ≠ none` is impossible on a never-a
 
 Event frame of a finish:
 - C3 adds `promotion-finished` (`promo:<id>:finish`) and then `completed` (`exec:<E>:complete`), and sets the lifecycle to `completed`.
-- C3a, C3b, C4, C5, C6 and P3's no-fault cases add exactly one `promotion-finished` and no `completed` event, and leave the lifecycle unchanged.
+- C3a, C3b, C4, C5, C6 on a finish, and P3's no-fault cases, add exactly one `promotion-finished` and no `completed` event, and leave the lifecycle unchanged.
+- C6 on the execution-completion trigger adds no event, and leaves the lifecycle unchanged.
 - A rolled-back finish adds no event.
 
 | id | trigger | delivery after the trigger's own writes | plan write |
@@ -161,9 +162,9 @@ Event frame of a finish:
 | C3 | promotion finishes `merged`; (a)–(e) hold | delivered | in the same transaction, after `promotion-finished`: `completed` event `exec:<E>:complete`, lifecycle `completed` |
 | C3a | promotion finishes `merged`, `exec:<E>:complete` already recorded with the same payload (inner replay) | delivered | none; (e) fails: `completeBySystemWithin` returns the replay; one `promotion-finished`, and the plan stays open |
 | C3b | promotion finishes `merged`, `exec:<E>:complete` recorded with a different payload (a test fixture: the real payload is deterministic) | delivered | none; `completeBySystemWithin` returns a `payload` refusal; one `promotion-finished`, and the plan stays open |
-| C4 | promotion finishes `merged` | awaiting-promotion or none: (d) fails (T4: other landed work still unpromoted), (b) fails (T8: r2 approved after E (r1) completed, before the outcome is recorded, also when the restart inspection recovers the merge), or (c) fails (T7: the owner stopped E after one of two changes landed and promoted that increment) | none; one `promotion-finished`, and the plan stays open |
+| C4 | promotion of an open plan finishes `merged` | awaiting-promotion or none: (d) fails (T4: other landed work still unpromoted), (b) fails (T8: r2 approved after E (r1) completed, before the outcome is recorded, also when the restart inspection recovers the merge), or (c) fails (T7: the owner stopped E after one of two changes landed and promoted that increment) | none; one `promotion-finished`, and the plan stays open |
 | C5 | promotion finishes `failed:*` or `cancelled` | * | none; the completion callback is not invoked. The summary that `runPlanCommand` builds after the body still reads delivery once |
-| C6 | any trigger on a plan that is not open ((a) fails) | * | none; the finish still commits with one `promotion-finished` |
+| C6 | any trigger on a plan that is not open ((a) fails) | * | none; a finish still commits with one `promotion-finished`; the execution-completion trigger adds no event |
 | C7 | a replayed finish (`promo:<id>:finish` already recorded) | * | none; `afterEvent` does not run |
 
 **Scenarios to rows.** A negative names the condition that fails.

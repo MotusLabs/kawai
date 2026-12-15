@@ -16,7 +16,7 @@ Promote SHALL NOT require the plan to be open, so the owner can promote a plan t
 ## ADDED Requirements
 
 ### Requirement: A merged promotion completes a delivered plan
-When a promotion finishes as merged, Kawai SHALL complete the plan as the system only if (a) the plan is open, (b) its last execution ran the current approved revision, (c) that execution completed, (d) no landed candidate on any of its integration branches is unpromoted, and (e) that execution's completion is not yet recorded. The event SHALL name the execution, after the finish event, in the finish's transaction. Otherwise, or after a failed or cancelled promotion, the plan SHALL stay open.
+When a promotion finishes as merged and (a) the plan is open, (b) its last execution ran the current approved revision, (c) that execution completed, (d) no landed candidate on any of its integration branches is unpromoted, and (e) that execution's completion is not yet recorded, Kawai SHALL complete the plan as the system, with an event naming the execution after the finish event, in the finish's transaction. Otherwise Kawai SHALL NOT complete it, and its lifecycle stays as it was.
 
 #### Scenario: The promotion completes the plan
 - **WHEN** the plan is open, its last execution ran its current approved revision and completed, that execution's completion is not yet recorded, and a promotion that leaves no landed candidate unpromoted on any of its integration branches finishes as merged
@@ -43,7 +43,7 @@ When a promotion finishes as merged, Kawai SHALL complete the plan as the system
 - **THEN** the promotion finishes as merged, and the plan stays open with no completion event
 
 #### Scenario: A stopped execution's increment is promoted
-- **WHEN** the owner stops the current execution after one of its two changes landed, promotes that increment, and the restart's inspection finds the pull request merged
+- **WHEN** the owner stops the current execution of an open plan after one of its two changes landed, promotes that increment, and the restart's inspection finds the pull request merged
 - **THEN** the promotion finishes as merged, and the plan stays open with no completion event, because its last execution did not complete
 
 #### Scenario: A reopened plan's promotion merges

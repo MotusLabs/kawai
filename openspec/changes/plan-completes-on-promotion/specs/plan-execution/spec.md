@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: An execution completes when its changes have landed
-When every change of the execution's revision has a landing fact, the execution SHALL finish as completed. If that revision is still the plan's current approved revision and the plan's work is delivered, Kawai SHALL complete the plan as the system, with an event naming the execution. A `direct` plan's work is delivered once it lands. An `integration-branch` plan's work is delivered only once no landed candidate is left unpromoted. Otherwise the plan SHALL stay open.
+When every change of the execution's revision has a landing fact, the execution SHALL finish as completed. If that revision is still the plan's current approved revision and the plan's work is delivered, Kawai SHALL complete the plan as the system, with an event naming the execution. A `direct` plan's work is delivered on landing; an `integration-branch` plan's, only once no landed candidate is unpromoted. Otherwise Kawai SHALL NOT complete the plan, and its lifecycle stays as it was.
 
 #### Scenario: The last landing completes the plan
 - **WHEN** the last change of an execution of a `direct` plan lands and its revision is still approved
