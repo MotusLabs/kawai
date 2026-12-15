@@ -7,7 +7,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import { aligned, createDelegationBench, createDelegationWorld, type DelegationBench } from './delegationBench'
-import type { PlanWorld } from './planHarness'
+import { sessionRow, type PlanWorld } from './planHarness'
 import type { PlanDelegate } from '../../shared/plans'
 import { leadActionsOf } from '../plans/delegation/leadActions'
 
@@ -184,6 +184,28 @@ describe('plan_publish_operational (P1–P12)', () => {
     expect(outcome).toMatchObject({ ok: false, reason: 'precondition', message: expect.stringContaining('approved-revision-unchanged') })
     expect(approvals(planId)).toBe(before + 1)
     expect(status(planId, n.revision)).toBe('in_review')
+  })
+
+  // AU: the caller's group is re-read in the approval transaction, after
+  // replay; a session removed or moved out of the Lead group while the
+  // publication waits in its pre-reads is refused with nothing written.
+  test.each([
+    ['removed', () => { bench.records.delete('lead') }],
+    ['moved to senior-devs', () => { bench.records.set('lead', sessionRow('lead', 'senior-devs', world.repo)) }],
+  ] as const)('P11a: the caller is %s while the publication waits in its pre-reads; refused, N in review, no approval event', async (_label, change) => {
+    const { planId, a, n } = await setup()
+    const restore = bench.records.get('lead')!
+    leadActionsOf(bench.service)!.seams.publishAfterPrepare = change
+    const before = approvals(planId)
+    try {
+      const outcome = await publish('lead', planId, n.revision, n.hash, 'k-p11a') as { ok: boolean; reason: string; message: string }
+      expect([outcome.ok, outcome.reason]).toEqual([false, 'forbidden'])
+      expect(outcome.message).toContain('Not the Lead role')
+      expect([approvals(planId), status(planId, n.revision), status(planId, a)]).toEqual([before, 'in_review', 'approved'])
+      expect(bench.plans.eventByCommand(planId, 'k-p11a')).toBeNull()
+    } finally {
+      bench.records.set('lead', restore)
+    }
   })
 
   // @covers: plan-alignment › Alignment never authorizes anything › Delegated approval after an exception

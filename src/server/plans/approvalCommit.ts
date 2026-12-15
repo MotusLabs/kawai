@@ -17,11 +17,17 @@ export interface ApprovalRun {
   preconditions: readonly ApprovalPrecondition[]
 }
 
-/** Approve `request.revision` as `actor`; `afterPrepare` runs between the pre-reads and the transaction (a race seam). */
-export async function commitApproval(run: ApprovalRun, plan: Plan, request: ApprovalRequest, payload: CommandPayload, actor: PlanActor, afterPrepare?: () => Promise<void> | void): Promise<PlanCommandOutcome> {
+/**
+ * Approve `request.revision` as `actor`; `afterPrepare` runs between the
+ * pre-reads and the transaction (a race seam). `authorize`, when given, runs
+ * first inside the transaction after replay and throws a `PlanRefusal` to
+ * refuse with nothing written (the Lead's live group, AU).
+ */
+export async function commitApproval(run: ApprovalRun, plan: Plan, request: ApprovalRequest, payload: CommandPayload, actor: PlanActor, afterPrepare?: () => Promise<void> | void, authorize?: () => void): Promise<PlanCommandOutcome> {
   const prepared = await prepareApproval(run.approval, plan, request)
   await afterPrepare?.()
   return runPlanCommand(run.store, plan.id, request.commandId, payload, () => {
+    authorize?.()
     const ctx = buildApprovalContext(run.approval, prepared, run.store.get(plan.id)!, request)
     const failures = evaluatePreconditions(run.preconditions, ctx)
     if (failures.length > 0) {

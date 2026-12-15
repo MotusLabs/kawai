@@ -13,7 +13,10 @@
 //   compared over the human payload plus the rationale and the agent actor,
 //   then every approval precondition with `expectedApprovedRevision =
 //   N.inherits_from`, so `approved-revision-unchanged` holds the base that
-//   granted it current at commit (AU). The event records the agent actor.
+//   granted it current at commit (AU). The caller's session and group are
+//   re-read inside that transaction, right after replay, so a session removed
+//   or moved out of the base's Lead group during the pre-reads is refused
+//   with nothing written (AU). The event records the agent actor.
 //   A recorded command id replays through `runPlanCommand` alone, before the
 //   grant and the approval pre-reads (I6: replay precedes every mutable check).
 import type { ChatSessionRecord } from '../../db'
@@ -81,5 +84,12 @@ export async function publishOperational(deps: PublicationDeps, sessionId: strin
   // A recorded command replays (or is refused naming the first differing
   // field) before any mutable read: no grant, no approval pre-reads (P8, P8d).
   if (recorded) return runPlanCommand(deps.store, plan.id, commandId, payload, () => { throw new PlanRefusal('state', 'The recorded command vanished; nothing was written.') })
-  return commitApproval(deps.plans.approvalRun(), plan, request, payload, actor, deps.seams?.afterPrepare)
+  const leadGroup = deps.store.revision(plan.id, revision!.inheritsFrom!)!.content.leadGroup ?? null
+  const authorize = () => {
+    const live = deps.getSession(sessionId)?.groupId ?? null
+    if (live === null || live !== leadGroup) {
+      throw new PlanRefusal('forbidden', `Not the Lead role: revision ${revision!.inheritsFrom} names group "${leadGroup ?? 'none'}" as the Lead role, and the calling session is now ${live === null ? 'gone or in no group' : `in "${live}"`}. Nothing was written.`)
+    }
+  }
+  return commitApproval(deps.plans.approvalRun(), plan, request, payload, actor, deps.seams?.afterPrepare, authorize)
 }
