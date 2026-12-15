@@ -26,7 +26,7 @@ The human SHALL complete, cancel, or reopen a plan. Cancelling SHALL require a r
 - **THEN** the resend returns the recorded close without a second event, and the other outcome is refused naming `outcome`
 
 ### Requirement: Plan state is derived from lifecycle, approval, and links
-A plan's displayed state SHALL be Draft while it is open without an approved revision, Awaiting promotion while it is open and its work awaits promotion, Ready while it is open with an approved revision and no linked tasks, and In progress while it is open with linked tasks; otherwise Completed or Cancelled. Work awaits promotion when the plan's last execution ran the current approved revision and completed, and a landed candidate is left unpromoted. Only the lifecycle SHALL be stored.
+While a plan is open, its displayed state SHALL be Draft without an approved revision, Awaiting promotion while its work awaits it, Ready with an approved revision and no linked tasks, and In progress with linked tasks; a closed plan shows Completed or Cancelled. Work awaits promotion when the plan's last execution ran the current approved revision and completed, and a landed candidate is left unpromoted. Only the lifecycle SHALL be stored; the displayed state SHALL be derived when read.
 
 #### Scenario: Ready becomes In progress
 - **WHEN** a task is linked to a change of a Ready plan

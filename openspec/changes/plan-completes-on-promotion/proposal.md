@@ -26,8 +26,8 @@ None.
 
 ## Impact
 
-- Server: `src/server/plans/execution/executionCompletion.ts` (execution completion is split from plan completion), a new delivery derivation beside it, `src/server/plans/landing/integration/promotionFinish.ts` and `PlanService.recordPromotionEvent` (completion inside the merged finish's transaction), `src/server/plans/planStore.ts` (`summary` reads the derived flag through an injected reader), and `src/server/plans/planLifecycle.ts` (the reason rule for Complete).
+- Server: `src/server/plans/execution/executionCompletion.ts` (execution completion is split from plan completion), a new delivery derivation beside it, `src/server/plans/landing/integration/promotionFinish.ts` and `PlanService.recordPromotionEvent` (completion inside the merged finish's transaction), `src/server/plans/planStore.ts` (`summary` reads the derived flag through a reader that `planComposition.ts` sets), `src/server/plans/planLifecycle.ts` (the reason rule for Complete), and the `plan_list` description in `src/server/plans/planTools.ts` (the new state among its filter values).
 - Shared: `src/shared/plans.ts` (`PlanDisplayState` gains `awaiting-promotion`, plus its label), `src/shared/planIntegration.ts` (an `unpromoted` predicate beside `somethingToPromote`).
-- Client: the label and the open-state set in `src/client/components/team/planListFilter.ts`, and the Complete dialog's reason rule in `PlanLifecycleControls.tsx`.
+- Client: the Complete dialog's reason rule in `PlanLifecycleControls.tsx`. The Plans view renders the new label through `PLAN_STATE_LABELS`. The list filter and the rail already count every state except Completed and Cancelled as open, so they need no edit. Today's "Plans in flight" keeps listing In progress plans only.
 - Docs: the plan-execution and plans bullets in `docs/architecture/`. No recovery-matrix row is needed, because the completion adds no recovery mechanism: it rides the promotion finish's existing transaction and replay key.
 - No migration, no new table, no new agent tool, and no change to promotion steps or preconditions.

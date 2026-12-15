@@ -16,7 +16,7 @@ Promote SHALL NOT require the plan to be open, so the owner can promote a plan t
 ## ADDED Requirements
 
 ### Requirement: A merged promotion completes a delivered plan
-When a promotion of an open plan finishes as merged, Kawai SHALL complete the plan as the system if its last execution ran the current approved revision and completed, and no landed candidate of the plan is left unpromoted. The completion event SHALL name that execution and commit in one transaction with the promotion's finish, after its event. A failed or cancelled promotion SHALL leave the plan open. A completion that cannot apply SHALL never undo the finish.
+When a promotion of an open plan finishes as merged, Kawai SHALL complete the plan as the system if its last execution ran the current approved revision and completed, and no landed candidate is left unpromoted. Its event SHALL name that execution and commit in one transaction with the finish, after the finish event. A failed or cancelled promotion SHALL leave the plan open. A completion that cannot apply SHALL leave the finish intact; an error in its write SHALL roll the finish back.
 
 #### Scenario: The promotion completes the plan
 - **WHEN** an open plan's execution of its current approved revision has completed, and a promotion carrying its last landed candidate finishes as merged
