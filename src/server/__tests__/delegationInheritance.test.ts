@@ -80,6 +80,7 @@ describe('inheritance at submission (H1–H7)', () => {
     expect(submitted.revision).not.toHaveProperty('inheritsFrom')
   })
 
+  // @covers: plan-alignment › The newest assessment decides, with its conditions › Inherited assessment is effective
   test('H6: A inherits from A0; a roles fix of A inherits A, and its readiness reads N, A, and A0', async () => {
     const { planId, a: a0, content } = await approved()
     const a = await submitByTool(planId, { ...content, roles: FIXED_ROLES })

@@ -146,6 +146,9 @@ describe('ValidationService.assess (D5)', () => {
     expect(questions).toMatchObject({ ok: true, replayed: false })
   })
 
+  // @covers: plan-alignment › Alignment is assessed against the pinned strategy › Invented reference
+  // @covers: plan-alignment › Each assessment carries what its value needs › Conditions missing
+  // @covers: plan-alignment › Each assessment carries what its value needs › Conflict not named
   test('per-value shape rules and the ref check', async () => {
     const b = use()
     b.approveStrategy()
@@ -234,6 +237,7 @@ describe('ValidationService.decide (D6)', () => {
     expect(outcome.ok === false && outcome.message).toContain('Only the human')
   })
 
+  // @covers: plan-validation › Owner decisions are idempotent and targeted › Same id, different payload
   test('a replay returns the stored decision; a different payload is refused naming the first differing field', async () => {
     const b = use()
     const { planId, revision } = await b.draftInReview()

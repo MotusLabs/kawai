@@ -194,6 +194,7 @@ describe('readValidationFileInputs (D2)', () => {
     expect(inputs.adapter).toEqual({ tool: 'openspec', version: '1.14.2', capabilities: ['validate-strict-json', 'show-deltas-json'] })
   })
 
+  // @covers: plan-validation › The input hash covers every input the checks read › A moved proposal with unchanged content stays current
   test('a moved proposal with unchanged content keeps identical digests', async () => {
     const files = { 'proposal.md': '# Twin\n', 'specs/chat/spec.md': '## ADDED Requirements\n### Requirement: T\n' }
     writeChange(repo, 'twin', files)

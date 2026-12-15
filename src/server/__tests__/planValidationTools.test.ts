@@ -79,6 +79,22 @@ test('plan_validate defaults to the newest in-review revision, else the approved
   expect(approvedDefault.revision).toBe(revision)
 })
 
+// @covers: plan-validation › Agent validation tools › Validation is not approval
+test('an agent\'s ready report leaves the revision in review until the human approves it', async () => {
+  const { handlers, bench } = handlersFor('dev')
+  const { planId, revision, hash } = await bench.draftInReview()
+  const validated = await handlers.plan_validate!({ plan_id: planId }) as { ready: boolean; dry_run: boolean; report_id: string | null }
+  expect(validated).toMatchObject({ ready: true, dry_run: false })
+  expect(validated.report_id).toBeTruthy()
+  // The ready report approved nothing, and the agent cannot either: the revision waits for the human.
+  expect(bench.plans.revision(planId, revision)!.status).toBe('in_review')
+  expect(bench.plans.get(planId)!.currentApprovedRevision).toBeNull()
+  expect((await bench.service.approve(bench.agent('dev'), { planId, revision, contentHash: hash, expectedApprovedRevision: null, commandId: 'agent-approve' })).ok).toBe(false)
+  expect(bench.plans.events(planId).filter(event => event.kind === 'approved')).toEqual([])
+  expect((await bench.service.approve(bench.human, { planId, revision, contentHash: hash, expectedApprovedRevision: null, commandId: 'human-approve' })).ok).toBe(true)
+  expect(bench.plans.revision(planId, revision)!.status).toBe('approved')
+})
+
 test('plan_validate caps errors and warnings at 50 with the full count kept', async () => {
   const { bench } = handlersFor('dev')
   const { planId, revision } = await bench.draftInReview()
@@ -122,6 +138,7 @@ test('revision and draft_id together are refused; a plan without a standing revi
   expect(empty.message).toContain('no revision in review or approved')
 })
 
+// @covers: plan-validation › Agent validation tools › Another team's plan
 test("another team's plan reads as not found for every tool", async () => {
   const { handlers, bench } = handlersFor('stranger')
   const own = await bench.draftInReview()
@@ -131,6 +148,12 @@ test("another team's plan reads as not found for every tool", async () => {
   expect(read).toMatchObject({ ok: false, reason: 'not-found' })
   const assessed = await handlers.plan_assess!({ plan_id: own.planId, revision: own.revision, questions: [{ text: 'q', mandatory: false }] }) as { ok: boolean; reason?: string }
   expect(assessed).toMatchObject({ ok: false, reason: 'not-found' })
+  const decided = await handlers.plan_validation_decide!({ plan_id: own.planId, revision: own.revision, kind: 'answer', target: 'pas-1', rationale: 'yes', command_id: 'elsewhere' }) as { ok: boolean; reason?: string }
+  expect(decided).toMatchObject({ ok: false, reason: 'not-found' })
+  // The refusals wrote nothing.
+  expect(bench.validationStore.reports(own.planId, own.revision)).toEqual([])
+  expect(bench.validationStore.assessments(own.planId, own.revision)).toEqual([])
+  expect(bench.validationStore.decisions(own.planId, own.revision)).toEqual([])
 })
 
 test('plan_assess returns the new record ids and never decides', async () => {

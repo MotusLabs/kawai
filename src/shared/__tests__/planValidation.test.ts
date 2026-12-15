@@ -281,6 +281,7 @@ describe('validationReadiness (D7)', () => {
     expect(readiness.ready).toBe(false)
   })
 
+  // @covers: plan-alignment › The newest assessment decides, with its conditions › Not assessed
   test('no assessment with a pin blocks as not assessed', () => {
     const readiness = validationReadiness([], PIN, [], [])
     expect(readiness.alignment).toEqual({ state: 'blocked', reason: 'not assessed', effective: null })
@@ -293,6 +294,7 @@ describe('validationReadiness (D7)', () => {
     expect(readiness.ready).toBe(true)
   })
 
+  // @covers: plan-alignment › The newest assessment decides, with its conditions › Ready condition open
   test('a ready-gated condition blocks until resolved; start and acceptance are carried', () => {
     const assessed = alignment('pas-1', '2026-01-01T00:00:00Z', {
       assessment: 'aligned-with-conditions',
@@ -315,6 +317,7 @@ describe('validationReadiness (D7)', () => {
     expect(resolved.carriedConditions[1]).toEqual({ target: 'pas-1#2', text: 'demo at acceptance', gate: 'acceptance', resolved: false })
   })
 
+  // @covers: plan-alignment › The newest assessment decides, with its conditions › Start condition carried
   test('a start-only condition can be ready and is carried unresolved', () => {
     const assessed = alignment('pas-1', '2026-01-01T00:00:00Z', {
       assessment: 'aligned-with-conditions',
@@ -358,6 +361,37 @@ describe('validationReadiness (D7)', () => {
     ])
     expect(accepted.unacceptedWarnings).toEqual([])
     expect(accepted.ready).toBe(true)
+  })
+
+  // @covers: plan-validation › Readiness is derived from the report › Everything resolved
+  test('no errors, an answered mandatory question, accepted warnings, and a passing alignment make the report ready', () => {
+    const resolve = (decisions: DecisionRecord[]) => validationReadiness(
+      [finding('relations:overlap:a+b:chat', 'warning')], PIN,
+      [alignment('pas-1', '2026-01-01T00:00:00Z'), question('pas-q1', true), warning('pas-w1')], decisions,
+    )
+    const decisions = [
+      decision('answer', 'pas-q1'),
+      decision('accept-warning', 'relations:overlap:a+b:chat'),
+      decision('accept-warning', 'finding:pas-w1'),
+    ]
+    expect(resolve(decisions)).toMatchObject({ errors: [], unansweredQuestions: [], unacceptedWarnings: [], ready: true })
+    // Control: each decision is needed on its own.
+    for (const dropped of decisions.keys()) {
+      expect(resolve(decisions.filter((_, index) => index !== dropped)).ready).toBe(false)
+    }
+  })
+
+  // @covers: plan-alignment › The newest assessment decides, with its conditions › Insufficient information
+  test('insufficient information leaves the report not ready until the owner authorizes exploration or a later assessment passes', () => {
+    const insufficient = alignment('pas-i', '2026-01-01T00:00:00Z', { assessment: 'insufficient-information' })
+    const blocked = { state: 'blocked', reason: 'exploration not authorized', effective: 'pas-i' }
+    expect(validationReadiness([], PIN, [insufficient], [])).toMatchObject({ ready: false, alignment: blocked })
+    const authorized = validationReadiness([], PIN, [insufficient], [decision('authorize-exploration', 'pas-i')])
+    expect(authorized.alignment.state).toBe('passes')
+    expect(authorized.ready).toBe(true)
+    const later = validationReadiness([], PIN, [insufficient, alignment('pas-ok', '2026-01-02T00:00:00Z')], [])
+    expect(later.alignment.state).toBe('passes')
+    expect(later.ready).toBe(true)
   })
 
   test('errors block readiness', () => {

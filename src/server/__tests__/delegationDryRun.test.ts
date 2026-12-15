@@ -98,4 +98,19 @@ describe('dry runs read what validating the submission would read (W1–W5)', ()
     expect(dry.ready).toBe(false)
     expect(dry.readiness.unansweredQuestions).toEqual([asked.ids.questions[0]])
   })
+
+  // @covers: plan-validation › Dry runs validate a draft without storing anything › Dry run does not satisfy approval
+  test('W6: the roles fix dry-runs clean, is submitted, and the human approves it without validating: refused validation-current', async () => {
+    const { planId, content } = await approved({ operationalRevisions: true })
+    const draft = { ...content, roles: FIXED_ROLES }
+    const dry = await dryRun(planId, draft)
+    expect(dry.ready).toBe(true)
+    const n = await bench.submit(planId, draft)
+    const outcome = await bench.approveAsHuman(planId, n.revision)
+    expect(outcome).toMatchObject({ ok: false, reason: 'precondition' })
+    expect(outcome.ok === false && outcome.failures?.map(failure => [failure.name, failure.message])).toEqual([['validation-current', 'not validated: run Validate']])
+    expect(bench.plans.revision(planId, n.revision)!.status).toBe('in_review')
+    // The dry run left no report behind: the submitted revision still has none.
+    expect(bench.validationStore.reports(planId, n.revision)).toHaveLength(0)
+  })
 })

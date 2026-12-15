@@ -210,6 +210,7 @@ describe('plan_publish_operational (P1–P12)', () => {
     callerChangesDuringPrepare(() => { bench.records.set('lead', sessionRow('lead', 'senior-devs', world.repo)) }))
 
   // @covers: plan-alignment › Alignment never authorizes anything › Delegated approval after an exception
+  // @covers: plan-alignment › Alignment never authorizes anything › Exception does not approve
   test('P12: V\'s conflicting assessment on N; the owner records an exception, N is revalidated, L publishes N', async () => {
     const { planId, n } = await setup()
     const conflict = await bench.validation.assess(bench.agent('rev'), { plan_id: planId, revision: n.revision, alignment: aligned({ assessment: 'conflicting', conflicts: ['crosses a non-goal'] }) })
