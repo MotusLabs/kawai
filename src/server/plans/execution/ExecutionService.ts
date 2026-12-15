@@ -1,7 +1,12 @@
 // ExecutionService (plan-execution D4): the human Start and preview
-// commands. It refuses agent callers first — no agent tool can start an
-// execution, and this service is the only place that mints the system
-// caller (D2). Start runs the pre-reads (validation standing, group files,
+// commands, and the Lead role's delegated Start (plan-lead-delegation D8). It
+// refuses other agent callers first, and this service is the only place that
+// mints the system caller (D2). A resent Start command replays before any
+// pre-read (I6); a fresh Lead Start needs the requested revision's own
+// content to name the caller's group as leadGroup and delegate `start`,
+// checked before the pre-reads, and its currency is the base
+// `revision-current` at commit. Start writes its command id into the
+// execution's seq-1 row, the link a replay follows (invariant SL). Start runs the pre-reads (validation standing, group files,
 // the settings snapshot, the landing probe, the changes-on-base blob
 // comparison), then one transaction through PlanService.recordExecutionEvent
 // that replays by command id, evaluates every START_PRECONDITIONS entry, and
@@ -38,7 +43,11 @@ import type { readIntegrationStartFacts } from '../landing/integration/integrati
 import { gatherStart, type StartGather } from './startGather'
 import { ExecutionRevisionStore } from '../revisionControl/executionRevisionStore'
 
-export type ExecutionCaller = { kind: 'human'; team: TeamIdentity } | { kind: 'agent'; sessionId: string }
+export type ExecutionCaller =
+  | { kind: 'human'; team: TeamIdentity }
+  | { kind: 'agent'; sessionId: string }
+  /** plan-lead-delegation D8: the Lead role's session, built by the `plan_start` handler from the session. */
+  | { kind: 'lead'; team: TeamIdentity; sessionId: string; groupId: string | null }
 
 export interface StartInput {
   planId: string
@@ -100,22 +109,42 @@ export class ExecutionService {
     ghOptions?: GhCommandOptions
   }) {}
 
-  /** Start an execution of the plan's revision (human only, D4). */
+  /** Race seams (plan-lead-delegation S8): awaited in a Lead Start's pre-reads; unset in production. */
+  readonly seams: { leadStartPreRead?: () => Promise<void> | void } = {}
+
+  /** Start an execution of the plan's revision (the human, D4; or the delegated Lead role, D8). */
   async start(caller: ExecutionCaller, input: StartInput): Promise<StartOutcome> {
-    if (caller.kind !== 'human') {
+    if (caller.kind === 'agent') {
       return { ok: false, reason: 'forbidden', message: 'Only the human can start an execution, from the Plans view. No agent tool can.' }
     }
     const plan = this.deps.plansStore.forTeam(caller.team.teamId, input.planId)
     if (!plan) return { ok: false, reason: 'not-found', message: `Plan not found in this team: ${input.planId}` }
-    const revisionRow = this.deps.plansStore.revision(plan.id, input.revision)
-    const gather = await this.gather(caller.team, plan.id, revisionRow)
-    const prepared = await this.deps.validation.prepareStanding(plan.id, input.revision)
     const commandId = input.commandId.trim()
     if (!commandId) return { ok: false, reason: 'invalid', message: 'Start needs a stable command id so a resend replays instead of repeating.' }
+    const event = { kind: 'execution-started' as const, commandId, revision: input.revision, contentHash: input.contentHash }
+    const actor = caller.kind === 'lead' ? { kind: 'agent' as const, sessionId: caller.sessionId } : 'human' as const
+    // I6: a recorded command replays (or is refused naming the differing field) before any pre-read or grant.
+    if (this.deps.plansStore.eventByCommand(plan.id, commandId)) {
+      const replay = this.deps.plans.recordExecutionEvent(plan.id, event, () => {
+        throw new PlanRefusal('state', 'The recorded Start vanished; nothing was written.')
+      }, actor)
+      return replay.ok ? { ok: true, replayed: true, execution: this.priorExecution(plan.id, input, commandId) } : replay
+    }
+    const revisionRow = this.deps.plansStore.revision(plan.id, input.revision)
+    if (caller.kind === 'lead') {
+      const refusal = startGrantRefusal(revisionRow, input.revision, caller.groupId)
+      if (refusal) return { ok: false, reason: 'forbidden', message: `${refusal} Nothing was written.` }
+      await this.seams.leadStartPreRead?.()
+    }
+    const gather = await this.gather(caller.team, plan.id, revisionRow)
+    const prepared = await this.deps.validation.prepareStanding(plan.id, input.revision)
 
-    const outcome = this.deps.plans.recordExecutionEvent<{ executionId: string } | null>(plan.id, {
-      kind: 'execution-started', commandId, revision: input.revision, contentHash: input.contentHash,
-    }, () => {
+    const outcome = this.deps.plans.recordExecutionEvent<{ executionId: string } | null>(plan.id, event, () => {
+      if (caller.kind === 'lead') {
+        // AU: the caller's group is a mutable session fact, read again at commit.
+        const refusal = startGrantRefusal(revisionRow, input.revision, this.deps.getSession(caller.sessionId)?.groupId ?? null)
+        if (refusal) throw new PlanRefusal('forbidden', `${refusal} Nothing was written.`)
+      }
       const ctx = this.context(caller.team, { ...input, commandId }, gather, prepared)
       const failures = evaluateStartPreconditions(ctx)
       if (failures.length > 0) {
@@ -138,7 +167,8 @@ export class ExecutionService {
       this.deps.executionRevisions.recordAt(1, {
         executionId: execution.id, revision: input.revision, contentHash: input.contentHash,
         reportId: ctx.reportId!, inputHash: ctx.inputHash!, appliedAt: execution.startedAt,
-        rationale: null, commandId: null, payload: null,
+        // plan-lead-delegation SL: the Start's own command id links the execution to it.
+        rationale: null, commandId, payload: null,
       }, [])
       // The mechanism's execution-level effects commit with the execution (integration-candidates D4).
       const mechanism = (this.deps.mechanisms ?? DIRECT_MECHANISMS).get(ctx.landingMode)
@@ -146,12 +176,12 @@ export class ExecutionService {
         this.deps.store.insertEffect({ executionId: execution.id, change: null, roundId: null, ...effect })
       }
       return { executionId: execution.id }
-    })
+    }, actor)
     if (!outcome.ok) return outcome
     if (!outcome.replayed) this.deps.wake?.(caller.team.teamId)
     return { ok: true, replayed: outcome.replayed, execution: outcome.result?.executionId !== undefined
       ? this.deps.store.execution(outcome.result.executionId)!
-      : this.priorExecution(plan.id, input) }
+      : this.priorExecution(plan.id, input, commandId) }
   }
 
   /** The standing the Start dialog reads when it opens (D4: the same reads, no write). */
@@ -159,12 +189,14 @@ export class ExecutionService {
     | { ok: true; failures: Array<{ name: string; message: string }>; probe: ProbeResult }
     | { ok: false; reason: 'forbidden' | 'not-found'; message: string }
   > {
-    if (caller.kind !== 'human') {
+    if (caller.kind === 'agent') {
       return { ok: false, reason: 'forbidden', message: 'Only the human can preview an execution, from the Plans view. No agent tool can.' }
     }
     const plan = this.deps.plansStore.forTeam(caller.team.teamId, input.planId)
     if (!plan) return { ok: false, reason: 'not-found', message: `Plan not found in this team: ${input.planId}` }
     const revisionRow = this.deps.plansStore.revision(plan.id, input.revision)
+    const refusal = caller.kind === 'lead' ? startGrantRefusal(revisionRow, input.revision, caller.groupId) : null
+    if (refusal) return { ok: false, reason: 'forbidden', message: refusal }
     const gather = await this.gather(caller.team, plan.id, revisionRow)
     const prepared = await this.deps.validation.prepareStanding(plan.id, input.revision)
     const ctx = this.context(caller.team, { planId: plan.id, revision: input.revision, contentHash: revisionRow?.contentHash ?? '', commandId: 'preview' }, gather, prepared)
@@ -212,13 +244,17 @@ export class ExecutionService {
     }
   }
 
-  /** The execution a replayed Start recorded (D4): the plan's newest at this revision and hash. */
-  private priorExecution(planId: string, input: StartInput): ExecutionRow {
+  /**
+   * The execution a replayed Start recorded (D4). plan-lead-delegation SL:
+   * the execution whose seq-1 row carries the command id; only when none
+   * does, the base lookup over legacy executions (seq-1 `command_id` null):
+   * the plan's newest at this revision and hash.
+   */
+  private priorExecution(planId: string, input: StartInput, commandId: string): ExecutionRow {
     // plan-revision-apply D4: found through its seq-1 row (what Start recorded), since an Apply may have advanced the current columns.
-    const prior = this.deps.store.executionsOf(planId).find(execution => {
-      const started = this.deps.executionRevisions.history(execution.id)[0]
-      return started !== undefined && started.revision === input.revision && started.contentHash === input.contentHash
-    })
+    const started = this.deps.store.executionsOf(planId).map(execution => ({ execution, first: this.deps.executionRevisions.history(execution.id)[0] }))
+    const prior = started.find(({ first }) => first?.commandId === commandId)?.execution ?? started.find(({ first }) =>
+      first !== undefined && first.commandId === null && first.revision === input.revision && first.contentHash === input.contentHash)?.execution
     if (!prior) throw new Error(`The recorded start of ${input.commandId} left no execution`)
     return prior
   }
@@ -431,4 +467,14 @@ const STOP_ATTEMPTS = 3
 
 function closedTask(status: string | undefined): boolean {
   return status === 'done' || status === 'cancelled'
+}
+
+/** D8's grant from the requested revision's own content (immutable); null when it grants the Lead group a Start. */
+function startGrantRefusal(revision: PlanRevision | null, requested: number, group: string | null): string | null {
+  if (!revision) return `No delegation: revision ${requested} does not exist.`
+  const lead = revision.content.leadGroup
+  if (!lead) return `No Lead role: revision ${requested} names no leadGroup, so only the human starts it.`
+  if (lead !== group) return `Not the Lead role: revision ${requested} names group "${lead}" as the Lead role, not "${group ?? 'none'}".`
+  if (revision.content.delegate?.start !== true) return `No delegation: revision ${requested} does not delegate start, so only the human starts it.`
+  return null
 }

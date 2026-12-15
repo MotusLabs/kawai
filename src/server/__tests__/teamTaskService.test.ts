@@ -337,7 +337,7 @@ describe('spawn-time registration', () => {
     // read-only metrics tool (team-process-metrics D5), and the report tools
     // (team-process-metrics D6; no decide/apply/withdraw/relink/unlink).
     const resultTools = ['task_submit_result', 'task_submit_coverage', 'task_submit_findings', 'task_dispute_findings', 'task_decide_dispute', 'task_handoff', 'task_check_result']
-    const planTools = ['plan_list', 'plan_get', 'plan_create', 'plan_save_draft', 'plan_submit_for_review']
+    const planTools = ['plan_list', 'plan_get', 'plan_create', 'plan_save_draft', 'plan_submit_for_review', 'plan_publish_operational', 'plan_start']
     // Validation tools (plan-validation D10; validate, read, assess), plus the delegated
     // Lead's delivery decisions (plan-lead-delegation D6) — no approve.
     const validationTools = ['plan_validate', 'plan_validation_get', 'plan_assess', 'plan_validation_decide']

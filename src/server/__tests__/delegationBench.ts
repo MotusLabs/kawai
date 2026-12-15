@@ -22,6 +22,7 @@ import type { AlignmentAssessment } from '../../shared/planValidation'
 import type { PlanDelegate } from '../../shared/plans'
 
 export const CHANGES = ['api', 'ui'] as const
+const FLOOR = { lint: ['ci'], typecheck: ['ci'], 'unit-tests': ['ci'], 'ci-e2e': ['e2e'] }
 
 export async function createDelegationWorld(prefix: string): Promise<PlanWorld> {
   const world = await createPlanWorld(prefix)
@@ -78,6 +79,9 @@ export function createDelegationBench(world: PlanWorld): DelegationBench {
   const composed = composePlanServices({
     db: base.db.db, plans: base.plans, strategies: base.strategies, impact, adapter: cannedAdapter(),
     getSession: id => base.records.get(id), homeDir: world.home,
+    // Start (D8) reads the floor map and probes the landing base; both canned here.
+    caps: { planExecution: async () => ({ floorChecks: FLOOR, maxParallelChanges: 2, mergeMethod: 'merge' }) },
+    executionProbe: async () => ({ findings: [], repo: 'acme/app', base: { branch: 'master', head: 'abc', tree: 'ttt' } }),
   })
   const service = composed.plans
   const human = { kind: 'human' as const, team: world.team }

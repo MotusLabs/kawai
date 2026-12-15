@@ -63,6 +63,7 @@ import type { PauseTickDeps } from './revisionControl/pauseTick'
 import { CheckpointTool } from './revisionControl/checkpointTool'
 import { readRevisionControl } from './revisionControl/revisionControlRead'
 import { attachRevisionControl } from './revisionControl/revisionControlServices'
+import { attachLeadActions, composeLeadActions } from './delegation/leadActions'
 import { attachApply } from './revisionControl/applyConnections'
 import { composeApply, originBranchHead } from './revisionControl/applyComposition'
 import type { ActiveHold } from '../../shared/planRevisionControl'
@@ -497,6 +498,8 @@ export function composePlanServices(options: PlanServicesOptions): {
     holds: holdStore, pauses: pauseStore, checkpoints: checkpointStore, executions: executionStore, ...(pauseTick ? { tick: pauseTick } : {}),
   }, teamId, planId, now)
   attachRevisionControl(plans, { holds, pauses: composedPauses, read: readControl })
+  // plan-lead-delegation D7/D8: the Lead's publication and Start ride the PlanService too.
+  attachLeadActions(plans, composeLeadActions({ plans, store: options.plans, executions, getSession: options.getSession, ...(options.homeDir ? { homeDir: options.homeDir } : {}) }))
   // plan-revision-apply D1: Apply rides the PlanService beside them, woken through the same runtime.
   attachApply(plans, composeApply({
     db: options.db, store: executionStore, plansStore: options.plans, plans, validation: startValidation,
