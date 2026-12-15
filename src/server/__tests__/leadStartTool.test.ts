@@ -5,7 +5,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import { aligned, createDelegationBench, createDelegationWorld, type DelegationBench } from './delegationBench'
-import { writeGroup, type PlanWorld } from './planHarness'
+import { sessionRow, writeGroup, type PlanWorld } from './planHarness'
 import type { PlanDelegate } from '../../shared/plans'
 
 let world: PlanWorld
@@ -207,5 +207,38 @@ describe('plan_start: the Lead Start (S1–S8)', () => {
     expect(outcome).toMatchObject({ ok: false, reason: 'forbidden', message: expect.stringContaining('No delegation') })
     expect(reached).toBe(false)
     expect([executions(), started()]).toEqual([0, 0])
+  })
+
+  // AU (review F2): the caller's group is a mutable session fact, read again
+  // in Start's transaction. A session removed or moved out of the Lead group
+  // while the Start waits in its pre-reads (after the grant pre-check passed)
+  // is refused with no execution, no event, and no recorded command. The
+  // unchanged row is the control: the seam is reached and the Start commits.
+  const RACES: Array<[string, (() => void) | null, boolean]> = [
+    ['stays in leads (control)', null, true],
+    ['is removed', () => { bench.records.delete('lead') }, false],
+    ['is moved to senior-devs', () => { bench.records.set('lead', sessionRow('lead', 'senior-devs', world.repo)) }, false],
+    ['is moved to reviewers', () => { bench.records.set('lead', sessionRow('lead', 'reviewers', world.repo)) }, false],
+    ['loses its group', () => { bench.records.set('lead', sessionRow('lead', null, world.repo)) }, false],
+  ]
+  test.each(RACES)('S8a: A delegates start; the caller %s while the Lead Start waits in its pre-reads', async (_label, change, commits) => {
+    const { planId, revision, hash } = await setup()
+    const restore = bench.records.get('lead')!
+    let reached = false
+    bench.composed.executions.seams.leadStartPreRead = () => { reached = true; change?.() }
+    try {
+      const outcome = await start('lead', planId, revision, hash, 'k-s8a') as { ok: boolean; reason?: string; message?: string }
+      expect(reached).toBe(true)
+      if (commits) {
+        expect(outcome).toMatchObject({ ok: true, replayed: false })
+        expect([executions(), started()]).toEqual([1, 1])
+        return
+      }
+      expect(outcome).toMatchObject({ ok: false, reason: 'forbidden', message: expect.stringContaining('Not the Lead role') })
+      expect([executions(), started()]).toEqual([0, 0])
+      expect(bench.plans.eventByCommand(planId, 'k-s8a')).toBeNull()
+    } finally {
+      bench.records.set('lead', restore)
+    }
   })
 })
