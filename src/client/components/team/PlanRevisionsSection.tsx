@@ -3,8 +3,9 @@
 // changed sections, added, removed, and reordered changes, and a changed
 // strategy pin — with Approve (naming the exact revision, content hash, pin,
 // and the approved revision the human saw when the dialog opened, so an
-// approval that lands meanwhile makes this one stale) and Withdraw. Drafts can be
-// discarded; every revision stays listed with its status, and the event
+// approval that lands meanwhile makes this one stale) and Withdraw. A
+// superseded revision the running execution reads shows its Validation
+// section too (plan-lead-delegation OR). Drafts can be discarded; every revision stays listed with its status, and the event
 // history lists every command with its actor and reason.
 import { useState } from 'react'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
@@ -77,6 +78,16 @@ export default function PlanRevisionsSection({ teamPath, detail, sessions, sendM
       validation={validation?.find(entry => entry.revision === approved.revision) ?? null}
       earlierRevisions={(validation ?? []).filter(entry => entry.revision < approved.revision)}
       onCaptureStrategy={onCaptureStrategy} sendMessage={sendMessage} connected={connected} busy={busy} />}
+
+    {/* A superseded revision the running execution still reads, which the owner can decide on (plan-lead-delegation OR, D9). */}
+    {(validation ?? []).filter(entry => entry.revision !== approved?.revision && !inReview.some(revision => revision.revision === entry.revision)).map(entry =>
+      <div key={entry.revision} className="mt-2" data-testid={`plan-running-superseded-${entry.revision}`}>
+        <p className="text-chat-meta text-secondary">Revision {entry.revision} is superseded, and the running execution still reads it: its decisions hold or release landing until Apply.</p>
+        <PlanValidationSection teamPath={teamPath} planId={plan.id} revision={entry.revision}
+          pin={detail.revisions.find(revision => revision.revision === entry.revision)?.pin ?? null}
+          validation={entry} earlierRevisions={(validation ?? []).filter(item => item.revision < entry.revision)}
+          sendMessage={sendMessage} connected={connected} busy={busy} />
+      </div>)}
 
     <h5 className="mt-3 text-chat-meta font-medium text-secondary">Drafts</h5>
     {detail.drafts.length === 0 ? <p className="text-chat-meta text-secondary">(none)</p> : <ul className="space-y-1">

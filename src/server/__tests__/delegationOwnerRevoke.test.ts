@@ -116,6 +116,8 @@ test('R7: the owner revokes an undecided target from the decision action; refuse
 // @covers: plan-delegation › The owner sees and revokes what the Lead did › Revoke on a running revision the Lead superseded
 test('R12: A runs; L resolves its acceptance condition on A and publishes inheriting N; the owner revokes on A, and A\'s change is held without Apply or revalidation', async () => {
   const { planId, a, c1, execution } = await leadSupersedesRunning()
+  // The Plans view lists superseded A beside N, so the owner can reach its decisions (D9).
+  expect((await bench.composed.validationDetail.detail(planId)).map(entry => entry.revision)).toEqual([a, a + 1])
   const reportsBefore = reports()
   expect(await ownerAction(planId, a, 'revoke', c1, 'o-r12')).toMatchObject({ replayed: false })
   expect(bench.validationStore.decisionByCommand(planId, 'o-r12')!.payload).toMatchObject({ kind: 'revoke', target: c1, revision: a })
@@ -178,6 +180,8 @@ test('R12d: no revision delegates; the human starts A with an unresolved accepta
   expect(await bench.validate(planId, b.revision)).toBe(true)
   expect((await bench.approveAsHuman(planId, b.revision)).ok).toBe(true)
   expect(bench.plans.revision(planId, a)!.status).toBe('superseded')
+  // A plan that never delegated lists only its standing revisions, as before (I1).
+  expect((await bench.composed.validationDetail.detail(planId)).map(entry => entry.revision)).toEqual([b.revision])
   const before = decisions()
   const answer = await ownerAction(planId, a, 'resolve-condition', c1, 'o-r12d')
   expect(answer).toMatchObject({ reason: 'target', error: expect.any(String) })

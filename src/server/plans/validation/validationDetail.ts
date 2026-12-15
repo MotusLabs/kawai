@@ -17,6 +17,8 @@ const COALESCE_MS = 2_000
 /** What a view build reads: the service's own surface, structural so tests can stub it. */
 export interface ValidationDetailViewSource {
   standingRevisions(planId: string): number[]
+  /** The standing revisions plus a superseded one the owner can still decide on (plan-lead-delegation OR); the standing ones without it. */
+  viewRevisions?(planId: string): number[]
   prepareStanding(planId: string, revision: number): Promise<unknown>
   standing(prepared: unknown): ValidationStanding
   store: {
@@ -36,12 +38,13 @@ function viewStanding(standing: ValidationStanding): PlanValidationStanding {
 
 /**
  * One plan's validation view (D11): every `in_review` or `approved`
- * revision, oldest first, with the newest report, the standing computed now,
+ * revision, and a superseded one a running execution reads that the owner
+ * can still decide on (plan-lead-delegation OR), oldest first, with the newest report, the standing computed now,
  * and the revision's assessments and decisions. Read-only.
  */
 export async function buildValidationDetail(service: ValidationDetailViewSource, planId: string): Promise<PlanRevisionValidation[]> {
   const views: PlanRevisionValidation[] = []
-  for (const revision of service.standingRevisions(planId)) {
+  for (const revision of service.viewRevisions?.(planId) ?? service.standingRevisions(planId)) {
     const prepared = await service.prepareStanding(planId, revision)
     const standing = prepared ? service.standing(prepared) : ({ state: 'not-validated' } as ValidationStanding)
     views.push({

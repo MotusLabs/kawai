@@ -2,7 +2,8 @@
 // check floor shown beside the plan's extra checks — the floor is policy,
 // never content, so it reads the same for every plan — plus plan-wide
 // acceptance rules, the landing mode, the roles with their profiles in
-// preference order, and the plan's review group.
+// preference order, the plan's review group, and its Lead role with what it
+// delegates to it (plan-lead-delegation D9).
 import { PLAN_CHECK_FLOOR, PLAN_FLOOR_LABELS, type PlanCheck, type PlanContent } from '@shared/plans'
 import { ListField } from './PlanIntentSection'
 
@@ -32,7 +33,21 @@ export default function PlanPolicySection({ content }: { content: PlanContent })
         </li>)}</ul>}
       <p className="text-chat-meta text-secondary">Review group: {content.reviewGroup ?? '(none)'}</p>
     </div>
+    <div className="mt-1" data-testid="plan-delegation">
+      <h5 className="text-chat-meta font-medium text-secondary">Lead role and delegation</h5>
+      <p className="text-chat-body">{delegationLine(content)}</p>
+    </div>
   </section>
+}
+
+const DELEGATE_LABELS = { deliveryDecisions: 'delivery decisions', operationalRevisions: 'operational revisions', start: 'Start' } as const
+
+/** The Lead role and its switches, as approved content grants them (D1). */
+export function delegationLine(content: Pick<PlanContent, 'leadGroup' | 'delegate'>): string {
+  if (!content.leadGroup) return 'No Lead role: only the human decides, approves, and starts.'
+  const on = (Object.keys(DELEGATE_LABELS) as Array<keyof typeof DELEGATE_LABELS>).filter(key => content.delegate?.[key] === true)
+  return on.length === 0 ? `Lead role ${content.leadGroup}; nothing delegated.`
+    : `Lead role ${content.leadGroup}; delegated: ${on.map(key => DELEGATE_LABELS[key]).join(', ')}. A delegation counts once a revision carrying it is approved.`
 }
 
 export function CheckList({ checks }: { checks: PlanCheck[] }) {

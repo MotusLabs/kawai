@@ -81,10 +81,20 @@ export function ownerDecisionTarget(deps: ValidationDeps, team: TeamIdentity, pl
   } catch (error) {
     if (!(error instanceof ValidationRefusal) || error.outcome.reason !== 'target') throw error
     const plan = deps.plans.forTeam(team.teamId, planId)
-    const row = plan ? deps.plans.revision(plan.id, revision) : null
-    if (!plan || plan.lifecycle !== 'open' || !row || row.status !== 'superseded') throw error
-    if (!runningRevisions(plan.id).includes(revision)) throw error
-    const delegates = row.content.delegate !== undefined
-    if (!delegates && !deps.store.records(plan.id, revision).decisions.some(decision => decision.actor?.kind === 'agent')) throw error
+    if (!plan || !ownerReaches(deps, plan.id, revision, runningRevisions)) throw error
   }
+}
+
+/**
+ * OR's allowance alone: `revision` of an open plan is superseded, a running
+ * execution reads it, and its content carries any `delegate` switch or its
+ * view holds a Lead decision. The Plans view shows such a revision's
+ * Validation section too, so the owner can reach it (D9).
+ */
+export function ownerReaches(deps: Pick<ValidationDeps, 'plans' | 'store'>, planId: string, revision: number, runningRevisions: (planId: string) => number[]): boolean {
+  const plan = deps.plans.get(planId)
+  const row = plan ? deps.plans.revision(plan.id, revision) : null
+  if (!plan || plan.lifecycle !== 'open' || !row || row.status !== 'superseded') return false
+  if (!runningRevisions(plan.id).includes(revision)) return false
+  return row.content.delegate !== undefined || deps.store.records(plan.id, revision).decisions.some(decision => decision.actor?.kind === 'agent')
 }

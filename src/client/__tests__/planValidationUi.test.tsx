@@ -291,7 +291,8 @@ const conditionRow = (view: View, kind: 'carried' | 'condition', target: string)
   const row = view.byId(id)
   const within = (testId: string) => row.findAll(node => node.props['data-testid'] === testId).length > 0
   return {
-    line: textOf(row).replace('Resolve condition', ''),
+    // The delegation provenance (domain tag, decider, Revoke; plan-lead-delegation D9) has its own tests.
+    line: textOf(row).replace('Resolve condition', '').replace(/ \[(product|delivery)\]/g, '').replace(/ — by (the owner|Lead \S+)( \(inherited from revision \d+\))? Revoke/g, ''),
     control: within(`plan-resolve-1-${target.replace('#', '-')}`),
     resolved: within(`${id}-resolved`),
     hint: within(`${id}-hint`),

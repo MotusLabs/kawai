@@ -3,10 +3,16 @@
 // what changed), the **Validate** control, the report grouped as the UX
 // doc's rows (Product alignment; Intent and implementation strategy; Scope
 // and relations; Readiness), and the owner's controls — answer, accept
-// warning, resolve condition, record exception, authorize exploration, and
-// the assessment form. Every decision dialog mints one command id when it
-// opens and re-mints only when its payload changes; agents never decide, and
-// nothing here approves. Every control disables while disconnected.
+// warning, resolve condition, record exception, authorize exploration,
+// revoke, and the assessment form. Every decision dialog mints one command id
+// when it opens and re-mints only when its payload changes; nothing here
+// approves. Every control disables while disconnected.
+//
+// Delegation (plan-lead-delegation D9): each item shows its domain, each
+// effective decision its decider (the owner or a Lead session) and, when
+// inherited, its source revision, with the owner's Revoke beside it. Decided
+// means the shared `effectiveDecision` rule's effective decision is no
+// revoke, so a revoked target offers its control again.
 //
 // Conditions (resolve-carried-conditions): the "Start and acceptance
 // conditions" list sits outside the report block and holds what the shared
@@ -15,7 +21,7 @@
 // resolution's rationale, and a hint when Start cannot see a resolution yet.
 // `ready` conditions keep their control in the report's alignment list,
 // where a `start` or `acceptance` condition that is not carried says why.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import type {
   AlignmentAssessment,
@@ -27,13 +33,9 @@ import type {
   PlanValidationStanding,
 } from '@shared/planValidation'
 import { ALIGNMENT_VALUES, carriedConditionsOf } from '@shared/planValidation'
-/** Send one owner decision from a dialog slot (D6/D11). */
-function sendDecision(teamPath: string, sendMessage: SendClientMessage, slot: string,
-  payload: { planId: string; revision: number; kind: DecisionRecord['kind']; target: string; text: string; scope: string | null }) {
-  sendPlanCommand(teamPath, sendMessage, 'decide', slot, payload as unknown as Record<string, unknown>,
-    ids => ({ type: 'team-plan-validation-decide', teamPath, requestId: ids.requestId, ...payload, commandId: ids.commandId }))
-}
-
+import { itemDomain, warningDomain } from '@shared/planDelegation'
+import { DecisionDialog } from './PlanValidationDecisionDialog'
+import { DecidedBy, DomainTag, InheritedTag, effectiveOf } from './PlanDecisionProvenance'
 /** Send the Validate request (D11): no command id — a repeat with unchanged inputs writes nothing. */
 function sendValidate(teamPath: string, sendMessage: SendClientMessage, planId: string, revision: number) {
   const store = useTeamPlanStore.getState()
@@ -67,81 +69,9 @@ export function standingLabel(standing: PlanValidationStanding): { label: string
   return { label: 'Blocked', tone: 'blocked' }
 }
 
-/** A one-field (or text-plus-scope) owner decision, on one command slot (D6/D11). */
-function DecisionDialog({ teamPath, sendMessage, planId, revision, kind, target, slot, openLabel, confirmLabel, textLabel, testId, connected, busy, disabled = false, needsScope = false, initialText = '', children }: {
-  teamPath: string
-  sendMessage: SendClientMessage
-  planId: string
-  revision: number
-  kind: DecisionRecord['kind']
-  target: string
-  slot: string
-  openLabel: string
-  confirmLabel: string
-  textLabel: string
-  testId: string
-  connected: boolean
-  busy: boolean
-  disabled?: boolean
-  /** An exception or an exploration authorization requires its scope (D6). */
-  needsScope?: boolean
-  /** Prefill (a reused answer); reset when the dialog opens. */
-  initialText?: string
-  children?: ReactNode
-}) {
-  const [open, setOpen] = useState(false)
-  const [sent, setSent] = useState(false)
-  const [text, setText] = useState('')
-  const [scope, setScope] = useState('')
-  const armed = useTeamPlanStore(state => state.views[teamPath]?.commands[slot])
-  useEffect(() => {
-    if (open && sent && !armed) {
-      setOpen(false)
-      setSent(false)
-      setText('')
-      setScope('')
-    }
-  }, [open, sent, armed])
-  if (!open) {
-    return <button type="button" className="btn text-chat-meta" data-testid={testId}
-      disabled={!connected || busy || disabled} onClick={() => {
-        useTeamPlanStore.getState().arm(teamPath, slot)
-        setText(initialText)
-        setOpen(true)
-      }}>{openLabel}</button>
-  }
-  const refused = armed?.refused === true
-  const blocked = !connected || busy || disabled || refused || !text.trim() || (needsScope && !scope.trim())
-  return <div role="group" aria-label={openLabel} className="mt-2 w-full border border-border p-2" data-testid={`${testId}-dialog`}>
-    {children}
-    <label className="mt-1 flex flex-col gap-1 text-chat-meta">
-      <span>{textLabel} (required)</span>
-      <textarea className="input min-h-12 text-chat-body" value={text} disabled={!connected} onChange={event => setText(event.target.value)} />
-    </label>
-    {needsScope && <label className="mt-1 flex flex-col gap-1 text-chat-meta">
-      <span>Scope (required)</span>
-      <textarea className="input min-h-8 text-chat-body" value={scope} disabled={!connected} onChange={event => setScope(event.target.value)} />
-    </label>}
-    {refused && <p className="mt-1 text-chat-meta text-secondary" data-testid={`${testId}-refused`}>
-      Refused. Close and reopen this dialog to try again against the current state.
-    </p>}
-    <div className="mt-2 flex gap-2">
-      <button type="button" className="btn text-chat-meta" data-testid={`${testId}-confirm`} disabled={blocked}
-        onClick={() => {
-          setSent(true)
-          sendDecision(teamPath, sendMessage, slot, {
-            planId, revision, kind, target,
-            text: text.trim(), scope: needsScope ? scope.trim() : null,
-          })
-        }}>{confirmLabel}</button>
-      <button type="button" className="btn text-chat-meta" onClick={() => { setOpen(false); setSent(false) }}>Cancel</button>
-    </div>
-  </div>
-}
-
-/** The newest `resolve-condition` decision on a target; the detail's decisions come oldest first, so the last supersedes. */
+/** The effective `resolve-condition` decision on a target (D3: owner precedence, a revoke undecides). */
 function resolutionOf(decisions: readonly DecisionRecord[], target: string): DecisionRecord | null {
-  return decisions.filter(decision => decision.kind === 'resolve-condition' && decision.target === target).at(-1) ?? null
+  return effectiveOf(decisions, 'resolve-condition', target)
 }
 
 /** One condition's Resolve condition control (D5, D6); its dialog names the gate and the text of what is resolved. */
@@ -289,8 +219,8 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
   const carriedTargets = new Set(carried.map(condition => condition.target))
   // Table C's `newest` input (D3): the assessment the rule carries from, else the detail's last alignment row — assessments arrive oldest first, the order the rule's sort keeps.
   const newestAlignmentId = carried[0]?.target.split('#')[0] ?? alignments.at(-1)?.id ?? null
-  const answered = new Set(decisions.filter(decision => decision.kind === 'answer').map(decision => decision.target))
-  const accepted = new Set(decisions.filter(decision => decision.kind === 'accept-warning').map(decision => decision.target))
+  const assessments = entry?.assessments ?? []
+  const decided = { teamPath, sendMessage, planId, revision, connected, busy }
   const rows = (Object.keys(VALIDATION_ROW_TITLES) as Array<keyof typeof VALIDATION_ROW_TITLES>)
     .map(row => ({ row, title: VALIDATION_ROW_TITLES[row], items: (report?.findings ?? []).filter(finding => finding.row === row) }))
 
@@ -322,14 +252,18 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
           const inReport = readiness?.carriedConditions.some(entry => entry.target === condition.target && entry.resolved) === true
           const hint = condition.gate !== 'start' || resolution === null ? null
             : report === null ? 'Validate before Start' : inReport ? null : 'Validate again: Start reads the newest report'
+          const source = assessments.find(row => row.id === assessmentId)
           return <li key={condition.target} data-testid={rowId}>
             {condition.gate} condition {index + 1}: {condition.text}
+            {source && <DomainTag domain={itemDomain(source, index)} testId={`${rowId}-domain`} />}
+            <InheritedTag from={source?.revision} revision={revision} testId={`${rowId}-source`} />
             {resolution === null
               ? <ResolveConditionDialog teamPath={teamPath} sendMessage={sendMessage} planId={planId} revision={revision}
                   assessmentId={assessmentId} index={index} condition={condition} connected={connected} busy={busy} />
               : <>
                   {' — '}<span data-testid={`${rowId}-resolved`}>Resolved: {resolution.text}</span>
                   {hint !== null && <span data-testid={`${rowId}-hint`}> — {hint}</span>}
+                  <DecidedBy {...decided} decision={resolution} testId={`${rowId}-decider`} />
                 </>}
           </li>
         })}
@@ -345,7 +279,10 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
             <span className={finding.severity === 'error' ? 'text-approval' : finding.severity === 'warning' ? 'text-attention' : 'text-secondary'}>
               {finding.severity === 'evidence' ? '·' : finding.severity === 'error' ? '✗' : '!'} {finding.message}
             </span>
-            {finding.severity === 'warning' && !accepted.has(finding.key) && <DecisionDialog
+            {finding.severity === 'warning' && <DomainTag domain={warningDomain(finding.key, assessments)} testId={`plan-validation-${revision}-finding-${finding.key}-domain`} />}
+            {finding.severity === 'warning' && effectiveOf(decisions, 'accept-warning', finding.key) !== null && <DecidedBy {...decided}
+              decision={effectiveOf(decisions, 'accept-warning', finding.key)!} label="Accepted" testId={`plan-validation-${revision}-finding-${finding.key}-decider`} />}
+            {finding.severity === 'warning' && effectiveOf(decisions, 'accept-warning', finding.key) === null && <DecisionDialog
               teamPath={teamPath} sendMessage={sendMessage} planId={planId} revision={revision}
               kind="accept-warning" target={finding.key} slot={`accept:${planId}:${revision}:${finding.key}`}
               openLabel="Accept warning" confirmLabel="Accept warning" textLabel="Why this warning is acceptable"
@@ -360,8 +297,11 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
         <ul className="text-chat-meta">
           {questions.map(question => <li key={question.id} data-testid={`plan-validation-${revision}-question-${question.id}`}>
             {question.payload.mandatory ? 'Mandatory' : 'Optional'}{question.payload.subject ? ` (${question.payload.subject})` : ''}: {question.payload.text}
-            {answered.has(question.id)
-              ? <span className="text-secondary"> — answered</span>
+            <DomainTag domain={itemDomain(question)} testId={`plan-validation-${revision}-question-${question.id}-domain`} />
+            <InheritedTag from={question.revision} revision={revision} testId={`plan-validation-${revision}-question-${question.id}-source`} />
+            {effectiveOf(decisions, 'answer', question.id) !== null
+              ? <><span className="text-secondary"> — answered</span><DecidedBy {...decided} decision={effectiveOf(decisions, 'answer', question.id)!}
+                  testId={`plan-validation-${revision}-question-${question.id}-decider`} /></>
               : <DecisionDialog
                   teamPath={teamPath} sendMessage={sendMessage} planId={planId} revision={revision}
                   kind="answer" target={question.id} slot={`answer:${planId}:${revision}:${question.id}`}
@@ -377,12 +317,16 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
         <ul className="text-chat-meta">
           {alignments.map(row => <li key={row.id} data-testid={`plan-validation-${revision}-assessment-${row.id}`}>
             {row.payload.assessment} — {row.payload.rationale}
-            {row.payload.assessment === 'conflicting' && !decisions.some(decision => decision.kind === 'alignment-exception' && decision.target === row.id) && <DecisionDialog
+            <InheritedTag from={row.revision} revision={revision} testId={`plan-validation-${revision}-assessment-${row.id}-source`} />
+            {(['alignment-exception', 'authorize-exploration'] as const).map(kind => effectiveOf(decisions, kind, row.id)).filter(entry => entry !== null).map(entry =>
+              <DecidedBy key={entry!.id} {...decided} decision={entry!} label={entry!.kind === 'alignment-exception' ? 'Exception' : 'Exploration authorized'}
+                testId={`plan-validation-${revision}-assessment-${row.id}-decider`} />)}
+            {row.payload.assessment === 'conflicting' && effectiveOf(decisions, 'alignment-exception', row.id) === null && <DecisionDialog
               teamPath={teamPath} sendMessage={sendMessage} planId={planId} revision={revision}
               kind="alignment-exception" target={row.id} slot={`except:${planId}:${revision}:${row.id}`}
               openLabel="Record exception" confirmLabel="Record exception" textLabel="Why the conflict is accepted"
               testId={`plan-exception-${revision}`} connected={connected} busy={busy} needsScope />}
-            {(row.payload.assessment === 'exploratory' || row.payload.assessment === 'insufficient-information') && !decisions.some(decision => decision.kind === 'authorize-exploration' && decision.target === row.id) && <DecisionDialog
+            {(row.payload.assessment === 'exploratory' || row.payload.assessment === 'insufficient-information') && effectiveOf(decisions, 'authorize-exploration', row.id) === null && <DecisionDialog
               teamPath={teamPath} sendMessage={sendMessage} planId={planId} revision={revision}
               kind="authorize-exploration" target={row.id} slot={`explore:${planId}:${revision}:${row.id}`}
               openLabel="Authorize exploration" confirmLabel="Authorize exploration" textLabel="The authorization"
@@ -400,8 +344,10 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
                   : 'not carried: a newer alignment assessment replaces this one'
                 return <li key={index} data-testid={rowId}>
                   condition {index + 1} ({condition.gate}): {condition.text}
+                  <DomainTag domain={itemDomain(row, index)} testId={`${rowId}-domain`} />
                   {reason !== '' && <> — {reason}</>}
-                  {!isCarried && resolution !== null && <span data-testid={`${rowId}-resolved`}> — Resolved: {resolution.text}</span>}
+                  {!isCarried && resolution !== null && <><span data-testid={`${rowId}-resolved`}> — Resolved: {resolution.text}</span>
+                    <DecidedBy {...decided} decision={resolution} testId={`${rowId}-decider`} /></>}
                   {condition.gate === 'ready' && resolution === null && <ResolveConditionDialog teamPath={teamPath} sendMessage={sendMessage}
                     planId={planId} revision={revision} assessmentId={row.id} index={index} condition={condition} connected={connected} busy={busy} />}
                 </li>
@@ -416,7 +362,11 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
         <ul className="text-chat-meta">
           {findings.map(row => <li key={row.id} data-testid={`plan-validation-${revision}-agent-finding-${row.id}`}>
             ! {row.payload.text}
-            {!accepted.has(`finding:${row.id}`) && <DecisionDialog
+            <DomainTag domain={itemDomain(row)} testId={`plan-validation-${revision}-agent-finding-${row.id}-domain`} />
+            <InheritedTag from={row.revision} revision={revision} testId={`plan-validation-${revision}-agent-finding-${row.id}-source`} />
+            {effectiveOf(decisions, 'accept-warning', `finding:${row.id}`) !== null && <DecidedBy {...decided}
+              decision={effectiveOf(decisions, 'accept-warning', `finding:${row.id}`)!} label="Accepted" testId={`plan-validation-${revision}-agent-finding-${row.id}-decider`} />}
+            {effectiveOf(decisions, 'accept-warning', `finding:${row.id}`) === null && <DecisionDialog
               teamPath={teamPath} sendMessage={sendMessage} planId={planId} revision={revision}
               kind="accept-warning" target={`finding:${row.id}`} slot={`accept:${planId}:${revision}:finding:${row.id}`}
               openLabel="Accept warning" confirmLabel="Accept warning" textLabel="Why this finding is acceptable"

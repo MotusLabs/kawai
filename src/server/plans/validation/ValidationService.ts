@@ -37,7 +37,7 @@ import {
 } from './validationAssess'
 import { resolveTeam } from '../../team/teamIdentity'
 import { computeClaims } from './validationChecks'
-import { checkDecisionTarget, ownerDecisionTarget } from './decisionTarget'
+import { checkDecisionTarget, ownerDecisionTarget, ownerReaches } from './decisionTarget'
 import { leadDecide, type LeadDecideOutcome } from './leadDecisions'
 import { readValidationFileInputs } from './validationInputs'
 
@@ -187,6 +187,16 @@ export class ValidationService {
     return this.options.plans.revisions(planId)
       .filter(row => row.status === 'in_review' || row.status === 'approved')
       .map(row => row.revision)
+  }
+
+  /**
+   * The revisions the Plans view's Validation section lists (D11): the
+   * standing ones, plus a superseded revision a running execution reads that
+   * the owner can still decide on (plan-lead-delegation OR, D9), oldest first.
+   */
+  viewRevisions(planId: string): number[] {
+    const reached = (this.options.runningRevisions?.(planId) ?? []).filter(revision => ownerReaches(this.deps(), planId, revision, this.options.runningRevisions!))
+    return [...new Set([...this.standingRevisions(planId), ...reached])].sort((a, b) => a - b)
   }
 
   /** D10: the revision a tool call defaults to — the newest in review, else the approved one. */
