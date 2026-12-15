@@ -107,6 +107,7 @@ describe('PlanService.approve', () => {
   })
 
   // @covers: plan-approval › Approval is idempotent by command id › Reconnect resend returns the prior result
+  // @covers: plan-approval › Approval is idempotent by command id › Changed payload refused
   test('the same command id and payload returns the prior result; a changed payload is refused naming the field', async () => {
     const planId = await threeRevisions()
     const input = { planId, revision: 2, contentHash: bench.plans.revision(planId, 2)!.contentHash, expectedApprovedRevision: 1, commandId: 'once' }

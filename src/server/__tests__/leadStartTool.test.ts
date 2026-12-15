@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import fs from 'node:fs'
 import { aligned, createDelegationBench, createDelegationWorld, type DelegationBench } from './delegationBench'
 import { sessionRow, writeGroup, type PlanWorld } from './planHarness'
+import { TEAM_ALLOWED_TOOLS } from '../team/mailboxTools'
 import type { PlanDelegate } from '../../shared/plans'
 
 let world: PlanWorld
@@ -75,7 +76,13 @@ describe('plan_start: the Lead Start (S1–S8)', () => {
     for (const session of ['rev', 'sd']) {
       const outcome = await start(session, planId, revision, hash, `k-s3-${session}`)
       expect(outcome).toMatchObject({ ok: false, reason: 'forbidden', message: expect.stringContaining('Not the Lead role') })
+      // The service path directly is refused the same way.
+      const direct = await bench.composed.executions.start(bench.agent(session), { planId, revision, contentHash: hash, commandId: `k-s3-${session}-service` })
+      expect(direct).toMatchObject({ ok: false, reason: 'forbidden' })
     }
+    // No tool exists to stop or retry an execution: neither name is on the agent's allow-list.
+    const agentTools = TEAM_ALLOWED_TOOLS.map(name => name.replace(/^mcp__kawai-team__/, ''))
+    expect(agentTools.filter(name => /^(plan_)?execution[_-](stop|retry)$|^plan_(stop|retry)$/.test(name))).toEqual([])
     expect([executions(), started()]).toEqual([0, 0])
   })
 

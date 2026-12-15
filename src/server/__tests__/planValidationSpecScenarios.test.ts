@@ -1,15 +1,15 @@
 // Literal witnesses for delta-spec scenarios of plan-lead-delegation that no
 // test named when the change landed (its archive closeout): the owner's
 // decisions and the reports that read them, the agent-only boundary of the
-// decision tool, alignment authorship, domains and inheritance, and the
-// other-team refusal. Every row runs through `composePlanServices` and its
-// tool handlers over the delegation bench; every "nothing is written" row
-// compares table counts.
+// decision tool, alignment authorship, domains and inheritance, a proposal
+// that moves between roots, and the other-team refusal. Every row runs
+// through `composePlanServices` and its tool handlers over the delegation
+// bench; every "nothing is written" row compares table counts.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { aligned, createDelegationBench, createDelegationWorld, type DelegationBench } from './delegationBench'
-import type { PlanWorld } from './planHarness'
+import { git, type PlanWorld } from './planHarness'
 import { itemDomain } from '../../shared/planDelegation'
 import type { AssessmentRow, DecisionKind, DecisionRecord, PlanValidationReport } from '../../shared/planValidation'
 import type { AssessInput, DecideOutcome } from '../plans/validation/ValidationService'
@@ -167,6 +167,27 @@ describe('owner decisions and their reports', () => {
     const view = await bench.tools('rev').plan_validation_get({ plan_id: planId, revision }) as { decisions: DecisionRecord[]; assessments: AssessmentRow[] }
     expect(view.decisions).toMatchObject([{ kind: 'answer', target: question }])
     expect(view.assessments.find(row => row.id === question)).toMatchObject({ kind: 'question', payload: { mandatory: true }, author: { kind: 'agent', sessionId: 'rev' } })
+  })
+
+  // @covers: plan-validation › Agents raise questions and findings; only the owner answers or accepts › Missing domain reads as product
+  test('a question raised without a domain is stored as given, survives the validation read, and reads as a product question', async () => {
+    const { planId, revision } = await inReview()
+    // Submitted through the agent's tool with no `domain` at all.
+    const submitted = await bench.tools('rev').plan_assess({ plan_id: planId, revision, questions: [{ text: 'Is the scope still the launch?', mandatory: false, subject: null }] }) as { ok: boolean; message?: string; ids: { questions: string[] } }
+    if (!submitted.ok) throw new Error(submitted.message)
+    const question = submitted.ids.questions[0]!
+    // Stored as given: no domain was added to the payload.
+    const stored = bench.validationStore.assessment(question)!
+    expect(stored.kind === 'question' && stored.payload).toEqual({ text: 'Is the scope still the launch?', mandatory: false, subject: null })
+    // It survives the validation read: after the next report, the agent's read and the human's read both return that row.
+    expect(await report(planId, revision)).toMatchObject({ seq: 1, ready: true, inputs: { records: { assessments: expect.arrayContaining([question]) } } })
+    const agent = await bench.tools('rev').plan_validation_get({ plan_id: planId, revision }) as { assessments: AssessmentRow[] }
+    const human = await bench.validation.validationGet(bench.human, { planId, revision })
+    const read = (rows: AssessmentRow[]) => rows.find(row => row.id === question)
+    expect(read(agent.assessments)).toEqual(stored)
+    expect(human.ok && read(human.assessments)).toEqual(stored)
+    // Shown as a product question: the row's domain reads `product` where the domain is read.
+    expect(itemDomain(read(agent.assessments)!)).toBe('product')
   })
 })
 
@@ -360,5 +381,72 @@ describe('a delegating plan\'s Lead group', () => {
     expect(await report(planId, revision)).toMatchObject({ seq: 2, ready: false, readiness: { unansweredQuestions: [question] } })
     expect(await decide(planId, revision, 'answer', question, 'The home market first', 'owner-answer')).toMatchObject({ ok: true, replayed: false })
     expect(await report(planId, revision)).toMatchObject({ seq: 3, ready: true, readiness: { unansweredQuestions: [] } })
+  })
+})
+
+/** What a new record legitimately changes in a stored report. */
+const NEW_RECORD_FIELDS = ['id', 'seq', 'inputHash', 'createdAt']
+/** A report without what a new record legitimately changes, and without change `api`'s location. */
+function withoutLocation({ inputs, evidence, findings, ...rest }: PlanValidationReport) {
+  const unchanged = Object.fromEntries(Object.entries(rest).filter(([key]) => !NEW_RECORD_FIELDS.includes(key)))
+  return {
+    ...unchanged,
+    inputs: { ...inputs, records: null },
+    evidence: { ...evidence, changes: { ...evidence.changes, api: null } },
+    findings: findings.filter(finding => finding.check !== 'change-registered' || finding.subject !== 'api'),
+  }
+}
+/** Change `api`'s evidence row of the report: where it was read, and the evidence finding that names it. */
+const located = (report: PlanValidationReport) => ({
+  evidence: report.evidence.changes.api,
+  finding: report.findings.find(finding => finding.check === 'change-registered' && finding.subject === 'api'),
+})
+
+/**
+ * Run `body` while a listed worktree sits at `api`'s convention path,
+ * holding a byte-identical copy of the change the main checkout registers:
+ * the canonical copy. The worktree and its branch are gone afterwards.
+ */
+async function withConventionWorktree<T>(body: () => Promise<T>): Promise<T> {
+  const convention = path.join(world.repo, '.worktrees', 'api')
+  const change = path.join(world.repo, 'openspec', 'changes', 'api')
+  git(['worktree', 'add', '-q', '-b', 'w-api', convention], world.repo)
+  try {
+    fs.cpSync(change, path.join(convention, 'openspec', 'changes', 'api'), { recursive: true })
+    return await body()
+  } finally {
+    git(['worktree', 'remove', '--force', convention], world.repo)
+    git(['branch', '-D', 'w-api'], world.repo)
+  }
+}
+
+describe('a proposal\'s canonical copy moves to the main checkout', () => {
+  // @covers: plan-validation › The input hash covers every input the checks read › A moved proposal with unchanged content stays current
+  test('a byte-identical move out of the convention worktree leaves the stored report current, and the next report carries the new location as evidence only', async () => {
+    const { planId, revision } = await inReview()
+    const main = bench.world.repo
+    const run = async () => {
+      const outcome = await bench.validation.validate(bench.human, { planId, revision })
+      if (!outcome.ok) throw new Error(outcome.message)
+      return outcome
+    }
+    const first = await withConventionWorktree(run)
+    expect(first).toMatchObject({ stored: true, report: { seq: 1 } })
+    expect(located(first.report)).toMatchObject({ evidence: { root: path.join(main, '.worktrees', 'api') }, finding: { severity: 'evidence', message: `api resolves in ${path.join(main, '.worktrees', 'api')}.` } })
+    // The main checkout's copy, byte-identical, is canonical now. The next run writes no report: it hands back report 1, whose standing stays current.
+    expect(await run()).toMatchObject({ stored: false, reportId: first.reportId, report: { seq: 1, inputHash: first.report.inputHash } })
+    const read = await bench.validation.validationGet(bench.human, { planId, revision })
+    expect(read.ok && read.report.id === first.reportId && read.standing.state === 'current').toBe(true)
+    expect(bench.validationStore.reports(planId, revision)).toHaveLength(1)
+    // The next stored report (here for a new assessment) resolves `api` in the main checkout.
+    const { questions } = await assess('rev', planId, revision, { questions: [{ text: 'Which runner?', mandatory: false, subject: null }] })
+    const next = await run()
+    expect(next).toMatchObject({ stored: true, report: { seq: 2, ready: true } })
+    // The new location is evidence only: apart from the new record, the report differs from report 1 in nothing but where `api` was read.
+    // (Record ids are hashed sorted, whatever order they arrived in.)
+    const records = (report: PlanValidationReport) => ({ ...report.inputs.records, assessments: [...report.inputs.records.assessments].sort() })
+    expect(records(next.report)).toEqual({ ...records(first.report), assessments: [...records(first.report).assessments, questions[0]].sort() })
+    expect(withoutLocation(next.report)).toEqual(withoutLocation(first.report))
+    expect(located(next.report)).toMatchObject({ evidence: { root: main, dir: path.join(main, 'openspec', 'changes', 'api') }, finding: { severity: 'evidence', message: `api resolves in ${main}.` } })
   })
 })

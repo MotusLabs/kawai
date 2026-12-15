@@ -133,7 +133,8 @@ describe('Lead decisions (L2–L17, L19, L22, L23)', () => {
     await refused(() => decide('lead', it.planId, it.n, 'answer', it.productQuestion, 'k-l5'), /product/)
   })
 
-  // @covers: plan-validation › Agents raise questions and findings; only the owner answers or accepts › Missing domain reads as product
+  // Not the witness of plan-validation's `Missing domain reads as product`
+  // (a question stored and shown as product): this row is the Lead's refusal.
   test('L6: V\'s question with no domain is refused naming product', async () => {
     const it = await setup()
     await refused(() => decide('lead', it.planId, it.n, 'answer', it.bareQuestion, 'k-l6'), /product/)
@@ -148,7 +149,8 @@ describe('Lead decisions (L2–L17, L19, L22, L23)', () => {
     await refused(() => decide('lead', it.planId, it.n, 'accept-warning', it.goneFinding, 'k-l9'), /author rule/)
   })
 
-  // @covers: plan-delegation › The Lead role decides delivery validation items › Owner decision on an inheriting revision
+  // Not the witness of `Owner decision on an inheriting revision` (the Lead's
+  // retry on A after the owner's revoke on N, L22 below): these two act on N.
   test('L10, L11: an owner resolution, or an owner revoke, on N refuses the Lead', async () => {
     const it = await setup()
     await owner(it.planId, it.n, 'resolve-condition', it.start, 'o-l10')
@@ -209,6 +211,7 @@ describe('Lead decisions (L2–L17, L19, L22, L23)', () => {
     await refused(() => decide('lead', foreign, it.n, 'resolve-condition', it.start, 'k-l19'), /not found/i)
   })
 
+  // @covers: plan-delegation › The Lead role decides delivery validation items › Owner decision on an inheriting revision
   // @covers: plan-delegation › Owner decisions take precedence over the Lead's › A newer Lead row does not outrank the owner
   test('L22: L resolved on A, the owner revoked on N; L resolving on A again is refused and N stays unresolved', async () => {
     const it = await setup()

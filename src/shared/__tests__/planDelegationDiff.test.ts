@@ -121,7 +121,8 @@ describe('inheritance (D4)', () => {
 
 describe('domains (D2)', () => {
   const row = (kind: 'alignment' | 'question' | 'finding', payload: unknown) => ({ id: 'x', kind, payload })
-  // @covers: plan-validation › Agents raise questions and findings; only the owner answers or accepts › Missing domain reads as product
+  // The domain helper alone. Not the witness of plan-validation's `Missing
+  // domain reads as product` (a question stored and shown as product).
   test('a missing or unknown domain reads as product', () => {
     expect(itemDomain(row('question', { text: 'q' }))).toBe('product')
     expect(itemDomain(row('question', { text: 'q', domain: 'ops' }))).toBe('product')

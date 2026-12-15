@@ -3,13 +3,14 @@
 // order (`created_at`, then insertion). Rows T1–T3b and C1–C5 on H6's chain
 // A0 ← A ← N, through validation (the report), `plan_validation_get`, Start,
 // and the composed `conditionsOf` — the one closure landing and supervision
-// read. Equal timestamps are written by the test after insertion.
+// read. Equal timestamps are written by the test after insertion. C4a is
+// the owner resolving, on N, a condition N inherited from A0.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import { aligned, createDelegationBench, createDelegationWorld, type DelegationBench } from './delegationBench'
 import type { PlanWorld } from './planHarness'
 import { effectiveDecision } from '../../shared/planDelegation'
-import type { DecisionRecord } from '../../shared/planValidation'
+import type { AssessmentRow, DecisionRecord } from '../../shared/planValidation'
 
 let world: PlanWorld
 let bench: DelegationBench
@@ -141,6 +142,10 @@ describe('readers agree (C1–C5)', () => {
     await leadDecide('lead', planId, n.revision, c0, 'l-c0')
     const rows = await carried(planId, n.revision)
     expect(rows.map(row => [row.target, row.resolved])).toEqual([[c0, true], [c1, false]])
+    // The decision is the Lead's: the row names the Lead session as its actor, and the read names it as c0's decider.
+    const got = await bench.tools('rev').plan_validation_get({ plan_id: planId, revision: n.revision }) as unknown as { decisions: DecisionRecord[] }
+    expect(bench.validationStore.decisionByCommand(planId, 'l-c0')?.decision).toMatchObject({ kind: 'resolve-condition', target: c0, revision: n.revision, actor: { kind: 'agent', sessionId: 'lead' } })
+    expect(effectiveDecision(got.decisions, c0)).toMatchObject({ kind: 'resolve-condition', target: c0, actor: { kind: 'agent', sessionId: 'lead' } })
     // C2: Start's start-conditions-resolved passes.
     const execution = await startN(planId, n, c0)
     // C3: the change is held on c1, which is exactly C1's unresolved acceptance condition.
@@ -156,6 +161,33 @@ describe('readers agree (C1–C5)', () => {
   })
 
   // @covers: plan-validation › Owner decisions are idempotent and targeted › Inherited target
+  test('C4a: the owner resolves A0\'s condition on the descendant N; the row is saved on N, keeps the inherited target, and counts for N\'s readiness', async () => {
+    const { planId, a0, a, n, c0, c1 } = await chain()
+    // N carries c1 from A0's assessment (through A), and no decision resolves it.
+    expect((await carried(planId, n.revision)).map(row => [row.target, row.resolved])).toEqual([[c0, false], [c1, false]])
+    const outcome = await bench.validation.decide(bench.human, { planId, revision: n.revision, kind: 'resolve-condition', target: c1, text: 'Signed off on the landed tree', commandId: 'o-n-c1' })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const id = outcome.decision.id
+    // Saved on N alone: the row's revision is the descendant's, and neither revision that carries the assessment holds it.
+    expect(bench.db.db.prepare('SELECT revision, kind, target FROM plan_validation_decisions WHERE id = ?').get(id)).toEqual({ revision: n.revision, kind: 'resolve-condition', target: c1 })
+    expect(bench.validationStore.decisions(planId, n.revision).map(row => row.id)).toEqual([id])
+    expect(bench.validationStore.decisions(planId, a)).toEqual([])
+    expect(bench.validationStore.decisions(planId, a0)).toEqual([])
+    // N's read lists it as N's own row (the six fields of an own-revision owner decision) beside A0's assessment; A's read cannot reach it.
+    const read = async (revision: number) => await bench.tools('rev').plan_validation_get({ plan_id: planId, revision }) as unknown as { assessments: AssessmentRow[]; decisions: DecisionRecord[] }
+    const onN = await read(n.revision)
+    expect(onN.assessments.map(row => [row.revision, `${row.id}#1`])).toEqual([[a0, c1]])
+    expect(onN.decisions).toEqual([expect.objectContaining({ id, kind: 'resolve-condition', target: c1 })])
+    expect(Object.keys(onN.decisions[0]!).sort()).toEqual(['createdAt', 'id', 'kind', 'scope', 'target', 'text'])
+    expect((await read(a)).decisions).toEqual([])
+    // N's own validation counts it for N's readiness: c1 resolved, c0 still open, and landing holds on nothing once c0 is resolved.
+    expect((await carried(planId, n.revision)).map(row => [row.target, row.resolved])).toEqual([[c0, false], [c1, true]])
+    expect(bench.composed.conditionsOf(await startN(planId, n, c0))).toEqual([])
+  })
+
+  // Not the witness of `Inherited target` (an owner resolution on the
+  // descendant, C4a above): this decision is recorded on A0 itself and only
+  // read through N.
   test('C4: plan_validation_get lists A0\'s rows with their source revision', async () => {
     const { planId, a0, n, c0 } = await chain(async (id, revision, target) => { await ownerDecide(id, revision, 'resolve-condition', target, 'o-a0') })
     await bench.validate(planId, n.revision)

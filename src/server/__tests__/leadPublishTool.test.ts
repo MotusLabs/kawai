@@ -126,7 +126,10 @@ describe('plan_publish_operational (P1–P12)', () => {
     expect(bench.plans.events(planId).filter(event => event.commandId === 'k-p8')).toHaveLength(1)
   })
 
-  // @covers: plan-approval › Approval is idempotent by command id › Changed payload refused
+  // A publication command's id resent against the same revision. Not the
+  // witness of plan-approval's `Changed payload refused` (an approval's id
+  // reused for another revision): that is the revision 2→3 resend in
+  // planApproval.test.ts.
   test('P8a, P8b: P1\'s id resent with another rationale names rationale; by L2 names actor', async () => {
     const { planId, n } = await setup()
     await publish('lead', planId, n.revision, n.hash, 'k-p8a')

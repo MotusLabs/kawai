@@ -1,4 +1,6 @@
 // plan-lead-delegation D4: inheritance recorded at submission, rows H1–H7
+// (H1b and H4b read what the inheriting or non-inheriting revision's report
+// then counts)
 // through `plan_submit_for_review` (the agent tool handler) and the human's
 // submit over `composePlanServices`. A revision inherits the current approved
 // revision only when that revision delegates operationalRevisions, the pin is
@@ -17,10 +19,10 @@ afterEach(() => bench?.db.close())
 
 const FIXED_ROLES = [{ group: 'middle-devs', profiles: ['default'] }, { group: 'reviewers', profiles: [] }, { group: 'leads', profiles: [] }]
 
-async function approved(delegate: PlanDelegate | undefined = { operationalRevisions: true }) {
+async function approved(delegate: PlanDelegate | undefined = { operationalRevisions: true }, before?: (planId: string, revision: number) => Promise<void>) {
   bench = createDelegationBench(world)
   const content = bench.content(delegate)
-  const { planId, revision } = await bench.approvedPlan(content)
+  const { planId, revision } = await bench.approvedPlan(content, before)
   return { planId, a: revision, content }
 }
 
@@ -35,12 +37,33 @@ async function submitByTool(planId: string, content: Record<string, unknown>, se
 }
 
 describe('inheritance at submission (H1–H7)', () => {
-  // @covers: plan-delegation › Operational revisions inherit the approved revision's judgements › Roles fix inherits
+  // The record half alone. The whole `Roles fix inherits` scenario, with the
+  // report counting A's assessment and decisions, is H1b.
   test('H1: A delegates operationalRevisions; a roles fix at the same pin inherits A', async () => {
     const { planId, a, content } = await approved()
     const n = await submitByTool(planId, { ...content, roles: FIXED_ROLES })
     expect(n.inheritsFrom).toBe(a)
     expect(bench.db.db.prepare('SELECT inherits_from FROM plan_revisions WHERE plan_id = ? AND revision = ?').get(planId, n.revision)).toEqual({ inherits_from: a })
+  })
+
+  // @covers: plan-delegation › Operational revisions inherit the approved revision's judgements › Roles fix inherits
+  test('H1b: the roles fix inherits A, and its report counts A\'s alignment assessment and decisions', async () => {
+    let alignment = ''
+    const { planId, a, content } = await approved(undefined, async (id, revision) => {
+      alignment = await bench.assessConditions(id, revision, [{ text: 'the base contains the Plan 07 artifacts', gate: 'start', domain: 'delivery' }])
+      const resolved = await bench.validation.decide(bench.human, { planId: id, revision, kind: 'resolve-condition', target: `${alignment}#0`, text: 'cited the base commit', commandId: 'h1b-resolve' })
+      expect(resolved.ok).toBe(true)
+    })
+    const n = await submitByTool(planId, { ...content, roles: FIXED_ROLES })
+    expect(n.inheritsFrom).toBe(a)
+    // N has no row of its own: it passes alignment on A's assessment, and A's resolution is the decision its report counts.
+    expect(await bench.validate(planId, n.revision)).toBe(true)
+    const records = bench.validationStore.records(planId, n.revision)
+    expect(records.assessments.map(row => [row.revision, row.kind, row.id])).toEqual([[a, 'alignment', alignment]])
+    expect(records.decisions.map(row => [row.revision, row.kind, row.target])).toEqual([[a, 'resolve-condition', `${alignment}#0`]])
+    expect(bench.validationStore.newestReport(planId, n.revision)).toMatchObject({
+      ready: true, readiness: { alignment: { state: 'passes', effective: alignment }, carriedConditions: [{ target: `${alignment}#0`, gate: 'start', resolved: true }] },
+    })
   })
 
   test('H2: A without operationalRevisions; the roles fix inherits nothing', async () => {
@@ -56,11 +79,22 @@ describe('inheritance at submission (H1–H7)', () => {
     expect(n).not.toHaveProperty('inheritsFrom')
   })
 
-  // @covers: plan-delegation › Operational revisions inherit the approved revision's judgements › A goal edit does not inherit
+  // The record half alone. The whole `A goal edit does not inherit` scenario,
+  // with the revision needing its own assessments, is H4b.
   test('H4: a goal edit inherits nothing', async () => {
     const { planId, content } = await approved()
     const n = await submitByTool(planId, { ...content, goal: 'Another goal' })
     expect(n).not.toHaveProperty('inheritsFrom')
+  })
+
+  // @covers: plan-delegation › Operational revisions inherit the approved revision's judgements › A goal edit does not inherit
+  test('H4b: a goal edit inherits nothing and needs its own assessments: none of A\'s reaches its report, which is not ready', async () => {
+    const { planId, content } = await approved()
+    const n = await submitByTool(planId, { ...content, goal: 'Another goal' })
+    expect(n).not.toHaveProperty('inheritsFrom')
+    expect(await bench.validate(planId, n.revision)).toBe(false)
+    expect(bench.validationStore.records(planId, n.revision).assessments).toEqual([])
+    expect(bench.validationStore.newestReport(planId, n.revision)!.readiness.alignment).toMatchObject({ state: 'blocked', reason: 'not assessed' })
   })
 
   // @covers: plan-delegation › Operational revisions inherit the approved revision's judgements › A removed check does not inherit

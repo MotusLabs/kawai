@@ -92,7 +92,8 @@ test('each item shows its domain; a missing domain reads as product', () => {
   view.unmount()
 })
 
-// @covers: plan-delegation › The owner sees and revokes what the Lead did › Owner revokes a Lead resolution
+// Not the witness of `Owner revokes a Lead resolution` (the condition unresolved again and a waiting change still held: delegationRevokeHold R8 and
+// delegationLandingComposed C3–C3b). This row is the view's half: the Revoke it sends and the resolved line it drops once the revoke is pushed.
 test('a Lead-decided condition shows its session, and Revoke sends the owner\'s revoke on that revision and target', () => {
   const view = mount([revision(1, 'approved')], [entry(1, [lead('pvd-l', 'pas-a#0', 10)])])
   expect(textOf(view.byId(`${ROW}-resolved`))).toBe('Resolved: lead note 10')
@@ -171,4 +172,25 @@ test('the reused answer is the effective one: an owner answer after a Lead answe
   expect(prefill([answer('pvd-o', 'pas-q', 10, 'owner'), answer('pvd-l', 'pas-q', 20, 'lead')])).toBe('owner answer 10')
   expect(prefill([answer('pvd-l', 'pas-q', 10, 'lead'), owner('pvd-r', 'revoke', 'pas-q', 20)])).toBe('')
   expect(prefill([answer('pvd-l', 'pas-q', 10, 'lead')])).toBe('lead answer 10')
+})
+
+/** A question raised with no `domain` at all: the row `plan_assess` stores for one. */
+const UNTAGGED: AssessmentRow = {
+  id: 'pas-q3', revision: 2, kind: 'question', author: { kind: 'agent', sessionId: 'rev' }, createdAt: at(3),
+  payload: { text: 'Which base?', mandatory: false, subject: null },
+}
+
+// @covers: plan-validation › Agents raise questions and findings; only the owner answers or accepts › Missing domain reads as product
+test('a question raised without a domain is listed under Questions as a product question', () => {
+  const asked: PlanRevisionValidation = { ...entry(2, [], [UNTAGGED, QUESTION_2]), standing: { state: 'blocked', reportSeq: 1 }, report: REPORT_2 }
+  const view = mount([revision(1, 'approved'), revision(2, 'in_review')], [entry(1, []), asked])
+  const row = view.byId('plan-validation-2-question-pas-q3')
+  expect({
+    listed: view.byId('plan-validation-2-questions').findAll(node => node.props['data-testid'] === 'plan-validation-2-question-pas-q3').length,
+    row: textOf(row),
+    tags: row.findAll(node => node.props['data-domain'] !== undefined).map(node => [textOf(node), node.props['data-domain']]),
+  }).toEqual({ listed: 1, row: 'Optional: Which base? [product]Answer', tags: [['[product]', 'product']] })
+  // Control: the question tagged `delivery` beside it keeps its tag.
+  expect(textOf(view.byId('plan-validation-2-question-pas-q2-domain'))).toBe('[delivery]')
+  view.unmount()
 })
