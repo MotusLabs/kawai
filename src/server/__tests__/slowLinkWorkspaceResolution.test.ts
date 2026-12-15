@@ -39,7 +39,7 @@ function fixture() {
         since: '2026-10-17T00:00:00.000Z', completedResults: { items: [] }, capacityWaits: { items: [] },
         approvals: { items: [] }, uncertainDeliveries: { items: [] }, finishedTurnsWithoutResult: { items: [] },
         outbound: { items: [] }, landings: { items: [] }, stops: { items: [] }, stallAlerts: { items: [] },
-        decisions: { items: [] }, overrides: { items: [] }, leadRevisions: { items: [] },
+        decisions: { items: [] }, overrides: { items: [] }, leadRevisions: { items: [] }, leadPlanActions: { items: [] },
       },
     } satisfies TeamWorkspaceSnapshot
   }

@@ -27,7 +27,7 @@ const summary = (): MorningSummary => ({
   since: '2026-10-14T00:00:00.000Z',
   completedResults: { items: [] }, capacityWaits: { items: [], runtimeOnly: true }, approvals: { items: [] },
   uncertainDeliveries: { items: [] }, finishedTurnsWithoutResult: { items: [] }, outbound: { items: [] },
-  landings: { items: [] }, stops: { items: [] }, stallAlerts: { items: [] }, decisions: { items: [] }, overrides: { items: [] }, leadRevisions: { items: [] },
+  landings: { items: [] }, stops: { items: [] }, stallAlerts: { items: [] }, decisions: { items: [] }, overrides: { items: [] }, leadRevisions: { items: [] }, leadPlanActions: { items: [] },
 })
 const snapshotOf = (attention: AttentionItem[]): TeamWorkspaceSnapshot =>
   ({ tasks: [], attention, members: [], approvalDefault: null, autoRequestedBy: [], directory: [], summary: summary() })

@@ -104,6 +104,8 @@ export interface SeedPlanOptions {
   goal?: string
   /** Names the plan's Lead role; the group must be in `roles`. */
   leadGroup?: string
+  /** What the approved revision delegates to its Lead role (plan-lead-delegation D1); needs `leadGroup`. */
+  delegate?: { deliveryDecisions?: true; operationalRevisions?: true; start?: true }
   roles?: Array<{ group: string; profiles: string[] }>
 }
 
@@ -130,7 +132,7 @@ export function seedPlan(root: string, options: SeedPlanOptions = {}): string {
       const content = normalizePlanContent({
         goal: ${JSON.stringify(options.goal ?? 'Ship the walkthrough')}, successCriteria: ['The change lands through the execution'],
         changes: [{ change: 'walk-api', dependsOn: [], group: 'devs', acceptance: [], extraChecks: [], guidance: '' }],
-        roles: ${JSON.stringify(roles)}, reviewGroup: 'reviewers',${options.leadGroup ? `\n        leadGroup: ${JSON.stringify(options.leadGroup)},` : ''}
+        roles: ${JSON.stringify(roles)}, reviewGroup: 'reviewers',${options.leadGroup ? `\n        leadGroup: ${JSON.stringify(options.leadGroup)},` : ''}${options.delegate ? `\n        delegate: ${JSON.stringify(options.delegate)},` : ''}
       });
       const revision = plans.insertRevision(planId, { content, contentHash: 'seed-hash-' + planId, pin: null, author: { kind: 'human', sessionId: null } });
       plans.setRevisionStatus(planId, revision, 'approved');
@@ -153,29 +155,41 @@ export function seedPlan(root: string, options: SeedPlanOptions = {}): string {
  * condition rows' test ids name.
  */
 export function seedStartConditions(root: string, lead: string, planId: string, revision: number, texts: readonly string[]): string {
+  return seedConditions(root, lead, planId, revision, texts.map(text => ({ text, gate: 'start' as const })))
+}
+
+/** One seeded condition: its text, gate, and, when tagged, its domain (plan-lead-delegation D2). */
+export interface SeedCondition {
+  text: string
+  gate: 'ready' | 'start' | 'acceptance'
+  domain?: 'product' | 'delivery'
+}
+
+/** As `seedStartConditions`, with each condition's gate and domain given; `author` is the assessing session. */
+export function seedConditions(_root: string, author: string, planId: string, revision: number, conditions: readonly SeedCondition[]): string {
   const dbPath = process.env.KAWAI_DB_PATH!
   if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
   const script = `
     import { initDatabase } from './src/server/db';
     import { ValidationStore } from './src/server/plans/validation/validationStore';
     import { retryOnSqliteBusy } from './src/server/__tests__/sqliteBusyRetry';
-    const [file, lead, planId, revision, texts] = JSON.parse(await Bun.stdin.text());
+    const [file, author, planId, revision, conditions] = JSON.parse(await Bun.stdin.text());
     const sessions = initDatabase({ path: file });
     sessions.db.exec('PRAGMA busy_timeout = 5000');
     const store = new ValidationStore(sessions.db);
     const assessment = await retryOnSqliteBusy(() => store.insertAssessment({
-      planId, revision, kind: 'alignment', commandId: null, author: { kind: 'agent', sessionId: lead },
+      planId, revision, kind: 'alignment', commandId: null, author: { kind: 'agent', sessionId: author },
       payload: { assessment: 'aligned-with-conditions', outcomes: [], experiment: null, conflicts: [], rationale: 'Conditions gate the start',
-        conditions: texts.map(text => ({ text, gate: 'start' })) },
+        conditions },
     }));
     sessions.close();
     console.log('ASSESSMENT:' + assessment.id);
   `
   const stdout = execFileSync('bun', ['-e', script], {
-    cwd: process.cwd(), input: JSON.stringify([dbPath, lead, planId, revision, texts]), encoding: 'utf8',
+    cwd: process.cwd(), input: JSON.stringify([dbPath, author, planId, revision, conditions]), encoding: 'utf8',
   })
   const line = stdout.split('\n').find(entry => entry.startsWith('ASSESSMENT:'))
-  if (!line) throw new Error(`seedStartConditions printed no assessment id: ${stdout}`)
+  if (!line) throw new Error(`seedConditions printed no assessment id: ${stdout}`)
   return line.slice('ASSESSMENT:'.length)
 }
 

@@ -760,8 +760,13 @@ test('a fresh database opened by this build has the same shape plus each migrati
     plan_execution_changes: appended(migration8.plan_execution_changes!, optional('group_override')),
     plan_decision_cards: appended(migration16.plan_decision_cards!, { name: 'kind', type: 'TEXT', notnull: 1, dflt_value: "'question'", pk: 0 }),
   }
+  // Migration 37's (plan-lead-delegation): a revision's inherited base and a Lead decision's session.
+  const delegation = {
+    plan_revisions: appended(expected.tables.plan_revisions!, optionalInteger('inherits_from')),
+    plan_validation_decisions: appended(migration3.plan_validation_decisions!, optional('actor_session')),
+  }
   expect(schemaShape(session.db)).toEqual({
-    tables: { ...expected.tables, ...added, ...convergence, team_messages: withProfiles, team_task_assignments: withChoice, chat_sessions: withFlag, profile_limit_events: withLimitContext, team_task_results: withCoverage, team_task_revisions: withContract, team_task_drafts: withContractText, team_task_findings: withLedger, plan_execution_rounds: withRegate, team_tasks: withOwner },
+    tables: { ...expected.tables, ...added, ...convergence, ...delegation, team_messages: withProfiles, team_task_assignments: withChoice, chat_sessions: withFlag, profile_limit_events: withLimitContext, team_task_results: withCoverage, team_task_revisions: withContract, team_task_drafts: withContractText, team_task_findings: withLedger, plan_execution_rounds: withRegate, team_tasks: withOwner },
   })
   const extra = session.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get()
   expect(extra).toEqual({ name: 'schema_migrations' })

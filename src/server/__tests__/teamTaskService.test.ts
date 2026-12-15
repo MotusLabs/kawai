@@ -337,9 +337,10 @@ describe('spawn-time registration', () => {
     // read-only metrics tool (team-process-metrics D5), and the report tools
     // (team-process-metrics D6; no decide/apply/withdraw/relink/unlink).
     const resultTools = ['task_submit_result', 'task_submit_coverage', 'task_submit_findings', 'task_dispute_findings', 'task_decide_dispute', 'task_handoff', 'task_check_result']
-    const planTools = ['plan_list', 'plan_get', 'plan_create', 'plan_save_draft', 'plan_submit_for_review']
-    // Validation tools (plan-validation D10; validate, read, assess — no decide or approve).
-    const validationTools = ['plan_validate', 'plan_validation_get', 'plan_assess']
+    const planTools = ['plan_list', 'plan_get', 'plan_create', 'plan_save_draft', 'plan_submit_for_review', 'plan_publish_operational', 'plan_start']
+    // Validation tools (plan-validation D10; validate, read, assess), plus the delegated
+    // Lead's delivery decisions (plan-lead-delegation D6) — no approve.
+    const validationTools = ['plan_validate', 'plan_validation_get', 'plan_assess', 'plan_validation_decide']
     expect(TEAM_ALLOWED_TOOLS).toEqual([...expected.slice(0, 7), 'release_member', ...expected.slice(7), ...resultTools, 'task_transfer_owner', 'task_request_publication', 'task_settle_publication', 'strategy_list', 'strategy_get', 'strategy_save_draft', 'strategy_submit_for_review', 'strategy_impact_get', 'strategy_impact_propose', ...planTools, ...validationTools, 'decision_ask', 'decision_record', 'team_metrics', 'team_metrics_drill',
       'process_report_submit', 'process_reports_list', 'process_report_get', 'process_proposal_link',
       // Incident advice (process-quota-history-and-incident-advice D6): read-only, registered only with a recommendations service.

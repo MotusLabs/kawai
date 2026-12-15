@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import type { OutboundPromptFacts } from '../outbound/destinations'
 import type { GroupDefinition } from '../team/groupFile'
 import { buildTeamPrompt, SECURITY_NOTE_BODY, TASK_JOURNAL_GUIDANCE } from '../team/teamPrompt'
+import { planDescriptions } from '../plans/planTools'
+import { validationDescriptions } from '../plans/validation/validationTools'
 
 /** Empty outbound configuration: nothing configured beyond the defaults. */
 const outbound: OutboundPromptFacts = { internal: [], modelProviders: [] }
@@ -175,7 +177,7 @@ describe('buildTeamPrompt strategy note (product-strategy 3.3)', () => {
       // Every "approve" mention is the human-only rule, a forgery warning,
       // or "never changes the approved strategy" — never an agent right.
       for (const line of prompt.split('\n')) {
-        if (/\bapprove/i.test(line)) expect(line).toMatch(/only the human|human reviews|no tool|grants nothing|never changes/i)
+        if (/\bapprove/i.test(line)) expect(line).toMatch(/only the human|human reviews|no tool|grants nothing|never changes|current approved revision/i)
       }
     }
   })
@@ -331,9 +333,36 @@ describe('buildTeamPrompt plan note (durable-plans 6.2)', () => {
       expect(prompt).toContain("Only the human — every plan's owner — approves, withdraws, completes, cancels, or reopens a plan")
       const note = prompt.slice(prompt.indexOf('# Plans'))
       for (const line of note.split('\n')) {
-        if (/\bapprove/i.test(line)) expect(line).toMatch(/only the human|human reviews|no tool|grants nothing|never changes/i)
+        if (/\bapprove/i.test(line)) expect(line).toMatch(/only the human|human reviews|no tool|grants nothing|never changes|current approved revision/i)
       }
     }
+  })
+})
+
+describe('buildTeamPrompt delegation note (plan-lead-delegation D10)', () => {
+  const lead = { ...devs, id: 'leads' }
+  const prompt = buildTeamPrompt({ outbound, sessionId: 'chat-l1', group: lead, groups: [lead] })
+  const note = prompt.slice(prompt.indexOf('# Plans'))
+
+  // @covers: plan-delegation › The Lead asks the owner about product scope › Plan note states the delegation
+  test('a Lead role session reads its decide, publish, and start rights, read from approved content, and that product items go to the owner', () => {
+    for (const name of ['plan_validation_decide', 'plan_publish_operational', 'plan_start']) expect(note).toContain(`\`mcp__kawai-team__${name}\``)
+    for (const right of ['`deliveryDecisions`', '`operationalRevisions`', '`start`']) expect(note).toContain(right)
+    expect(note).toContain("Only the current approved revision's content grants them; a revision in review grants nothing.")
+    expect(note).toContain('Tag every question, finding, and condition `product` or `delivery` honestly')
+    expect(note).toContain('product items go to the owner')
+    expect(note).toContain('Ask a product question that blocks your plan with `mcp__kawai-team__decision_ask`, which reaches the owner.')
+    expect(note).toContain('On a delegating plan the Lead role does not assess alignment')
+    expect(note).toContain('Stop, Retry, Apply, holds, pauses, promotion, and closing the plan stay the human\'s.')
+  })
+
+  test('every old owner-only line carries its scoped exception, and no line both grants and refuses a Lead right (K1)', () => {
+    expect(note).toContain('only the human decides and approves, except what a plan delegates to its Lead role')
+    expect(note).toContain("agents never decide, except a delegating plan's Lead role on delivery items")
+    expect(note).toContain("nothing you write can grant it, except the operational revisions a delegating plan's Lead role publishes")
+    expect(note).toContain('No tool of yours stops, retries, or approves an execution')
+    expect(note).not.toContain('No tool of yours starts')
+    expect(note).not.toContain('and no tool of yours can.')
   })
 })
 
@@ -381,5 +410,15 @@ describe('buildTeamPrompt security note (execution-safety-recovery D1)', () => {
     expect(prompt).toContain('Internal destinations the owner configured: build.example.internal.')
     expect(prompt).not.toContain('none beyond loopback')
     expect(prompt).not.toContain('Extra model-provider hosts')
+  })
+})
+
+describe('Lead tool descriptions (plan-lead-delegation D10)', () => {
+  test('each Lead tool names its grant and what stays the human\'s; plan_validate scopes its owner-only line', () => {
+    expect(validationDescriptions.plan_validation_decide).toContain('delegates deliveryDecisions')
+    expect(planDescriptions.plan_publish_operational).toContain('delegates operationalRevisions')
+    expect(planDescriptions.plan_start).toContain('delegates start')
+    expect(planDescriptions.plan_start).toContain('Stop, Retry, Apply, holds, pauses, and promotion stay the hu')
+    expect(validationDescriptions.plan_validate).toContain("only the human decides and approves, except what an approved revision delegates to the plan's Lead role")
   })
 })

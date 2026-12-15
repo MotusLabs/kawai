@@ -63,6 +63,7 @@ import type { PauseTickDeps } from './revisionControl/pauseTick'
 import { CheckpointTool } from './revisionControl/checkpointTool'
 import { readRevisionControl } from './revisionControl/revisionControlRead'
 import { attachRevisionControl } from './revisionControl/revisionControlServices'
+import { attachLeadActions, composeLeadActions } from './delegation/leadActions'
 import { attachApply } from './revisionControl/applyConnections'
 import { composeApply, originBranchHead } from './revisionControl/applyComposition'
 import type { ActiveHold } from '../../shared/planRevisionControl'
@@ -226,10 +227,14 @@ export function composePlanServices(options: PlanServicesOptions): {
   checkpoints: CheckpointTool
   /** The owner's pause commands (revision-control D6); the executor's owed-mail pass reads through it. Null without team services. */
   pauses: PauseService | null
+  /** An execution's unresolved acceptance conditions: the one closure landing and supervision read (plan-lead-delegation C3). */
+  conditionsOf: (executionId: string) => string[]
 } {
   const adapter = options.adapter ?? new OpenspecAdapter()
   const validationStore = new ValidationStore(options.db)
+  const core = options.executionCore ?? composeExecutionCore(options.db)
   const validation = new ValidationService(validationStore, {
+    runningRevisions: planId => [core.executionStore.running(planId)?.revision ?? []].flat(), // plan-lead-delegation OR
     plans: options.plans,
     strategies: options.strategies,
     impact: options.impact,
@@ -240,7 +245,6 @@ export function composePlanServices(options: PlanServicesOptions): {
       : undefined,
     ...(options.homeDir ? { homeDir: options.homeDir } : {}),
   })
-  const core = options.executionCore ?? composeExecutionCore(options.db)
   const executionStore = core.executionStore
   const viewReads = executionViewReads(options.plans, options.db)
   // D19: closing a plan stops its running executions as Kawai. The hook is
@@ -262,9 +266,8 @@ export function composePlanServices(options: PlanServicesOptions): {
   const conditionsOf = (executionId: string): string[] => {
     const execution = executionStore.execution(executionId)
     if (execution === null) return []
-    const assessments = validationStore.assessments(execution.planId, execution.revision)
-    const decisions = validationStore.decisions(execution.planId, execution.revision)
-    return carriedConditionsOf(assessments, decisions)
+    const view = validationStore.records(execution.planId, execution.revision)
+    return carriedConditionsOf(view.assessments, view.decisions)
       .filter(condition => condition.gate === 'acceptance' && !condition.resolved)
       .map(condition => condition.text)
   }
@@ -497,6 +500,8 @@ export function composePlanServices(options: PlanServicesOptions): {
     holds: holdStore, pauses: pauseStore, checkpoints: checkpointStore, executions: executionStore, ...(pauseTick ? { tick: pauseTick } : {}),
   }, teamId, planId, now)
   attachRevisionControl(plans, { holds, pauses: composedPauses, read: readControl })
+  // plan-lead-delegation D7/D8: the Lead's publication and Start ride the PlanService too.
+  attachLeadActions(plans, composeLeadActions({ plans, store: options.plans, executions, getSession: options.getSession, ...(options.homeDir ? { homeDir: options.homeDir } : {}) }))
   // plan-revision-apply D1: Apply rides the PlanService beside them, woken through the same runtime.
   attachApply(plans, composeApply({
     db: options.db, store: executionStore, plansStore: options.plans, plans, validation: startValidation,
@@ -540,6 +545,7 @@ export function composePlanServices(options: PlanServicesOptions): {
     supervisionReads,
     checkpoints,
     pauses: composedPauses,
+    conditionsOf,
   }
 }
 

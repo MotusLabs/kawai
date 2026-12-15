@@ -120,6 +120,7 @@ import type { BackgroundTaskRecord } from './chatBackgroundTasks'
 import type { AdvisedExhaustionEpisode } from '../team/workspaceExhaustion'
 import { attentionItemId } from '../../shared/teamWorkspace'
 import { LeadRevisionReads } from '../team/leadRevisionRows'
+import { LeadPlanActionReads } from '../team/leadPlanActionRows'
 import { planAttentionFacts, planSummaryRows, type PlanAttentionFact, type PlanAttentionReads, type PlanSummaryRowReads, type PlanSummaryRows } from '../team/planAttention'
 import { StallAlertStore } from '../plans/supervision/stallAlertStore'
 import { loadTeamGroups } from '../team/teamGroups'
@@ -1480,6 +1481,7 @@ export class ChatSessionManager {
       decisions: planServices.supervisionReads.decisions,
       alerts: new StallAlertStore(options.db.db),
       leadRevisions: new LeadRevisionReads(options.db.db),
+      leadPlanActions: new LeadPlanActionReads(options.db.db),
     }
     // The impact assessment derives from plans, and every plan's impact gate
     // from the strategy and the impact records (strategy-revision-impact D9):
@@ -1670,7 +1672,7 @@ export class ChatSessionManager {
   /** The summary window's durable plan rows (plan-supervision D13). */
   planSummaryRows(teamId: string, since: string): PlanSummaryRows {
     const reads = this.planSummaryReads
-    if (reads === null) return { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [] }
+    if (reads === null) return { landings: [], stops: [], stallAlerts: [], decisions: [], overrides: [], leadRevisions: [], leadPlanActions: [] }
     return planSummaryRows(reads, teamId, since)
   }
 

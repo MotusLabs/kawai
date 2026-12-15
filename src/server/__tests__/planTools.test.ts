@@ -26,9 +26,23 @@ beforeEach(() => {
 const tools = (sessionId: string) => planHandlers(bench.service, sessionId)
 
 describe('tool surface', () => {
-  test('exactly the five plan tools, all allowed without approval cards', () => {
+  test('exactly the seven plan tools, all allowed without approval cards', () => {
+    expect([...PLAN_TOOL_NAMES]).toEqual(['plan_list', 'plan_get', 'plan_create', 'plan_save_draft', 'plan_submit_for_review', 'plan_publish_operational', 'plan_start'])
     expect(Object.keys(tools('lead')).sort()).toEqual([...PLAN_TOOL_NAMES].sort())
     for (const name of PLAN_TOOL_NAMES) expect(TEAM_ALLOWED_TOOLS).toContain(`mcp__kawai-team__${name}`)
+  })
+
+  // plan-lead-delegation (design challenge Q1): a PlanService built outside composePlanServices has no Lead actions attached.
+  test('the two Lead tools refuse with nothing written when no delegated actions are attached', async () => {
+    const { planId, revision } = await bench.draftInReview()
+    const before = bench.db.db.prepare('SELECT COUNT(*) AS n FROM plan_events').get() as { n: number }
+    const hash = bench.plans.revision(planId, revision)!.contentHash
+    for (const outcome of [
+      await tools('lead').plan_publish_operational({ plan_id: planId, revision, content_hash: hash, rationale: 'r', command_id: 'k1' }),
+      await tools('lead').plan_start({ plan_id: planId, revision, content_hash: hash, command_id: 'k2' }),
+    ]) expect(outcome).toMatchObject({ ok: false, reason: 'unavailable' })
+    expect(bench.db.db.prepare('SELECT COUNT(*) AS n FROM plan_events').get()).toEqual(before)
+    expect(bench.plans.revision(planId, revision)!.status).toBe('in_review')
   })
 
   test('no approve, withdraw, close, or reopen tool exists on the plan surface or the team allow-list', () => {

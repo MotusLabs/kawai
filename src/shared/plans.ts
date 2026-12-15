@@ -88,6 +88,15 @@ export interface PlanContent {
   reviewGroup: string | null
   /** The plan's Lead role, one of `roles` (plan-supervision D2); absent when unset. */
   leadGroup?: string
+  /** plan-lead-delegation D1: what the Lead role may do alone; only `true` switches kept, absent when none is on. */
+  delegate?: PlanDelegate
+}
+
+/** plan-lead-delegation D1: the owner's grant to the Lead role, read from approved content only. */
+export interface PlanDelegate {
+  deliveryDecisions?: true
+  operationalRevisions?: true
+  start?: true
 }
 
 /** Contract C2: the strategy a revision was submitted against; null = Alignment unassessed. */
@@ -117,6 +126,8 @@ export interface PlanRevision {
   pin: PlanStrategyPin | null
   author: PlanActor
   createdAt: string
+  /** plan-lead-delegation D4: the approved revision this one inherits assessments and decisions from; absent when none. */
+  inheritsFrom?: number
 }
 
 export interface PlanDraft {
@@ -271,7 +282,23 @@ export function normalizePlanContent(input: unknown): PlanContent {
     roles: records(source.roles).map(entry => ({ group: name(entry.group), profiles: strList(entry.profiles) })),
     reviewGroup: optName(source.reviewGroup),
     ...(name(source.leadGroup) ? { leadGroup: name(source.leadGroup) } : {}),
+    ...delegateField(source.delegate),
   }
+}
+
+/**
+ * `delegate` (plan-lead-delegation D1): only `true` switches are kept, and
+ * the field is omitted when none is on — never `{}` or `false` — so content
+ * without it keeps its canonical form and hash.
+ */
+function delegateField(value: unknown): { delegate?: PlanDelegate } {
+  const source = record(value)
+  const delegate: PlanDelegate = {
+    ...(source.deliveryDecisions === true ? { deliveryDecisions: true as const } : {}),
+    ...(source.operationalRevisions === true ? { operationalRevisions: true as const } : {}),
+    ...(source.start === true ? { start: true as const } : {}),
+  }
+  return Object.keys(delegate).length > 0 ? { delegate } : {}
 }
 
 /**
@@ -373,6 +400,7 @@ export const PLAN_SECTION_LABELS: Record<keyof PlanContent, string> = {
   roles: 'Roles',
   reviewGroup: 'Review group',
   leadGroup: 'Lead role',
+  delegate: 'Delegation',
 }
 
 /** D12's diff summary of a revision against the approved one (null base = everything is new). */

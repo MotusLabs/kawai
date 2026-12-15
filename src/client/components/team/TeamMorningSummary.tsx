@@ -20,6 +20,7 @@ const BUCKETS: Array<{ key: keyof Omit<MorningSummary, 'since'>; title: string; 
   { key: 'decisions', title: 'Lead decisions' },
   { key: 'overrides', title: 'Overridden decisions' },
   { key: 'leadRevisions', title: 'Lead task revisions' },
+  { key: 'leadPlanActions', title: 'Lead plan actions' },
 ]
 
 const RUNTIME_ONLY_NOTE = 'Runtime only — lists only waits the running server has observed.'

@@ -32,7 +32,7 @@ const snapshot = (members: TeamMemberRow[]): TeamWorkspaceSnapshot => ({
   tasks: [], attention: [], members, approvalDefault: null, autoRequestedBy: [], directory: [], reworkAlertRounds: 4,
   summary: { since: '2026-10-14T00:00:00.000Z', completedResults: empty, capacityWaits: empty, approvals: empty,
     uncertainDeliveries: empty, finishedTurnsWithoutResult: empty, outbound: empty,
-    landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty, leadRevisions: empty },
+    landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty, leadRevisions: empty, leadPlanActions: empty },
 } as TeamWorkspaceSnapshot)
 
 const sent: ClientMessage[] = []

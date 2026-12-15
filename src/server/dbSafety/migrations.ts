@@ -53,6 +53,7 @@ import { processWorkflowMigration } from '../metrics/workflow/schema'
 import { taskLookupIndexesMigration } from '../team/taskLookupIndexesMigration'
 import { preferredSessionMigration } from '../team/preferredSessionMigration'
 import { providerCooldownRecoveryMigration } from './providerCooldownRecoveryMigration'
+import { planLeadDelegationMigration } from './planLeadDelegationMigration'
 import type { BackupFile } from './backupFiles'
 import type { BackupOutcome } from './backups'
 
@@ -168,6 +169,8 @@ export const MIGRATIONS: readonly Migration[] = [
   preferredSessionMigration,
   // provider-cooldown-recovery D2: the first qualifying receipt stays with its final limit event.
   providerCooldownRecoveryMigration,
+  // plan-lead-delegation: a revision's inherited base and a Lead decision's session. Additive, no backfill.
+  planLeadDelegationMigration,
 ]
 
 export const RESTORE_DOC = 'docs/operations/database-backups.md'

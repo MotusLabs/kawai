@@ -376,6 +376,8 @@ export interface MorningSummary {
   overrides: SummaryBucket
   /** Task revisions the plan's Lead role published (plan-lead-task-publication D5), durable. */
   leadRevisions: SummaryBucket
+  /** What a plan's Lead role did under its delegation — decisions, publications, Starts (plan-lead-delegation D9), durable. */
+  leadPlanActions: SummaryBucket
 }
 
 /** What `team-workspace-open` answers and every change push replaces (D1). */

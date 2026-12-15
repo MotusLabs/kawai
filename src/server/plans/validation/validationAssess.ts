@@ -14,6 +14,7 @@ import type { Plan, PlanRevision } from '../../../shared/plans'
 import { ALIGNMENT_VALUES, type AlignmentAssessment } from '../../../shared/planValidation'
 import type { PlanStore } from '../planStore'
 import { payloadDifference } from '../planCommands'
+import { leadGrantRefusal } from '../decisions/decisionScope'
 import type { ValidationCaller, AssessInput, AssessOutcome } from './ValidationService'
 import { ValidationCommandRaceError, type ValidationStore } from './validationStore'
 
@@ -35,6 +36,8 @@ export interface ValidationDeps {
   strategies: StrategyStore
   getSession: (id: string) => ChatSessionRecord | null | undefined
   homeDir?: string
+  /** Race seams of the composed service, awaited after the team resolution (plan-lead-delegation L24, L20d). */
+  seams?: { leadDecision?: () => Promise<void> | void; assessment?: () => Promise<void> | void }
 }
 
 /** The caller's team, bound like PlanService's context. */
@@ -69,6 +72,7 @@ export function validationTarget(deps: ValidationDeps, team: TeamIdentity, planI
  */
 export async function assessValidation(deps: ValidationDeps, caller: ValidationCaller, input: AssessInput): Promise<AssessOutcome> {
   const team = await validationContext(deps, caller)
+  await deps.seams?.assessment?.()
   const commandId = caller.kind === 'human' ? trimmed(input.command_id ?? '') : ''
   if (caller.kind === 'human') {
     if (!commandId) {
@@ -84,6 +88,15 @@ export async function assessValidation(deps: ValidationDeps, caller: ValidationC
   try {
     const outcome = deps.store.atomically((): AssessOutcome => {
       const { revision: row } = validationTarget(deps, team, input.plan_id, input.revision)
+      // plan-lead-delegation D6: while the current approved revision delegates
+      // anything, its Lead group records no alignment; the grant is read here, in
+      // this transaction (AU). Questions and findings stay allowed.
+      if (input.alignment && caller.kind === 'agent') {
+        const group = deps.getSession(caller.sessionId)?.groupId ?? null
+        if (group !== null && leadGrantRefusal(deps.plans, input.plan_id, group, 'any') === null) {
+          throw new ValidationRefusal({ ok: false, reason: 'target', message: `The Lead group ${group} records no alignment assessment while the approved revision delegates to it: the Lead acts on assessments, so it never writes one. Raise questions or findings, or ask the owner with decision_ask. Nothing was written.` })
+        }
+      }
       if (input.alignment) checkAlignment(deps, team.teamId, row, input.alignment)
       const questions = input.questions ?? []
       const findings = input.findings ?? []

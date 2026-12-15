@@ -96,7 +96,7 @@ export type PlanClientMessage =
   // assessment form and every decision carry one, so a resend replays.
   | { type: 'team-plan-validate'; teamPath: string; requestId: string; planId: string; revision: number }
   | { type: 'team-plan-assess'; teamPath: string; requestId: string; planId: string; revision: number; alignment: AlignmentAssessment; commandId: string }
-  | { type: 'team-plan-validation-decide'; teamPath: string; requestId: string; planId: string; revision: number; kind: 'answer' | 'accept-warning' | 'resolve-condition' | 'alignment-exception' | 'authorize-exploration'; target: string; text: string; scope?: string | null; commandId: string }
+  | { type: 'team-plan-validation-decide'; teamPath: string; requestId: string; planId: string; revision: number; kind: 'answer' | 'accept-warning' | 'resolve-condition' | 'alignment-exception' | 'authorize-exploration' | 'revoke'; target: string; text: string; scope?: string | null; commandId: string }
   // plan-execution D17: the human execution commands. Each replays by its
   // command id; `team-plan-result` answers each with `execution` (or
   // `preview` for the standing read).

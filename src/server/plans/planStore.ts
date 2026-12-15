@@ -179,7 +179,7 @@ export class PlanStore {
     return row ? mapPlanRevision(row as Record<string, unknown>) : null
   }
 
-  insertRevision(planId: string, input: { content: PlanContent; contentHash: string; pin: PlanStrategyPin | null; author: PlanActor }, now = nowIso()): number {
+  insertRevision(planId: string, input: { content: PlanContent; contentHash: string; pin: PlanStrategyPin | null; author: PlanActor; inheritsFrom?: number | null }, now = nowIso()): number {
     const max = (this.db.prepare('SELECT MAX(revision) AS max FROM plan_revisions WHERE plan_id = ?').get(planId) as { max: number | null }).max
     const next = (max ?? 0) + 1
     this.db.prepare(`INSERT INTO plan_revisions
@@ -189,6 +189,8 @@ export class PlanStore {
       input.pin?.strategyId ?? null, input.pin?.revision ?? null, input.pin?.hash ?? null,
       input.author.kind, input.author.sessionId, now,
     )
+    // plan-lead-delegation D4: written only when set, so a pre-migration schema (older-version fixtures) still inserts.
+    if (input.inheritsFrom != null) this.db.prepare('UPDATE plan_revisions SET inherits_from = ? WHERE plan_id = ? AND revision = ?').run(input.inheritsFrom, planId, next)
     this.touch(planId, now)
     return next
   }

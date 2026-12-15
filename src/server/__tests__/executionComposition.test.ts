@@ -265,7 +265,7 @@ describe('the composed execution stack (rev 3)', () => {
     const revisions = new ExecutionRevisionStore(bench.db.db)
     expect(revisions.history(started.execution.id)).toEqual([{
       executionId: started.execution.id, seq: 1, revision: execution.revision, contentHash: execution.contentHash,
-      reportId: execution.reportId, inputHash: execution.inputHash, rationale: null, commandId: null,
+      reportId: execution.reportId, inputHash: execution.inputHash, rationale: null, commandId: `start-${change}`, // plan-lead-delegation SL: the Start link
       payload: null, appliedAt: execution.startedAt,
     }])
     // A replayed Start replays through the plan event and writes no second row (R17).

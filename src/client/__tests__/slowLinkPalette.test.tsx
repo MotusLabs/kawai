@@ -30,7 +30,7 @@ test('K1–K4: the real Team palette narrows closed rows immediately on leaving 
     approvalDefault: null, autoRequestedBy: [],
     summary: { since: '2026-10-17T00:00:00Z', completedResults: empty, capacityWaits: empty, approvals: empty,
       uncertainDeliveries: empty, finishedTurnsWithoutResult: empty, outbound: empty,
-      landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty, leadRevisions: empty },
+      landings: empty, stops: empty, stallAlerts: empty, decisions: empty, overrides: empty, leadRevisions: empty, leadPlanActions: empty },
   }
   const outgoing: ClientMessage[] = []
   const sendMessage = (message: ClientMessage) => { outgoing.push(message) }

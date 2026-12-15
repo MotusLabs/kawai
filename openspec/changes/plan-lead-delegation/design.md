@@ -506,7 +506,7 @@ the composed service, commit the interleaved write, then resume.
 | G2 | lead | none | all three | L | every Lead path refused: no delegation (Start names A) |
 | G3 | none | — | * | L | refused: no Lead role |
 | G4 | change-leads | all three | * | L | refused: not the Lead role |
-| G5 | — (no approved) | — | all three | L | refused: no delegation |
+| G5 | — (no approved) | — | all three | L | decide and publish refused: no delegation; Start (names N) refused: `revision-current` (D8); nothing written |
 
 Structure check S-rows: `delegate` with no `leadGroup` is refused at save.
 `{start: false}` normalizes to absent, and the hash equals the hash without
