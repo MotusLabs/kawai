@@ -31,16 +31,30 @@ describe('APPROVAL_PRECONDITIONS', () => {
     expect(!outcome.ok && outcome.failures![0]!.message).toContain('reopen it')
   })
 
+  // @covers: plan-approval › Approval binds an exact revision and content hash › Withdrawn revision refused
   test('revision-in-review fails alone for a withdrawn revision', async () => {
     const { planId, revision } = await bench.draftInReview()
     await bench.service.withdraw(bench.human, { planId, revision, commandId: 'w' })
     expect(names(await bench.approve(planId, revision))).toEqual(['revision-in-review'])
   })
 
+  // @covers: plan-approval › Approval binds an exact revision and content hash › Hash mismatch refused
   test('hash-matches fails alone for another hash', async () => {
     const { planId, revision } = await bench.draftInReview()
     const outcome = await bench.service.approve(bench.human, { planId, revision, contentHash: 'other', expectedApprovedRevision: null, commandId: 'a' })
     expect(names(outcome)).toEqual(['hash-matches'])
+    expect(bench.plans.revision(planId, revision)!.status).toBe('in_review')
+  })
+
+  // @covers: plan-approval › Approval binds an exact revision and content hash › Hash mismatch refused
+  test('hash-matches fails alone for another hash on revision 2, which stays in review', async () => {
+    const { planId } = await bench.draftInReview()
+    const draft = bench.plans.getDraft(planId, 'lead')!
+    await bench.service.saveDraft(bench.agent('lead'), { plan_id: planId, content: { ...draft.content, goal: 'Second' }, expected_draft_hash: draft.contentHash })
+    const second = await bench.service.submit(bench.agent('lead'), { plan_id: planId })
+    const revision = second.ok ? second.revision.revision : 0
+    expect(revision).toBe(2)
+    expect(names(await bench.service.approve(bench.human, { planId, revision, contentHash: 'other', expectedApprovedRevision: null, commandId: 'a' }))).toEqual(['hash-matches'])
     expect(bench.plans.revision(planId, revision)!.status).toBe('in_review')
   })
 

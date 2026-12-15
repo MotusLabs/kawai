@@ -119,6 +119,7 @@ describe('PlanStore', () => {
       .toMatchObject({ ok: false, stored: null })
   })
 
+  // @covers: plans › A plan is a durable, team-scoped record › Restart keeps the plan
   test('every row survives a reopen', () => {
     const { id, revision } = seed()
     revision(1)
