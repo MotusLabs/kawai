@@ -21,8 +21,8 @@ export interface ValidationDetailViewSource {
   standing(prepared: unknown): ValidationStanding
   store: {
     newestReport(planId: string, revision: number): PlanRevisionValidation['report']
-    assessments(planId: string, revision: number): PlanRevisionValidation['assessments']
-    decisions(planId: string, revision: number): PlanRevisionValidation['decisions']
+    /** The revision's view, own and inherited records in one order (plan-lead-delegation D4). */
+    records(planId: string, revision: number): Pick<PlanRevisionValidation, 'assessments' | 'decisions'>
   }
 }
 
@@ -48,8 +48,7 @@ export async function buildValidationDetail(service: ValidationDetailViewSource,
       revision,
       standing: viewStanding(standing),
       report: service.store.newestReport(planId, revision),
-      assessments: service.store.assessments(planId, revision),
-      decisions: service.store.decisions(planId, revision),
+      ...service.store.records(planId, revision),
     })
   }
   return views

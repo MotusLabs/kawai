@@ -126,6 +126,8 @@ export interface PlanRevision {
   pin: PlanStrategyPin | null
   author: PlanActor
   createdAt: string
+  /** plan-lead-delegation D4: the approved revision this one inherits assessments and decisions from; absent when none. */
+  inheritsFrom?: number
 }
 
 export interface PlanDraft {

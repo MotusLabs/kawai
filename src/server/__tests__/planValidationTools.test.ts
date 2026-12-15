@@ -57,8 +57,8 @@ const handlersFor = (sessionId: string) => {
   return { handlers: validationHandlers(b.validation, sessionId) as Record<string, (input: unknown) => Promise<unknown>>, bench: b }
 }
 
-test('the registered surface is exactly the three tools, and no decision surface exists', () => {
-  expect(VALIDATION_TOOL_NAMES).toEqual(['plan_validate', 'plan_validation_get', 'plan_assess'])
+test('the registered surface is exactly the four tools; the only decision tool is the Lead\'s delegated one', () => {
+  expect(VALIDATION_TOOL_NAMES).toEqual(['plan_validate', 'plan_validation_get', 'plan_assess', 'plan_validation_decide'])
   expect(Object.keys(validationHandlers(use().validation, 'dev')).sort()).toEqual([...VALIDATION_TOOL_NAMES].sort())
   // Every name an agent might reach for is deliberately absent.
   expect(VALIDATION_FORBIDDEN_TOOL_NAMES).toEqual(expect.arrayContaining(['plan_decide', 'plan_accept_warning', 'plan_approve']))

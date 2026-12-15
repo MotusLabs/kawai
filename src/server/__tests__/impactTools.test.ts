@@ -77,8 +77,10 @@ describe('the strategy impact tools', () => {
     // decision_record records the Lead's decision on a plan's decision card
     // (plan-supervision D5), and task_decide_dispute a task creator's decision
     // on a finding dispute of its own non-plan task (review-findings-ledger
-    // D6); neither is an impact or strategy decision. They are the exemptions.
-    const exempt = ['mcp__kawai-team__decision_record', 'mcp__kawai-team__task_decide_dispute']
+    // D6); neither is an impact or strategy decision. Nor are a delegating
+    // plan's Lead decisions and operational publications (plan-lead-delegation
+    // D6, D7). They are the exemptions.
+    const exempt = ['mcp__kawai-team__decision_record', 'mcp__kawai-team__task_decide_dispute', 'mcp__kawai-team__plan_validation_decide', 'mcp__kawai-team__plan_publish_operational']
     for (const name of TEAM_ALLOWED_TOOLS.filter(name => !exempt.includes(name))) expect(name).not.toMatch(/decide|approve|publish|withdraw|delete|record/)
     for (const name of IMPACT_TOOL_NAMES) expect(TEAM_ALLOWED_TOOLS).toContain(`mcp__kawai-team__${name}`)
   })

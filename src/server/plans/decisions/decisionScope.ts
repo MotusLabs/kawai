@@ -10,7 +10,7 @@
 // `planOfTask` (rules 1–2) is shared with the Lead's publication right.
 import type { Database } from 'bun:sqlite'
 import type { ChatSessionRecord } from '../../db'
-import type { Plan } from '../../../shared/plans'
+import type { Plan, PlanDelegate } from '../../../shared/plans'
 import type { PlanStore } from '../planStore'
 import type { TaskStore } from '../../team/taskStore'
 import type { DecisionStore } from './decisionStore'
@@ -35,6 +35,27 @@ export interface ScopeDeps {
 /** The current approved revision's Lead group, or null. */
 export function leadOf(plans: PlanStore, planId: string): string | null {
   return plans.approvedRevision(planId)?.content.leadGroup ?? null
+}
+
+/** plan-lead-delegation D1: the current approved revision's Lead role and grant, or null. Nothing caches it. */
+export function delegationOf(plans: PlanStore, planId: string): { revision: number; lead: string | null; delegate: PlanDelegate } | null {
+  const approved = plans.approvedRevision(planId)
+  return approved ? { revision: approved.revision, lead: approved.content.leadGroup ?? null, delegate: approved.content.delegate ?? {} } : null
+}
+
+/**
+ * plan-lead-delegation D1/D6: why a session of `group` holds no grant from
+ * the current approved revision — `switches` names the switch it needs
+ * (`any` for any) — or null when it holds one. Read inside the committing
+ * transaction by the decide and assess paths (AU).
+ */
+export function leadGrantRefusal(plans: PlanStore, planId: string, group: string | null, needs: keyof PlanDelegate | 'any'): string | null {
+  const grant = delegationOf(plans, planId)
+  if (!grant) return 'No delegation: the plan has no approved revision, and only approved content delegates to the Lead role.'
+  if (!grant.lead) return `No Lead role: approved revision ${grant.revision} names no leadGroup, so nothing is delegated.`
+  if (grant.lead !== group) return `Not the Lead role: approved revision ${grant.revision} delegates to group "${grant.lead}", not "${group ?? 'none'}".`
+  const on = needs === 'any' ? Object.keys(grant.delegate).length > 0 : grant.delegate[needs] === true
+  return on ? null : `No delegation: approved revision ${grant.revision} does not delegate ${needs === 'any' ? 'anything' : needs}.`
 }
 
 /** Where a task's plan comes from: its plan link, else its fix or correction row. */

@@ -229,7 +229,9 @@ export function composePlanServices(options: PlanServicesOptions): {
 } {
   const adapter = options.adapter ?? new OpenspecAdapter()
   const validationStore = new ValidationStore(options.db)
+  const core = options.executionCore ?? composeExecutionCore(options.db)
   const validation = new ValidationService(validationStore, {
+    runningRevisions: planId => [core.executionStore.running(planId)?.revision ?? []].flat(), // plan-lead-delegation OR
     plans: options.plans,
     strategies: options.strategies,
     impact: options.impact,
@@ -240,7 +242,6 @@ export function composePlanServices(options: PlanServicesOptions): {
       : undefined,
     ...(options.homeDir ? { homeDir: options.homeDir } : {}),
   })
-  const core = options.executionCore ?? composeExecutionCore(options.db)
   const executionStore = core.executionStore
   const viewReads = executionViewReads(options.plans, options.db)
   // D19: closing a plan stops its running executions as Kawai. The hook is
@@ -262,9 +263,8 @@ export function composePlanServices(options: PlanServicesOptions): {
   const conditionsOf = (executionId: string): string[] => {
     const execution = executionStore.execution(executionId)
     if (execution === null) return []
-    const assessments = validationStore.assessments(execution.planId, execution.revision)
-    const decisions = validationStore.decisions(execution.planId, execution.revision)
-    return carriedConditionsOf(assessments, decisions)
+    const view = validationStore.records(execution.planId, execution.revision)
+    return carriedConditionsOf(view.assessments, view.decisions)
       .filter(condition => condition.gate === 'acceptance' && !condition.resolved)
       .map(condition => condition.text)
   }

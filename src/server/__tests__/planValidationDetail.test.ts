@@ -120,7 +120,7 @@ test('a slower older build rejects as superseded and never lands (L-1)', async (
       return { prepared: true }
     },
     standing: () => ({ state: 'current', report: { seq: 1 } }) as never,
-    store: { writeStamp: 0, newestReport: () => null, assessments: () => [], decisions: () => [] },
+    store: { writeStamp: 0, newestReport: () => null, records: () => ({ assessments: [], decisions: [] }) },
   }
   const cache = new ValidationDetailCache(stub as never, () => 1_000_000)
   const old = cache.detail('plan-1')

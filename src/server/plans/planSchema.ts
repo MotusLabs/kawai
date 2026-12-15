@@ -121,6 +121,7 @@ export function mapPlanRevision(row: Record<string, unknown>): PlanRevision {
     pin: strategyId ? { strategyId, revision: Number(row.strategy_revision), hash: String(row.strategy_hash) } : null,
     author: planActor(row.author_kind, row.author_session),
     createdAt: String(row.created_at),
+    ...(row.inherits_from === null || row.inherits_from === undefined ? {} : { inheritsFrom: Number(row.inherits_from) }),
   }
 }
 

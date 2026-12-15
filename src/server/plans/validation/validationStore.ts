@@ -60,6 +60,8 @@ export interface NewDecision {
   scope: string | null
   commandId: string
   payload: Record<string, unknown>
+  /** plan-lead-delegation D6: a Lead decision's session; absent for the owner. */
+  actorSession?: string
 }
 
 export class ValidationStore {
@@ -160,10 +162,13 @@ export class ValidationStore {
     this.writes += 1
     const id = `pvd-${crypto.randomUUID()}`
     try {
-      this.db.prepare(`INSERT INTO plan_validation_decisions (id, plan_id, revision, kind, target, text, scope, actor_kind, command_id, payload_json, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'human', ?, ?, ?)`).run(
+      // plan-lead-delegation D6: `actor_session` is named only for a Lead row, so an owner insert also runs on a pre-migration schema.
+      const lead = input.actorSession ? ', actor_session' : ''
+      this.db.prepare(`INSERT INTO plan_validation_decisions (id, plan_id, revision, kind, target, text, scope, actor_kind, command_id, payload_json, created_at${lead})
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${lead ? ', ?' : ''})`).run(
         id, input.planId, input.revision, input.kind, input.target, input.text, input.scope,
-        input.commandId, JSON.stringify(input.payload), now,
+        input.actorSession ? 'agent' : 'human', input.commandId, JSON.stringify(input.payload), now,
+        ...(input.actorSession ? [input.actorSession] : []),
       )
     } catch (error) {
       if (isUnique(error) && input.commandId) throw new ValidationCommandRaceError(input.commandId)
@@ -183,9 +188,55 @@ export class ValidationStore {
     return row ? { decision: mapDecision(row), payload: rowPayload(row) } : null
   }
 
-  /** The revision's decisions, oldest first; a later one on the same target supersedes. */
+  /** The revision's own decisions, oldest first. Readers of a view go through `records`. */
   decisions(planId: string, revision: number): DecisionRecord[] {
     return (this.db.prepare('SELECT * FROM plan_validation_decisions WHERE plan_id = ? AND revision = ? ORDER BY created_at, rowid').all(planId, revision) as Record<string, unknown>[])
       .map(mapDecision)
+  }
+
+  /**
+   * plan-lead-delegation D4: `chain(revision)` — the revision, the one it
+   * inherits from, and so on. Ends because `inherits_from < revision`.
+   */
+  chain(planId: string, revision: number): number[] {
+    const chain = [revision]
+    const lookup = this.db.prepare('SELECT inherits_from FROM plan_revisions WHERE plan_id = ? AND revision = ?')
+    for (let at = revision; ;) {
+      const row = lookup.get(planId, at) as { inherits_from: number | null } | null
+      const next = row?.inherits_from ?? null
+      if (next === null || next >= at) return chain
+      chain.push(next)
+      at = next
+    }
+  }
+
+  /** D3: `family(revision)` — its chain plus every revision whose chain contains it, ascending. */
+  family(planId: string, revision: number): number[] {
+    const all = (this.db.prepare('SELECT revision FROM plan_revisions WHERE plan_id = ?').all(planId) as Array<{ revision: number }>).map(row => row.revision)
+    const members = new Set(this.chain(planId, revision))
+    for (const other of all) if (this.chain(planId, other).includes(revision)) members.add(other)
+    return [...members].sort((x, y) => x - y)
+  }
+
+  /**
+   * D4 (invariant I3): the view `V(revision)` — every assessment and decision
+   * recorded on a revision of its chain, one query per table in one total
+   * order (`created_at`, then insertion), whatever revision a row belongs
+   * to. Every reader of a revision's records goes through here.
+   */
+  records(planId: string, revision: number): { assessments: AssessmentRow[]; decisions: DecisionRecord[] } {
+    const chain = this.chain(planId, revision)
+    const marks = chain.map(() => '?').join(', ')
+    const read = (table: string) => this.db.prepare(`SELECT * FROM ${table} WHERE plan_id = ? AND revision IN (${marks}) ORDER BY created_at, rowid`)
+      .all(planId, ...chain) as Record<string, unknown>[]
+    return { assessments: read('plan_assessments').map(mapAssessment), decisions: read('plan_validation_decisions').map(mapDecision) }
+  }
+
+  /** D3's writer read: the decisions on `target` recorded anywhere in `family(revision)`. */
+  familyDecisions(planId: string, revision: number, target: string): DecisionRecord[] {
+    const family = this.family(planId, revision)
+    const marks = family.map(() => '?').join(', ')
+    return (this.db.prepare(`SELECT * FROM plan_validation_decisions WHERE plan_id = ? AND target = ? AND revision IN (${marks}) ORDER BY created_at, rowid`)
+      .all(planId, target, ...family) as Record<string, unknown>[]).map(mapDecision)
   }
 }

@@ -9,6 +9,9 @@
 // - approve, withdraw, discard, complete, cancel, reopen: the human only.
 //   No agent tool exists for any of them, and this service refuses an agent
 //   caller on those paths first anyway (defense in depth, as strategy does).
+//   The one exception is plan-lead-delegation D7: a delegating plan's Lead
+//   role publishes an operational revision through `approvalRun`, after the
+//   grant check in `delegation/operationalPublication.ts`.
 // Another team's plan ids read as not found everywhere.
 import type { ChatSessionRecord } from '../db'
 import type { StrategyContent } from '../../shared/productStrategy'
@@ -19,17 +22,11 @@ import type { TeamIdentity } from '../team/teamIdentity'
 import { loadTeamGroups } from '../team/teamGroups'
 import type { StrategyStore } from '../strategy/strategyStore'
 import { hashPlanDraft, hashPlanRevision } from './planHash'
-import { PlanApprovedRaceError, type PlanStore } from './planStore'
+import type { PlanStore } from './planStore'
 import { PlanRefusal, requireCommandId, runPlanCommand, type CommandPayload, type PlanCommandOutcome } from './planCommands'
-import {
-  APPROVAL_PRECONDITIONS,
-  buildApprovalContext,
-  evaluatePreconditions,
-  prepareApproval,
-  type ApprovalDeps,
-  type ApprovalPrecondition,
-  type PinDisposition,
-} from './planPreconditions'
+import { APPROVAL_PRECONDITIONS, type ApprovalDeps, type ApprovalPrecondition, type PinDisposition } from './planPreconditions'
+import { commitApproval, type ApprovalRun } from './approvalCommit'
+import { inheritanceOf } from '../../shared/planDelegation'
 import { closePlan, reopenPlan, withdrawPlan, type PlanCloseInput, type PlanWithdrawInput } from './planLifecycle'
 import { revisionControlCommandPayload, type RevisionControlEventInput } from './revisionControl/events'
 
@@ -247,7 +244,8 @@ export class PlanService {
       const hash = hashPlanRevision(content, pin)
       const standing = this.store.standingRevisionWithHash(plan.id, hash)
       if (standing) return { ok: true, created: false, revision: standing }
-      const revision = this.store.insertRevision(plan.id, { content, contentHash: hash, pin, author: actor })
+      // plan-lead-delegation D4: inheritance is recorded after the dedupe, inside this transaction.
+      const revision = this.store.insertRevision(plan.id, { content, contentHash: hash, pin, author: actor, inheritsFrom: inheritanceOf(this.store.approvedRevision(plan.id), content, pin) })
       this.store.insertEvent(plan.id, { kind: 'submitted', revision, contentHash: hash, actor, payload: { draftId } })
       created = true
       return { ok: true, created: true, revision: this.store.revision(plan.id, revision)! }
@@ -257,12 +255,9 @@ export class PlanService {
   }
 
   /**
-   * D7 approval: an agent caller is refused first; then the pre-transaction
-   * gather step (pin 2 seam; empty here) is awaited, and one synchronous
-   * transaction replays by command id, evaluates every precondition, and
-   * commits supersede, approve, current revision, and the event. A second
-   * approved row refused by the partial index rolls back and reads as
-   * `approved-revision-unchanged`. Nothing outside the plan tables is written.
+   * D7 approval: an agent caller is refused first; then `commitApproval`
+   * gathers, and one synchronous transaction replays by command id,
+   * evaluates every precondition, and commits (`approvalCommit.ts`).
    */
   async approve(caller: PlanCaller, input: PlanApproveInput): Promise<PlanCommandOutcome> {
     if (caller.kind !== 'human') return forbidden('approve')
@@ -271,28 +266,17 @@ export class PlanService {
     const plan = this.store.forTeam(caller.team.teamId, input.planId)
     if (!plan) return { ok: false, reason: 'not-found', message: `Plan not found in this team: ${input.planId}` }
     const request = { planId: plan.id, revision: input.revision, contentHash: input.contentHash, expectedApprovedRevision: input.expectedApprovedRevision, commandId }
-    const prepared = await prepareApproval(this.approval, plan, request)
     const payload = { command: 'approve' as const, revision: input.revision, contentHash: input.contentHash, expectedApprovedRevision: input.expectedApprovedRevision }
-    return runPlanCommand(this.store, plan.id, commandId, payload, () => {
-      const ctx = buildApprovalContext(this.approval, prepared, this.store.get(plan.id)!, request)
-      const failures = evaluatePreconditions(this.preconditions, ctx)
-      if (failures.length > 0) {
-        throw new PlanRefusal('precondition', `Approval refused: ${failures.map(failure => `${failure.name}: ${failure.message}`).join(' ')}`, failures)
-      }
-      const previous = ctx.plan.currentApprovedRevision
-      try {
-        if (previous !== null) this.store.setRevisionStatus(plan.id, previous, 'superseded')
-        this.store.setRevisionStatus(plan.id, input.revision, 'approved')
-      } catch (error) {
-        if (!(error instanceof PlanApprovedRaceError)) throw error
-        const failure = { name: 'approved-revision-unchanged', message: 'Another revision of this plan was approved first; this approval is refused as stale. Reload and review the current state.' }
-        throw new PlanRefusal('precondition', `Approval refused: ${failure.name}: ${failure.message}`, [failure])
-      }
-      this.store.setCurrentApproved(plan.id, input.revision)
-      return this.store.insertEvent(plan.id, {
-        kind: 'approved', revision: input.revision, contentHash: input.contentHash, actor: HUMAN, commandId, payload,
-      })
-    })
+    return commitApproval(this.approvalRun(), plan, request, payload, HUMAN)
+  }
+
+  /**
+   * plan-lead-delegation D7: the Lead's operational publication enters the
+   * same approval commit. Only `operationalPublication.ts` calls it, after
+   * its grant check; the payload carries the rationale and the agent actor.
+   */
+  approvalRun(): ApprovalRun {
+    return { store: this.store, approval: this.approval, preconditions: this.preconditions }
   }
 
   /** Withdraw an in-review revision or discard a draft (human only). */
@@ -338,19 +322,21 @@ export class PlanService {
    * table itself. The actor is the human for Start, Stop, and Retry; the
    * plan-close hook's stop is Kawai's own (`system`, D19).
    */
-  recordExecutionEvent<T>(planId: string, event: ExecutionEventInput, within: () => T, actor: 'human' | 'system' = 'human'): ExecutionEventOutcome<T> {
+  recordExecutionEvent<T>(planId: string, event: ExecutionEventInput, within: () => T, actor: 'human' | 'system' | PlanActor = 'human'): ExecutionEventOutcome<T> {
     const commandId = event.commandId.trim()
     if (!commandId) {
       return { ok: false, reason: 'invalid', result: undefined, message: 'An execution command needs a stable command id so a resend replays instead of repeating.' }
     }
-    const payload = executionCommandPayload(event)
+    // plan-lead-delegation D8: a Lead's Start compares its acting session too; the human's payload is unchanged.
+    const agent = typeof actor === 'object' && actor.kind === 'agent' ? actor : null
+    const payload = { ...executionCommandPayload(event), ...(agent ? { actor: agent } : {}) }
     let result: T | undefined
     let ran = false
     const outcome = runPlanCommand(this.store, planId, commandId, payload, () => {
       result = within()
       ran = true
       return this.store.insertEvent(planId, {
-        kind: event.kind, actor: actor === 'human' ? HUMAN : SYSTEM, commandId, payload,
+        kind: event.kind, actor: agent ?? (actor === 'system' ? SYSTEM : HUMAN), commandId, payload,
         ...(event.kind === 'execution-started' ? { revision: event.revision, contentHash: event.contentHash } : {}),
         ...(event.kind === 'execution-stopped' ? { reason: event.reason.trim() || null } : {}),
       })

@@ -104,6 +104,7 @@ export function mapAssessment(row: Record<string, unknown>): AssessmentRow {
 }
 
 export function mapDecision(row: Record<string, unknown>): DecisionRecord {
+  const session = optText(row.actor_session)
   return {
     id: String(row.id),
     kind: String(row.kind) as DecisionKind,
@@ -111,6 +112,9 @@ export function mapDecision(row: Record<string, unknown>): DecisionRecord {
     text: String(row.text),
     scope: optText(row.scope),
     createdAt: String(row.created_at),
+    // plan-lead-delegation D9: rows from before the migration read as the owner's.
+    revision: Number(row.revision),
+    actor: String(row.actor_kind) === 'agent' && session !== null ? { kind: 'agent', sessionId: session } : { kind: 'human', sessionId: null },
   }
 }
 

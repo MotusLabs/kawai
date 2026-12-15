@@ -14,6 +14,8 @@ import type { ChatSessionRecord } from '../../db'
 import type { TeamIdentity } from '../../team/teamIdentity'
 import type { Plan, PlanContent, PlanRevision, PlanStrategyPin } from '../../../shared/plans'
 import { hashPlanRevision } from '../planHash'
+import { normalizePlanContent } from '../../../shared/plans'
+import { inheritanceOf } from '../../../shared/planDelegation'
 import type { ImpactGate } from '../../../shared/strategyImpact'
 import { impactGate } from '../../../shared/strategyImpact'
 import type { AlignmentAssessment, AssessmentFinding, AssessmentRow, DecisionRecord, PlanValidationReport, Question, ValidationCapacityEvidence } from '../../../shared/planValidation'
@@ -35,6 +37,8 @@ import {
 } from './validationAssess'
 import { resolveTeam } from '../../team/teamIdentity'
 import { computeClaims } from './validationChecks'
+import { checkDecisionTarget, ownerDecisionTarget } from './decisionTarget'
+import { leadDecide, type LeadDecideOutcome } from './leadDecisions'
 import { readValidationFileInputs } from './validationInputs'
 
 export type ValidationCaller = { kind: 'agent'; sessionId: string } | { kind: 'human'; team: TeamIdentity }
@@ -91,11 +95,21 @@ export class ValidationService {
     /** Capacity evidence per role group from the team's own identity (D3's `capacity` row); absent means no evidence row. */
     capacity?: (team: TeamIdentity, group: string) => Promise<ValidationCapacityEvidence | null> | ValidationCapacityEvidence | null
     homeDir?: string
+    /** plan-lead-delegation OR: the revisions the plan's running executions read (their current columns). */
+    runningRevisions?: (planId: string) => number[]
   }) {}
 
   /** The assessment-path deps: this service's own options plus its store. */
   private deps(): ValidationDeps {
-    return { store: this.store, plans: this.options.plans, strategies: this.options.strategies, getSession: this.options.getSession, ...(this.options.homeDir ? { homeDir: this.options.homeDir } : {}) }
+    return { store: this.store, plans: this.options.plans, strategies: this.options.strategies, getSession: this.options.getSession, seams: this.seams, ...(this.options.homeDir ? { homeDir: this.options.homeDir } : {}) }
+  }
+
+  /** Race seams of the composed service (plan-lead-delegation L24, L20d); unset in production. */
+  readonly seams: NonNullable<ValidationDeps['seams']> = {}
+
+  /** plan-lead-delegation D6: a Lead decision (`leadDecisions.ts`), the `plan_validation_decide` tool's path. */
+  leadDecide(sessionId: string, input: DecideInput): Promise<LeadDecideOutcome> {
+    return leadDecide(this.deps(), sessionId, input, this.seams.leadDecision)
   }
 
   private async context(caller: ValidationCaller): Promise<TeamIdentity> {
@@ -134,13 +148,13 @@ export class ValidationService {
         }
         return { ok: true, replayed: true, decision: recorded.decision }
       }
-      this.target(team, input.planId, input.revision)
+      ownerDecisionTarget(this.deps(), team, input.planId, input.revision, this.options.runningRevisions ?? (() => []))
       const text = trimmed(input.text)
       if (!text) return { ok: false, reason: 'limit', message: 'The decision needs its answer or rationale; an empty rationale is refused and nothing is written.' }
       if (text.length > ASSESS_TEXT_LIMIT) return { ok: false, reason: 'limit', message: 'The text is over the 2,000-character limit; refused, never cut.' }
       const scope = input.scope == null ? null : trimmed(input.scope)
       if (scope && scope.length > DECISION_SCOPE_LIMIT) return { ok: false, reason: 'limit', message: 'The scope is over the 500-character limit; refused, never cut.' }
-      this.checkDecisionTarget(input.planId, input.revision, input.kind, input.target, scope)
+      checkDecisionTarget(this.deps(), input.planId, input.revision, input.kind, input.target, scope)
       const decision = this.store.insertDecision({ planId: input.planId, revision: input.revision, kind: input.kind, target: input.target, text, scope, commandId, payload })
       return { ok: true, replayed: false, decision }
     }
@@ -164,57 +178,6 @@ export class ValidationService {
     }
     if (outcome.ok && !outcome.replayed) this.options.plans.announce(input.planId)
     return outcome
-  }
-
-  /** D6 step 3: the target must suit the kind, against the revision's records. */
-  private checkDecisionTarget(planId: string, revision: number, kind: DecideInput['kind'], target: string, scope: string | null): void {
-    const refuse = (message: string): never => { throw new ValidationRefusal({ ok: false, reason: 'target', message }) }
-    const assessments = this.store.assessments(planId, revision)
-    if (kind === 'answer') {
-      const question = assessments.find(row => row.id === target)
-      if (!question || question.kind !== 'question') refuse(`Answer targets a question of revision ${revision}; "${target}" is not one.`)
-      return
-    }
-    if (kind === 'accept-warning') {
-      const report = this.store.newestReport(planId, revision)
-      if (!report) {
-        refuse(`Revision ${revision} has no report to accept warnings from; validate it first.`)
-      }
-      const newest = report!
-      // Every warning the report raised, plus every finding assessment of
-      // the revision — an already-accepted finding stays acceptable, so a
-      // later decision on it supersedes the earlier one (D6).
-      const raised = new Set([
-        ...newest.findings.filter(finding => finding.severity === 'warning').map(finding => finding.key),
-        ...newest.readiness.unacceptedWarnings,
-        ...assessments.filter((row): row is Extract<AssessmentRow, { kind: 'finding' }> => row.kind === 'finding').map(row => `finding:${row.id}`),
-      ])
-      if (!raised.has(target)) refuse(`Warning key "${target}" is not raised by revision ${revision}'s newest report (report ${newest.seq}).`)
-      return
-    }
-    const alignments = assessments.filter((row): row is Extract<AssessmentRow, { kind: 'alignment' }> => row.kind === 'alignment')
-    if (kind === 'resolve-condition') {
-      const match = /^(.+)#(0|[1-9]\d*)$/.exec(target)
-      const assessed = match ? alignments.find(row => row.id === match[1]) : undefined
-      const position = match ? Number(match[2]) : NaN
-      if (!assessed || !Number.isInteger(position) || position >= assessed.payload.conditions.length) {
-        refuse(`Resolve-condition targets "<assessment id>#<n>" of revision ${revision}'s alignment conditions; "${target}" is not one.`)
-      }
-      return
-    }
-    if (kind === 'alignment-exception') {
-      const conflicting = alignments.find(row => row.id === target && row.payload.assessment === 'conflicting')
-      if (!conflicting) refuse(`An alignment exception targets a conflicting assessment of revision ${revision}; "${target}" is not one.`)
-      if (!scope) refuse('An alignment exception needs its scope.')
-      return
-    }
-    if (kind === 'authorize-exploration') {
-      const exploratory = alignments.find(row => row.id === target && (row.payload.assessment === 'exploratory' || row.payload.assessment === 'insufficient-information'))
-      if (!exploratory) refuse(`An exploration authorization targets an exploratory or insufficient-information assessment of revision ${revision}; "${target}" is not one.`)
-      if (!scope) refuse('An exploration authorization needs its scope.')
-      return
-    }
-    refuse(`Unknown decision kind "${kind}"; nothing was written.`)
   }
 
   /** The plan's standing revisions (`in_review` or `approved`), oldest first (D11's view input). */
@@ -261,11 +224,7 @@ export class ValidationService {
     if (!report) return { ok: false, reason: 'not-found', message: input.reportId ? `Report not found for this plan: ${input.reportId}` : 'No validation report for that revision; run plan_validate first.' }
     const prepared = await this.prepareStanding(plan.id, report.revision)
     const standing = prepared ? this.standing(prepared) : { state: 'not-validated' as const }
-    return {
-      ok: true, report, standing,
-      assessments: this.store.assessments(plan.id, report.revision),
-      decisions: this.store.decisions(plan.id, report.revision),
-    }
+    return { ok: true, report, standing, ...this.store.records(plan.id, report.revision) }
   }
 
   // --- D8: running a validation ---
@@ -322,8 +281,7 @@ export class ValidationService {
               planId: other.id, lifecycle: other.lifecycle,
               revisions: this.options.plans.revisions(other.id).map(entry => ({ status: entry.status, content: entry.content })),
             })),
-            assessments: this.store.assessments(plan.id, revision),
-            decisions: this.store.decisions(plan.id, revision),
+            ...this.store.records(plan.id, revision),
           })
           const newest = this.store.newestReport(plan.id, revision)
           if (newest && newest.inputHash === record.inputHash) {
@@ -382,18 +340,31 @@ export class ValidationService {
     const pin = approved ? { strategyId: strategy!.id, revision: approved.revision, hash: approved.contentHash } : null
     const max = this.options.plans.revisions(planId).at(-1)?.revision ?? 0
     const file = await this.filePhase(team, draft.content, team.groupsRoot)
+    const contentHash = hashPlanRevision(draft.content, pin)
     const record = this.store.atomically(() => buildRecordPhase({
       file, content: draft.content, pin,
-      plan: { planId, revision: max + 1, contentHash: hashPlanRevision(draft.content, pin) },
+      plan: { planId, revision: max + 1, contentHash },
       gate: this.dryRunGate(team.teamId, planId, pin),
       impactStateKey: this.options.impact.stateKey(planId),
       claimedPlans: this.options.plans.openPlans(team.teamId).map(other => ({
         planId: other.id, lifecycle: other.lifecycle,
         revisions: this.options.plans.revisions(other.id).map(entry => ({ status: entry.status, content: entry.content })),
       })),
-      assessments: [], decisions: [],
+      ...this.dryRunRecords(planId, contentHash, draft.content, pin),
     }))
     return { report: dryRunReport(record, planId, caller.kind === 'human' ? { kind: 'human', sessionId: null } : { kind: 'agent', sessionId: caller.sessionId }, new Date().toISOString()) }
+  }
+
+  /**
+   * plan-lead-delegation D4a (invariant DR): the records validating the
+   * draft's submission would read — `V(S)` when submission would return the
+   * standing revision `S` with the same hash, else the view of the base it
+   * would inherit from, else none.
+   */
+  private dryRunRecords(planId: string, contentHash: string, content: PlanContent, pin: PlanStrategyPin | null): { assessments: AssessmentRow[]; decisions: DecisionRecord[] } {
+    const standing = this.options.plans.standingRevisionWithHash(planId, contentHash)
+    const base = standing?.revision ?? inheritanceOf(this.options.plans.approvedRevision(planId), normalizePlanContent(content), pin)
+    return base === null ? { assessments: [], decisions: [] } : this.store.records(planId, base)
   }
 
   /** The gate of the pin a submission would take (C-I1's rules on the current review's decision for this plan). */
@@ -474,8 +445,7 @@ export class ValidationService {
       {
         contentHash: row.contentHash,
         impactStateKey: this.options.impact.stateKey(prepared.planId),
-        assessments: this.store.assessments(prepared.planId, prepared.revision),
-        decisions: this.store.decisions(prepared.planId, prepared.revision),
+        ...this.store.records(prepared.planId, prepared.revision),
       },
       claims,
       this.store.newestReport(prepared.planId, prepared.revision),
