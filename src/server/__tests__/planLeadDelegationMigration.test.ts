@@ -14,6 +14,7 @@ import { checkMigrations, DatabaseStartupError, MIGRATIONS } from '../dbSafety/m
 import { PLAN_LEAD_DELEGATION_MIGRATION_VERSION, planLeadDelegationMigration } from '../dbSafety/planLeadDelegationMigration'
 import { mapPlanRevision } from '../plans/planSchema'
 import { mapDecision } from '../plans/validation/validationSchema'
+import { ownerDecided } from '../../shared/planDelegation'
 
 const AT = MIGRATIONS.findIndex(migration => migration.name === 'plan-lead-delegation')
 
@@ -63,9 +64,13 @@ test('M2: a database at version 36 upgrades; old revisions do not inherit and ol
   try {
     const revision = mapPlanRevision(db.prepare("SELECT * FROM plan_revisions WHERE plan_id = 'plan-1'").get() as Record<string, unknown>)
     expect(revision).not.toHaveProperty('inheritsFrom')
-    const decision = mapDecision(db.prepare("SELECT * FROM plan_validation_decisions WHERE id = 'pvd-1'").get() as Record<string, unknown>)
-    expect(decision.actor).toEqual({ kind: 'human', sessionId: null })
-    expect(decision.revision).toBe(1)
+    const row = db.prepare("SELECT * FROM plan_validation_decisions WHERE id = 'pvd-1'").get() as Record<string, unknown>
+    // On its own revision the old decision keeps the base six fields (I1), which
+    // the precedence rule reads as the owner's; read from a later revision's
+    // view it carries the owner as its actor and its source revision.
+    expect(Object.keys(mapDecision(row, 1)).sort()).toEqual(['createdAt', 'id', 'kind', 'scope', 'target', 'text'])
+    expect(ownerDecided([mapDecision(row, 1)], 'q1')).toBe(true)
+    expect(mapDecision(row, 2)).toMatchObject({ revision: 1, actor: { kind: 'human', sessionId: null } })
     const recorded = db.prepare('SELECT name, backup_path FROM schema_migrations WHERE version = 37').get() as { name: string; backup_path: string }
     expect(recorded.name).toBe('plan-lead-delegation')
     expect(path.basename(recorded.backup_path)).toMatch(/-pre-migration-37\.db$/)

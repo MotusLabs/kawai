@@ -191,7 +191,7 @@ export class ValidationStore {
   /** The revision's own decisions, oldest first. Readers of a view go through `records`. */
   decisions(planId: string, revision: number): DecisionRecord[] {
     return (this.db.prepare('SELECT * FROM plan_validation_decisions WHERE plan_id = ? AND revision = ? ORDER BY created_at, rowid').all(planId, revision) as Record<string, unknown>[])
-      .map(mapDecision)
+      .map(row => mapDecision(row))
   }
 
   /**
@@ -229,7 +229,7 @@ export class ValidationStore {
     const marks = chain.map(() => '?').join(', ')
     const read = (table: string) => this.db.prepare(`SELECT * FROM ${table} WHERE plan_id = ? AND revision IN (${marks}) ORDER BY created_at, rowid`)
       .all(planId, ...chain) as Record<string, unknown>[]
-    return { assessments: read('plan_assessments').map(mapAssessment), decisions: read('plan_validation_decisions').map(mapDecision) }
+    return { assessments: read('plan_assessments').map(mapAssessment), decisions: read('plan_validation_decisions').map(row => mapDecision(row, revision)) }
   }
 
   /** D3's writer read: the decisions on `target` recorded anywhere in `family(revision)`. */
@@ -237,6 +237,6 @@ export class ValidationStore {
     const family = this.family(planId, revision)
     const marks = family.map(() => '?').join(', ')
     return (this.db.prepare(`SELECT * FROM plan_validation_decisions WHERE plan_id = ? AND target = ? AND revision IN (${marks}) ORDER BY created_at, rowid`)
-      .all(planId, target, ...family) as Record<string, unknown>[]).map(mapDecision)
+      .all(planId, target, ...family) as Record<string, unknown>[]).map(row => mapDecision(row))
   }
 }

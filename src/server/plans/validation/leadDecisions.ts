@@ -49,7 +49,9 @@ export async function leadDecide(deps: ValidationDeps, sessionId: string, input:
     }
     const plan = deps.plans.get(input.planId)!
     if (plan.lifecycle !== 'open') refuse('target', `The plan is ${plan.lifecycle}; only an open plan's revisions can be decided.`)
-    const grant = leadGrantRefusal(deps.plans, input.planId, session.groupId ?? null, 'deliveryDecisions')
+    // AU: the caller's group is read again here, in the committing transaction.
+    const group = deps.getSession(sessionId)?.groupId ?? null
+    const grant = leadGrantRefusal(deps.plans, input.planId, group, 'deliveryDecisions')
     if (grant) refuse('forbidden', `${grant} Nothing was written.`)
     if (!(LEAD_DECISION_KINDS as readonly string[]).includes(input.kind)) {
       refuse('forbidden', `A "${input.kind}" decision is the owner's: the Lead role answers, accepts, and resolves delivery items only. Nothing was written.`)
@@ -59,7 +61,7 @@ export async function leadDecide(deps: ValidationDeps, sessionId: string, input:
     if (text.length > ASSESS_TEXT_LIMIT) refuse('limit', 'The text is over the 2,000-character limit; refused, never cut.')
     checkDecisionTarget(deps, input.planId, input.revision, input.kind, input.target, null)
     const view = deps.store.records(input.planId, input.revision)
-    checkItem(deps, view.assessments, input, session.groupId ?? null, refuse)
+    checkItem(deps, view.assessments, input, group, refuse)
     if (ownerDecided(deps.store.familyDecisions(input.planId, input.revision, input.target), input.target)) {
       refuse('forbidden', `The owner decided "${input.target}" on this revision's family; only a newer owner decision changes it. Nothing was written.`)
     }

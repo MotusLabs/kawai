@@ -103,19 +103,27 @@ export function mapAssessment(row: Record<string, unknown>): AssessmentRow {
   return { ...base, kind: 'finding', payload }
 }
 
-export function mapDecision(row: Record<string, unknown>): DecisionRecord {
-  const session = optText(row.actor_session)
-  return {
+/**
+ * A decision row as the base six fields. plan-lead-delegation (I1, note
+ * a7ae76af): a human decision on the view's own revision keeps exactly that
+ * shape; a Lead decision, and any decision read from an inherited revision
+ * of the view (`viewRevision` differs), adds its actor and source revision.
+ * Rows from before the migration read as the owner's.
+ */
+export function mapDecision(row: Record<string, unknown>, viewRevision?: number): DecisionRecord {
+  const base: DecisionRecord = {
     id: String(row.id),
     kind: String(row.kind) as DecisionKind,
     target: String(row.target),
     text: String(row.text),
     scope: optText(row.scope),
     createdAt: String(row.created_at),
-    // plan-lead-delegation D9: rows from before the migration read as the owner's.
-    revision: Number(row.revision),
-    actor: String(row.actor_kind) === 'agent' && session !== null ? { kind: 'agent', sessionId: session } : { kind: 'human', sessionId: null },
   }
+  const session = optText(row.actor_session)
+  const lead = String(row.actor_kind) === 'agent' && session !== null
+  const revision = Number(row.revision)
+  if (!lead && (viewRevision === undefined || viewRevision === revision)) return base
+  return { ...base, revision, actor: lead ? { kind: 'agent', sessionId: session } : { kind: 'human', sessionId: null } }
 }
 
 /** The compared payload a command row recorded. */
