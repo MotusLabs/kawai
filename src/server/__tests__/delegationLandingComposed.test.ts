@@ -4,9 +4,11 @@
 // on a running change of an inheriting chain — A0 approved with V's delivery
 // acceptance condition, A inheriting A0 approved and running. The executor
 // holds the passed change at `conditions`; the Lead's resolve on A clears the
-// supervision wait; the owner's revoke brings it back and a tick holds the
-// change again, with no new report; the owner's resolve releases it and the
-// next tick takes the change into `landing`.
+// supervision wait and the next tick releases the change from the condition
+// gate (to `awaiting-slot`, a probe holding the team's slot); the owner's
+// revoke brings the wait back and a tick returns the change to `conditions`,
+// with no new report; the owner's resolve releases it and, the slot freed,
+// the next tick takes the change into `landing` (review round 2, F1).
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -146,31 +148,44 @@ afterEach(() => {
 })
 
 // @covers: plan-delegation › The owner sees and revokes what the Lead did › Owner revokes a Lead resolution
-test('C3–C3b through the composed executor: the passed change of A (inheriting A0) is held at conditions; L resolves, the owner revokes and the tick holds it again, the owner resolves and the tick lands it', async () => {
+test('C3–C3b through the composed executor: the passed change of A (inheriting A0) is held at conditions; L resolves and the tick releases it, the owner revokes and the tick holds it again, the owner resolves and the tick lands it', async () => {
   // C3: the executor's own landing stage holds the change, and supervision names the same condition.
   await tick()
   expect(change()).toMatchObject({ state: 'gating', step: 'conditions' })
   expect(conditionWait()).toEqual({ kind: 'condition', conditions: [ACCEPTANCE] })
   const reports = manager.validation.store.reports(planId, 2).length
 
-  // C3a: L resolves it on A; supervision clears with no new report.
+  // A live foreign holder occupies the team's landing slot, so a change the
+  // executor releases from `conditions` stops at the next step,
+  // `awaiting-slot`, where a revoke can still reach it.
+  executions().registerHolderKind('delegation-probe', () => true)
+  expect(executions().takeSlotFor(team.teamId, 'delegation-probe', 'probe')).toBe(true)
+
+  // C3a: L resolves it on A; supervision clears, and the executor's own tick
+  // releases the change from the condition gate — with no new report.
   const resolved = await validationHandlers(manager.validation, leadId).plan_validation_decide({
     plan_id: planId, revision: 2, kind: 'resolve-condition', target, rationale: 'the smoke run passed', command_id: 'lead-resolve',
   })
   expect(resolved).toMatchObject({ ok: true, decision: { kind: 'resolve-condition', target } })
   expect(conditionWait()).toBeNull()
+  await tick()
+  expect(change()).toMatchObject({ state: 'gating', step: 'awaiting-slot' })
+  expect(manager.validation.store.reports(planId, 2)).toHaveLength(reports)
 
-  // C3b: the owner revokes it; supervision names the wait again and the executor's tick keeps the change at conditions.
+  // C3b: the owner revokes it; the executor's tick returns the change to
+  // conditions and supervision names the wait again (supervision reads a
+  // condition wait at the `conditions` step only, planSupervision.ts).
   const revoked = await manager.validation.decide({ kind: 'human', team }, { planId, revision: 2, kind: 'revoke', target, text: 'Not signed off yet', commandId: 'owner-revoke' })
   expect(revoked).toMatchObject({ ok: true, decision: { kind: 'revoke', target } })
-  expect(conditionWait()).toEqual({ kind: 'condition', conditions: [ACCEPTANCE] })
   await tick()
   expect(change()).toMatchObject({ state: 'gating', step: 'conditions' })
+  expect(conditionWait()).toEqual({ kind: 'condition', conditions: [ACCEPTANCE] })
 
-  // The owner resolves it: supervision clears and the executor's tick takes the change past conditions into landing.
+  // The owner resolves it and the probe frees the slot: supervision clears and the executor's tick takes the change into landing.
   const ownerResolved = await manager.validation.decide({ kind: 'human', team }, { planId, revision: 2, kind: 'resolve-condition', target, text: 'Signed off', commandId: 'owner-resolve' })
   expect(ownerResolved).toMatchObject({ ok: true })
   expect(conditionWait()).toBeNull()
+  executions().releaseSlotFor(team.teamId, 'delegation-probe', 'probe')
   await tick()
   expect(change().state).toBe('landing')
   expect(manager.validation.store.reports(planId, 2)).toHaveLength(reports)
