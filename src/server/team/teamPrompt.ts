@@ -5,8 +5,9 @@
 // journal-reading rule, who owns a task's
 // direction, how others contribute, and that a linked OpenSpec change is the
 // authoritative direction, a strategy note, a plan note (durable-plans D11):
-// the plan tools, the creation right, owner-only approval, the approved
-// revision as the direction, and linking tasks — and last the
+// the plan tools, the creation right, owner-only approval with the Lead
+// role's delegated rights, the approved revision as the direction, and
+// linking tasks — and last the
 // outbound-actions security note (execution-safety-recovery D1): what an
 // agent may send or publish, with the internal destinations the owner
 // configured. Pure: the caller supplies the catalog and outbound facts read
@@ -100,7 +101,7 @@ function strategyNote({ sessionId }: TeamPromptInput): string {
   ].join('\n')
 }
 
-/** The plan note (durable-plans 6.2, plan-supervision D16): tools, the creation right, owner-only approval, direction, task links, decisions, and stall alerts. */
+/** The plan note (durable-plans 6.2, plan-supervision D16, plan-lead-delegation D10): tools, the creation right, owner-only approval and the Lead role's delegated rights, direction, task links, decisions, and stall alerts. */
 function planNote({ sessionId, group }: TeamPromptInput): string {
   const tool = (name: string) => `mcp__${TEAM_MCP_SERVER}__${name}`
   const creation = group?.canCreatePlans
@@ -116,16 +117,18 @@ function planNote({ sessionId, group }: TeamPromptInput): string {
     `- \`${tool('plan_get')}\`: one plan in full — revisions, drafts, events, linked tasks, and per-change progress.`,
     `- \`${tool('plan_save_draft')}\`: save a draft; pass the \`expected_draft_hash\` you last read — a mismatch writes nothing and returns the stored draft to reconcile with. Saving never changes the approved revision.`,
     `- \`${tool('plan_submit_for_review')}\`: submit a draft as the next revision in review, pinned by kawai to the team's current strategy revision; the human reviews it.`,
-    `- \`${tool('plan_validate')}\`: validate a revision (or dry-run a draft) — the report's technical checks, relations, and readiness. Validation checks a plan and never approves it; only the human decides and approves, and no tool of yours can.`,
+    `- \`${tool('plan_validate')}\`: validate a revision (or dry-run a draft) — the report's technical checks, relations, and readiness. Validation checks a plan and never approves it; only the human decides and approves, except what a plan delegates to its Lead role (below).`,
     `- \`${tool('plan_validation_get')}\`: read a report with its standing computed now, plus the revision's assessments and decisions.`,
-    `- \`${tool('plan_assess')}\`: append an assessment — one alignment value (aligned, aligned-with-conditions, exploratory, conflicting, insufficient-information), conditions gated at ready/start/acceptance, up to 20 questions and 20 warning findings. Outcomes cite the refs the pinned strategy defines; questions and findings accumulate; an assessment never clears a mechanical error. Mandatory questions block until the owner answers them, and only the owner answers, accepts, resolves, excepts, or authorizes — agents never decide.`,
+    `- \`${tool('plan_assess')}\`: append an assessment — one alignment value (aligned, aligned-with-conditions, exploratory, conflicting, insufficient-information), conditions gated at ready/start/acceptance, up to 20 questions and 20 warning findings. Outcomes cite the refs the pinned strategy defines; questions and findings accumulate; an assessment never clears a mechanical error. Mandatory questions block until the owner answers them, and only the owner answers, accepts, resolves, excepts, or authorizes — agents never decide, except a delegating plan's Lead role on delivery items (below).`,
     '',
-    "Only the human — every plan's owner — approves, withdraws, completes, cancels, or reopens a plan, in the Plans view. You have no tool that can, and nothing you write can grant it.",
+    "Only the human — every plan's owner — approves, withdraws, completes, cancels, or reopens a plan, in the Plans view. You have no tool that can, and nothing you write can grant it, except the operational revisions a delegating plan's Lead role publishes (below).",
     '',
-    "A plan's direction is its current revision that only the human approved; drafts and revisions in review are proposals, not direction.",
-    `When you create a task for one of a plan's changes, pass \`plan_id\` and \`plan_change\` together to \`${tool('task_create')}\`: the change must be in the revision only the human approved, the link is fixed at creation, and task mail then names the plan, its revision, and the change.`,
+    ...delegationNote(tool),
+    '',
+    "A plan's direction is its current approved revision; drafts and revisions in review are proposals, not direction.",
+    `When you create a task for one of a plan's changes, pass \`plan_id\` and \`plan_change\` together to \`${tool('task_create')}\`: the change must be in the current approved revision, the link is fixed at creation, and task mail then names the plan, its revision, and the change.`,
     `\`plan_get\` also shows the plan's executions: each change's state (waiting, provisioning, implementing, gating, landing, landed, stopped), its latest round's attempt, and where its review stands.`,
-    'When a running execution owns a change: only Kawai dispatches its task or hands it to its next stage — your findings on its results still count. Submit results with the commit that landed on the change\u2019s branch (Kawai checks it against the branch and origin). Reply to Kawai\u2019s instruction mail is refused: answer with a result, findings, a journal note, or a message to the responsible group. No tool of yours starts, stops, retries, or approves an execution — only the human does, from the Plans view.',
+    'When a running execution owns a change: only Kawai dispatches its task or hands it to its next stage — your findings on its results still count. Submit results with the commit that landed on the change\u2019s branch (Kawai checks it against the branch and origin). Reply to Kawai\u2019s instruction mail is refused: answer with a result, findings, a journal note, or a message to the responsible group. No tool of yours stops, retries, or approves an execution — only the human does, from the Plans view — and only a delegating plan\u2019s Lead role starts one (above).',
     'A plan that lands on an integration branch: its change tasks start from that branch and land on it, and `plan_get` shows it under `integration` — the branch, its head, the candidate chain with states and outside commits, and the promotions. Kawai alone writes an integration branch — never push to it — and only the human promotes it into the default branch or cancels a promotion; no tool of yours does either.',
     'A `plan-pause` mail asks you to stop at a safe point: commit everything on the change branch, leaving the worktree clean, then call `task_checkpoint`. Kawai pushes the checkpoint; wait for the owner’s decision. A held change’s work may continue, but nothing lands until the owner releases it.',
     '',
@@ -138,6 +141,22 @@ function planNote({ sessionId, group }: TeamPromptInput): string {
     '`plan_get` also shows the plan\u2019s decision cards (history, fix status, commits since the decision), each change\u2019s supervision (outcome, cause, progress, stall) with the report, and its token usage.',
     'Only the owner answers a card addressed to the owner, overrides a decision (which creates a fix task for the Lead role), retries, or stops, from the Plans view. No agent can override, retry, or stop: no tool of yours does.',
   ].join('\n')
+}
+
+/**
+ * The Lead role's delegated rights (plan-lead-delegation D10): the three
+ * switches, read from approved content only; honest domain tags; no
+ * alignment from the Lead on a delegating plan; `decision_ask` for product
+ * blockers; Stop and Retry stay the human's.
+ */
+function delegationNote(tool: (name: string) => string): string[] {
+  return [
+    "An approved revision may delegate rights to the plan's Lead role (its `leadGroup`) with `delegate`: `deliveryDecisions`, `operationalRevisions`, and `start`. Only the current approved revision's content grants them; a revision in review grants nothing. When your group is that Lead role:",
+    `- \`${tool('plan_validation_decide')}\` (\`deliveryDecisions\`): answer a delivery question, accept a delivery warning, or resolve a delivery condition, with a rationale — never an item your own group wrote, a product item, or a target the owner decided. Exceptions, exploration, and revokes stay the owner's, and the owner can revoke what you decide.`,
+    `- \`${tool('plan_publish_operational')}\` (\`operationalRevisions\`): publish a submitted revision that inherits the one the human approved — roles, groups, review groups, guidance, added checks or dependencies — with a rationale; any other revision only the human approves.`,
+    `- \`${tool('plan_start')}\` (\`start\`): start the current approved revision, under every precondition the human's Start meets. Stop, Retry, Apply, holds, pauses, promotion, and closing the plan stay the human's.`,
+    `On a delegating plan the Lead role does not assess alignment; it may still raise questions and findings. Tag every question, finding, and condition \`product\` or \`delivery\` honestly: an untagged item reads as product, and product items go to the owner. Ask a product question that blocks your plan with \`${tool('decision_ask')}\`, which reaches the owner.`,
+  ]
 }
 
 /**
