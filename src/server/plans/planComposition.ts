@@ -227,6 +227,8 @@ export function composePlanServices(options: PlanServicesOptions): {
   checkpoints: CheckpointTool
   /** The owner's pause commands (revision-control D6); the executor's owed-mail pass reads through it. Null without team services. */
   pauses: PauseService | null
+  /** An execution's unresolved acceptance conditions: the one closure landing and supervision read (plan-lead-delegation C3). */
+  conditionsOf: (executionId: string) => string[]
 } {
   const adapter = options.adapter ?? new OpenspecAdapter()
   const validationStore = new ValidationStore(options.db)
@@ -543,6 +545,7 @@ export function composePlanServices(options: PlanServicesOptions): {
     supervisionReads,
     checkpoints,
     pauses: composedPauses,
+    conditionsOf,
   }
 }
 
