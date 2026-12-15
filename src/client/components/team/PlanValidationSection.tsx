@@ -21,6 +21,10 @@
 // resolution's rationale, and a hint when Start cannot see a resolution yet.
 // `ready` conditions keep their control in the report's alignment list,
 // where a `start` or `acceptance` condition that is not carried says why.
+//
+// The owner's form (plan-lead-delegation D2): each condition takes its own
+// domain, Product by default, and the assess command carries it on that
+// condition.
 import { useEffect, useState } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import type {
@@ -33,7 +37,7 @@ import type {
   PlanValidationStanding,
 } from '@shared/planValidation'
 import { ALIGNMENT_VALUES, carriedConditionsOf } from '@shared/planValidation'
-import { itemDomain, warningDomain } from '@shared/planDelegation'
+import { ITEM_DOMAINS, domainOf, itemDomain, warningDomain, type ItemDomain } from '@shared/planDelegation'
 import { DecisionDialog } from './PlanValidationDecisionDialog'
 import { DecidedBy, DomainTag, InheritedTag, effectiveOf } from './PlanDecisionProvenance'
 /** Send the Validate request (D11): no command id — a repeat with unchanged inputs writes nothing. */
@@ -95,7 +99,11 @@ function ResolveConditionDialog({ teamPath, sendMessage, planId, revision, asses
   </DecisionDialog>
 }
 
-/** The owner's Assess alignment form (D5): one assessment, one command id. */
+/**
+ * The owner's Assess alignment form (D5): one assessment, one command id.
+ * Each condition's domain is chosen per line, product by default
+ * (plan-lead-delegation D2).
+ */
 function AssessAlignmentDialog({ teamPath, sendMessage, planId, revision, connected, busy, disabled }: {
   teamPath: string
   sendMessage: SendClientMessage
@@ -110,6 +118,8 @@ function AssessAlignmentDialog({ teamPath, sendMessage, planId, revision, connec
   const [sent, setSent] = useState(false)
   const [value, setValue] = useState<AlignmentValue>('aligned')
   const [conditions, setConditions] = useState('')
+  /** Each line's chosen domain beside the text it was chosen for: a choice never moves onto another condition, and an edited line reads as product again (D2). */
+  const [domains, setDomains] = useState<Record<number, { text: string; domain: ItemDomain }>>({})
   const [criteria, setCriteria] = useState('')
   const [experimentScope, setExperimentScope] = useState('')
   const [rationale, setRationale] = useState('')
@@ -136,20 +146,37 @@ function AssessAlignmentDialog({ teamPath, sendMessage, planId, revision, connec
     const gate = at > 0 ? line.slice(at + 1).trim() : 'ready'
     return { text: at > 0 ? line.slice(0, at).trim() : line, gate: (['ready', 'start', 'acceptance'].includes(gate) ? gate : 'ready') as 'ready' | 'start' | 'acceptance' }
   })
+  // D2: product unless Delivery was chosen for the text this line holds now.
+  const domainAt = (index: number): ItemDomain => {
+    const chosen = domains[index]
+    return chosen !== undefined && chosen.text === parsedConditions[index]!.text ? domainOf(chosen.domain) : 'product'
+  }
   const blocked = !connected || busy || disabled || refused || !rationale.trim()
     || (needsConditions && parsedConditions.length === 0) || (needsExperiment && (!criteria.trim() || !experimentScope.trim()))
   return <div role="group" aria-label="Assess alignment" className="mt-2 w-full border border-border p-2" data-testid={`plan-assess-${revision}-dialog`}>
     <p className="text-chat-meta text-secondary">One of the five values; outcomes and conflicts are the agents' words to cite elsewhere. Conditions gate at ready, start, or acceptance.</p>
     <label className="mt-1 flex flex-col gap-1 text-chat-meta">
       <span>Assessment</span>
-      <select className="input text-chat-body" value={value} disabled={!connected} onChange={event => setValue(event.target.value as AlignmentValue)}>
+      <select className="input text-chat-body" value={value} disabled={!connected} data-testid={`plan-assess-${revision}-value`}
+        onChange={event => setValue(event.target.value as AlignmentValue)}>
         {ALIGNMENT_VALUES.map(entry => <option key={entry} value={entry}>{entry}</option>)}
       </select>
     </label>
     {needsConditions && <label className="mt-1 flex flex-col gap-1 text-chat-meta">
       <span>Conditions — one per line as “text @ ready|start|acceptance” (at least one)</span>
-      <textarea className="input min-h-12 text-chat-body" value={conditions} disabled={!connected} onChange={event => setConditions(event.target.value)} />
+      <textarea className="input min-h-12 text-chat-body" value={conditions} disabled={!connected} data-testid={`plan-assess-${revision}-conditions`}
+        onChange={event => setConditions(event.target.value)} />
     </label>}
+    {needsConditions && parsedConditions.length > 0 && <div className="mt-1 flex flex-col gap-1 text-chat-meta" data-testid={`plan-assess-${revision}-domains`}>
+      <span className="text-secondary">Domain of each condition: product, the owner's scope judgement (the default), or delivery, a fact about the work a delegating plan's Lead role may decide.</span>
+      {parsedConditions.map((condition, index) => <label key={index} className="flex flex-col gap-1">
+        <span>Condition {index + 1} ({condition.gate}): {condition.text}</span>
+        <select className="input text-chat-body" value={domainAt(index)} disabled={!connected} data-testid={`plan-assess-${revision}-domain-${index}`}
+          onChange={event => setDomains(previous => ({ ...previous, [index]: { text: condition.text, domain: event.target.value as ItemDomain } }))}>
+          {ITEM_DOMAINS.map(domain => <option key={domain} value={domain}>{domain.charAt(0).toUpperCase() + domain.slice(1)}</option>)}
+        </select>
+      </label>)}
+    </div>}
     {needsExperiment && <>
       <label className="mt-1 flex flex-col gap-1 text-chat-meta">
         <span>Experiment criteria (required)</span>
@@ -162,7 +189,8 @@ function AssessAlignmentDialog({ teamPath, sendMessage, planId, revision, connec
     </>}
     <label className="mt-1 flex flex-col gap-1 text-chat-meta">
       <span>Rationale (required)</span>
-      <textarea className="input min-h-12 text-chat-body" value={rationale} disabled={!connected} onChange={event => setRationale(event.target.value)} />
+      <textarea className="input min-h-12 text-chat-body" value={rationale} disabled={!connected} data-testid={`plan-assess-${revision}-rationale`}
+        onChange={event => setRationale(event.target.value)} />
     </label>
     {refused && <p className="mt-1 text-chat-meta text-secondary" data-testid={`plan-assess-${revision}-refused`}>
       Refused. Close and reopen this dialog to try again against the current state.
@@ -174,7 +202,7 @@ function AssessAlignmentDialog({ teamPath, sendMessage, planId, revision, connec
           sendAssessment(teamPath, sendMessage, slot, planId, revision, {
             assessment: value,
             outcomes: [],
-            conditions: needsConditions ? parsedConditions : [],
+            conditions: needsConditions ? parsedConditions.map((condition, index) => ({ ...condition, domain: domainAt(index) })) : [],
             experiment: needsExperiment ? { criteria: criteria.trim(), scope: experimentScope.trim() } : null,
             conflicts: [],
             rationale: rationale.trim(),
