@@ -384,15 +384,15 @@ export default function PlanValidationSection({ teamPath, planId, revision, pin,
 
 /**
  * The same question's answer on an earlier revision, offered as a starting
- * point (D11): matched by text, from that revision's answer decisions.
+ * point (D11): matched by text, from that revision's effective answer (owner
+ * precedence; a revoked answer offers nothing).
  */
 function reuseAnswer(earlier: PlanRevisionValidation[], text: string): string {
   for (const entry of [...earlier].reverse()) {
-    const questions = entry.assessments.filter((row): row is Extract<AssessmentRow, { kind: 'question' }> => row.kind === 'question')
-    for (const decision of entry.decisions) {
-      if (decision.kind !== 'answer') continue
-      const question = questions.find(row => row.id === decision.target)
-      if (question?.payload.text === text) return decision.text
+    for (const row of entry.assessments) {
+      if (row.kind !== 'question' || row.payload.text !== text) continue
+      const answer = effectiveOf(entry.decisions, 'answer', row.id)
+      if (answer !== null) return answer.text
     }
   }
   return ''

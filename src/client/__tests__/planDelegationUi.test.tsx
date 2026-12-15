@@ -134,3 +134,41 @@ test('a superseded revision the running execution reads keeps its section with R
   expect(view.all('plan-revoke-1-pas-a#0')).toHaveLength(1)
   view.unmount()
 })
+
+const answer = (id: string, target: string, minute: number, by: 'owner' | 'lead'): DecisionRecord => ({
+  id, kind: 'answer', target, text: `${by} answer ${minute}`, scope: null, createdAt: at(minute), revision: 1,
+  ...(by === 'lead' ? { actor: { kind: 'agent' as const, sessionId: 'lead-1' } } : {}),
+})
+const QUESTION_2: AssessmentRow = { ...QUESTION, id: 'pas-q2', revision: 2 }
+
+/** Revision 2's report (the question list shows under one): no findings, one unanswered question. */
+const REPORT_2 = {
+  id: 'pvr-2', planId: 'p1', revision: 2, seq: 1, inputHash: 'h', inputs: {
+    checksVersion: 1, plan: { planId: 'p1', revision: 2, contentHash: 'hash-2' }, impactStateKey: 'impact',
+    adapter: { tool: 'openspec' as const, version: '1.14.2', capabilities: [] }, changes: [],
+    catalog: { groups: {}, profiles: 'p' }, claims: { branch: [], changes: {} }, records: { assessments: [], decisions: [] },
+  },
+  findings: [], relations: [], evidence: { changes: {}, branch: null, capacity: [] },
+  readiness: {
+    ready: false, errors: [], unansweredQuestions: ['pas-q2'], unacceptedWarnings: [],
+    alignment: { state: 'unassessed' as const, reason: null, effective: null }, carriedConditions: [],
+  },
+  ready: false, requestedBy: { kind: 'human' as const, sessionId: null }, createdAt: at(30), dryRun: false as const,
+} as NonNullable<PlanRevisionValidation['report']>
+
+/** The Answer dialog's prefill on revision 2's question, reused from revision 1's answers to the same text. */
+function prefill(earlier: DecisionRecord[]): string {
+  const asked: PlanRevisionValidation = { ...entry(2, [], [QUESTION_2]), standing: { state: 'blocked', reportSeq: 1 }, report: REPORT_2 }
+  const view = mount([revision(1, 'approved'), revision(2, 'in_review')], [entry(1, earlier, [QUESTION]), asked])
+  act(() => { view.byId('plan-answer-2-pas-q2').props.onClick() })
+  const text = view.byId('plan-answer-2-pas-q2-dialog').findAllByType('textarea')[0]!.props.value as string
+  view.unmount()
+  return text
+}
+
+test('the reused answer is the effective one: an owner answer after a Lead answer wins, and a revoked answer offers nothing', () => {
+  expect(prefill([answer('pvd-l', 'pas-q', 10, 'lead'), answer('pvd-o', 'pas-q', 20, 'owner')])).toBe('owner answer 20')
+  expect(prefill([answer('pvd-o', 'pas-q', 10, 'owner'), answer('pvd-l', 'pas-q', 20, 'lead')])).toBe('owner answer 10')
+  expect(prefill([answer('pvd-l', 'pas-q', 10, 'lead'), owner('pvd-r', 'revoke', 'pas-q', 20)])).toBe('')
+  expect(prefill([answer('pvd-l', 'pas-q', 10, 'lead')])).toBe('lead answer 10')
+})
