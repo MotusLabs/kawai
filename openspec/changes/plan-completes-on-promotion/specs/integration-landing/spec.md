@@ -9,12 +9,16 @@
 ## ADDED Requirements
 
 ### Requirement: Landing on the integration branch is acceptance, not delivery
-Each landed candidate SHALL give its change a landing fact with mechanism `integration-branch`, recording the pull request, the integration head it extended, and the landed commit. Kawai SHALL then accept the result and close the task, as in direct landing. Dependents SHALL become schedulable. When every change has landed on the integration branch, the plan SHALL stay open and await promotion. It completes only once a promotion has carried every landed candidate.
+Each landed candidate SHALL give its change a landing fact with mechanism `integration-branch`, recording the pull request, the integration head it extended, and the landed commit. Kawai SHALL accept the result, close the task, and make dependents schedulable, as in direct landing. Once every change of the execution's revision has landed, the plan SHALL stay open, awaiting promotion while that revision is its current approved one, until a promotion carries every landed candidate.
 
 #### Scenario: Landing closes the task
 - **WHEN** a change's candidate lands on the integration branch
 - **THEN** its landing fact names the integration branch and the landed commit, and its task is done with Kawai's acceptance
 
 #### Scenario: The plan awaits promotion
-- **WHEN** the last change of the revision lands on the integration branch
+- **WHEN** the last change of the revision lands on the integration branch, and that revision is still the plan's current approved revision
 - **THEN** the plan stays open and shows Awaiting promotion, and its view shows the branch as not yet promoted
+
+#### Scenario: A newer approval during the run
+- **WHEN** the owner approves a later revision while the execution runs, and then its last change lands on the integration branch
+- **THEN** the execution is completed, and the plan stays open and shows In progress, not Awaiting promotion, with no completion event

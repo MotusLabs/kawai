@@ -31,8 +31,12 @@ When a promotion of an open plan finishes as merged, Kawai SHALL complete the pl
 - **THEN** the promotion is recorded as merged and the plan stays open
 
 #### Scenario: A restart before the merge is recorded
-- **WHEN** the server stops after a promotion's merge was requested and before its outcome was recorded, and the restart's inspection finds the pull request merged
+- **WHEN** the server stops after a promotion's merge was requested and before its outcome was recorded, the plan's last execution ran its current approved revision, and the restart's inspection finds the pull request merged with no landed candidate left unpromoted
 - **THEN** the promotion finishes as merged and the plan completes in that same write, once, and a repeated finish writes nothing
+
+#### Scenario: A recovered merge after a newer approval
+- **WHEN** the owner approves a later revision after the promotion started and before its outcome was recorded, and the restart's inspection then finds the pull request merged
+- **THEN** the promotion finishes as merged, and the plan stays open with no completion event
 
 #### Scenario: The owner closed the plan during the promotion
 - **WHEN** the owner cancels the plan while its promotion runs, and the promotion then finishes as merged
