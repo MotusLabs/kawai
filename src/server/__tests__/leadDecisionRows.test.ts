@@ -194,7 +194,9 @@ describe('Lead decisions (L2–L17, L19, L22, L23)', () => {
     await refused(() => decide('lead', it.planId, it.n, 'resolve-condition', it.start, 'k-l16'), /completed/)
   })
 
-  // @covers: plan-delegation › The Lead role decides delivery validation items › No delegation
+  // The caller is outside the plan's Lead group: not a "No delegation" row
+  // (G2 proves that one); the whole "Agents cannot decide" scenario is
+  // witnessed in planValidationSpecScenarios.test.ts.
   test('L17: a senior-devs caller is refused: not the Lead role', async () => {
     const it = await setup()
     await refused(() => decide('sd', it.planId, it.n, 'resolve-condition', it.start, 'k-l17'), /Not the Lead role/)

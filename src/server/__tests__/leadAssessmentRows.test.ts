@@ -58,6 +58,7 @@ describe('Lead assessments (L20–L21)', () => {
   })
 
   // @covers: plan-delegation › A delegating plan's Lead group does not assess alignment › Operational publication delegated alone
+  // @covers: plan-delegation › A delegating plan's Lead group does not assess alignment › Lead cannot erase a condition
   test('L20b: operationalRevisions alone; L\'s aligned on inheriting N is refused and N\'s report keeps the condition', async () => {
     const { planId, content, condition } = await setup({ operationalRevisions: true })
     const n = await bench.submit(planId, { ...content, roles: [...FIXED_ROLES, { group: 'senior-devs', profiles: [] }] })
@@ -69,7 +70,9 @@ describe('Lead assessments (L20–L21)', () => {
     ])
   })
 
-  // @covers: plan-delegation › A delegating plan's Lead group does not assess alignment › Lead still raises questions
+  // L20c records an optional delivery question and a finding; the scenario
+  // "Lead still raises questions" (a mandatory product question that blocks
+  // readiness) is witnessed in planValidationSpecScenarios.test.ts.
   test('L20c: all three; L\'s question and finding are recorded', async () => {
     const { planId, a } = await setup({ deliveryDecisions: true, operationalRevisions: true, start: true })
     const before = rows()

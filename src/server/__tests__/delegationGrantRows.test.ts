@@ -91,6 +91,8 @@ test('G1: A delegates all three to leads; L\'s decide, publish, and Start each p
 })
 
 // @covers: plan-delegation › Plan content may delegate to the Lead role › An in-review delegation grants nothing
+// @covers: plan-approval › Only the human approves a plan revision › A forged delegation grants nothing
+// @covers: plan-delegation › The Lead role decides delivery validation items › No delegation
 test('G2: A delegates nothing, N delegates all three; every Lead path refused: no delegation (Start names A)', async () => {
   const { planId, a, n, target } = await setup({ approve: true, lead: 'leads', nDelegate: ALL })
   expect(n.inheritsFrom).toBeUndefined()

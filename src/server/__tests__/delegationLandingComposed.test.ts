@@ -148,6 +148,7 @@ afterEach(() => {
 })
 
 // @covers: plan-delegation › The owner sees and revokes what the Lead did › Owner revokes a Lead resolution
+// @covers: plan-delegation › Operational revisions inherit the approved revision's judgements › Inherited acceptance condition holds landing
 test('C3–C3b through the composed executor: the passed change of A (inheriting A0) is held at conditions; L resolves and the tick releases it, the owner revokes and the tick holds it again, the owner resolves and the tick lands it', async () => {
   // C3: the executor's own landing stage holds the change, and supervision names the same condition.
   await tick()
