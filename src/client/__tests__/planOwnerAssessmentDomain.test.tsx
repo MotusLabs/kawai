@@ -2,16 +2,18 @@
 // clause of row 3.1), on the whole Plans view: each condition takes its own
 // Product or Delivery domain, product the default; the `team-plan-assess`
 // command carries each selected domain on its own condition with the text
-// and gate as typed; the guards, the disabled state and the command-id
-// handling are unchanged, for values with and without conditions; and the
-// Validation section shows a stored assessment's domains, a condition stored
-// without one reading as product.
+// and gate as typed; a chosen domain stays with the condition it was chosen
+// for, by text and gate, so another condition on that line reads product, and
+// so does a line that has a twin once the list is edited; the guards, the
+// disabled state and the command-id handling are unchanged, for values with
+// and without conditions; and the Validation section shows a stored
+// assessment's domains, a condition stored without one reading as product.
 import { afterEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
 import type { PlanRevision } from '@shared/plans'
 import { normalizePlanContent } from '@shared/plans'
-import type { AlignmentAssessment, AlignmentCondition, AssessmentRow, PlanRevisionValidation } from '@shared/planValidation'
+import type { AlignmentAssessment, AlignmentCondition, AssessmentRow, ConditionGate, PlanRevisionValidation } from '@shared/planValidation'
 import TeamPlansView from '../components/team/TeamPlansView'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
 import { planDetail, planSummary } from './planViewFixtures'
@@ -175,12 +177,145 @@ test('a choice stays with its own line: lines added or removed never move a doma
   // Lines reordered: Beta's text now sits at another line, so it reads as product like the rest.
   type(view, 'plan-assess-1-conditions', 'Beta @ ready\nAlpha @ start\nBeta @ acceptance')
   expect(shownDomains(view)).toEqual(['product', 'product', 'product'])
-  // Two identical lines choose independently, and a line keeps its own choice through a gate edit.
+  // Two identical lines choose independently. What an edit then does to them, and to a gate, is the next tests'.
   type(view, 'plan-assess-1-conditions', 'Same @ ready\nSame @ ready')
   choose(view, 0, 'delivery')
   expect(shownDomains(view)).toEqual(['delivery', 'product'])
-  type(view, 'plan-assess-1-conditions', 'Same @ start\nSame @ ready')
-  expect(shownDomains(view)).toEqual(['delivery', 'product'])
+})
+
+/** The form saved with a one-word rationale: the conditions of the assess command it sent. */
+const saved = (view: View) => {
+  type(view, 'plan-assess-1-rationale', 'r')
+  save(view)
+  return view.assess().at(-1)!.alignment.conditions
+}
+/** The list retyped as `text`, then saved. */
+const savedAfter = (view: View, text: string) => { type(view, 'plan-assess-1-conditions', text); return saved(view) }
+
+// @covers: plan-alignment › Each assessment carries what its value needs › Condition domain recorded
+test('one text at two gates is two conditions: across list edits each line sends only the domain chosen for its own text and gate', () => {
+  const view = mount()
+  openConditionsForm(view)
+  const both = 'Sign-off @ start\nSign-off @ acceptance'
+  const start: AlignmentCondition = { text: 'Sign-off', gate: 'start', domain: 'delivery' }
+  const acceptance: AlignmentCondition = { text: 'Sign-off', gate: 'acceptance', domain: 'product' }
+  type(view, 'plan-assess-1-conditions', both)
+  choose(view, 0, 'delivery')
+  // The chosen line goes: the line left is the acceptance condition, and it never had a domain.
+  expect(savedAfter(view, 'Sign-off @ acceptance')).toEqual([acceptance])
+  // Back in place, the start condition reads as it did. Reordered, it sits on the other line, where nothing was chosen for it.
+  expect(savedAfter(view, both)).toEqual([start, acceptance])
+  expect(savedAfter(view, 'Sign-off @ acceptance\nSign-off @ start')).toEqual([acceptance, { ...start, domain: 'product' }])
+  // Put back, it reads as it did. With its gate retyped in place it is another condition, one that was never given a domain.
+  expect(savedAfter(view, both)).toEqual([start, acceptance])
+  expect(savedAfter(view, 'Sign-off @ acceptance\nSign-off @ acceptance')).toEqual([acceptance, acceptance])
+  // Put back once more.
+  expect(savedAfter(view, both)).toEqual([start, acceptance])
+  // The other line retyped to the chosen gate leaves two lines of one condition: neither can be told from the
+  // other, so both read product, and keep doing so once the list is put back.
+  expect(savedAfter(view, 'Sign-off @ start\nSign-off @ start')).toEqual([{ ...start, domain: 'product' }, { ...start, domain: 'product' }])
+  expect(savedAfter(view, both)).toEqual([{ ...start, domain: 'product' }, acceptance])
+})
+
+test('a choice on a line that has a twin lasts until the list is edited: no twin reads delivery again until the owner chooses for it', () => {
+  const view = mount()
+  openConditionsForm(view)
+  const audit: AlignmentCondition = { text: 'Audit', gate: 'start', domain: 'product' }
+  const docs: AlignmentCondition = { text: 'Docs', gate: 'ready', domain: 'product' }
+  const ping: AlignmentCondition = { text: 'Ping', gate: 'ready', domain: 'product' }
+  type(view, 'plan-assess-1-conditions', 'Audit @ start\nAudit @ start')
+  choose(view, 0, 'delivery')
+  // While the list stands, each twin holds its own choice.
+  expect(saved(view)).toEqual([{ ...audit, domain: 'delivery' }, audit])
+  // An edit, one that only appends a line included, leaves neither twin to be told from the other.
+  expect(savedAfter(view, 'Audit @ start\nAudit @ start\nDocs')).toEqual([audit, audit, docs])
+  choose(view, 1, 'delivery')
+  expect(saved(view)).toEqual([audit, { ...audit, domain: 'delivery' }, docs])
+  // Both twins chosen, then the second goes: the survivor may be either, so it reads product.
+  choose(view, 0, 'delivery')
+  expect(savedAfter(view, 'Audit @ start\nDocs')).toEqual([audit, docs])
+  // Chosen again, now the only line of its text and gate, it keeps its choice when a line is appended.
+  choose(view, 0, 'delivery')
+  expect(savedAfter(view, 'Audit @ start\nDocs\nPing')).toEqual([{ ...audit, domain: 'delivery' }, docs, ping])
+  // A twin appearing beside a chosen line drops that choice too, so the survivor of the two never inherits it.
+  expect(savedAfter(view, 'Ping')).toEqual([ping])
+  choose(view, 0, 'delivery')
+  expect(savedAfter(view, 'Ping\nPing')).toEqual([ping, ping])
+  expect(savedAfter(view, 'Ping')).toEqual([ping])
+})
+
+test('a condition is the text and gate it is sent with: a gate word retyped to send the same condition keeps its choice, and a line with no gate word or an unknown one twins it', () => {
+  const view = mount()
+  openConditionsForm(view)
+  const signOff: AlignmentCondition = { text: 'Sign-off', gate: 'ready', domain: 'delivery' }
+  const unchosen: AlignmentCondition = { ...signOff, domain: 'product' }
+  // Typed without a gate and chosen: typed with the word `ready`, it is still the condition chosen.
+  type(view, 'plan-assess-1-conditions', 'Sign-off')
+  choose(view, 0, 'delivery')
+  expect(savedAfter(view, 'Sign-off @ ready')).toEqual([signOff])
+  // A line added that sends the same condition is a twin, gate word or none, and an edit drops the choice.
+  expect(savedAfter(view, 'Sign-off @ ready\nSign-off')).toEqual([unchosen, unchosen])
+  choose(view, 0, 'delivery')
+  expect(savedAfter(view, 'Sign-off\nSign-off @ someday')).toEqual([unchosen, unchosen])
+  expect(savedAfter(view, 'Sign-off')).toEqual([unchosen])
+  // With every line gone there is nothing to choose for; typed back on its line, the condition holds the new choice.
+  choose(view, 0, 'delivery')
+  type(view, 'plan-assess-1-conditions', '')
+  expect(view.has('plan-assess-1-domains')).toBe(false)
+  expect(savedAfter(view, 'Sign-off')).toEqual([signOff])
+})
+
+/** Each line's condition as the form labels it: the text and gate it sends with. */
+type Labelled = { text: string; gate: ConditionGate }
+const labelled = (view: View): Labelled[] => view.byId('plan-assess-1-domains').findAllByType('label').map(label => {
+  const match = /^Condition \d+ \((\w+)\): (.*)$/.exec(textOf(label.findByType('span')))!
+  return { gate: match[1] as ConditionGate, text: match[2]! }
+})
+const sameCondition = (a: Labelled, b: Labelled) => a.text === b.text && a.gate === b.gate
+const gates = ['ready', 'start', 'acceptance']
+const retyped = (line: string, gate: string) => line.replace(/@ \w+$/, `@ ${gate}`)
+
+// @covers: plan-alignment › Each assessment carries what its value needs › Condition domain recorded
+test('a domain goes only where it was chosen: for every line chosen and every list edit, delivery stays on the chosen line only while it still holds the chosen text and gate, and never once that condition had a twin', () => {
+  // Two lines of one condition and two others; every line has its text on another line at another gate.
+  const lines = ['Same @ ready', 'Other @ start', 'Same @ ready', 'Other @ acceptance']
+  const edits: [string, (list: string[], chosen: number, before: Labelled[]) => string[]][] = [
+    ['nothing', list => list],
+    ['the chosen line goes', (list, chosen) => list.filter((_, at) => at !== chosen)],
+    ['the twin of the chosen line goes', (list, chosen, before) => {
+      const twin = before.findIndex((condition, at) => at !== chosen && sameCondition(condition, before[chosen]!))
+      return twin < 0 ? list : list.filter((_, at) => at !== twin)
+    }],
+    ['the first line goes', list => list.slice(1)],
+    ['the last line goes', list => list.slice(0, -1)],
+    ['the lines are reversed', list => [...list].reverse()],
+    ['the first two lines swap', list => [list[1]!, list[0]!, ...list.slice(2)]],
+    ['the chosen gate is retyped', (list, chosen, before) =>
+      list.map((line, at) => at === chosen ? retyped(line, gates[(gates.indexOf(before[chosen]!.gate) + 1) % gates.length]!) : line)],
+    ['another line of that text takes the chosen gate', (list, chosen, before) => {
+      const twin = before.findIndex((condition, at) => at !== chosen && condition.text === before[chosen]!.text)
+      return list.map((line, at) => at === twin ? retyped(line, before[chosen]!.gate) : line)
+    }],
+    ['a line is appended', list => [...list, 'Added @ ready']],
+    ['the chosen line is repeated below it', (list, chosen) => [...list.slice(0, chosen + 1), list[chosen]!, ...list.slice(chosen + 1)]],
+  ]
+  for (const chosen of lines.keys()) for (const [name, edit] of edits) {
+    const view = mount()
+    openConditionsForm(view)
+    type(view, 'plan-assess-1-conditions', lines.join('\n'))
+    choose(view, chosen, 'delivery')
+    const before = labelled(view)
+    if (name !== 'nothing') type(view, 'plan-assess-1-conditions', edit(lines, chosen, before).join('\n'))
+    // The rule apart from the form: after an edit, delivery stays on the chosen line only while it still holds the
+    // chosen text and gate, and leaves once that condition had a twin on either side of the edit.
+    const chosenCondition = before[chosen]!
+    const copies = (list: Labelled[]) => list.filter(condition => sameCondition(condition, chosenCondition)).length
+    const after = labelled(view)
+    const twinned = name !== 'nothing' && (copies(before) > 1 || copies(after) > 1)
+    expect(saved(view), `line ${chosen + 1} chosen, ${name}`).toEqual(after.map((condition, at) =>
+      ({ ...condition, domain: !twinned && at === chosen && sameCondition(condition, chosenCondition) ? 'delivery' : 'product' })))
+    act(() => { view.renderer.unmount() })
+  }
 })
 
 test('every gate stays available on a line with a domain: a line without a gate reads ready, start and acceptance are kept, and an unknown gate word reads ready', () => {
