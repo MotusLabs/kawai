@@ -2,8 +2,9 @@
 // (execution-safety-recovery task 3.6, D4, D8): each list entry in an
 // unmodeled segment adds one `unclassified-send` row naming it and a proven
 // non-send adds none; R1 and R2 never read allowed; the noise controls stay
-// allowed and the reads unrecorded; withholding and redaction grow linearly,
-// asserted as a time ratio, never a wall-clock bound. Reserved example names.
+// allowed and the reads unrecorded; withholding, redaction and the backstop
+// grow linearly, asserted as the median of three doubling time ratios, never
+// a wall-clock bound. Reserved example names.
 import { describe, expect, test } from 'bun:test'
 import { backstopEntries } from '../outbound/backstop'
 import { BACKSTOP_ENTRIES, type BackstopEntry } from '../outbound/proof'
@@ -144,79 +145,80 @@ describe('round 7 regressions and controls (task 3.6)', () => {
   })
 })
 
-/** The best timing of each fn over interleaved rounds: alternating the two
- * sizes keeps a load spike in one phase from inflating only one side of the
- * ratio, and the minimum of each side is the least noisy reading (warm, full
- * gc before every timed run; allocation can still trigger collection inside one). */
-function bestTimes(large: () => unknown, small: () => unknown, rounds = 7): { large: number; small: number; largeRounds: Float64Array; smallRounds: Float64Array } {
-  large()
-  small()
-  const largeRounds = new Float64Array(rounds)
-  const smallRounds = new Float64Array(rounds)
-  let bestLarge = Infinity
-  let bestSmall = Infinity
-  for (let i = 0; i < rounds; i++) {
-    Bun.gc(true)
-    let started = performance.now()
-    large()
-    const largeElapsed = performance.now() - started
-    bestLarge = Math.min(bestLarge, largeElapsed)
-    largeRounds[i] = largeElapsed
-    Bun.gc(true)
-    started = performance.now()
-    small()
-    const smallElapsed = performance.now() - started
-    bestSmall = Math.min(bestSmall, smallElapsed)
-    smallRounds[i] = smallElapsed
+/** The four sizes each linearity test times: three doublings, all small
+ * enough that a quadratic mutant's largest run stays well under a second. */
+const SIZES = [5_000, 10_000, 20_000, 40_000] as const
+
+/** The best timing at each size over interleaved rounds: cycling through the
+ * sizes keeps a load spike in one phase from inflating one size alone, and the
+ * minimum of each is the least noisy reading (warm, full gc before every timed
+ * run; allocation can still trigger collection inside one). */
+function bestBySize(make: (n: number) => () => unknown, rounds = 7): number[] {
+  const runs = SIZES.map(make)
+  for (const run of runs) run()
+  const best = SIZES.map(() => Infinity)
+  for (let round = 0; round < rounds; round++) {
+    runs.forEach((run, index) => {
+      Bun.gc(true)
+      const started = performance.now()
+      run()
+      best[index] = Math.min(best[index]!, performance.now() - started)
+    })
   }
-  return { large: bestLarge, small: bestSmall, largeRounds, smallRounds }
+  return best
 }
 
-// A linear pass doubles; the quadratic header redaction this guard replaced
-// quadrupled. "About twice" leaves room for timer noise, never for n².
+// A linear pass doubles at each doubling; the quadratic header redaction this
+// guard replaced quadrupled (3.7-4.0 per doubling for the span-reset mutant).
+// The median of the three doublings is judged, not any one: a cache-size step
+// inflates a single doubling (redaction's 20,000 -> 40,000 read 2.5-2.9 on a
+// shared CI runner, 2026-12-08), while quadratic growth inflates every one.
 const RATIO = 2.8
 
-/** The one linearity assertion, shared by all three sizes: pass on the first
- * attempt whose interleaved best-of-7 ratio reads below RATIO, re-measure an
- * attempt at or above it (at most 3 attempts — a whole-attempt window of
- * load is far rarer than a phase spike, and `withholdReason`'s true ratio
- * sits near 2.2), and a failure reports every attempt's ratio. */
-function expectAtMostTwice(large: () => unknown, small: () => unknown, attempts = 3): void {
-  const seen: ReturnType<typeof bestTimes>[] = []
+/** The one linearity assertion, shared by all three tests: pass on the first
+ * attempt whose median doubling ratio reads below RATIO, re-measure an attempt
+ * at or above it (at most 3 attempts), and a failure reports every attempt's
+ * ratios and timings. */
+function expectLinear(make: (n: number) => () => unknown, attempts = 3): void {
+  const seen: { best: number[]; ratios: number[]; median: number }[] = []
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const times = bestTimes(large, small)
-    if (times.large / times.small < RATIO) return
-    seen.push(times)
+    const best = bestBySize(make)
+    const ratios = best.slice(1).map((time, index) => time / best[index]!)
+    const median = [...ratios].sort((a, b) => a - b)[1]!
+    if (median < RATIO) return
+    seen.push({ best, ratios, median })
   }
-  const ratios = seen.map(times => (times.large / times.small).toFixed(3)).join(' ')
-  const details = seen.map(times => ({
-    large: { min: times.large, index: times.largeRounds.indexOf(times.large), rounds: [...times.largeRounds] },
-    small: { min: times.small, index: times.smallRounds.indexOf(times.small), rounds: [...times.smallRounds] },
-  }))
-  throw new Error(`ratio read at or above ${RATIO} on all ${attempts} attempts: ${ratios}; wall milliseconds: ${JSON.stringify(details)}`)
+  const report = seen.map(({ best, ratios, median }) =>
+    `median ${median.toFixed(3)} (doublings ${ratios.map(ratio => ratio.toFixed(3)).join(' ')}; best ms ${best.map(time => time.toFixed(2)).join(' ')})`)
+  throw new Error(`median doubling ratio read at or above ${RATIO} on all ${attempts} attempts over sizes ${SIZES.join(' ')}: ${report.join('; ')}`)
 }
 
 describe('linearity (task 3.6, D8)', () => {
-  test('redaction: 40,000 headers take at most about twice 20,000', () => {
+  test('redaction grows linearly from 5,000 to 40,000 headers', () => {
     // Cookie, not any header name outside redact's HEADERS list: the value
     // must take the header-value path (the span-pointer match loop), or the
     // test times a scan that never redacts and a span-reset mutant reads
     // linear.
-    const headers = (n: number) => `curl ${'-H "Cookie: v1" '.repeat(n)}https://example.internal/hook`
-    const small = headers(20_000)
-    const large = headers(40_000)
-    expectAtMostTwice(() => redact(large), () => redact(small))
+    expectLinear(n => {
+      const text = `curl ${'-H "Cookie: v1" '.repeat(n)}https://example.internal/hook`
+      return () => redact(text)
+    })
   })
 
-  test('withholding: a full pass over 40,000 header words takes at most about twice 20,000', () => {
+  test('withholding: a full pass grows linearly from 5,000 to 40,000 header words', () => {
     // No early trigger: every word is read.
     const words = (n: number) => `echo ${'X-Trace-Id v1 '.repeat(n)}`
     expect(withholdReason(words(10))).toBeNull()
-    expectAtMostTwice(() => withholdReason(words(40_000)), () => withholdReason(words(20_000)))
+    expectLinear(n => {
+      const text = words(n)
+      return () => withholdReason(text)
+    })
   })
 
-  test('the backstop: 40,000 words take at most about twice 20,000', () => {
-    const text = (n: number) => 'word https://host.example.org '.repeat(n)
-    expectAtMostTwice(() => backstopEntries(text(40_000)), () => backstopEntries(text(20_000)))
+  test('the backstop grows linearly from 5,000 to 40,000 words', () => {
+    expectLinear(n => {
+      const text = 'word https://host.example.org '.repeat(n)
+      return () => backstopEntries(text)
+    })
   })
 })
