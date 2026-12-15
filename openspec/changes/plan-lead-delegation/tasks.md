@@ -9,37 +9,263 @@ needs `resolve-carried-conditions` archived first.
 
 ## 1. Pure delegation model
 
-- [ ] 1.1 Add `delegate` to `PlanContent` with normalization (only `true` switches kept, the field omitted when none is on) and the `planStructureErrors` rule "delegate needs a leadGroup" (D1). Verify the structure rows of G (no Lead role refused, `{start: false}` hashes as absent) and the scenario "Earlier revisions keep their hash" with a committed pre-change revision fixture.
-- [ ] 1.2 Add `src/shared/planDelegation.ts` with `operationalDiff(base, next)`, `inheritanceOf(approved, candidate, pin)`, `itemDomain`, and `warningDomain` (D2, D4, D5). Commit rows O1–O20 verbatim as a table-driven test and Q1 (`propertyCases(200)`, seed `0xde1e`, reference from the generator's recorded kinds). Verify that O9 kills M-e (a removed `dependsOn` edge accepted).
-- [ ] 1.3 Add `effectiveDecision` (invariant OP) and the `revoke` kind to `src/shared/planValidation.ts`, and route `answered`, `accepted`, `targeted`, the alignment rule, and `validationCarried` through it (D3). Commit rows R1–R6 and R9–R11 and Q2 (`propertyCases(200)`, seed `0xde1e2`, chains of 1–3 revisions with equal timestamps). Verify that R5 kills M-c (existence instead of the effective decision) and R9 kills M-k (newest decision of any actor wins).
+- [x] 1.1 Add `delegate` to `PlanContent` with normalization (only `true` switches kept, the field omitted when none is on) and the `planStructureErrors` rule "delegate needs a leadGroup" (D1). Verify the structure rows of G (no Lead role refused, `{start: false}` hashes as absent) and the scenario "Earlier revisions keep their hash" with a committed pre-change revision fixture. — DONE: `delegate`, its normalization and the structure rule landed in e000b124 with result-c419f951 at d2a72050. The save-path refusal through `plan_save_draft` closed review finding F3 in cc5b571c (result-f28a7212 at 8be11123). The pre-change fixture is the input and the two hashes the base build at 8732b31d computed, committed as literals in the test.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/shared/__tests__/planDelegationDiff.test.ts`
+      - `a delegation without a Lead role is a structure error naming it`
+      - `only true switches are kept; none on omits the field`
+    - `src/server/__tests__/planDelegationHash.test.ts`
+      - `a pre-change revision normalizes without a delegation and keeps its base hash`
+      - `every switch off hashes as absent; any switch on changes the hash`
+    - `src/server/__tests__/delegationGrantRows.test.ts`
+      - `G3: A names no Lead role; refused: no Lead role`
+    - `src/server/__tests__/delegationSaveStructure.test.ts`
+      - `S-row: plan_save_draft refuses delegate (start alone) without a leadGroup, naming the Lead role, and writes nothing`
+      - `S-row: plan_save_draft refuses delegate (deliveryDecisions alone) without a leadGroup, naming the Lead role, and writes nothing`
+      - `S-row: plan_save_draft refuses delegate (operationalRevisions alone) without a leadGroup, naming the Lead role, and writes nothing`
+      - `S-row: plan_save_draft refuses delegate (all three) without a leadGroup, naming the Lead role, and writes nothing`
+      - `S-row boundary: every switch off without a leadGroup normalizes to no delegation and saves`
+      - `S-row boundary: a delegation with a leadGroup saves and keeps the switch`
+- [x] 1.2 Add `src/shared/planDelegation.ts` with `operationalDiff(base, next)`, `inheritanceOf(approved, candidate, pin)`, `itemDomain`, and `warningDomain` (D2, D4, D5). Commit rows O1–O20 verbatim as a table-driven test and Q1 (`propertyCases(200)`, seed `0xde1e`, reference from the generator's recorded kinds). Verify that O9 kills M-e (a removed `dependsOn` edge accepted). — DONE: Landed in e000b124 with result-c419f951 at d2a72050; O1–O20 and Q1 became literal tests in d2a72050. Control (the implementer's, recorded in the accepted result): O9 kills M-e.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/shared/__tests__/planDelegationDiff.test.ts`
+      - `O1: role profiles changed to []`
+      - `O2: role group added`
+      - `O3: change group changed`
+      - `O4: change reviewGroup set`
+      - `O5: plan reviewGroup changed`
+      - `O6: guidance changed`
+      - `O7: dependsOn edge added`
+      - `O8: plan check added; change check added`
+      - `O9: dependsOn edge removed` — kills M-e (a removed `dependsOn` edge accepted)
+      - `O10: plan check removed`
+      - `O11: check command edited`
+      - `O12: goal edited`
+      - `O13: change added`
+      - `O14: changes reordered`
+      - `O15: change acceptance edited`
+      - `O16: fixes edited`
+      - `O17: landing changed`
+      - `O18: leadGroup changed`
+      - `O19: delegate changed`
+      - `O20: goal, landing, and a removed check`
+      - `Q1: 200 seeded edit sequences match the recorded kinds (seed 0xde1e)`
+      - `the table holds O1–O20, each with its literal test below`
+      - `inherits when delegated, pins equal, and the diff is empty`
+      - `a goal edit, a moved pin, a missing grant, or no approved revision inherit nothing`
+      - `a missing or unknown domain reads as product`
+      - `check warnings are delivery; finding warnings take the finding's domain`
+- [x] 1.3 Add `effectiveDecision` (invariant OP) and the `revoke` kind to `src/shared/planValidation.ts`, and route `answered`, `accepted`, `targeted`, the alignment rule, and `validationCarried` through it (D3). Commit rows R1–R6 and R9–R11 and Q2 (`propertyCases(200)`, seed `0xde1e2`, chains of 1–3 revisions with equal timestamps). Verify that R5 kills M-c (existence instead of the effective decision) and R9 kills M-k (newest decision of any actor wins). — DONE: `effectiveDecision` and the `revoke` kind landed in e000b124 with result-c419f951 at d2a72050; `answered`, `accepted` and `targeted` read through `decidedAs`. Controls (the implementer's): R5 kills M-c, R9 kills M-k.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/shared/__tests__/planDelegationPrecedence.test.ts`
+      - `R1: no decision → not decided`
+      - `R2: owner accept → decided`
+      - `R3: L accept → decided`
+      - `R4: owner accept, owner revoke → not decided`
+      - `R5: L accept, owner revoke → not decided` — kills M-c (existence instead of the effective decision)
+      - `R6: owner accept, owner revoke, owner accept → decided`
+      - `R9: owner revoke, then a newer L accept (written past the service) → not decided` — kills M-k (newest decision of any actor wins)
+      - `R10: owner accept on A, newer L2 accept on N, view of N → decided, the owner's is effective`
+      - `R11: L accept, L2 accept → decided, L2's is effective`
+      - `equal timestamps keep the view order; a decision on another target never counts`
+      - `a decision without an actor (recorded before the change) reads as the owner's`
+      - `Q2: 200 seeded chains agree with the fold model in readiness and the carried conditions (seed 0xde1e2)`
 
 ## 2. Storage, inheritance, and the chain reader
 
-- [ ] 2.1 Add migration `plan-lead-delegation` at the next free registry version (37 at base 0c8fbc1a) with `plan_revisions.inherits_from` and `plan_validation_decisions.actor_session`, no backfill. Verify rows M1–M3: the registry passes `checkMigrations`, a database seeded at the version before it upgrades with old rows read as not inheriting and as the human's, and a base build refuses the upgraded database naming the pre-migration backup (the restore rollback in design "Migration Plan").
-- [ ] 2.2 Record `inherits_from` in `PlanService.submit` through `inheritanceOf`, after the existing hash dedupe (D4). Verify rows H1–H7 through `plan_submit_for_review`.
-- [ ] 2.3 Add the chain-aware `ValidationStore.records(planId, revision)` with one query per table ordered by `created_at, rowid` across the chain, and move every reader named in design Context to it, including `planComposition.ts`'s `conditionsOf` and the input hash's record ids (D4, I3). Verify rows T1–T3b and C1–C5 on one chain. T1 must kill M-h (per-revision concatenation), T3 and T3a M-p (ties broken against insertion order), C3 M-d (a landing reader reading the revision's own records only), and C5 M-i (an input hash over the revision's own ids). Also run the existing validation, Start, and landing suites unchanged (I1).
-- [ ] 2.4 Make the dry run read what validating its submission would read: `V(S)` for a draft deduplicated to standing `S`, else the predicted base's view (D4a, invariant DR). Verify rows W1–W5 through `plan_validate` with `draft_id`, each asserting no stored revision, report, or event. W1 must kill M-o (a dry run with empty records) and W2 M-o2 (a deduped dry run reading only `V(S.inherits_from)`).
+- [x] 2.1 Add migration `plan-lead-delegation` at the next free registry version (37 at base 0c8fbc1a) with `plan_revisions.inherits_from` and `plan_validation_decisions.actor_session`, no backfill. Verify rows M1–M3: the registry passes `checkMigrations`, a database seeded at the version before it upgrades with old rows read as not inheriting and as the human's, and a base build refuses the upgraded database naming the pre-migration backup (the restore rollback in design "Migration Plan"). — DONE: Migration 37 landed in 0d6fd846 with result-c419f951 at d2a72050.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/planLeadDelegationMigration.test.ts`
+      - `M1: plan-lead-delegation is the dense registry entry at version 37`
+      - `M2: a database at version 36 upgrades; old revisions do not inherit and old decisions are the owner's`
+      - `M3: a base build refuses the upgraded database, naming the pre-migration-37 backup`
+      - `rerunning the migration's up changes nothing`
+- [x] 2.2 Record `inherits_from` in `PlanService.submit` through `inheritanceOf`, after the existing hash dedupe (D4). Verify rows H1–H7 through `plan_submit_for_review`. — DONE: `PlanService.submit` records `inherits_from` in 0d6fd846; H1–H7 committed in 45704f9e (result-c419f951 at d2a72050).
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/delegationInheritance.test.ts`
+      - `H1: A delegates operationalRevisions; a roles fix at the same pin inherits A`
+      - `H2: A without operationalRevisions; the roles fix inherits nothing`
+      - `H3: the strategy moved since A; the roles fix inherits nothing`
+      - `H4: a goal edit inherits nothing`
+      - `H4a: a removed plan check inherits nothing`
+      - `H5: with no approved revision, the first submission inherits nothing`
+      - `H6: A inherits from A0; a roles fix of A inherits A, and its readiness reads N, A, and A0`
+      - `H7: H1 submitted by the human also inherits A`
+- [x] 2.3 Add the chain-aware `ValidationStore.records(planId, revision)` with one query per table ordered by `created_at, rowid` across the chain, and move every reader named in design Context to it, including `planComposition.ts`'s `conditionsOf` and the input hash's record ids (D4, I3). Verify rows T1–T3b and C1–C5 on one chain. T1 must kill M-h (per-revision concatenation), T3 and T3a M-p (ties broken against insertion order), C3 M-d (a landing reader reading the revision's own records only), and C5 M-i (an input hash over the revision's own ids). Also run the existing validation, Start, and landing suites unchanged (I1). — DONE: The chain reader and its readers landed in 0d6fd846, the T and C rows in 45704f9e (result-c419f951 at d2a72050). The composed C3–C3b test came with review finding F1 in 2e93c875 (result-f28a7212) and was rebuilt under decision-b926a4ba so the manager's own executor tick moves the change past conditions while the Lead resolution is effective, on the same report: 851a2ab1 (result-7b11c341). Controls (the implementer's): T1 kills M-h; T3 and T3a kill M-p; C3 kills M-d; C5 kills M-i. The composed test fails under an executor that ignores Lead resolutions while its 8be11123 version passes that mutant; the full check at 851a2ab1 ran the existing validation, Start and landing suites (I1).
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/delegationChainReaders.test.ts`
+      - `T1: A's assessment a, then N's assessment n at one created_at; n is effective in the report, the tool, and the live conditions` — kills M-h (per-revision concatenation)
+      - `T2: N's n, then a new a2 on still-approved A at one created_at; a2 is effective`
+      - `T3: the owner resolves c1 on A, then revokes it on N at one created_at; c1 is unresolved and landing holds` — kills M-p (ties broken against insertion order)
+      - `T3a: resolve on A, revoke on A, resolve again on N, the last two at one created_at; c1 is resolved and landing does not hold` — kills M-p (ties broken against insertion order)
+      - `T3b: L resolves c1 on A, then L2 on N at one created_at; plan_validation_get names L2 as the decider`
+      - `C1–C3b: L resolves c0 on N; the report, Start, and the live conditions agree, and c1 holds and releases live` — kills M-d (a landing reader reading the revision's own records only)
+      - `C4: plan_validation_get lists A0's rows with their source revision`
+      - `C5: N's report is current; an owner decision on A turns N's standing out of date, naming decisions` — kills M-i (an input hash over the revision's own ids)
+    - `src/server/__tests__/delegationLandingComposed.test.ts`
+      - `C3–C3b through the composed executor: the passed change of A (inheriting A0) is held at conditions; L resolves and the tick releases it, the owner revokes and the tick holds it again, the owner resolves and the tick lands it` — fails under an executor that ignores Lead resolutions, while its 8be11123 version passes that mutant (F1)
+- [x] 2.4 Make the dry run read what validating its submission would read: `V(S)` for a draft deduplicated to standing `S`, else the predicted base's view (D4a, invariant DR). Verify rows W1–W5 through `plan_validate` with `draft_id`, each asserting no stored revision, report, or event. W1 must kill M-o (a dry run with empty records) and W2 M-o2 (a deduped dry run reading only `V(S.inherits_from)`). — DONE: The dry run reads what validating its submission would read, in 0d6fd846; W1–W5 committed in 45704f9e (result-c419f951 at d2a72050). Controls (the implementer's): W1 kills M-o, W2 kills M-o2.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/delegationDryRun.test.ts`
+      - `W1: a roles-only draft over aligned, delegating A dry-runs as its submission validates` — kills M-o (a dry run with empty records)
+      - `W2: a draft with the standing inheriting N's hash dry-runs not ready, naming N's unanswered question` — kills M-o2 (a deduped dry run reading only `V(S.inherits_from)`)
+      - `W3: H2's draft (no delegation) dry-runs with alignment not assessed, as on the base`
+      - `W4: H4's goal-edited draft dry-runs with alignment not assessed`
+      - `W5: a plan without delegate; a draft with standing S's hash dry-runs not ready, naming S's unanswered question`
 
 ## 3. Lead decisions and the owner's revoke
 
 - [ ] 3.1 Add the `domain` input to `plan_assess` and the owner's assessment form, and refuse a Lead-group alignment assessment while the current approved revision carries any `delegate` switch (D2, D6). Read the grant inside the assessment transaction (AU). Verify rows L20, L20a, L20b, L20c, L20d, and L21 and the scenario "Missing domain reads as product". L20a must kill M-m (the refusal only under `deliveryDecisions`) and L20d M-s (the grant read before the team resolution).
-- [ ] 3.2 Add `src/server/plans/validation/leadDecisions.ts` and the `plan_validation_decide` tool: identity before the transaction, then replay with the actor in the compared payload, then the authority and target checks, all in one transaction, with the owner check over the revision's family (D3, D6). Verify rows L1–L17, L19, and L22–L24 and the LR rows L18–L18e through the production tool over composed services, with each refusal asserting no row and L5's error envelope. L7 must kill M-a (skip the author rule), L6 M-b (a missing domain as delivery), L22 M-l (the owner check confined to the chain), and L24 M-s (the grant read before the team resolution).
-- [ ] 3.3 Add the owner's `revoke` decision to the decision action and target check, and the owner-only allowance of `validationTarget` for a superseded revision a running execution reads (D3, invariant OR). Verify R7 through the owner's action, R8 through landing and supervision over a real store, and R12–R12d over composed services. R12 must kill M-r (the owner keeps the standing guard), R12d M-r2 (the allowance on every plan), and R12c M-r3 (the allowance only for delegating content).
-- [ ] 3.4 Add Q3 (`propertyCases(128)`, seed `0xde1e3`) over the L-table axes, owner decisions in the family included, through the production tool, with the always-allow negative control. Verify that the control fails the property.
+- [x] 3.2 Add `src/server/plans/validation/leadDecisions.ts` and the `plan_validation_decide` tool: identity before the transaction, then replay with the actor in the compared payload, then the authority and target checks, all in one transaction, with the owner check over the revision's family (D3, D6). Verify rows L1–L17, L19, and L22–L24 and the LR rows L18–L18e through the production tool over composed services, with each refusal asserting no row and L5's error envelope. L7 must kill M-a (skip the author rule), L6 M-b (a missing domain as delivery), L22 M-l (the owner check confined to the chain), and L24 M-s (the grant read before the team resolution). — DONE: `leadDecisions.ts` and `plan_validation_decide` landed in 0d6fd846, the Lead's group re-read inside the transaction in 3175b4eb; the L and LR rows in 716401c8 (result-c419f951 at d2a72050). Controls (the implementer's): L7 (with L8 and L9) kills M-a; L6 kills M-b; L22 kills M-l; L24 kills M-s.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/leadDecisionsTool.test.ts`
+      - `L1: a Lead resolution of a delivery start condition is recorded with actor L, and the next report counts it resolved`
+      - `L24: the human approves A2 without deliveryDecisions while the call is held at its team resolution; refused, no row` — kills M-s (the grant read before the team resolution)
+      - `L18: L1 resent with the same id and payload replays; one row`
+      - `L18d: L1's id resent by L2 is refused naming actor; nothing written`
+    - `src/server/__tests__/leadDecisionRows.test.ts`
+      - `L2: an overlap check warning (delivery) is accepted`
+      - `L3: the owner's delivery question is answered`
+      - `L4: an acceptance condition on the current approved A is resolved`
+      - `L5: V's product question is refused naming product`
+      - `L6: V's question with no domain is refused naming product` — kills M-b (a missing domain as delivery)
+      - `L7–L9: the author rule refuses L2's finding, L's own, and one by a deleted session` — kills M-a (skip the author rule)
+      - `L10, L11: an owner resolution, or an owner revoke, on N refuses the Lead`
+      - `L12: L supersedes L2's resolution`
+      - `L13: exceptions, exploration authorizations, and revokes are the owner's`
+      - `L14: a blank rationale is refused`
+      - `L15: a target on a superseded revision is refused naming the revision`
+      - `L16: a completed plan is refused naming completed`
+      - `L17: a senior-devs caller is refused: not the Lead role`
+      - `L19: another team's plan id is not found`
+      - `L22: L resolved on A, the owner revoked on N; L resolving on A again is refused and N stays unresolved` — kills M-l (the owner check confined to the chain)
+      - `L23: the owner resolved on N; L resolving on A is refused and N's effective decision is the owner's`
+      - `L18a: L1's reply is lost, the owner revokes on N, L resends; the replay returns L1's row and the effective revoke`
+      - `L18b: L1's reply is lost, the owner approves A2 without delegation, L resends; a replay, no row`
+      - `L18c: L1's id resent with another rationale is refused naming text`
+      - `L18e: L reuses the id of an owner decision with the owner's payload; refused naming actor`
+    - `src/server/__tests__/delegationLegacyShape.test.ts`
+      - `owner decisions replay and list with exactly the six base fields; an owner alignment replays without a domain key`
+      - `a Lead-decided record carries its actor and source revision`
+- [x] 3.3 Add the owner's `revoke` decision to the decision action and target check, and the owner-only allowance of `validationTarget` for a superseded revision a running execution reads (D3, invariant OR). Verify R7 through the owner's action, R8 through landing and supervision over a real store, and R12–R12d over composed services. R12 must kill M-r (the owner keeps the standing guard), R12d M-r2 (the allowance on every plan), and R12c M-r3 (the allowance only for delegating content). — DONE: The owner's `revoke` and the allowance for a superseded revision a running execution reads landed in 20ca1c87 and 0ad205d1; R7, R8 and R12–R12d in 20ca1c87 (result-c419f951 at d2a72050). Controls (the implementer's): R12 kills M-r, R12d kills M-r2, R12c kills M-r3.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/delegationOwnerRevoke.test.ts`
+      - `R7: the owner revokes an undecided target from the decision action; refused, nothing written`
+      - `R12: A runs; L resolves its acceptance condition on A and publishes inheriting N; the owner revokes on A, and A's change is held without Apply or revalidation` — kills M-r (the owner keeps the standing guard)
+      - `R12a: the owner decides on a superseded revision no running execution reads; refused (revision), nothing written`
+      - `R12b: L decides on R12's superseded A; refused (revision, the standing guard), nothing written`
+      - `R12c: L resolves on in-review B (no delegate); the human starts B and approves C; the owner revokes on B, and B's change is held without Apply` — kills M-r3 (the allowance only for delegating content)
+      - `R12d: no revision delegates; the human starts A with an unresolved acceptance condition and approves B; the owner's resolution on A is refused and A stays held` — kills M-r2 (the allowance on every plan)
+    - `src/server/__tests__/delegationRevokeHold.test.ts`
+      - `R8: L resolves the running change's acceptance condition, the owner revokes it; the change is held on the condition again with no new report`
+- [x] 3.4 Add Q3 (`propertyCases(128)`, seed `0xde1e3`) over the L-table axes, owner decisions in the family included, through the production tool, with the always-allow negative control. Verify that the control fails the property. — DONE: Q3 with its always-allow negative control landed in 3b6f7f9e (result-c419f951 at d2a72050); review finding F4 placed the owner's decisions across the revision family in 89d9a0f7 (result-f28a7212 at 8be11123). Controls (the implementer's): the always-allow decider fails the property; Q3 fails under both reviewer mutants, at reduced and full case counts.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/delegationRightsProperty.test.ts`
+      - `Q3: 128 seeded tuples through plan_validation_decide record a row exactly when the L-table predicate holds (seed 0xde1e3)` — fails under both reviewer mutants (M-a-q3, M-b-q3), at reduced and full case counts
+      - `Q3 negative control: an always-allow decider disagrees with the reference` — the negative control: it fails the property
 
 ## 4. Operational publication and Lead Start
 
-- [ ] 4.1 Add `delegationOf` beside `leadOf` and wire each Lead path's authority inputs as the AU table in D1 states (I2). Verify rows G1–G5 through each of the three tools, and that G2 kills M-f (a Lead decision reading the delegation from the target revision).
-- [ ] 4.2 Add `src/server/plans/delegation/operationalPublication.ts`, the agent-authority entry into `PlanService.approve`, and the `plan_publish_operational` tool: the grant from the content of `N.inherits_from`, skipped for a recorded command id, replay first with the rationale and actor in the compared payload, and `expectedApprovedRevision = N.inherits_from` so the base `approved-revision-unchanged` holds the base current at commit (D7). Verify rows P1–P12, with the event payload carrying the actor and the rationale. P8 must kill M-n (authority checked before replay), P11 M-t (the expected revision taken at commit), and P12 M-u (an owner decision in the view refusing the publication).
-- [ ] 4.3 Add the Lead caller to `ExecutionService.start` and `preview`, the agent actor and compared-payload actor to `recordExecutionEvent`, and the `plan_start` tool, with the grant read from the requested revision's content and its currency left to the base `revision-current` (D8). Write Start's command id into the seq-1 row and select `priorExecution` by it, falling back to the base lookup only over seq-1 rows with a null `command_id` (invariant SL). Add the Start link's row to `docs/recovery-matrix.md`, citing S5c. Verify rows S1–S8, S5c–S5g included. S4 must kill M-g (preconditions skipped on the Lead Start), S8 M-j (the grant taken from `delegationOf`), S5c M-q (the newest execution at the revision and hash), and S5g M-q2 (a fallback that includes linked executions).
-- [ ] 4.4 Update the plan note in `teamPrompt.ts` and the tool descriptions (D10). Verify the prompt and tool-description tests and the scenario "Plan note states the delegation".
+- [x] 4.1 Add `delegationOf` beside `leadOf` and wire each Lead path's authority inputs as the AU table in D1 states (I2). Verify rows G1–G5 through each of the three tools, and that G2 kills M-f (a Lead decision reading the delegation from the target revision). — DONE: `delegationOf` and the three Lead paths' authority inputs landed in 0d6fd846, 2065162c and 21013369; G1–G5 in 21013369 (result-c419f951 at d2a72050). Control (the implementer's): G2 kills M-f. G5's outcome cell follows decision-8668453b (36c5f5d6, result-f28a7212): Start is refused `revision-current` under D8; decide and publish are refused for want of an approved delegation.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/delegationGrantRows.test.ts`
+      - `G1: A delegates all three to leads; L's decide, publish, and Start each pass authority and record`
+      - `G2: A delegates nothing, N delegates all three; every Lead path refused: no delegation (Start names A)` — kills M-f (a Lead decision reading the delegation from the target revision)
+      - `G3: A names no Lead role; refused: no Lead role`
+      - `G4: A delegates all three to change-leads; L of leads is refused: not the Lead role`
+      - `G5: no approved revision, N delegates all three; decide and publish refused: no delegation, Start refused: revision-current`
+- [x] 4.2 Add `src/server/plans/delegation/operationalPublication.ts`, the agent-authority entry into `PlanService.approve`, and the `plan_publish_operational` tool: the grant from the content of `N.inherits_from`, skipped for a recorded command id, replay first with the rationale and actor in the compared payload, and `expectedApprovedRevision = N.inherits_from` so the base `approved-revision-unchanged` holds the base current at commit (D7). Verify rows P1–P12, with the event payload carrying the actor and the rationale. P8 must kill M-n (authority checked before replay), P11 M-t (the expected revision taken at commit), and P12 M-u (an owner decision in the view refusing the publication). — DONE: `operationalPublication.ts`, the agent-authority entry into `PlanService.approve` and `plan_publish_operational` landed in 2065162c with the P rows (result-c419f951 at d2a72050). The fresh assessment's material finding closed in 10e2aa41: the caller's group is re-read inside the approval transaction after replay, witnessed by P11a. Controls (the implementer's): P8 kills M-n, P11 kills M-t, P12 kills M-u; a captured group fails both P11a rows.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/leadPublishTool.test.ts`
+      - `P1: L publishes inheriting N; N approved, A superseded, the event names L with the rationale`
+      - `P2: the human approved A' after N's submission; refused approved-revision-unchanged, naming the base`
+      - `P3: N inherits nothing (goal, landing, a removed check); refused naming each in table order`
+      - `P4: a reviewer caller is refused: not the Lead role`
+      - `P5: N's report is out of date; refused validation-current`
+      - `P6: a blank rationale is refused`
+      - `P7: a wrong content hash is refused hash-matches`
+      - `P8: P1 resent after success, N now current; a replay with one event` — kills M-n (authority checked before replay)
+      - `P8a, P8b: P1's id resent with another rationale names rationale; by L2 names actor`
+      - `P8c: the human approves under P1's id with P1's revision, hash, and expected revision; refused naming rationale`
+      - `P8d: P1's reply is lost, the human approves A2, L resends P1; a replay of P1's event, nothing written`
+      - `P9: a cancelled plan is refused plan-open`
+      - `P10: the human approves N from the view as today: actor human, payload without actor or rationale`
+      - `P11: held in its approval pre-reads while the human approves A2 (still delegating); refused approved-revision-unchanged` — kills M-t (the expected revision taken at commit)
+      - `P12: V's conflicting assessment on N; the owner records an exception, N is revalidated, L publishes N` — kills M-u (an owner decision in the view refusing the publication)
+      - `P11a: the caller is removed while the publication waits in its pre-reads; refused, N in review, no approval event` — the captured group fails both rows
+      - `P11a: the caller is moved to senior-devs while the publication waits in its pre-reads; refused, N in review, no approval event` — the captured group fails both rows
+- [x] 4.3 Add the Lead caller to `ExecutionService.start` and `preview`, the agent actor and compared-payload actor to `recordExecutionEvent`, and the `plan_start` tool, with the grant read from the requested revision's content and its currency left to the base `revision-current` (D8). Write Start's command id into the seq-1 row and select `priorExecution` by it, falling back to the base lookup only over seq-1 rows with a null `command_id` (invariant SL). Add the Start link's row to `docs/recovery-matrix.md`, citing S5c. Verify rows S1–S8, S5c–S5g included. S4 must kill M-g (preconditions skipped on the Lead Start), S8 M-j (the grant taken from `delegationOf`), S5c M-q (the newest execution at the revision and hash), and S5g M-q2 (a fallback that includes linked executions). — DONE: The Lead caller in `ExecutionService.start`, the Start link and `plan_start` landed in 2065162c with the S rows (result-c419f951 at d2a72050); `docs/recovery-matrix.md` cites S5c. Review finding F2 closed in 2aaebe8b (result-f28a7212): the caller's group is re-read at commit, witnessed by the S8a rows. Controls (the implementer's): S4 kills M-g, S8 kills M-j, S5c kills M-q, S5g kills M-q2; the reviewer's commit-time group mutant fails the four S8a race rows.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/leadStartTool.test.ts`
+      - `S1: A delegates start and the preconditions pass; the execution exists and execution-started names L`
+      - `S2: A without start is refused naming no delegation; no pre-read runs, nothing is written`
+      - `S3: a reviewer or senior-devs caller is refused: not the Lead role`
+      - `S4: roles-routable and validation-current fail; refused naming both` — kills M-g (preconditions skipped on the Lead Start)
+      - `S5: S1 resent returns the same execution`
+      - `S5a: the reply is lost, the human approves a revision without start, L resends; the same execution, nothing written`
+      - `S5b: S1's id resent by L2 is refused naming actor`
+      - `S5c: L starts with k1 (E1), the human stops E1, L starts with k2 (E2), k1 resent returns E1` — kills M-q (the newest execution at the revision and hash)
+      - `S5d: S5c with the human's Starts returns E1`
+      - `S5e: an execution started before this change (seq-1 command_id null) is found by the legacy lookup`
+      - `S5f: two legacy executions at one revision; the old k1 resent returns the newest, as in the base`
+      - `S5g: a legacy E1, then a linked E2 at the same revision; the legacy k1 resent returns E1` — kills M-q2 (a fallback that includes linked executions)
+      - `S6: a revision that is not current is refused revision-current`
+      - `S7: the human Start is unchanged: actor human, payload without actor`
+      - `S8: A delegates start, B in review does not; L names B and the human approves B at the barrier; refused, nothing written` — kills M-j (the grant taken from `delegationOf`)
+      - `S8a: A delegates start; the caller stays in leads (control) while the Lead Start waits in its pre-reads` — the unchanged control row: it commits
+      - `S8a: A delegates start; the caller is removed while the Lead Start waits in its pre-reads` — a race row: the reviewer's commit-time group mutant fails it
+      - `S8a: A delegates start; the caller is moved to senior-devs while the Lead Start waits in its pre-reads` — a race row: the reviewer's commit-time group mutant fails it
+      - `S8a: A delegates start; the caller is moved to reviewers while the Lead Start waits in its pre-reads` — a race row: the reviewer's commit-time group mutant fails it
+      - `S8a: A delegates start; the caller loses its group while the Lead Start waits in its pre-reads` — a race row: the reviewer's commit-time group mutant fails it
+    - `src/server/__tests__/executionComposition.test.ts`
+      - `Start writes the seq-1 revision row in its transaction; a replay writes none and record takes seq 2`
+- [x] 4.4 Update the plan note in `teamPrompt.ts` and the tool descriptions (D10). Verify the prompt and tool-description tests and the scenario "Plan note states the delegation". — DONE: The plan note in `teamPrompt.ts` and the tool descriptions landed in ea71e61c (result-c419f951 at d2a72050).
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/teamPrompt.test.ts`
+      - `a Lead role session reads its decide, publish, and start rights, read from approved content, and that product items go to the owner`
+      - `every old owner-only line carries its scoped exception, and no line both grants and refuses a Lead right (K1)`
+      - `each Lead tool names its grant and what stays the human's; plan_validate scopes its owner-only line`
+    - `src/server/__tests__/planValidationTools.test.ts`
+      - `the registered surface is exactly the four tools; the only decision tool is the Lead's delegated one`
+    - `src/server/__tests__/planTools.test.ts`
+      - `exactly the seven plan tools, all allowed without approval cards`
+      - `the two Lead tools refuse with nothing written when no delegated actions are attached`
 
 ## 5. Visibility
 
-- [ ] 5.1 Add `src/server/team/leadPlanActionRows.ts` and the `leadPlanActions` bucket through `planSummaryRows`, `workspaceRead`, `workspaceSummary`, and `TeamMorningSummary.tsx` (D9). Verify rows Y1–Y4 over real stores and a component test of the bucket's plan links.
-- [ ] 5.2 Show `delegate` in the plan detail and editor, and each item's domain, decider, and inherited source in `PlanValidationSection.tsx`. Add the owner's **Revoke** control, offered also on the superseded revision a running execution reads (D9, OR). Verify component tests, and V5 with `bun run build` then the Plans e2e spec: a Lead-decided condition shows its session, and Revoke turns it unresolved.
-- [ ] 5.3 Update `docs/architecture/plans.md`, `plan-execution.md`, and `team-page.md` (D10). Grep the docs, the prompt, tool descriptions, and the main specs for "only the human", "only approver", "until the human approves", "No agent tool", "agent caller", and "owner-only", and list each hit with its disposition (A9, K1–K2). Verify that the `@reads` guards pass.
+- [x] 5.1 Add `src/server/team/leadPlanActionRows.ts` and the `leadPlanActions` bucket through `planSummaryRows`, `workspaceRead`, `workspaceSummary`, and `TeamMorningSummary.tsx` (D9). Verify rows Y1–Y4 over real stores and a component test of the bucket's plan links. — DONE: `leadPlanActionRows.ts` and the `leadPlanActions` bucket landed in 4e6a9554 (result-c419f951 at d2a72050).
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/server/__tests__/delegationSummary.test.ts`
+      - `Y1: L1, P1, and S1 inside the window are listed in order, naming L and linking to the plan`
+      - `Y2: owner decisions, human approvals, and human Starts are not listed`
+      - `Y3: a Lead action 25 hours old is outside the 24-hour window`
+      - `Y4: another team's Lead actions are not listed`
+    - `src/client/__tests__/teamAttentionQueue.test.tsx`
+      - `Lead plan actions bucket names the Lead session and opens the plan in TeamMorningSummary and TodayView (plan-lead-delegation D9)`
+      - `the summary shows all thirteen buckets, the runtime-only label, and links`
+- [x] 5.2 Show `delegate` in the plan detail and editor, and each item's domain, decider, and inherited source in `PlanValidationSection.tsx`. Add the owner's **Revoke** control, offered also on the superseded revision a running execution reads (D9, OR). Verify component tests, and V5 with `bun run build` then the Plans e2e spec: a Lead-decided condition shows its session, and Revoke turns it unresolved. — DONE: The detail's delegation line, each item's domain, decider and inherited source, and the owner's Revoke landed in 0ad205d1; the reused answer reads the effective one since a5068d86 (result-c419f951 at d2a72050). Limited: the client has no plan editor (agents edit drafts), so `delegate` shows in the plan detail only. V5 passed in the developer's disposable clone at f3651baf and in the reviewer's isolated run at d2a72050; the spec then passed in CI at 851a2ab1 (run 49519608948) and at the carried a642f4bd (run 49523763586), whose tree is the landed tree. It was not re-run at 851a2ab1 by the implementer: that round changed one test file and no production code.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `src/client/__tests__/planDelegationUi.test.tsx`
+      - `the plan detail names the Lead role and its delegated switches`
+      - `each item shows its domain; a missing domain reads as product`
+      - `a Lead-decided condition shows its session, and Revoke sends the owner's revoke on that revision and target`
+      - `owner precedence: an older owner resolution outranks a newer Lead one, and the decider is the owner`
+      - `an inherited condition and its inherited Lead resolution name their source revision`
+      - `a superseded revision the running execution reads keeps its section with Revoke (OR)`
+      - `the reused answer is the effective one: an owner answer after a Lead answer wins, and a revoked answer offers nothing`
+    - `tests/e2e/plan-delegation.spec.ts`
+      - `a Lead-decided condition shows its session, and the owner's Revoke turns it unresolved`
+- [x] 5.3 Update `docs/architecture/plans.md`, `plan-execution.md`, and `team-page.md` (D10). Grep the docs, the prompt, tool descriptions, and the main specs for "only the human", "only approver", "until the human approves", "No agent tool", "agent caller", and "owner-only", and list each hit with its disposition (A9, K1–K2). Verify that the `@reads` guards pass. — DONE: `docs/architecture/plans.md`, `plan-execution.md` and `team-page.md` were updated in b5c21482 and 2582193b (result-c419f951 at d2a72050). K1–K2 dispositions (implementation journal, note-c3e4947f-538e-43e1-a7e5-59ff2709a793): every main-spec hit sits in a requirement this change's delta MODIFIES with a scoped exception, and two requirement titles keep "Only the human" because the MODIFIED header must match them; the prompt and the tool descriptions carry their scoped exceptions; `strategy.md`, `metrics.md`, and `plan-execution.md`'s promotion, holds and Apply stay human-only (I5). The `@reads` and coverage guards pass in the full check.
+  - Witnesses (test titles as the accepted result cites them; the failing controls are the implementer's):
+    - `scripts/__tests__/readsGuard.test.ts`
+      - `every unit test file declares the watched paths it reads`
+    - `scripts/__tests__/specCoverageGuard.test.ts`
+      - `every annotation resolves, sits above a test, and archives are covered`
+    - `src/server/__tests__/recoveryMatrix.test.ts`
+      - `every row names an existing test file and exact title, or a gap with its reason`
+    - `src/server/__tests__/teamPrompt.test.ts`
+      - `every old owner-only line carries its scoped exception, and no line both grants and refuses a Lead right (K1)`
 
 ## 6. Integration
 
-- [ ] 6.1 Run `openspec validate plan-lead-delegation --strict` (V4) and `bun run check --full-properties` on the clean committed head (V1, V2). Record each oracle id with its test title and the mutant it kills.
+- [x] 6.1 Run `openspec validate plan-lead-delegation --strict` (V4) and `bun run check --full-properties` on the clean committed head (V1, V2). Record each oracle id with its test title and the mutant it kills. — DONE: `openspec validate plan-lead-delegation --strict` valid and `bun run check --full-properties` exit 0 (14,814 pass, 0 fail; record 87e74226d498) on the clean 851a2ab1 (result-7b11c341), accepted 2026-12-15 on the counted findings-950e719f. Rows 1.1–5.3 record each oracle id with its test title and the mutant it kills; those kills are the implementer's controls as the accepted result records them, re-run by the reviewers for F1–F4 and not by the archive closeout. Evidence anchors: result-c419f951-1561-4a0f-9bc0-f917cd217e13 at d2a72050 (round 1; findings-326ba50b F1–F5), result-f28a7212-7418-4e96-987d-66aa1f7de9dc at 8be11123 (fix round 1; decision-8668453b), result-7b11c341-9f70-4992-9174-b310b0773dd2 at 851a2ab1 (fix round 2; decision-b926a4ba), findings-950e719f-d779-48a6-bc56-f852ad0726f7. Landing: PR #575 merged as 171c823c, whose tree 3601ef22 equals carried a642f4bd's; CI runs 49519608948 and 49523763586 passed ci, e2e and changes, and master push run 49526847814 ran coverage only. The archive closeout added the 43 annotations the coverage guard found missing (61ff1b39, 02dbe481, ceb82238); its own full-properties check on the archived head is recorded in its result, not here.
