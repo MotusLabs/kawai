@@ -195,6 +195,20 @@ export function somethingToPromote(view: PlanIntegrationView): boolean {
   return view.candidates.some(candidate => candidate.kind === 'increment' && candidate.state === 'landed' && candidate.seq > view.promotedThroughSeq)
 }
 
+/** Whether a branch holds a landed increment above its promoted `seq`, whether or not a promotion runs (plan-completes-on-promotion D1, D6). */
+export function branchUnpromoted(view: Pick<PlanIntegrationView, 'candidates' | 'promotedThroughSeq'>): boolean {
+  return view.candidates.some(candidate => candidate.kind === 'increment' && candidate.state === 'landed' && candidate.seq > view.promotedThroughSeq)
+}
+
+/**
+ * Whether any of the plan's integration branches holds landed work no merged
+ * promotion carried (D1, D6). Unlike `somethingToPromote` it ignores running
+ * promotions: a running promotion has delivered nothing yet.
+ */
+export function unpromoted(views: readonly Pick<PlanIntegrationView, 'candidates' | 'promotedThroughSeq'>[]): boolean {
+  return views.some(branchUnpromoted)
+}
+
 /** What the Promote dialog shows (D9, D13): the standing, the pinned head, what it carries, and the outside commits. */
 export interface PromotionPreview {
   branch: string

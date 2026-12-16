@@ -11,6 +11,7 @@
 // `planChecks.ts`; progress, display state, and the diff summary are the
 // pure read-time derivations below.
 import { canonicalJson } from './productStrategy'
+import type { PlanDelivery } from './planDelivery'
 
 /** The mandatory check floor (D4, contract C7). Reserved names: no extra check may reuse one. */
 export const PLAN_CHECK_FLOOR = ['lint', 'typecheck', 'unit-tests', 'ci-e2e', 'review'] as const
@@ -31,7 +32,7 @@ export type PlanRevisionStatus = 'in_review' | 'approved' | 'superseded' | 'with
 export const PLAN_REVISION_STATUSES: readonly PlanRevisionStatus[] = ['in_review', 'approved', 'superseded', 'withdrawn']
 
 /** Displayed state (D8), derived at read time — never stored. */
-export type PlanDisplayState = 'draft' | 'ready' | 'in-progress' | 'completed' | 'cancelled'
+export type PlanDisplayState = 'draft' | 'ready' | 'in-progress' | 'awaiting-promotion' | 'completed' | 'cancelled'
 
 /** Who authored or acted: the human (the owner, through the UI) or an agent session. */
 export type PlanActor = { kind: 'human'; sessionId: null } | { kind: 'agent'; sessionId: string }
@@ -335,9 +336,16 @@ export function effectiveReviewGroup(content: PlanContent, change: PlanChange): 
 }
 
 /** D8: Draft, Ready, In progress while open; otherwise the closed lifecycle. */
-export function planDisplayState(plan: Pick<Plan, 'lifecycle' | 'currentApprovedRevision'>, linkedTaskCount: number): PlanDisplayState {
+/**
+ * The displayed state (durable-plans D8; plan-completes-on-promotion D4): a
+ * closed plan's lifecycle; an open one is Draft without an approved
+ * revision, Awaiting promotion while its delivery reads so, else Ready or In
+ * progress by its links. `delivery` defaults to `none`, today's states.
+ */
+export function planDisplayState(plan: Pick<Plan, 'lifecycle' | 'currentApprovedRevision'>, linkedTaskCount: number, delivery: PlanDelivery = 'none'): PlanDisplayState {
   if (plan.lifecycle !== 'open') return plan.lifecycle
   if (plan.currentApprovedRevision === null) return 'draft'
+  if (delivery === 'awaiting-promotion') return 'awaiting-promotion'
   return linkedTaskCount > 0 ? 'in-progress' : 'ready'
 }
 
@@ -345,6 +353,7 @@ export const PLAN_STATE_LABELS: Record<PlanDisplayState, string> = {
   draft: 'Draft',
   ready: 'Ready',
   'in-progress': 'In progress',
+  'awaiting-promotion': 'Awaiting promotion',
   completed: 'Completed',
   cancelled: 'Cancelled',
 }
