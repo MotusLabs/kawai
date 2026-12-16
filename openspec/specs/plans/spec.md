@@ -125,11 +125,15 @@ Submitting SHALL create the next numbered revision `in_review` and pin, on the s
 - **THEN** that revision's number is returned and no new revision is created
 
 ### Requirement: The human closes and reopens plans
-The human SHALL complete, cancel, or reopen a plan. Cancelling SHALL require a reason. Completing SHALL require an approved revision, plus a reason when any of its changes is not done. Closing SHALL leave linked tasks, revisions, and drafts untouched. Every lifecycle action SHALL be recorded as an append-only plan event with actor, reason, and command id.
+The human SHALL complete, cancel, or reopen a plan. Cancelling SHALL require a reason. Completing SHALL require an approved revision, plus a reason when any of its changes is not done or while the plan awaits promotion. Closing SHALL leave linked tasks, revisions, and drafts untouched. Every lifecycle action SHALL be recorded as an append-only plan event with actor, reason, and command id.
 
 #### Scenario: Completing with unfinished changes needs a reason
 - **WHEN** the human completes a plan while one change's linked tasks are still active
 - **THEN** completion is refused until a reason is given, and the reason is recorded in the plan event
+
+#### Scenario: Completing an unpromoted plan needs a reason
+- **WHEN** the human completes a plan that shows Awaiting promotion, without a reason
+- **THEN** completion is refused naming the unpromoted work, and with a reason the plan completes and records it
 
 #### Scenario: Cancel without a reason refused
 - **WHEN** the human cancels a plan with an empty reason
@@ -144,7 +148,7 @@ The human SHALL complete, cancel, or reopen a plan. Cancelling SHALL require a r
 - **THEN** the resend returns the recorded close without a second event, and the other outcome is refused naming `outcome`
 
 ### Requirement: Plan state is derived from lifecycle, approval, and links
-A plan's displayed state SHALL be Draft while it is open without an approved revision, Ready while it is open with one and no linked tasks, and In progress while it is open with linked tasks; otherwise Completed or Cancelled. Only the lifecycle SHALL be stored; the displayed state SHALL be derived when read.
+While a plan is open, its displayed state SHALL be Draft without an approved revision, Awaiting promotion while its work awaits it, Ready with an approved revision and no linked tasks, and In progress with linked tasks; a closed plan shows Completed or Cancelled. Work awaits it when the last execution ran the current approved revision on an integration branch and completed, and a landed candidate is unpromoted. Only the lifecycle SHALL be stored; the displayed state SHALL be derived when read.
 
 #### Scenario: Ready becomes In progress
 - **WHEN** a task is linked to a change of a Ready plan
@@ -153,6 +157,18 @@ A plan's displayed state SHALL be Draft while it is open without an approved rev
 #### Scenario: Draft until approved
 - **WHEN** an open plan has revisions in review but none approved
 - **THEN** it shows Draft
+
+#### Scenario: Landed but unpromoted
+- **WHEN** an `integration-branch` plan's execution of its current approved revision completes and no promotion has carried its last landed candidate
+- **THEN** the plan shows Awaiting promotion, with lifecycle `open`, without any plan write
+
+#### Scenario: A direct revision after integration work merged outside Kawai
+- **WHEN** revision 1 landed on an integration branch, its commit reached the default branch through a merge outside Kawai, and the owner approves and starts direct revision 2, whose last change lands
+- **THEN** the system completes the plan on that landing as for any direct plan, and once the owner reopens it, it shows In progress, not Awaiting promotion
+
+#### Scenario: A new revision leaves Awaiting promotion
+- **WHEN** the owner approves a later revision of a plan that shows Awaiting promotion
+- **THEN** the plan shows In progress, and Promote stays offered while its landed work is unpromoted
 
 ### Requirement: Change progress is derived from linked tasks
 For each change of the current approved revision, the plan SHALL show its linked tasks and a progress derived from their statuses when read: not started, in progress, done, or cancelled. It SHALL also show the dependencies the change still waits on; a cancelled dependency keeps it waiting. Progress SHALL never be stored or set by hand. Linked tasks naming a change absent from the current revision SHALL be listed separately.
@@ -215,7 +231,7 @@ The Plans view SHALL be scoped to the team of the repository it is opened for an
 - **THEN** the approve control is disabled until the connection returns
 
 ### Requirement: The Plans list hides closed plans by default
-The Plans list SHALL show only open plans (displayed state Draft, Ready, or In progress) by default. A Show closed plans toggle SHALL list every plan, and its label SHALL state how many closed plans it would reveal. The toggle SHALL apply to the list only; opening a plan by its id SHALL show its detail whatever its state. The toggle SHALL be kept per team for as long as the browser tab is open, never sent to the server.
+The Plans list SHALL show only open plans (displayed state Draft, Ready, In progress, or Awaiting promotion) by default. A Show closed plans toggle SHALL list every plan, and its label SHALL state how many closed plans it would reveal. The toggle SHALL apply to the list only; opening a plan by its id SHALL show its detail whatever its state. The toggle SHALL be kept per team for as long as the browser tab is open, never sent to the server.
 
 #### Scenario: Closed plans hidden by default
 - **WHEN** a team has plans in the states Draft, In progress, Completed, and Cancelled and the human opens the Plans list
@@ -236,6 +252,10 @@ The Plans list SHALL show only open plans (displayed state Draft, Ready, or In p
 #### Scenario: Only closed plans
 - **WHEN** every plan of the team is closed and the toggle is off
 - **THEN** the list says there are no open plans and offers the toggle, instead of saying the team has no plans
+
+#### Scenario: A plan awaiting promotion stays listed
+- **WHEN** a team has one plan that shows Awaiting promotion and one Completed plan, and the human opens the Plans list
+- **THEN** the Awaiting promotion plan is listed, and the toggle reads Show closed plans (1)
 
 ### Requirement: The Plans list filters by search
 The Plans list SHALL offer a search input that narrows the listed plans, in the client, to those whose title or id contains the trimmed query, ignoring case. An empty query SHALL filter nothing. The search SHALL combine with the closed-plan toggle, and when no listed plan matches, the list SHALL say that no plan matches the query. The query SHALL be kept per team like the toggle.

@@ -101,16 +101,20 @@ Before every landing, Kawai SHALL check that the integration branch still contai
 - **WHEN** the owner pushes the branch back to a commit containing `a`'s candidate and retries `b`
 - **THEN** `b` is brought up to date with that head and lands as a new candidate
 
-### Requirement: Landing on the integration branch is acceptance
-Each landed candidate SHALL give its change a landing fact with mechanism `integration-branch`, recording the pull request, the integration head it extended, and the landed commit. Kawai SHALL then accept the result and close the task, as in direct landing. Dependents SHALL become schedulable. The plan SHALL complete when every change has landed on the integration branch, whether or not it has been promoted.
+### Requirement: Landing on the integration branch is acceptance, not delivery
+Each landed candidate SHALL give its change a landing fact with mechanism `integration-branch`, recording the pull request, the integration head it extended, and the landed commit. Kawai SHALL accept the result, close the task, and make dependents schedulable, as in direct landing. Once every change of the execution's revision has landed, the plan SHALL stay open, awaiting promotion while that revision is its current approved one, until a promotion carries every landed candidate.
 
 #### Scenario: Landing closes the task
 - **WHEN** a change's candidate lands on the integration branch
 - **THEN** its landing fact names the integration branch and the landed commit, and its task is done with Kawai's acceptance
 
-#### Scenario: The plan completes before promotion
-- **WHEN** the last change of the revision lands on the integration branch
-- **THEN** Kawai completes the plan, and its view shows the branch as not yet promoted
+#### Scenario: The plan awaits promotion
+- **WHEN** the last change of the revision lands on the integration branch, and that revision is still the plan's current approved revision
+- **THEN** the plan stays open and shows Awaiting promotion, and its view shows the branch as not yet promoted
+
+#### Scenario: A newer approval during the run
+- **WHEN** the owner approves a later revision while the execution runs, and then its last change lands on the integration branch
+- **THEN** the execution is completed, and the plan stays open and shows In progress, not Awaiting promotion, with no completion event
 
 ### Requirement: A failed candidate keeps the last good state
 A candidate whose CI fails SHALL be recorded as failed and SHALL land nothing, so the integration branch keeps its previous candidate. The change SHALL get a fix attempt that continues from the candidate's commit and counts as a fix round, and later rounds SHALL produce new candidates. One candidate's evidence SHALL never verify another.
