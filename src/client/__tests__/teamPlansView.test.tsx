@@ -7,56 +7,19 @@
 // filter (plans-list-filter): closed plans hidden unless the Show closed plans toggle admits them, the
 // search by title or plan id, and the empty-state messages, each list outcome read whole, rows and
 // messages together; the toggle and the query stay per team in the workspace store across a visit to a
-// plan, send nothing, and leave whole the rail's snapshot.
+// plan, send nothing, and leave whole the rail's snapshot. A plan awaiting promotion stays listed and
+// its Complete dialog needs a reason (plan-completes-on-promotion A6). The mount is planViewMount.tsx.
 import { afterEach, expect, test } from 'bun:test'
-import TestRenderer, { act } from 'react-test-renderer'
+import { act } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
 import type { PlanSummary } from '@shared/plans'
-import TeamPlansView from '../components/team/TeamPlansView'
 import { railCounts } from '../components/team/shell/TeamRail'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { approvedPlanDetail as approvedDetail, planContent as content, planDetail, planInState, planSummary, planRevision as revision } from './planViewFixtures'
+import { mount, textOf, unmountPlanViews } from './planViewMount'
 
-const renderers: TestRenderer.ReactTestRenderer[] = []
-afterEach(() => {
-  // A left-mounted view consumes attention reveals outside act(), so every
-  // renderer goes away with its test.
-  for (const renderer of renderers) act(() => renderer.unmount())
-  renderers.length = 0
-  useTeamPlanStore.setState({ views: {}, reveal: null })
-  // The list's toggle and search outlive a view, so they reset with it.
-  useTeamWorkspaceStore.setState({ views: {} })
-})
-
-const textOf = (node: TestRenderer.ReactTestInstance | string): string =>
-  typeof node === 'string' ? node : node.children.map(textOf).join('')
-
-const mount = (setup: () => void = () => {}, teamPath = '/repo') => {
-  useTeamPlanStore.getState().open(teamPath)
-  act(() => { setup() })
-  const sent: ClientMessage[] = []
-  const focused: string[] = []
-  let renderer!: TestRenderer.ReactTestRenderer
-  let connected = true
-  // Stable like the host's socket sender, so re-renders do not re-run the subscriptions.
-  const sendMessage = (message: ClientMessage) => { sent.push(message) }
-  const element = (epoch = 0) => <TeamPlansView teamPath={teamPath} view={useTeamPlanStore.getState().views[teamPath]!} sendMessage={sendMessage}
-    connected={connected} connectionEpoch={epoch} sessions={[]} />
-  act(() => {
-    renderer = TestRenderer.create(element(), { createNodeMock: node => ({ focus: () => focused.push(String(node.props.id ?? node.props['data-testid'] ?? node.type)) }) })
-  })
-  renderers.push(renderer)
-  const rerender = (next: { connected?: boolean; epoch?: number } = {}) => {
-    if (next.connected !== undefined) connected = next.connected
-    act(() => { renderer.update(element(next.epoch ?? 0)) })
-  }
-  const byId = (testId: string) => renderer.root.findByProps({ 'data-testid': testId })
-  const has = (testId: string) => renderer.root.findAllByProps({ 'data-testid': testId }).length > 0
-  // The listed plans, top to bottom.
-  const rows = () => renderer.root.findAll(node => String(node.props['data-testid'] ?? '').startsWith('plan-row-')).map(node => node.props['data-testid'].slice('plan-row-'.length))
-  return { renderer, sent, focused, rerender, byId, has, rows }
-}
+afterEach(unmountPlanViews)
 
 // A team with one plan in each state the scenarios name, in the server's order.
 const LIST_PLANS = () => [planInState('draft-1', 'draft', 'Wave C'), planInState('done-1', 'completed', 'Wave B'), planInState('run-1', 'in-progress', 'Billing'), planInState('gone-1', 'cancelled', 'Legacy')]
@@ -183,6 +146,14 @@ test('when every plan is closed the list says there are no open plans and offers
   expect(view.byId('plans-show-closed').props.disabled).toBe(false)
   toggle(view.byId, true)
   expect(outcome(view)).toEqual({ rows: ['done-1', 'gone-1'], messages: [] })
+})
+
+// @covers: plans › The Plans list hides closed plans by default › A plan awaiting promotion stays listed
+test('a plan awaiting promotion is listed by default, labelled Awaiting promotion, and the toggle counts only the Completed plan', () => {
+  const view = mountList([planInState('wait-1', 'awaiting-promotion', 'Wave D'), planInState('done-1', 'completed', 'Wave B')])
+  expect(outcome(view)).toEqual({ rows: ['wait-1'], messages: [] })
+  expect(textOf(view.byId('plan-row-wait-1'))).toContain('Awaiting promotion')
+  expect(toggleLabel(view.byId)).toBe('Show closed plans (1)')
 })
 
 // @covers: plans › The Plans list filters by search › Search by title ignores case
@@ -432,6 +403,27 @@ test('Withdraw, draft discard, cancel with a required reason, and complete namin
   rerender()
   expect(textOf(byId('plan-complete-dialog'))).toContain('Changes not done: api, ui')
   expect(byId('plan-complete-confirm').props.disabled).toBe(true)
+})
+
+// @covers: plans › The human closes and reopens plans › Completing an unpromoted plan needs a reason
+test('the Complete dialog of a plan awaiting promotion, every change done, requires a reason and sends it', () => {
+  const detail = approvedDetail()
+  detail.plan = { ...detail.plan, state: 'awaiting-promotion' }
+  detail.progress = { ...detail.progress!, changes: detail.progress!.changes.map(change => ({ ...change, status: 'done' as const })) }
+  const { sent, byId, rerender } = mount(() => {
+    useTeamPlanStore.getState().select('/repo', 'p1')
+    useTeamPlanStore.getState().applyDetail({ type: 'team-plan-detail', teamPath: '/repo', teamId: 't', detail })
+  })
+  act(() => byId('plan-complete').props.onClick())
+  rerender()
+  expect(textOf(byId('plan-complete-unpromoted'))).toBe('The landed work is not promoted yet. Completing anyway needs a reason.')
+  expect(textOf(byId('plan-complete-dialog'))).not.toContain('Changes not done')
+  expect(byId('plan-complete-confirm').props.disabled).toBe(true)
+  act(() => byId('plan-complete-dialog').findByType('textarea').props.onChange({ target: { value: 'Shipping it as is' } }))
+  rerender()
+  expect(byId('plan-complete-confirm').props.disabled).toBe(false)
+  act(() => byId('plan-complete-confirm').props.onClick())
+  expect(sent.at(-1)).toMatchObject({ type: 'team-plan-finish', planId: 'p1', outcome: 'completed', reason: 'Shipping it as is' })
 })
 
 test('a closed plan offers Reopen', () => {

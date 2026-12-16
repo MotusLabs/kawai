@@ -67,6 +67,8 @@ const T2_CASES: Case[] = [
   { plans: SNAPSHOT, showClosed: false, query: '\t\n', listed: OPEN, closedCount: 2 },
   { plans: [c1, c2], showClosed: false, query: '', listed: [], closedCount: 2 },
   { plans: [o1, o3], showClosed: false, query: '', listed: ['o1', 'o3'], closedCount: 0 },
+  // Awaiting promotion is an open state (plan-completes-on-promotion A6): listed, and not counted as closed.
+  { plans: [planInState('w1', 'awaiting-promotion', 'Wave D'), c1], showClosed: false, query: '', listed: ['w1'], closedCount: 1 },
 ]
 
 // | T3 | >0 | true | empty | * | all plans, input order | none |
@@ -123,7 +125,7 @@ test('T4: a query lists the matching admitted plans in input order', row(T4_CASE
 test('T5: a query matching no admitted plan lists none and still counts the closed plans', row(T5_CASES))
 
 // Property P1 (filter algebra), over 200 generated snapshots: seed 1210,
-// 0–12 plans, states drawn uniformly from the five, titles and ids from a
+// 0–12 plans, states drawn uniformly from the six (Awaiting promotion among the open ones), titles and ids from a
 // small alphabet with mixed case and spaces, queries from substrings of
 // titles/ids with random case and space padding, plus random strings. The
 // cases are drawn in order from one seeded stream, so a reduced local run
@@ -145,7 +147,7 @@ function mulberry32(seed: number): () => number {
 }
 
 type Rng = () => number
-const STATES: readonly PlanDisplayState[] = ['draft', 'ready', 'in-progress', 'completed', 'cancelled']
+const STATES: readonly PlanDisplayState[] = ['draft', 'ready', 'in-progress', 'awaiting-promotion', 'completed', 'cancelled']
 // A space weighs double, so titles and ids have word boundaries.
 const ALPHABET = ['a', 'A', 'b', 'B', ' ', ' '] as const
 // A random string shares the alphabet's letters; z never appears in a plan.
