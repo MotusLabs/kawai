@@ -268,6 +268,8 @@ const R_ROWS: RRow[] = [
   { id: 'R6 (delivered)', delivery: 'delivered', unfinished: false, reason: 'Done', result: 'completed' },
 ]
 
+const rRow = (id: string): RRow => R_ROWS.find(row => row.id === id)!
+
 async function runReasonRow(row: RRow): Promise<void> {
   const { planId, branch } = reasonFixture(row.delivery, row.unfinished, row.running)
   const { result, added } = await complete(planId, row.reason)
@@ -288,11 +290,18 @@ describe('the Complete reason rule (plan-completes-on-promotion D5, R1–R6)', (
     for (const row of R_ROWS.filter(entry => entry.id.startsWith('R1') || entry.id === 'R2')) await runReasonRow(row)
   })
 
-  for (const row of R_ROWS) {
-    test(`${row.id}: ${row.delivery}, ${row.unfinished ? 'a change not done' : 'every change done'}, ${row.reason === null ? 'no reason' : 'a reason'} → ${row.result}`, async () => {
-      await runReasonRow(row)
-    })
-  }
+  // Literal titles, one per row (each names its row's columns), so a coverage citation finds each in the source.
+  test('R1: awaiting-promotion, every change done, no reason → refused-unpromoted', () => runReasonRow(rRow('R1')))
+  test('R1 (promotion running): awaiting-promotion, every change done, no reason → refused-unpromoted', () => runReasonRow(rRow('R1 (promotion running)')))
+  test('R2: awaiting-promotion, every change done, a reason → completed', () => runReasonRow(rRow('R2')))
+  test('R3 (none): none, every change done, no reason → completed', () => runReasonRow(rRow('R3 (none)')))
+  test('R3 (delivered): delivered, every change done, no reason → completed', () => runReasonRow(rRow('R3 (delivered)')))
+  test('R4 (awaiting): awaiting-promotion, a change not done, no reason → refused-changes', () => runReasonRow(rRow('R4 (awaiting)')))
+  test('R4 (none): none, a change not done, no reason → refused-changes', () => runReasonRow(rRow('R4 (none)')))
+  test('R5 (awaiting): awaiting-promotion, a change not done, a reason → completed', () => runReasonRow(rRow('R5 (awaiting)')))
+  test('R5 (delivered): delivered, a change not done, a reason → completed', () => runReasonRow(rRow('R5 (delivered)')))
+  test('R6 (none): none, every change done, a reason → completed', () => runReasonRow(rRow('R6 (none)')))
+  test('R6 (delivered): delivered, every change done, a reason → completed', () => runReasonRow(rRow('R6 (delivered)')))
 })
 
 test('every new plan client type is listed for the WS router', () => {

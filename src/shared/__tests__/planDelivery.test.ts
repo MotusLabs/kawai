@@ -73,26 +73,37 @@ function expectedLabels(row: Row, lifecycle: PlanLifecycle, links: number): stri
   return row.displayed
 }
 
-describe('planDelivery: table T1–T8 with T3u (V1, A1)', () => {
-  for (const row of TABLE) {
-    test(`${row.id}: every combination the row matches reads ${row.delivery} and shows ${row.displayed}`, () => {
-      let checked = 0
-      for (const l of AXES.L) for (const a of AXES.A) for (const e of AXES.E) for (const m of AXES.M) for (const u of AXES.U) {
-        if (rowsFor(l, a, e, m, u)[0]?.id !== row.id) continue
-        for (const lifecycle of (l === 'closed' ? ['completed', 'cancelled'] : ['open']) as PlanLifecycle[]) {
-          const delivery = planDelivery(input(lifecycle, a, e, m, u))
-          expect([row.id, l, a, e, m, u, delivery]).toEqual([row.id, l, a, e, m, u, row.delivery])
-          // A delivered row (T3, T3u, T5) shows In progress: its execution linked every change's task. Other rows are checked at 0 and 1 links.
-          for (const links of row.delivery === 'delivered' ? [1] : [0, 1]) {
-            const state = planDisplayState({ lifecycle, currentApprovedRevision: a === 'yes' ? CURRENT : null }, links, delivery)
-            expect([row.id, links, PLAN_STATE_LABELS[state]]).toEqual([row.id, links, expectedLabels(row, lifecycle, links)])
-          }
-          checked += 1
-        }
+/** One row of table T: every combination it matches reads its delivery and shows its displayed state. */
+function checkRow(id: string): void {
+  const row = TABLE.find(entry => entry.id === id)!
+  let checked = 0
+  for (const l of AXES.L) for (const a of AXES.A) for (const e of AXES.E) for (const m of AXES.M) for (const u of AXES.U) {
+    if (rowsFor(l, a, e, m, u)[0]?.id !== row.id) continue
+    for (const lifecycle of (l === 'closed' ? ['completed', 'cancelled'] : ['open']) as PlanLifecycle[]) {
+      const delivery = planDelivery(input(lifecycle, a, e, m, u))
+      expect([row.id, l, a, e, m, u, delivery]).toEqual([row.id, l, a, e, m, u, row.delivery])
+      // A delivered row (T3, T3u, T5) shows In progress: its execution linked every change's task. Other rows are checked at 0 and 1 links.
+      for (const links of row.delivery === 'delivered' ? [1] : [0, 1]) {
+        const state = planDisplayState({ lifecycle, currentApprovedRevision: a === 'yes' ? CURRENT : null }, links, delivery)
+        expect([row.id, links, PLAN_STATE_LABELS[state]]).toEqual([row.id, links, expectedLabels(row, lifecycle, links)])
       }
-      expect(checked).toBeGreaterThan(0)
-    })
+      checked += 1
+    }
   }
+  expect(checked).toBeGreaterThan(0)
+}
+
+describe('planDelivery: table T1–T8 with T3u (V1, A1)', () => {
+  // Literal titles, one per row, so a coverage citation finds each in the source.
+  test('T1: every combination the row matches reads none and shows Completed / Cancelled', () => checkRow('T1'))
+  test('T2: every combination the row matches reads none and shows Draft', () => checkRow('T2'))
+  test('T3: every combination the row matches reads delivered and shows In progress', () => checkRow('T3'))
+  test('T3u: every combination the row matches reads delivered and shows In progress', () => checkRow('T3u'))
+  test('T4: every combination the row matches reads awaiting-promotion and shows Awaiting promotion', () => checkRow('T4'))
+  test('T5: every combination the row matches reads delivered and shows In progress', () => checkRow('T5'))
+  test('T6: every combination the row matches reads none and shows Ready or In progress by links', () => checkRow('T6'))
+  test('T7: every combination the row matches reads none and shows Ready or In progress by links', () => checkRow('T7'))
+  test('T8: every combination the row matches reads none and shows Ready or In progress by links', () => checkRow('T8'))
 
   test('M1 witness: T4 reads awaiting-promotion only because the landed seq is above promotedThroughSeq', () => {
     expect(unpromoted(views('yes'))).toBe(true)
