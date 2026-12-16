@@ -52,7 +52,7 @@ When a promotion finishes as merged and (a) the plan is open, (b) its last execu
 
 #### Scenario: A reopened plan's promotion merges
 - **WHEN** the system completed the plan for its last execution, the owner reopened it, the plan is open, that execution ran its current approved revision and completed, and its promotion then finishes as merged leaving no landed candidate unpromoted on any of its integration branches
-- **THEN** the promotion is recorded as merged, and the plan stays open with no new completion event, because that execution's completion is already recorded; the owner may complete it without a reason
+- **THEN** the promotion is recorded as merged, and the plan stays open with no new completion event, because that execution's completion is already recorded; the owner's Complete without a reason then completes the plan while every change of that revision is done, and is refused naming the changes not done otherwise
 
 #### Scenario: The owner closed the plan during the promotion
 - **WHEN** the owner cancels the plan while its promotion runs, and the promotion then finishes as merged
