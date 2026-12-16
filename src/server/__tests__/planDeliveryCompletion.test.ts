@@ -284,6 +284,24 @@ describe('the execution-completion trigger (3.1, D2)', () => {
     await runRow(ROWS.C6exec!)
   })
 
+  // @covers: plans › Plan state is derived from lifecycle, approval, and links › Ready becomes In progress
+  test('T6: a Ready plan shows In progress once a task is linked, with no plan write', () => {
+    const planId = b.plan('direct', ['a'])
+    expect(b.state(planId)).toBe('ready')
+    const [plan, events] = [b.store.get(planId), b.events(planId)]
+    b.linkTask(planId, 'a', 'active')
+    expect(b.state(planId)).toBe('in-progress')
+    expect([b.store.get(planId), b.events(planId)]).toEqual([plan, events])
+  })
+
+  // @covers: plans › Plan state is derived from lifecycle, approval, and links › Draft until approved
+  test('T2: an open plan with a revision in review and none approved shows Draft', () => {
+    const planId = b.store.insertPlan({ teamId: b.teamId, title: 'Draft', creator: { kind: 'human', sessionId: null } })
+    b.store.insertRevision(planId, { content: b.store.revision(b.plan('direct', ['a']), 1)!.content, contentHash: 'in-review', pin: null, author: { kind: 'agent', sessionId: 'lead' } })
+    expect(b.store.revisions(planId).map(revision => revision.status)).toEqual(['in_review'])
+    expect(b.state(planId)).toBe('draft')
+  })
+
   // @covers: plans › Plan state is derived from lifecycle, approval, and links › A new revision leaves Awaiting promotion
   test('T8: approving a later revision of an Awaiting promotion plan shows In progress, and Promote stays offered', () => {
     const { planId } = awaiting()

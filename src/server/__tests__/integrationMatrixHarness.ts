@@ -13,6 +13,7 @@ import { directMechanism } from '../plans/landing/directMechanism'
 import type { LandingMechanisms } from '../plans/landing/landingMechanisms'
 import { applyIntegrationSchema } from '../plans/landing/integration/integrationSchema'
 import { IntegrationStore } from '../plans/landing/integration/integrationStore'
+import { planDeliveryOf } from '../plans/execution/planDelivery'
 import { integrationMechanism } from '../plans/landing/integration/integrationMechanism'
 import type { IntegrationAdapters } from '../plans/landing/integration/integrationEffects'
 import { provisionAdapter } from '../plans/execution/executionProvision'
@@ -45,6 +46,8 @@ const originContains = (h: MatrixBench, ancestor: string, descendant: string): b
 export function createIntegrationBench(h: MatrixBench): IntegrationBench {
   applyIntegrationSchema(h.bench.db.db)
   const store = new IntegrationStore(h.bench.db.db)
+  // plan-completes-on-promotion D1: the delivery reader `composePlanServices` sets, over this bench's stores.
+  h.bench.plans.setDeliveryReader(planId => planDeliveryOf({ plans: h.bench.plans, executions: h.executions, integration: store }, planId))
   const refs: RefScript = { creates: [], fastForwards: [], createTransient: 0, beforeFastForward: null }
   const refused = (args: string[], message: string, httpStatus = 422) => ({ ok: false as const, error: { argv: ['gh', ...args], exitCode: 1, httpStatus, message } })
   const adapters: IntegrationAdapters = {
