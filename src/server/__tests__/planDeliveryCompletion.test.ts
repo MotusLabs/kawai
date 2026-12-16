@@ -1,238 +1,38 @@
-// plan-completes-on-promotion tasks 3.1–3.3 (V2, A2, A4, A5, I1–I4): the
-// completion triggers' rows C1–C7 with C2a, C3a and C3b, as a table over the
-// production plan composition (`composePlanServices` sets the delivery
-// reader) and the real stores (`planDeliveryBench.ts`). Every row states its
-// event frame — the events the trigger adds, in order, as kind, command id
-// and actor — and the lifecycle and displayed state it leaves; `runRow`
-// asserts them all the same way.
+// plan-completes-on-promotion tasks 3.1–3.4 (V2, V3, A2, A4, A5, I1–I4): the
+// completion triggers' rows C1–C7 with C2a, C3a and C3b (`planDeliveryRows.ts`,
+// a table asserted by `runRow`: each row's event frame, lifecycle and
+// displayed state) and the properties P1–P3 (`planDeliveryModel.ts`, seeded
+// command sequences through `propertyCases`), over the production plan
+// composition (`composePlanServices` sets the delivery reader) and the real
+// stores (`planDeliveryBench.ts`). P3 injects a plain Error into the
+// completion's event write on a merged finish, and a reader fault into a
+// failed finish or the owner's Cancel; the next real runner pass commits what
+// the fault rolled back. The persistent-fault test keeps the write failing
+// over several passes.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
-import { logger } from '../logger'
-import type { PlanDisplayState, PlanLifecycle } from '../../shared/plans'
+import { mulberry32 } from '../../shared/__tests__/contractFixtures'
 import { somethingToPromote } from '../../shared/planIntegration'
+import { logger } from '../logger'
+import { START_PRECONDITIONS } from '../plans/execution/startPreconditions'
+import { PROMOTE_PRECONDITIONS } from '../plans/landing/integration/promotionPreconditions'
+import { PlanStore } from '../plans/planStore'
+import { propertyCases } from './helpers/propertyCases'
 import { createPlanWorld, type PlanWorld } from './planHarness'
 import { createDeliveryBench, type DeliveryBench } from './planDeliveryBench'
+import { PROPERTY_TIMEOUT_MS, reach, sequence, useModelBench } from './planDeliveryModel'
+import { awaiting, ROWS, runRow, useRowsBench } from './planDeliveryRows'
 
 let world: PlanWorld
 let b: DeliveryBench
 beforeAll(async () => { world = await createPlanWorld('kawai-plan-delivery-') })
 afterAll(() => fs.rmSync(world.root, { recursive: true, force: true }))
-beforeEach(() => { b = createDeliveryBench(world) })
+beforeEach(() => {
+  b = createDeliveryBench(world)
+  useRowsBench(b)
+  useModelBench(b)
+})
 afterEach(() => b.close())
-
-interface Ctx { planId: string; executionId: string; promotionId?: string; reads?: string[] }
-type Frame = Array<['promotion-finished', 'promo'] | ['completed', 'exec']>
-interface CRow {
-  id: string
-  /** The plan, its execution, and the promotion the trigger finishes, before the trigger. */
-  setup: () => Ctx | Promise<Ctx>
-  trigger: (ctx: Ctx) => unknown
-  frame: Frame
-  lifecycle: PlanLifecycle
-  state: PlanDisplayState
-}
-
-/** An integration plan whose execution completed with its candidates landed and its tasks done: T4. */
-function awaiting(changes = ['a']): Ctx {
-  const ctx = b.awaiting(changes)
-  expect(b.state(ctx.planId)).toBe('awaiting-promotion')
-  return ctx
-}
-
-/** An awaiting plan with a promotion of its branch at `finish`, its merge recorded. */
-const promoted = (ctx: Ctx = awaiting()): Ctx => ({ ...ctx, promotionId: b.promoteToFinish(ctx.planId) })
-
-/**
- * The T3u fixture (C4) and its C3 control twin: revision 1 landed on B1 (and,
- * with `b2`, a landed candidate on B2), both merged outside Kawai; direct
- * revision 2 ran as E2 and finished as completed through
- * `finishExecution` alone (`exec:<E2>:complete` unused); a promotion of B1.
- */
-function directAfterIntegration(b2: boolean): Ctx {
-  const { planId, executionId: e1 } = awaiting()
-  if (b2) b.landCandidate(planId, `${b.branchOf(planId)}-b2`, e1, 'a')
-  b.approve(planId, 'direct', ['b'])
-  const e2 = b.start(planId, 'direct')
-  b.land(e2, 'b')
-  b.linkTask(planId, 'b', 'done')
-  expect(b.executions.finishExecution(e2, 'completed')).toBe(true)
-  return { planId, executionId: e2, promotionId: b.promoteToFinish(planId) }
-}
-
-const ROWS: Record<string, CRow> = {
-  C1: {
-    id: 'C1', frame: [['completed', 'exec']], lifecycle: 'completed', state: 'completed',
-    setup: () => {
-      const planId = b.plan('direct', ['a'])
-      const executionId = b.start(planId, 'direct')
-      b.land(executionId, 'a')
-      return { planId, executionId }
-    },
-    trigger: ctx => expect(b.complete(ctx.executionId)).toBe(true),
-  },
-  C1u: {
-    id: 'C1 (T3u)', frame: [['completed', 'exec']], lifecycle: 'completed', state: 'completed',
-    setup: () => {
-      // Revision 1 landed on an integration branch; its commit reached master outside Kawai, so no Kawai promotion merged it.
-      const { planId } = awaiting()
-      b.approve(planId, 'direct', ['b'])
-      const executionId = b.start(planId, 'direct')
-      b.land(executionId, 'b')
-      b.linkTask(planId, 'b', 'done')
-      return { planId, executionId }
-    },
-    trigger: ctx => expect(b.complete(ctx.executionId)).toBe(true),
-  },
-  C2: {
-    id: 'C2', frame: [], lifecycle: 'open', state: 'awaiting-promotion',
-    setup: () => {
-      const planId = b.plan('integration-branch', ['a'])
-      const executionId = b.start(planId, 'integration-branch')
-      b.land(executionId, 'a')
-      b.linkTask(planId, 'a', 'done')
-      return { planId, executionId }
-    },
-    trigger: ctx => expect(b.complete(ctx.executionId)).toBe(true),
-  },
-  C2a: {
-    id: 'C2a', frame: [], lifecycle: 'open', state: 'in-progress',
-    setup: () => {
-      const planId = b.plan('integration-branch', ['a'])
-      const executionId = b.start(planId, 'integration-branch')
-      b.linkTask(planId, 'a', 'done')
-      b.approve(planId, 'integration-branch', ['a']) // r2, approved while E (r1) runs
-      b.land(executionId, 'a')
-      return { planId, executionId }
-    },
-    trigger: ctx => expect(b.complete(ctx.executionId)).toBe(true),
-  },
-  C2aDirect: {
-    id: 'C2a (direct)', frame: [], lifecycle: 'open', state: 'in-progress',
-    setup: () => {
-      const planId = b.plan('direct', ['a'])
-      const executionId = b.start(planId, 'direct')
-      b.linkTask(planId, 'a', 'done')
-      b.approve(planId, 'direct', ['a'])
-      b.land(executionId, 'a')
-      return { planId, executionId }
-    },
-    trigger: ctx => expect(b.complete(ctx.executionId)).toBe(true),
-  },
-  C3: {
-    id: 'C3', frame: [['promotion-finished', 'promo'], ['completed', 'exec']], lifecycle: 'completed', state: 'completed',
-    setup: () => promoted(),
-    trigger: ctx => expect(b.finish(ctx.promotionId!, 'merged')).toBe(true),
-  },
-  C3twin: {
-    id: 'C3 (control twin of C4 T3u)', frame: [['promotion-finished', 'promo'], ['completed', 'exec']], lifecycle: 'completed', state: 'completed',
-    setup: () => directAfterIntegration(false),
-    trigger: ctx => expect(b.finish(ctx.promotionId!, 'merged')).toBe(true),
-  },
-  C3a: {
-    id: 'C3a', frame: [['promotion-finished', 'promo']], lifecycle: 'open', state: 'in-progress',
-    setup: () => {
-      // The old code completed the plan on its last landing under exec:<E>:complete; the owner reopened it.
-      const ctx = awaiting()
-      expect(b.plans.completeBySystem(ctx.planId, ctx.executionId).ok).toBe(true)
-      expect(b.reopen(ctx.planId).ok).toBe(true)
-      expect(b.state(ctx.planId)).toBe('awaiting-promotion')
-      return promoted(ctx)
-    },
-    trigger: ctx => expect(b.finish(ctx.promotionId!, 'merged')).toBe(true),
-  },
-  C3b: {
-    id: 'C3b', frame: [['promotion-finished', 'promo']], lifecycle: 'open', state: 'in-progress',
-    setup: () => {
-      // A fixture: exec:<E>:complete recorded with a payload the real path never writes.
-      const ctx = awaiting()
-      b.store.insertEvent(ctx.planId, {
-        kind: 'completed', actor: { kind: 'system', sessionId: null }, commandId: `exec:${ctx.executionId}:complete`,
-        payload: { command: 'complete-by-system', executionId: 'exec-other' },
-      })
-      return promoted(ctx)
-    },
-    trigger: ctx => expect(b.finish(ctx.promotionId!, 'merged')).toBe(true),
-  },
-  C4T4: {
-    id: 'C4 (T4)', frame: [['promotion-finished', 'promo']], lifecycle: 'open', state: 'awaiting-promotion',
-    setup: () => {
-      const ctx = awaiting(['a', 'b'])
-      // The promotion carries a's increment only; b's stays unpromoted.
-      const promotionId = b.promoteToFinish(ctx.planId, undefined, 'finish', 1)
-      return { ...ctx, promotionId }
-    },
-    trigger: ctx => expect(b.finish(ctx.promotionId!, 'merged')).toBe(true),
-  },
-  C4T8: {
-    id: 'C4 (T8)', frame: [['promotion-finished', 'promo']], lifecycle: 'open', state: 'in-progress',
-    setup: () => {
-      const ctx = promoted()
-      b.approve(ctx.planId, 'integration-branch', ['a']) // r2, after E (r1) completed, before the outcome is recorded
-      return ctx
-    },
-    trigger: ctx => expect(b.finish(ctx.promotionId!, 'merged')).toBe(true),
-  },
-  C4T7: {
-    id: 'C4 (T7)', frame: [['promotion-finished', 'promo']], lifecycle: 'open', state: 'in-progress',
-    setup: () => {
-      const planId = b.plan('integration-branch', ['a', 'b'])
-      const executionId = b.start(planId, 'integration-branch')
-      b.land(executionId, 'a')
-      b.linkTask(planId, 'a', 'done')
-      expect(b.executions.finishExecution(executionId, 'stopped', 'owner stop')).toBe(true)
-      return { planId, executionId, promotionId: b.promoteToFinish(planId) }
-    },
-    trigger: ctx => expect(b.finish(ctx.promotionId!, 'merged')).toBe(true),
-  },
-  C4T3u: {
-    id: 'C4 (T3u)', frame: [['promotion-finished', 'promo']], lifecycle: 'open', state: 'in-progress',
-    setup: () => directAfterIntegration(true),
-    trigger: ctx => expect(b.finish(ctx.promotionId!, 'merged')).toBe(true),
-  },
-  C5failed: {
-    id: 'C5 (failed)', frame: [['promotion-finished', 'promo']], lifecycle: 'open', state: 'awaiting-promotion',
-    setup: () => ({ ...awaiting(), promotionId: undefined }),
-    trigger: ctx => {
-      const promotionId = b.promoteToFinish(ctx.planId, undefined, 'ci')
-      ctx.promotionId = promotionId
-      b.store.readerCalls = []
-      expect(b.finish(promotionId, 'failed:ci-failed')).toBe(true)
-      ctx.reads = [...b.store.readerCalls]
-    },
-  },
-  C6exec: {
-    id: 'C6 (execution trigger)', frame: [], lifecycle: 'cancelled', state: 'cancelled',
-    setup: () => {
-      const planId = b.plan('direct', ['a'])
-      const executionId = b.start(planId, 'direct')
-      b.land(executionId, 'a')
-      b.store.setLifecycle(planId, 'cancelled') // the owner's close, before its hook stops the execution
-      return { planId, executionId }
-    },
-    trigger: ctx => expect(b.complete(ctx.executionId)).toBe(true),
-  },
-  C6finish: {
-    id: 'C6 (finish)', frame: [['promotion-finished', 'promo']], lifecycle: 'cancelled', state: 'cancelled',
-    setup: async () => {
-      const ctx = promoted()
-      expect((await b.cancel(ctx.planId)).ok).toBe(true) // the owner cancels while the promotion runs
-      return ctx
-    },
-    trigger: ctx => expect(b.finish(ctx.promotionId!, 'merged')).toBe(true),
-  },
-}
-
-/** Run one row: its setup, then the trigger, asserting the added frame, the lifecycle, and the displayed state. */
-async function runRow(row: CRow): Promise<Ctx> {
-  const ctx = await row.setup()
-  const before = b.events(ctx.planId).length
-  row.trigger(ctx)
-  const resolve = (ref: 'promo' | 'exec') => (ref === 'promo' ? `promo:${ctx.promotionId}:finish` : `exec:${ctx.executionId}:complete`)
-  const added = b.events(ctx.planId).slice(before).map(event => [event.kind, event.commandId, event.actor.kind])
-  expect([row.id, added]).toEqual([row.id, row.frame.map(([kind, ref]) => [kind, resolve(ref), 'system'])])
-  expect([row.id, b.lifecycle(ctx.planId), b.state(ctx.planId)]).toEqual([row.id, row.lifecycle, row.state])
-  return ctx
-}
 
 describe('the execution-completion trigger (3.1, D2)', () => {
   // @covers: plan-execution › An execution completes when its changes have landed › The last landing completes the plan
@@ -309,6 +109,18 @@ describe('the execution-completion trigger (3.1, D2)', () => {
     expect(b.state(planId)).toBe('in-progress')
     expect(somethingToPromote(b.plans.detailWithExecutions(planId).integration![0]!)).toBe(true)
   })
+
+  test('1.3/2.2: the wired reader reads T3, T4 and T5 with the last execution\'s id; a bare PlanStore reads In progress for the T4 rows', async () => {
+    const direct = await runRow(ROWS.C1!)
+    expect(b.reopen(direct.planId).ok).toBe(true)
+    expect(b.store.delivery(direct.planId)).toEqual({ delivery: 'delivered', executionId: direct.executionId, unpromoted: [] }) // T3
+    const ctx = awaiting()
+    expect(b.store.delivery(ctx.planId)).toEqual({ delivery: 'awaiting-promotion', executionId: ctx.executionId, unpromoted: [{ branch: b.branchOf(ctx.planId), targetBranch: 'master' }] }) // T4
+    expect(new PlanStore(b.db.db).summary(b.store.get(ctx.planId)!).state).toBe('in-progress') // no reader set: today's state
+    expect(b.finish(b.promoteToFinish(ctx.planId), 'merged')).toBe(true)
+    expect(b.reopen(ctx.planId).ok).toBe(true)
+    expect(b.store.delivery(ctx.planId)).toEqual({ delivery: 'delivered', executionId: ctx.executionId, unpromoted: [] }) // T5
+  })
 })
 
 describe('the merged finish (3.3, D3)', () => {
@@ -348,7 +160,10 @@ describe('the merged finish (3.3, D3)', () => {
   })
 
   test('C3 (control twin of C4 T3u): with B2 absent, the merge of B1 completes the plan for E2', async () => {
-    await runRow(ROWS.C3twin!)
+    const ctx = await runRow(ROWS.C3twin!)
+    // The reading the finish completed on: delivered for E2 with an empty unpromoted list, so C4 (T3u) differs only by B2 (M8).
+    expect(b.store.completionReadings.filter(row => row.planId === ctx.planId)).toEqual([{ planId: ctx.planId, commandId: `exec:${ctx.executionId}:complete`, actor: 'system',
+      reading: { delivery: 'delivered', executionId: ctx.executionId, unpromoted: [] } }])
   })
 
   test('C4 (T3u): with B2 still unpromoted, the reading is delivered but (d) fails, so the merge of B1 completes nothing (M8)', async () => {
@@ -432,6 +247,101 @@ describe('the merged finish (3.3, D3)', () => {
       expect(b.events(ctx.planId).length).toBe(events)
     } finally {
       within.mockRestore()
+    }
+  })
+})
+
+describe('P1–P3 over seeded command sequences (3.4, V3)', () => {
+  test('P1 (never completed while unpromoted) and P2 (at most once): seed 0x5eed0c0d, 200 cases', async () => {
+    const cases = propertyCases(200)
+    const base = 0x5eed0c0d
+    let commands = 0
+    for (const key of Object.keys(reach) as Array<keyof typeof reach>) reach[key] = 0
+    for (let index = 0; index < cases; index++) commands += await sequence(base + index, false)
+    expect(commands).toBeGreaterThan(cases)
+    expect(reach).toEqual({ owedMerge: expect.any(Number), idleMerge: expect.any(Number), replayedCompletion: expect.any(Number), replay: expect.any(Number) })
+    expect(Object.entries(reach).filter(([, count]) => count === 0)).toEqual([])
+  }, PROPERTY_TIMEOUT_MS)
+
+  test('P3 (finish atomicity): the same sequences with the completion write fault armed on every merged finish', async () => {
+    const cases = propertyCases(200)
+    const base = 0x5eed0c0d
+    for (const key of Object.keys(reach) as Array<keyof typeof reach>) reach[key] = 0
+    for (let index = 0; index < cases; index++) await sequence(base + index, true)
+    expect([reach.owedMerge > 0, reach.idleMerge > 0]).toEqual([true, true])
+  }, PROPERTY_TIMEOUT_MS)
+
+  test('P3 second mode: a reader fault inside a failed finish or the owner\'s Cancel rolls back only that finish; the next runner pass commits it (C5): seed 0x5eed0c0e, 100 cases', async () => {
+    const cases = propertyCases(100)
+    for (let index = 0; index < cases; index++) {
+      const rand = mulberry32(0x5eed0c0e + index)
+      const changes = ['a', 'b', 'c'].slice(0, 1 + Math.floor(rand() * 3)).map(change => `${change}${index}`)
+      const { planId } = b.awaiting(changes)
+      const cancel = rand() < 0.5
+      // Cancel at `ci`; or a failure the real planner decides at `branch`, its create-promotion-branch effect failed.
+      const promotionId = cancel ? b.promoteToFinish(planId, undefined, 'ci') : b.stageFailedBranch(planId)
+      const before = b.events(planId).length
+      b.store.readerCalls = []
+      if (cancel) {
+        // The Cancel's own command reads delivery once in its summary; the fault fires on the finish's first read.
+        b.store.readerFaultAt = 2
+        await expect(b.composed.promotions.cancel(b.human, { promotionId, reason: 'Stop', commandId: `cancel-${index}` })).rejects.toThrow('injected delivery reader fault')
+        expect(b.events(planId).slice(before).map(event => event.kind)).toEqual(['promotion-cancelled'])
+        expect(b.integration.promotion(promotionId)).toMatchObject({ state: 'running', step: 'ci', cancelReason: 'Stop' })
+      } else {
+        // The runner's pass decides failed:effect-failed; the fault fires on the finish summary's read, its one read.
+        b.store.readerFaultAt = 1
+        const errors = spyOn(logger, 'error')
+        try {
+          await b.runner.pass(b.teamId)
+          expect(errors.mock.calls.filter(call => call[0] === 'promotion_step_failed').map(call => String((call[1] as { error: string }).error)))
+            .toEqual(['Error: injected delivery reader fault'])
+        } finally { errors.mockRestore() }
+        expect(b.store.readerCalls).toEqual([planId])
+        expect(b.events(planId).length).toBe(before)
+        expect(b.integration.promotion(promotionId)).toMatchObject({ state: 'running', step: 'branch', outcome: null })
+      }
+      // The next real runner pass commits the finish the fault rolled back.
+      await b.runner.pass(b.teamId)
+      expect(b.integration.promotion(promotionId)).toMatchObject({ state: 'finished', outcome: cancel ? 'cancelled' : 'failed:effect-failed' })
+      expect(b.events(planId).slice(before).map(event => event.kind)).toEqual([...(cancel ? ['promotion-cancelled'] : []), 'promotion-finished'])
+      expect([b.lifecycle(planId), b.state(planId)]).toEqual(['open', 'awaiting-promotion'])
+    }
+  }, PROPERTY_TIMEOUT_MS)
+
+  // @covers: integration-promotion › A merged promotion completes a delivered plan › A persistent completion write error
+  test('a persistent completion write error: each pass rolls back and logs promotion_step_failed; Promote and Start stay refused; another plan still lands', async () => {
+    const { planId, executionId } = b.awaiting()
+    const promotionId = b.promoteToFinish(planId)
+    const errors = spyOn(logger, 'error')
+    try {
+      b.store.completionFaults = Number.MAX_SAFE_INTEGER
+      for (let pass = 0; pass < 3; pass++) await b.runner.pass(b.teamId)
+      expect(errors.mock.calls.filter(call => call[0] === 'promotion_step_failed').length).toBe(3)
+      expect(b.integration.promotion(promotionId)).toMatchObject({ state: 'running', step: 'finish', mergeSha: 'm'.repeat(40) })
+      expect(b.finishes(planId)).toEqual([])
+      expect(b.lifecycle(planId)).toBe('open')
+      // This plan's Start (promotion-idle) and Promote (no-promotion) refuse while the promotion runs.
+      const runningPromotion = b.integration.runningPromotion(planId)
+      expect(runningPromotion?.id).toBe(promotionId)
+      const idle = START_PRECONDITIONS.find(entry => entry.name === 'promotion-idle')!
+      const noPromotion = PROMOTE_PRECONDITIONS.find(entry => entry.name === 'no-promotion')!
+      expect(idle.check({ runningPromotion } as never)).toContain(`is running at step finish`)
+      expect(noPromotion.check({ runningPromotion } as never)).toContain('is still running (step finish)')
+      // The landing slot is free: another plan's change takes it.
+      const other = b.plan('direct', ['x'])
+      const otherExecution = b.start(other, 'direct')
+      const row = b.executions.change(otherExecution, 'x')!
+      expect(b.executions.transition(otherExecution, 'x', { state: row.state, generation: row.generation }, { state: 'landing' })).not.toBeNull()
+      expect(b.executions.slot(b.teamId)).toMatchObject({ holderKind: 'change' })
+      // The fault cleared, the next pass finishes with the completion.
+      b.store.completionFaults = 0
+      await b.runner.pass(b.teamId)
+      expect(b.events(planId).slice(-2).map(event => [event.kind, event.commandId])).toEqual([
+        ['promotion-finished', `promo:${promotionId}:finish`], ['completed', `exec:${executionId}:complete`],
+      ])
+    } finally {
+      errors.mockRestore()
     }
   })
 })

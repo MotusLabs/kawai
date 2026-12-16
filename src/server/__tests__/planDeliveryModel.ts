@@ -1,33 +1,24 @@
-// plan-completes-on-promotion task 3.4 (V3, I1–I3): properties P1–P3 over
-// the production plan composition and the real stores
-// (`planDeliveryBench.ts`), run as seeded command sequences through
-// `propertyCases`, with a small reference model of the plan's delivery
-// (`expected`) deciding where a completion is due. P3 injects a plain Error
-// into the completion's event write on a merged finish (the finish must roll
-// back whole and the runner's next pass must write it with its completion),
-// and a reader fault into a failed finish or the owner's Cancel. The
-// persistent-fault test keeps the write failing over several runner passes.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import fs from 'node:fs'
+// plan-completes-on-promotion task 3.4 (V3, I1–I3): the reference model and
+// the seeded command sequences behind properties P1–P3, which
+// planDeliveryCompletion.test.ts runs through `propertyCases`. Each command
+// runs on the production plan composition and the real stores
+// (`planDeliveryBench.ts`) when its preconditions hold; `expected`-style
+// bookkeeping in `Model` decides where a system completion is due, and
+// `invariants` checks P1 and P2 after every command. With `p3`, the
+// completion write fault is armed on every merged finish. Split from the test
+// file to keep it under 500 lines; `useModelBench` hands it the test's bench.
+import { expect } from 'bun:test'
 import { mulberry32 } from '../../shared/__tests__/contractFixtures'
-import { logger } from '../logger'
-import { START_PRECONDITIONS } from '../plans/execution/startPreconditions'
-import { PROMOTE_PRECONDITIONS } from '../plans/landing/integration/promotionPreconditions'
-import { propertyCases } from './helpers/propertyCases'
-import { createPlanWorld, type PlanWorld } from './planHarness'
-import { createDeliveryBench, type DeliveryBench } from './planDeliveryBench'
+import type { DeliveryBench } from './planDeliveryBench'
 
-let world: PlanWorld
-let b: DeliveryBench
-beforeAll(async () => { world = await createPlanWorld('kawai-plan-delivery-props-') })
-afterAll(() => fs.rmSync(world.root, { recursive: true, force: true }))
-beforeEach(() => { b = createDeliveryBench(world) })
-afterEach(() => b.close())
+let b!: DeliveryBench
+/** The bench the sequences run against; the test file sets it before each test. */
+export function useModelBench(bench: DeliveryBench): void { b = bench }
 
 const COMMANDS = ['land', 'complete', 'legacy-complete', 'approve', 'start', 'promote', 'merged', 'failed', 'cancelled', 'complete-owner', 'cancel-owner', 'reopen', 'replay'] as const
 type Command = typeof COMMANDS[number]
 /** The full-property run (CI, --full-properties) executes four times the local cases over one database. */
-const PROPERTY_TIMEOUT_MS = 600_000
+export const PROPERTY_TIMEOUT_MS = 600_000
 
 /** Progress commands weigh more, so a 12-command sequence lands, completes, and promotes. */
 const WEIGHTS: Record<Command, number> = {
@@ -53,7 +44,7 @@ interface Model {
 }
 
 /** How often a run reached each interesting branch: a property that never reaches one proves nothing about it. */
-const reach = { owedMerge: 0, idleMerge: 0, replayedCompletion: 0, replay: 0 }
+export const reach = { owedMerge: 0, idleMerge: 0, replayedCompletion: 0, replay: 0 }
 
 /** (a)–(e) after the trigger's own writes: is a system completion due? */
 function due(m: Model, through = m.promotedThrough): boolean {
@@ -192,7 +183,7 @@ function invariants(m: Model): void {
   expect(system.sort()).toEqual([...m.completed].map(id => `exec:${id}:complete`).sort())
 }
 
-async function sequence(seed: number, p3: boolean): Promise<number> {
+export async function sequence(seed: number, p3: boolean): Promise<number> {
   const rand = mulberry32(seed)
   const m = fixture(rand, seed)
   let ran = 0
@@ -215,91 +206,3 @@ async function sequence(seed: number, p3: boolean): Promise<number> {
   }
   return ran
 }
-
-describe('P1–P3 over seeded command sequences (3.4, V3)', () => {
-  test('P1 (never completed while unpromoted) and P2 (at most once): seed 0x5eed0c0d, 200 cases', async () => {
-    const cases = propertyCases(200)
-    const base = 0x5eed0c0d
-    let commands = 0
-    for (const key of Object.keys(reach) as Array<keyof typeof reach>) reach[key] = 0
-    for (let index = 0; index < cases; index++) commands += await sequence(base + index, false)
-    expect(commands).toBeGreaterThan(cases)
-    expect(reach).toEqual({ owedMerge: expect.any(Number), idleMerge: expect.any(Number), replayedCompletion: expect.any(Number), replay: expect.any(Number) })
-    expect(Object.entries(reach).filter(([, count]) => count === 0)).toEqual([])
-  }, PROPERTY_TIMEOUT_MS)
-
-  test('P3 (finish atomicity): the same sequences with the completion write fault armed on every merged finish', async () => {
-    const cases = propertyCases(200)
-    const base = 0x5eed0c0d
-    for (const key of Object.keys(reach) as Array<keyof typeof reach>) reach[key] = 0
-    for (let index = 0; index < cases; index++) await sequence(base + index, true)
-    expect([reach.owedMerge > 0, reach.idleMerge > 0]).toEqual([true, true])
-  }, PROPERTY_TIMEOUT_MS)
-
-  test('P3 second mode: a reader fault inside a failed finish or the owner\'s Cancel rolls back only that finish; the next pass commits it (C5): seed 0x5eed0c0e, 100 cases', async () => {
-    const cases = propertyCases(100)
-    for (let index = 0; index < cases; index++) {
-      const rand = mulberry32(0x5eed0c0e + index)
-      const changes = ['a', 'b', 'c'].slice(0, 1 + Math.floor(rand() * 3)).map(change => `${change}${index}`)
-      const { planId } = b.awaiting(changes)
-      const promotionId = b.promoteToFinish(planId, undefined, 'ci')
-      const cancel = rand() < 0.5
-      const before = b.events(planId).length
-      b.store.readerCalls = []
-      if (cancel) {
-        // The Cancel's own command reads delivery once in its summary; the fault fires on the finish's first read.
-        b.store.readerFaultAt = 2
-        await expect(b.composed.promotions.cancel(b.human, { promotionId, reason: 'Stop', commandId: `cancel-${index}` })).rejects.toThrow('injected delivery reader fault')
-        expect(b.events(planId).slice(before).map(event => event.kind)).toEqual(['promotion-cancelled'])
-        expect(b.integration.promotion(promotionId)).toMatchObject({ state: 'running', step: 'ci', cancelReason: 'Stop' })
-        await b.runner.pass(b.teamId)
-      } else {
-        b.store.readerFaultAt = 1
-        expect(() => b.finish(promotionId, 'failed:ci-failed')).toThrow('injected delivery reader fault')
-        expect(b.events(planId).length).toBe(before)
-        expect(b.integration.promotion(promotionId)).toMatchObject({ state: 'running', step: 'ci', outcome: null })
-        // The runner's next pass decides the failure again and finishes it through the same call.
-        expect(b.finish(promotionId, 'failed:ci-failed')).toBe(true)
-      }
-      expect(b.integration.promotion(promotionId)).toMatchObject({ state: 'finished', outcome: cancel ? 'cancelled' : 'failed:ci-failed' })
-      expect(b.events(planId).slice(before).map(event => event.kind)).toEqual([...(cancel ? ['promotion-cancelled'] : []), 'promotion-finished'])
-      expect([b.lifecycle(planId), b.state(planId)]).toEqual(['open', 'awaiting-promotion'])
-    }
-  }, PROPERTY_TIMEOUT_MS)
-
-  // @covers: integration-promotion › A merged promotion completes a delivered plan › A persistent completion write error
-  test('a persistent completion write error: each pass rolls back and logs promotion_step_failed; Promote and Start stay refused; another plan still lands', async () => {
-    const { planId, executionId } = b.awaiting()
-    const promotionId = b.promoteToFinish(planId)
-    const errors = spyOn(logger, 'error')
-    try {
-      b.store.completionFaults = Number.MAX_SAFE_INTEGER
-      for (let pass = 0; pass < 3; pass++) await b.runner.pass(b.teamId)
-      expect(errors.mock.calls.filter(call => call[0] === 'promotion_step_failed').length).toBe(3)
-      expect(b.integration.promotion(promotionId)).toMatchObject({ state: 'running', step: 'finish', mergeSha: 'm'.repeat(40) })
-      expect(b.finishes(planId)).toEqual([])
-      expect(b.lifecycle(planId)).toBe('open')
-      // This plan's Start (promotion-idle) and Promote (no-promotion) refuse while the promotion runs.
-      const runningPromotion = b.integration.runningPromotion(planId)
-      expect(runningPromotion?.id).toBe(promotionId)
-      const idle = START_PRECONDITIONS.find(entry => entry.name === 'promotion-idle')!
-      const noPromotion = PROMOTE_PRECONDITIONS.find(entry => entry.name === 'no-promotion')!
-      expect(idle.check({ runningPromotion } as never)).toContain(`is running at step finish`)
-      expect(noPromotion.check({ runningPromotion } as never)).toContain('is still running (step finish)')
-      // The landing slot is free: another plan's change takes it.
-      const other = b.plan('direct', ['x'])
-      const otherExecution = b.start(other, 'direct')
-      const row = b.executions.change(otherExecution, 'x')!
-      expect(b.executions.transition(otherExecution, 'x', { state: row.state, generation: row.generation }, { state: 'landing' })).not.toBeNull()
-      expect(b.executions.slot(b.teamId)).toMatchObject({ holderKind: 'change' })
-      // The fault cleared, the next pass finishes with the completion.
-      b.store.completionFaults = 0
-      await b.runner.pass(b.teamId)
-      expect(b.events(planId).slice(-2).map(event => [event.kind, event.commandId])).toEqual([
-        ['promotion-finished', `promo:${promotionId}:finish`], ['completed', `exec:${executionId}:complete`],
-      ])
-    } finally {
-      errors.mockRestore()
-    }
-  })
-})

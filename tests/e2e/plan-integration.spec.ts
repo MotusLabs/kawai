@@ -9,8 +9,10 @@
 // the promotion runs — branch, pull request on the fixture registry, CI,
 // a real merge commit onto master — until its row reads merged and the
 // candidate is marked promoted. Between the landing and the merge the plan
-// shows Awaiting promotion and its Complete dialog requires a reason; after
-// the merge it reads Completed (plan-completes-on-promotion V7). The implementer's result and the reviewer's
+// shows Awaiting promotion — in its detail and its list row, listed with
+// closed plans hidden — and its Complete dialog requires a reason; after the
+// merge both read Completed, the row once closed plans are shown
+// (plan-completes-on-promotion V7). The implementer's result and the reviewer's
 // findings arrive through the agent tool path against the same database.
 // Local execution requires the fixture webServer
 // (KAWAI_CHAT_FIXTURE=1); CI runs it — never run test:e2e against a
@@ -237,6 +239,14 @@ test('a change lands on the integration branch and Promote merges it into master
     await complete.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(complete).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('integration-landed.png') })
+    // The list row's plan-state reads Awaiting promotion, listed with Show closed plans off: the plan is open.
+    await panel.getByTestId('plan-back').click()
+    const listRow = panel.getByTestId('plan-list').getByRole('button', { name: /Integration walkthrough/ })
+    await expect(listRow.getByTestId('plan-state')).toHaveText('Awaiting promotion')
+    await expect(panel.getByTestId('plans-show-closed')).not.toBeChecked()
+    await page.screenshot({ path: info.outputPath('plan-list-awaiting-promotion.png') })
+    await listRow.click()
+    await expect(panel.getByRole('heading', { name: 'Integration walkthrough' })).toBeFocused()
 
     // Promote: the dialog pins the head and lists the carried change.
     await integration.getByTestId('plan-promote-open').click()
@@ -259,5 +269,11 @@ test('a change lands on the integration branch and Promote merges it into master
     await page.screenshot({ path: info.outputPath('plan-state-completed.png') })
     await integration.scrollIntoViewIfNeeded()
     await page.screenshot({ path: info.outputPath('integration-promoted.png') })
+    // In the list the Completed plan is closed: hidden until Show closed plans, then its row's plan-state reads Completed.
+    await panel.getByTestId('plan-back').click()
+    await expect(panel.getByTestId('plans-filter-empty')).toHaveText('No open plans. Show closed plans to see 1.')
+    await panel.getByTestId('plans-show-closed').check()
+    await expect(listRow.getByTestId('plan-state')).toHaveText('Completed')
+    await page.screenshot({ path: info.outputPath('plan-list-completed.png') })
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(origin, { recursive: true, force: true }) }
 })

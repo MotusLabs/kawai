@@ -15,6 +15,7 @@ import type { PlanDeliveryReading } from '../../shared/planDelivery'
 import { planInput } from '../../shared/__tests__/planFixtures'
 import { completeIfLanded } from '../plans/execution/executionCompletion'
 import { finishPromotion, type PromotionCore } from '../plans/landing/integration/promotionFinish'
+import { promotionEffectKey } from '../plans/landing/integration/promotionPlanner'
 import { PromotionRunner } from '../plans/landing/integration/promotionRunner'
 import { composePlanServices } from '../plans/planComposition'
 import { reopenPlan } from '../plans/planLifecycle'
@@ -169,7 +170,7 @@ export function createDeliveryBench(world: PlanWorld) {
      * A running promotion through `throughSeq` (default: the branch's last landed seq), at `finish` with its
      * merge recorded (the record step's commit), or at `ci` before any merge.
      */
-    promoteToFinish(planId: string, branch = branchOf(planId), step: 'finish' | 'ci' = 'finish', throughSeq?: number): string {
+    promoteToFinish(planId: string, branch = branchOf(planId), step: 'finish' | 'ci' | 'branch' = 'finish', throughSeq?: number): string {
       const landed = integration.candidates(teamId, branch).filter(row => row.kind === 'increment' && row.state === 'landed')
       const promotion = integration.insertPromotion({
         teamId, planId, branch, commandId: `go-${++counter}`, fromSha: 'f'.repeat(40), throughSeq: throughSeq ?? Math.max(0, ...landed.map(row => row.seq)),
@@ -182,6 +183,13 @@ export function createDeliveryBench(world: PlanWorld) {
     /** The record step's commit, then the fast-forward's: the merge recorded and the promotion at `finish`. */
     recordMerge(promotionId: string): void {
       integration.patchPromotion(promotionId, { step: 'finish', mergeSha: 'm'.repeat(40), headSha: 'h'.repeat(40) })
+    },
+    /** A promotion at `branch` whose create-promotion-branch effect failed: the runner's planner decides `failed:effect-failed` on its next pass. */
+    stageFailedBranch(planId: string): string {
+      const promotionId = bench.promoteToFinish(planId, branchOf(planId), 'branch')
+      const effect = integration.insertEffect({ promotionId, kind: 'create-promotion-branch', effectKey: promotionEffectKey({ id: promotionId }, 'create-promotion-branch'), command: {} })
+      integration.setEffectOutcome(effect.id, { state: 'failed', error: 'refused by the fixture' })
+      return promotionId
     },
     /** A task linked to the plan's change, in the given status (the plan's links and progress). */
     linkTask(planId: string, change: string, status: TaskStatus): string {
