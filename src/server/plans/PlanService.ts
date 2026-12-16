@@ -27,7 +27,8 @@ import { PlanRefusal, requireCommandId, runPlanCommand, type CommandPayload, typ
 import { APPROVAL_PRECONDITIONS, type ApprovalDeps, type ApprovalPrecondition, type PinDisposition } from './planPreconditions'
 import { commitApproval, type ApprovalRun } from './approvalCommit'
 import { inheritanceOf } from '../../shared/planDelegation'
-import { closePlan, reopenPlan, withdrawPlan, type PlanCloseInput, type PlanWithdrawInput } from './planLifecycle'
+import { closePlan, completeBySystemWithin, reopenPlan, withdrawPlan, type PlanCloseInput, type PlanWithdrawInput, type SystemCompletion } from './planLifecycle'
+import type { PlanDeliveryReading } from '../../shared/planDelivery'
 import { revisionControlCommandPayload, type RevisionControlEventInput } from './revisionControl/events'
 
 export type PlanCaller = { kind: 'agent'; sessionId: string } | { kind: 'human'; team: TeamIdentity }
@@ -353,8 +354,11 @@ export class PlanService {
    * Cancel are the human's; the finish is Kawai's (`system`) under the
    * deterministic command id `promo:<id>:finish`, so it is written once.
    * Plan state is never read: a completed or cancelled plan promotes too.
+   * `afterEvent` (plan-completes-on-promotion D3) runs after the event in the
+   * same transaction and never on a replay; a throw from it rolls back the
+   * whole command.
    */
-  recordPromotionEvent<T>(planId: string, event: PromotionEventInput, within: () => T): ExecutionEventOutcome<T> {
+  recordPromotionEvent<T>(planId: string, event: PromotionEventInput, within: () => T, afterEvent?: () => void): ExecutionEventOutcome<T> {
     const commandId = event.kind === 'promotion-finished' ? `promo:${event.promotionId}:finish` : event.commandId.trim()
     if (!commandId) {
       return { ok: false, reason: 'invalid', result: undefined, message: 'A promotion command needs a stable command id so a resend replays instead of repeating.' }
@@ -369,10 +373,12 @@ export class PlanService {
     const outcome = runPlanCommand(this.store, planId, commandId, payload, () => {
       result = within()
       ran = true
-      return this.store.insertEvent(planId, {
+      const recorded = this.store.insertEvent(planId, {
         kind: event.kind, actor: event.kind === 'promotion-finished' ? SYSTEM : HUMAN, commandId, payload,
         ...(event.kind === 'promotion-cancelled' ? { reason: event.reason.trim() || null } : {}),
       })
+      afterEvent?.()
+      return recorded
     })
     return { ...outcome, result: ran ? result : undefined }
   }
@@ -419,23 +425,26 @@ export class PlanService {
    * The deterministic command id makes a completion retried after a restart
    * replay instead of writing twice. Any other state refuses and the plan
    * stays open; finishing the execution itself is the execution store's
-   * write, never this one's.
+   * write, never this one's. The body is `completeBySystemWithin`'s
+   * (plan-completes-on-promotion D3), run in its own command.
    */
   completeBySystem(planId: string, executionId: string): PlanCommandOutcome {
-    const commandId = `exec:${executionId}:complete`
     const payload = { command: 'complete-by-system' as const, executionId }
-    return runPlanCommand(this.store, planId, commandId, payload, () => {
-      const plan = this.store.get(planId)
-      if (!plan) throw new PlanRefusal('not-found', `Plan not found in this team: ${planId}`)
-      if (plan.lifecycle !== 'open') throw new PlanRefusal('state', `The plan is ${plan.lifecycle}; the system completes only an open plan.`)
-      const execution = this.options.executionOf?.(executionId) ?? null
-      if (!execution || execution.planId !== planId) throw new PlanRefusal('not-found', `Execution not found on this plan: ${executionId}`)
-      if (execution.revision !== plan.currentApprovedRevision) {
-        throw new PlanRefusal('state', `The execution ran revision ${execution.revision}, not the current approved revision ${plan.currentApprovedRevision ?? 'none'}; the plan stays open.`)
-      }
-      this.store.setLifecycle(planId, 'completed')
-      return this.store.insertEvent(planId, { kind: 'completed', actor: { kind: 'system', sessionId: null }, commandId, payload })
+    return runPlanCommand(this.store, planId, `exec:${executionId}:complete`, payload, () => {
+      const completion = this.completeBySystemWithin(planId, executionId)
+      if (!completion.ok) throw new PlanRefusal(completion.reason, completion.message)
+      return completion.event
     })
+  }
+
+  /** D3: the system completion inside the caller's transaction; a replay or refusal is returned before any write. */
+  completeBySystemWithin(planId: string, executionId: string): SystemCompletion {
+    return completeBySystemWithin(this.store, id => this.options.executionOf?.(id) ?? null, planId, executionId)
+  }
+
+  /** plan-completes-on-promotion D1, I4: the plan's delivery reading, through the store's one reader. */
+  delivery(planId: string): PlanDeliveryReading {
+    return this.store.delivery(planId)
   }
 
   /** The caller's team, bound actor, and current creation right (read at call time). */

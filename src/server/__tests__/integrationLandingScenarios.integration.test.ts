@@ -137,6 +137,7 @@ describe('create-integration (3.3, D4)', () => {
 })
 
 describe('increments (4.1, 4.2, D5)', () => {
+  // @covers: integration-landing › Landing on the integration branch is acceptance, not delivery › Landing closes the task
   test('an up-to-date change lands by fast-forward: the head is C, the fact is exact, the task done, the dependent provisions from it', async () => {
     const branch = branchName()
     const executionId = await startedIntegration(h, i, branch, [{ change: `core${n}` }, { change: `ui${n}`, dependsOn: [`core${n}`] }])
@@ -155,14 +156,16 @@ describe('increments (4.1, 4.2, D5)', () => {
     expect(change(executionId, `ui${n}`).baselineCommit).toBe(commit)
   })
 
-  test('the plan completes on the last landing and shows as not yet promoted', async () => {
+  // @covers: integration-landing › Landing on the integration branch is acceptance, not delivery › The plan awaits promotion
+  test('the last landing leaves the plan open, Awaiting promotion, with no completion event, and shows it as not yet promoted', async () => {
     const branch = branchName()
     const executionId = await startedIntegration(h, i, branch, [{ change: `last${n}` }])
     await passed(executionId, `last${n}`)
     for (let tick = 0; tick < 4 && change(executionId, `last${n}`).state !== 'landed'; tick++) await i.tick()
     const planId = h.executions.execution(executionId)!.planId
     expect(h.executions.execution(executionId)).toMatchObject({ state: 'finished', outcome: 'completed' })
-    expect(h.bench.plans.get(planId)!.lifecycle).toBe('completed')
+    expect(h.bench.plans.summary(h.bench.plans.get(planId)!)).toMatchObject({ lifecycle: 'open', state: 'awaiting-promotion' })
+    expect(h.bench.plans.events(planId).filter(event => event.kind === 'completed')).toEqual([])
     const landed = i.store.candidateOf(executionId, `last${n}`)!
     expect(landed.state).toBe('landed')
     expect(candidatePromoted(landed, promotedThrough(i.store.promotionsOf(planId)))).toBe(false)

@@ -8,7 +8,11 @@
 // panel then lists the candidate, Promote's dialog pins the branch head, and
 // the promotion runs — branch, pull request on the fixture registry, CI,
 // a real merge commit onto master — until its row reads merged and the
-// candidate is marked promoted. The implementer's result and the reviewer's
+// candidate is marked promoted. Between the landing and the merge the plan
+// shows Awaiting promotion — in its detail and its list row, listed with
+// closed plans hidden — and its Complete dialog requires a reason; after the
+// merge both read Completed, the row once closed plans are shown
+// (plan-completes-on-promotion V7). The implementer's result and the reviewer's
 // findings arrive through the agent tool path against the same database.
 // Local execution requires the fixture webServer
 // (KAWAI_CHAT_FIXTURE=1); CI runs it — never run test:e2e against a
@@ -170,6 +174,7 @@ function submitRound(root: string, mode: 'result' | 'findings', implementer: str
   }).trim()
 }
 
+// @covers: integration-landing › Landing on the integration branch is acceptance, not delivery › The plan awaits promotion
 test('a change lands on the integration branch and Promote merges it into master', async ({ page }, info) => {
   test.setTimeout(150_000)
   const root = mkdtempSync(join(tmpdir(), 'kawai-integration-run-'))
@@ -220,7 +225,28 @@ test('a change lands on the integration branch and Promote merges it into master
     await expect(section.getByTestId('plan-execution-state')).toContainText('Finished completed', { timeout: 20_000 })
     const integration = panel.getByTestId('plan-integration-panel')
     await expect(integration.getByTestId('plan-integration-candidate')).toContainText('landed', { timeout: 10_000 })
+    // Landing is acceptance, not delivery (plan-completes-on-promotion): the
+    // plan stays open, Awaiting promotion, and Complete needs a reason.
+    await expect(panel.getByTestId('plan-detail-state')).toContainText('Awaiting promotion', { timeout: 10_000 })
+    await panel.getByTestId('plan-detail-state').scrollIntoViewIfNeeded()
+    await page.screenshot({ path: info.outputPath('plan-state-awaiting-promotion.png') })
+    await page.getByTestId('plan-complete').click()
+    const complete = page.getByTestId('plan-complete-dialog')
+    await expect(complete.getByTestId('plan-complete-unpromoted')).toHaveText('The landed work is not promoted yet. Completing anyway needs a reason.')
+    await expect(complete).toContainText('Reason (required)')
+    await expect(complete.getByTestId('plan-complete-confirm')).toBeDisabled()
+    await page.screenshot({ path: info.outputPath('integration-awaiting-promotion.png') })
+    await complete.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(complete).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('integration-landed.png') })
+    // The list row's plan-state reads Awaiting promotion, listed with Show closed plans off: the plan is open.
+    await panel.getByTestId('plan-back').click()
+    const listRow = panel.getByTestId('plan-list').getByRole('button', { name: /Integration walkthrough/ })
+    await expect(listRow.getByTestId('plan-state')).toHaveText('Awaiting promotion')
+    await expect(panel.getByTestId('plans-show-closed')).not.toBeChecked()
+    await page.screenshot({ path: info.outputPath('plan-list-awaiting-promotion.png') })
+    await listRow.click()
+    await expect(panel.getByRole('heading', { name: 'Integration walkthrough' })).toBeFocused()
 
     // Promote: the dialog pins the head and lists the carried change.
     await integration.getByTestId('plan-promote-open').click()
@@ -237,6 +263,17 @@ test('a change lands on the integration branch and Promote merges it into master
     expect(git(['rev-list', '--parents', '-n', '1', merged], origin).trim().split(' ').slice(1)).toEqual([base, commit])
     await expect(integration.getByTestId('plan-integration-candidate').filter({ hasText: CHANGE })).toContainText('promoted')
     await expect(integration.getByTestId('plan-promote-open')).toHaveCount(0)
+    // The merged promotion delivered the plan's landed work and completed it.
+    await expect(panel.getByTestId('plan-detail-state')).toContainText('Completed', { timeout: 10_000 })
+    await panel.getByTestId('plan-detail-state').scrollIntoViewIfNeeded()
+    await page.screenshot({ path: info.outputPath('plan-state-completed.png') })
+    await integration.scrollIntoViewIfNeeded()
     await page.screenshot({ path: info.outputPath('integration-promoted.png') })
+    // In the list the Completed plan is closed: hidden until Show closed plans, then its row's plan-state reads Completed.
+    await panel.getByTestId('plan-back').click()
+    await expect(panel.getByTestId('plans-filter-empty')).toHaveText('No open plans. Show closed plans to see 1.')
+    await panel.getByTestId('plans-show-closed').check()
+    await expect(listRow.getByTestId('plan-state')).toHaveText('Completed')
+    await page.screenshot({ path: info.outputPath('plan-list-completed.png') })
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(origin, { recursive: true, force: true }) }
 })

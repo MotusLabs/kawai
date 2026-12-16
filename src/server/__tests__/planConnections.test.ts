@@ -3,7 +3,8 @@
 // team-scope resolver, unknown paths and another team's plan ids refused
 // with no data, approve/withdraw/close/reopen round trips answered by
 // `team-plan-result` and pushed to subscribers, a linked task's change
-// pushing the open detail, and every new type listed for the WS router.
+// pushing the open detail, and every new type listed for the WS router; the
+// Complete reason rule's rows R1–R6 (plan-completes-on-promotion D5).
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -17,6 +18,8 @@ import type { ClientMessage, ServerMessage } from '../../shared/types'
 import { createPlanWorld, writeContractDesign, writeGroup, type PlanWorld } from './planHarness'
 import { createImpactBench, type ImpactBench } from './impactHarness'
 import { composePlanServices } from '../plans/planComposition'
+import { normalizePlanContent } from '../../shared/plans'
+import { planInput } from '../../shared/__tests__/planFixtures'
 import type { OpenspecAdapter } from '../plans/validation/openspecAdapter'
 
 let world: PlanWorld
@@ -190,6 +193,115 @@ describe('human commands', () => {
     expect(last('team-plan-result')).toMatchObject({ requestId: 'x2', reason: 'not-found', error: `Plan not found in this team: ${foreign}` })
     expect(last('team-plan-result')!.plan).toBeUndefined()
   })
+})
+
+type Delivery = 'awaiting-promotion' | 'delivered' | 'none'
+let rCounter = 0
+
+/**
+ * An approved plan whose delivery reads as asked, over the composed stores:
+ * `awaiting-promotion` (an integration execution completed, its candidate
+ * landed and unpromoted), `delivered` (a direct execution finished as
+ * completed through `finishExecution` alone), or `none` (never started).
+ * `unfinished` links an active task to change `api`; every other change's
+ * task is done. `running` adds a running promotion (Promote then offers nothing).
+ */
+function reasonFixture(delivery: Delivery, unfinished: boolean, running = false): { planId: string; branch: string } {
+  const store = bench.plans
+  const executions = composedServices.executionStore
+  const integration = composedServices.integrationStore
+  const teamId = world.team.teamId
+  const branch = `wave/reason-${++rCounter}`
+  const changes = [`api${rCounter}`, `ui${rCounter}`]
+  const mode = delivery === 'awaiting-promotion' ? 'integration-branch' : 'direct'
+  const planId = store.insertPlan({ teamId, title: `Reason ${rCounter}`, creator: { kind: 'human', sessionId: null } })
+  const content = normalizePlanContent(planInput({
+    changes: changes.map(change => ({ change, dependsOn: [], group: 'middle-devs', acceptance: [], extraChecks: [], guidance: '' })),
+    landing: mode === 'direct' ? { mode: 'direct' } : { mode: 'integration-branch', branch },
+  }))
+  const revision = store.insertRevision(planId, { content, contentHash: `reason-${rCounter}`, pin: null, author: { kind: 'agent', sessionId: 'lead' } })
+  store.setRevisionStatus(planId, revision, 'approved')
+  store.setCurrentApproved(planId, revision)
+  for (const change of changes) {
+    const task = bench.tasks.create({ teamId, title: change, direction: 'Do it', creator: { kind: 'agent', sessionId: 'lead' }, planId, planChange: change })
+    bench.tasks.setStatus(task.id, unfinished && change === changes[0] ? 'active' : 'done')
+  }
+  if (delivery !== 'none') {
+    const execution = executions.insertExecution({
+      teamId, planId, revision, contentHash: 'h', reportId: 'r', inputHash: 'i', landingMode: mode, baseBranch: mode === 'direct' ? 'master' : branch,
+      baseCommit: '0'.repeat(40), floor: { version: 1, map: {} as never }, maxParallel: 2, mergeMethod: 'merge', changes: changes.map(change => ({ change, landed: true })),
+    })
+    if (mode === 'integration-branch') {
+      integration.recordCreation({ teamId, branch, planId, targetBranch: 'master', executionId: execution.id, sha: '1'.repeat(40) })
+      const candidate = integration.insertCandidate({ teamId, branch, kind: 'increment', executionId: execution.id, change: changes[0], baselineSha: 'b'.repeat(40), commitSha: 'c'.repeat(40), treeSha: 't'.repeat(40), state: 'passed' })
+      integration.transitionCandidate(candidate.id, 'landed')
+    }
+    executions.finishExecution(execution.id, 'completed')
+    if (running) integration.insertPromotion({ teamId, planId, branch, commandId: `go-${rCounter}`, fromSha: 'f'.repeat(40), throughSeq: 1, targetBranch: 'master', floor: null })
+  }
+  expect(store.delivery(planId).delivery).toBe(delivery)
+  return { planId, branch }
+}
+
+/** The owner's Complete over the connection; the result and the plan's event count before and after. */
+async function complete(planId: string, reason: string | null) {
+  const before = bench.plans.events(planId).length
+  const requestId = `complete-${++rCounter}`
+  await send({ type: 'team-plan-finish', teamPath: world.repo, requestId, planId, outcome: 'completed', ...(reason === null ? {} : { reason }), commandId: requestId })
+  return { result: all('team-plan-result').find(message => message.requestId === requestId)!, added: bench.plans.events(planId).length - before }
+}
+
+interface RRow { id: string; delivery: Delivery; unfinished: boolean; reason: string | null; running?: boolean; result: 'completed' | 'refused-unpromoted' | 'refused-changes' }
+
+// The design's Complete reason table, one case per line; R1's second case runs a promotion with every task done.
+const R_ROWS: RRow[] = [
+  { id: 'R1', delivery: 'awaiting-promotion', unfinished: false, reason: null, result: 'refused-unpromoted' },
+  { id: 'R1 (promotion running)', delivery: 'awaiting-promotion', unfinished: false, reason: null, running: true, result: 'refused-unpromoted' },
+  { id: 'R2', delivery: 'awaiting-promotion', unfinished: false, reason: 'Abandoning the old branch', result: 'completed' },
+  { id: 'R3 (none)', delivery: 'none', unfinished: false, reason: null, result: 'completed' },
+  { id: 'R3 (delivered)', delivery: 'delivered', unfinished: false, reason: null, result: 'completed' },
+  { id: 'R4 (awaiting)', delivery: 'awaiting-promotion', unfinished: true, reason: null, result: 'refused-changes' },
+  { id: 'R4 (none)', delivery: 'none', unfinished: true, reason: null, result: 'refused-changes' },
+  { id: 'R5 (awaiting)', delivery: 'awaiting-promotion', unfinished: true, reason: 'Shipping the rest later', result: 'completed' },
+  { id: 'R5 (delivered)', delivery: 'delivered', unfinished: true, reason: 'Shipping the rest later', result: 'completed' },
+  { id: 'R6 (none)', delivery: 'none', unfinished: false, reason: 'Done', result: 'completed' },
+  { id: 'R6 (delivered)', delivery: 'delivered', unfinished: false, reason: 'Done', result: 'completed' },
+]
+
+const rRow = (id: string): RRow => R_ROWS.find(row => row.id === id)!
+
+async function runReasonRow(row: RRow): Promise<void> {
+  const { planId, branch } = reasonFixture(row.delivery, row.unfinished, row.running)
+  const { result, added } = await complete(planId, row.reason)
+  const lifecycle = bench.plans.get(planId)!.lifecycle
+  if (row.result === 'completed') {
+    expect([row.id, result.event?.kind, result.event?.reason ?? null, lifecycle, added]).toEqual([row.id, 'completed', row.reason, 'completed', 1])
+  } else {
+    const message = row.result === 'refused-unpromoted'
+      ? `Landed work is not promoted: ${branch} → master. Completing anyway needs a reason.`
+      : `Changes not done: api${rCounter - 1}. Completing anyway needs a reason.`
+    expect([row.id, result.reason, result.error, lifecycle, added]).toEqual([row.id, 'invalid', message, 'open', 0])
+  }
+}
+
+describe('the Complete reason rule (plan-completes-on-promotion D5, R1–R6)', () => {
+  // @covers: plans › The human closes and reopens plans › Completing an unpromoted plan needs a reason
+  test('R1 and R2: a plan awaiting promotion is refused without a reason, naming the unpromoted work and writing nothing; with a reason it completes and records it', async () => {
+    for (const row of R_ROWS.filter(entry => entry.id.startsWith('R1') || entry.id === 'R2')) await runReasonRow(row)
+  })
+
+  // Literal titles, one per row (each names its row's columns), so a coverage citation finds each in the source.
+  test('R1: awaiting-promotion, every change done, no reason → refused-unpromoted', () => runReasonRow(rRow('R1')))
+  test('R1 (promotion running): awaiting-promotion, every change done, no reason → refused-unpromoted', () => runReasonRow(rRow('R1 (promotion running)')))
+  test('R2: awaiting-promotion, every change done, a reason → completed', () => runReasonRow(rRow('R2')))
+  test('R3 (none): none, every change done, no reason → completed', () => runReasonRow(rRow('R3 (none)')))
+  test('R3 (delivered): delivered, every change done, no reason → completed', () => runReasonRow(rRow('R3 (delivered)')))
+  test('R4 (awaiting): awaiting-promotion, a change not done, no reason → refused-changes', () => runReasonRow(rRow('R4 (awaiting)')))
+  test('R4 (none): none, a change not done, no reason → refused-changes', () => runReasonRow(rRow('R4 (none)')))
+  test('R5 (awaiting): awaiting-promotion, a change not done, a reason → completed', () => runReasonRow(rRow('R5 (awaiting)')))
+  test('R5 (delivered): delivered, a change not done, a reason → completed', () => runReasonRow(rRow('R5 (delivered)')))
+  test('R6 (none): none, every change done, a reason → completed', () => runReasonRow(rRow('R6 (none)')))
+  test('R6 (delivered): delivered, every change done, a reason → completed', () => runReasonRow(rRow('R6 (delivered)')))
 })
 
 test('every new plan client type is listed for the WS router', () => {
