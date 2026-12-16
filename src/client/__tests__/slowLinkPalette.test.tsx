@@ -35,8 +35,8 @@ test('K1–K4: the real Team palette narrows closed rows immediately on leaving 
   const outgoing: ClientMessage[] = []
   const sendMessage = (message: ClientMessage) => { outgoing.push(message) }
   const element = (location: TeamLocation) => <TeamShell location={location} sendMessage={sendMessage}
-    connectionStatus="connected" connectionEpoch={1} markers={{ team: 0, sessions: 0 }}
-    heading="Fixture" repositories={[]} onSessions={() => {}} onTeam={() => {}} />
+    connectionStatus="connected" connectionEpoch={1} repositories={[]}
+    topBar={slots => <>{slots.start}{slots.end}</>} />
   const go = (tab: 'today' | 'tasks') => act(() => {
     const location = { teamKey: teamPath, tab }
     useTeamLocationStore.getState().navigate(location)

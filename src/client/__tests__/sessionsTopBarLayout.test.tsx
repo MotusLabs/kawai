@@ -17,7 +17,7 @@ const css = readFileSync(join(import.meta.dir, '..', 'styles', 'index.css'), 'ut
 
 function barClass(compact: boolean): string {
   const renderer = TestRenderer.create(<TopBar mode="sessions" markers={{ team: 0, sessions: 0 }}
-    onSessions={() => {}} onTeam={() => {}} teamAvailable connectionStatus="connected" compact={compact} />)
+    onSessions={() => {}} onTeam={() => {}} teamAvailable connectionStatus="connected" heading="kawai" compact={compact} />)
   const header = renderer.root.findByProps({ 'data-testid': 'top-bar-sessions' })
   return String(header.props.className)
 }

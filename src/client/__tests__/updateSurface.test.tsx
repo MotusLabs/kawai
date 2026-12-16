@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ServerMessage, UpdateState } from '@shared/types'
-import Header from '../components/Header'
+import TopBar from '../components/team/shell/TopBar'
 import UpdatePanel from '../components/UpdatePanel'
 import { useSessionStore } from '../stores/sessionStore'
 import { useUpdateStore } from '../stores/updateStore'
@@ -27,8 +27,8 @@ describe('header update chip', () => {
     let renderer!: TestRenderer.ReactTestRenderer
     act(() => {
       renderer = TestRenderer.create(
-        <Header connectionStatus="connected" onNewSession={() => {}} onOpenSettings={() => {}}
-          tailscaleIp={null} version="1.0.0-3" contextLabel="KAWAI" />)
+        <TopBar mode="sessions" markers={{ team: 0, sessions: 0 }} onSessions={() => {}} onTeam={() => {}} teamAvailable
+          connectionStatus="connected" onOpenSettings={() => {}} version="1.0.0-3" heading="KAWAI" />)
     })
     return renderer
   }

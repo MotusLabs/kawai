@@ -35,6 +35,8 @@ import SessionsShell from './components/shell/SessionsShell'
 import TeamShell from './components/shell/TeamShell'
 import PendingAnswerBar from './components/team/today/PendingAnswerBar'
 import TopBar from './components/team/shell/TopBar'
+import type { TopBarSlots } from './components/shell/SessionsShell'
+import { useIsMobileLayout } from './hooks/useMobileLayout'
 import { useModeMarkers } from './components/team/shell/ModeSwitch'
 import { useNavigationModel } from './components/shell/useNavigationModel'
 import { useSelectionFallbacks } from './components/shell/useSelectionFallbacks'
@@ -380,17 +382,23 @@ export default function App() {
     return hostStatuses.filter((hostStatus) => hostStatus.host !== hostLabel)
   }, [hostStatuses, hostLabel])
 
+  // The page header, the same in both shells (TopBar); each shell fills its slots.
+  const compactHeader = useIsMobileLayout()
+  const topBar = (mode: 'sessions' | 'team') => (slots: TopBarSlots) => <TopBar mode={mode} markers={markers}
+    onSessions={openSessionsMode} onTeam={openTeam}
+    teamAvailable={mode === 'team' || lastLocation !== null || fallbackTeamKey !== null}
+    connectionStatus={connectionStatus} heading={contextLabels.heading} version={serverInfo?.version ?? null}
+    tailscaleIp={serverInfo?.tailscaleIp ?? null} onOpenSettings={handleOpenSettings}
+    compact={compactHeader} start={slots.start} end={slots.end} />
+
   // SH1: until the URL is read the route is unknown, and neither shell mounts.
   const shell = !routeKnown ? null : teamLocation ? <TeamShell
     location={teamLocation} sendMessage={sendMessage} subscribe={subscribe}
     connectionStatus={connectionStatus} connectionEpoch={connectionEpoch}
-    markers={markers} onSessions={openSessionsMode} onTeam={openTeam}
-    heading={contextLabels.heading} repositories={workspaceSnapshot?.repositories}
+    topBar={topBar('team')} repositories={workspaceSnapshot?.repositories}
     onOpenNewSession={handleOpenNewSessionForTeam} onCreateWorktree={worktrees.handleBrowseBranchesForPath}
   /> : <SessionsShell
-    topBar={backToTeamControl => <TopBar mode="sessions" markers={markers} onSessions={openSessionsMode} onTeam={openTeam}
-      teamAvailable={lastLocation !== null || fallbackTeamKey !== null} connectionStatus={connectionStatus}
-      start={backToTeamControl} />}
+    topBar={topBar('sessions')}
     actions={{
       onSelect: setSelectedSessionId, onClearSelection: () => setSelectedSessionId(null),
       onSelectHibernating: setSelectedHibernatingSessionId, onRename: handleRenameSession,
@@ -402,7 +410,6 @@ export default function App() {
       onOpenTeam: handleOpenTeamPage,
     }}
     connectionStatus={connectionStatus} connectionEpoch={connectionEpoch} sendMessage={sendMessage} subscribe={subscribe}
-    tailscaleIp={serverInfo?.tailscaleIp ?? null} version={serverInfo?.version ?? null} contextHeading={contextLabels.heading}
     sessions={sessions} hibernatingSessions={hibernatingAgentSessions} historySessions={historyAgentSessions}
     navigationLiveSessions={navigationLiveSessions}
     selectedSessionId={selectedSessionId} selectedHibernatingSessionId={selectedHibernatingSessionId}

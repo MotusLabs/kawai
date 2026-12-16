@@ -14,7 +14,7 @@ import TodayView from '../components/team/today/TodayView'
 import PhoneToday from '../components/team/today/PhoneToday'
 import PendingAnswerBar from '../components/team/today/PendingAnswerBar'
 import BottomBar from '../components/team/shell/BottomBar'
-import CompactHeader from '../components/team/shell/CompactHeader'
+import TeamAreaMenu from '../components/team/shell/TeamAreaMenu'
 import TeamTasksView from '../components/team/TeamTasksView'
 import { useSessionStore } from '../stores/sessionStore'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
@@ -122,11 +122,11 @@ test('AX2: Tasks — Tree, List, Board, and the side sheet — have accessible n
   expect(unnamed(renderer)).toEqual([])
 })
 
-test('AX2: the phone views — bottom bar, compact header and menu, inbox, answer view, undo bar — have accessible names', () => {
+test('AX2: the phone views — bottom bar, areas menu, inbox, answer view, undo bar — have accessible names', () => {
   jest.useFakeTimers()
   const bar = mount(<BottomBar area="today" onOpen={() => {}} snapshot={snapshot} plans={null} />)
   expect(unnamed(bar)).toEqual([])
-  const header = mount(<CompactHeader heading="kawai" switcher={null} area="today" onOpen={() => {}} onSessions={() => {}} />)
+  const header = mount(<TeamAreaMenu area="today" onOpen={() => {}} />)
   act(() => { header.root.findByProps({ 'data-testid': 'team-compact-menu' }).props.onClick() })
   expect(unnamed(header)).toEqual([])
   useTeamPlanStore.getState().open('/repo', 'plan-1')
