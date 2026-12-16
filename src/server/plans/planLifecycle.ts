@@ -4,13 +4,15 @@
 // in-review revision `withdrawn` (approved and superseded ones cannot be
 // withdrawn) or discards a draft, recording its id and last hash. Closing
 // stores only the lifecycle: complete needs an approved revision, plus a
-// reason while any of its changes is not done; cancel always needs a
-// reason; reopen returns either closed state to `open`. None of them touches
-// a linked task, a revision's content, or a draft beyond the one discarded.
+// reason while any of its changes is not done or while the plan awaits
+// promotion (plan-completes-on-promotion D5); cancel always needs a reason;
+// reopen returns either closed state to `open`. None of them touches a linked
+// task, a revision's content, or a draft beyond the one discarded. The
+// system's completion (`completeBySystemWithin`, D3) lives here beside them.
 import type { PlanEvent } from '../../shared/plans'
 import { planProgress } from '../../shared/plans'
 import type { PlanStore } from './planStore'
-import { PlanRefusal, requireCommandId, runPlanCommand, type PlanCommandOutcome } from './planCommands'
+import { PlanRefusal, payloadDifference, requireCommandId, runPlanCommand, type PlanCommandOutcome, type PlanRefusalReason } from './planCommands'
 
 export interface PlanWithdrawInput {
   planId: string
@@ -92,6 +94,12 @@ export function closePlan(store: PlanStore, teamId: string, input: PlanCloseInpu
       if (unfinished.length > 0 && !reason) {
         throw new PlanRefusal('invalid', `Changes not done: ${unfinished.map(change => change.change).join(', ')}. Completing anyway needs a reason.`)
       }
+      // plan-completes-on-promotion D5: landed work no merged promotion carried needs a reason too.
+      const delivery = reason ? null : store.delivery(planId)
+      if (delivery?.delivery === 'awaiting-promotion') {
+        const owed = delivery.unpromoted.map(entry => `${entry.branch} → ${entry.targetBranch}`).join(', ')
+        throw new PlanRefusal('invalid', `Landed work is not promoted: ${owed}. Completing anyway needs a reason.`)
+      }
     }
     store.setLifecycle(planId, input.outcome)
     return store.insertEvent(planId, { kind: input.outcome, actor: HUMAN, reason, commandId, payload })
@@ -116,4 +124,44 @@ export function reopenPlan(store: PlanStore, teamId: string, input: { planId: st
     within?.()
     return event
   })
+}
+
+/** `completeBySystemWithin`'s outcome: a write, a replay, or a refusal returned as a value before any write. */
+export type SystemCompletion =
+  | { ok: true; replayed: false; event: PlanEvent }
+  | { ok: true; replayed: true; event: PlanEvent }
+  | { ok: false; reason: PlanRefusalReason; message: string }
+
+const SYSTEM = { kind: 'system' as const, sessionId: null }
+
+/**
+ * plan-completes-on-promotion D3: the system completion's body, inside the
+ * caller's transaction. It opens none and announces nothing. In order: the
+ * recorded `exec:<executionId>:complete` replays (same payload) or refuses
+ * (`payload`); then the plan must be open, the execution on this plan, and
+ * its revision the current approved one; only then the lifecycle and the
+ * `completed` event are written. A write error is thrown, never returned.
+ */
+export function completeBySystemWithin(
+  store: PlanStore, executionOf: (executionId: string) => { planId: string; revision: number } | null,
+  planId: string, executionId: string,
+): SystemCompletion {
+  const commandId = `exec:${executionId}:complete`
+  const payload = { command: 'complete-by-system' as const, executionId }
+  const recorded = store.eventByCommand(planId, commandId)
+  if (recorded) {
+    const field = payloadDifference(recorded.payload, payload)
+    if (field) return { ok: false, reason: 'payload', message: `command_id ${commandId} was already used with a different ${field}; the recorded ${recorded.event.kind} event stands and nothing was written.` }
+    return { ok: true, replayed: true, event: recorded.event }
+  }
+  const plan = store.get(planId)
+  if (!plan) return { ok: false, reason: 'not-found', message: `Plan not found in this team: ${planId}` }
+  if (plan.lifecycle !== 'open') return { ok: false, reason: 'state', message: `The plan is ${plan.lifecycle}; the system completes only an open plan.` }
+  const execution = executionOf(executionId)
+  if (!execution || execution.planId !== planId) return { ok: false, reason: 'not-found', message: `Execution not found on this plan: ${executionId}` }
+  if (execution.revision !== plan.currentApprovedRevision) {
+    return { ok: false, reason: 'state', message: `The execution ran revision ${execution.revision}, not the current approved revision ${plan.currentApprovedRevision ?? 'none'}; the plan stays open.` }
+  }
+  store.setLifecycle(planId, 'completed')
+  return { ok: true, replayed: false, event: store.insertEvent(planId, { kind: 'completed', actor: SYSTEM, commandId, payload }) }
 }

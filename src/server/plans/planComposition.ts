@@ -41,6 +41,7 @@ import type { LandingMechanisms } from './landing/landingMechanisms'
 import { directMechanism } from './landing/directMechanism'
 import { IntegrationStore } from './landing/integration/integrationStore'
 import { integrationViews } from './landing/integration/integrationView'
+import { planDeliveryOf } from './execution/planDelivery'
 import { integrationMechanism } from './landing/integration/integrationMechanism'
 import { composePromotions } from './landing/integration/promotionComposition'
 import type { PromotionService } from './landing/integration/PromotionService'
@@ -298,6 +299,8 @@ export function composePlanServices(options: PlanServicesOptions): {
     },
     ...(options.homeDir ? { homeDir: options.homeDir } : {}),
   })
+  // plan-completes-on-promotion D1, I4: the one delivery derivation every reader reaches through `PlanStore.delivery`.
+  options.plans.setDeliveryReader(planId => planDeliveryOf({ plans: options.plans, executions: executionStore, integration: integrationStore }, planId))
   // The runtime binds the executor after this function returns; a committed
   // command wakes through it, so a Start racing boot recovery wakes only
   // once recovery has ended and the running teams are woken.
