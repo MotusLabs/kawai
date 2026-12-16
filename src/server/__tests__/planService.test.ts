@@ -29,6 +29,7 @@ describe('create', () => {
     expect(bench.plans.events(plan.id).map(event => [event.kind, event.draftId])).toEqual([['created', 'lead']])
   })
 
+  // @covers: plans › Agents read and propose plans › Group without the right cannot create
   test('refused without canCreatePlans, and for structurally invalid content', async () => {
     await expect(bench.service.create(bench.agent('dev'), { title: 'Mine' })).rejects.toThrow(/canCreatePlans: true/)
     await expect(bench.service.create(bench.agent('lead'), { title: 'Bad', content: { changes: [{ change: 'A' }] } })).rejects.toThrow(/kebab-case/)

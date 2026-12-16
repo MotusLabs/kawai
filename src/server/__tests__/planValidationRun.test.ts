@@ -5,7 +5,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createPlanBench, createPlanWorld, writeContractDesign, type PlanBench, type PlanWorld } from './planHarness'
+import { createPlanBench, createPlanWorld, git, writeContractDesign, type PlanBench, type PlanWorld } from './planHarness'
 import { planInput } from '../../shared/__tests__/planFixtures'
 import { ImpactService } from '../strategy/ImpactService'
 import { ImpactStore } from '../strategy/impactStore'
@@ -268,6 +268,7 @@ describe('ValidationService.validate (D8)', () => {
     expect(leadOutcome.ok && leadOutcome.report.inputHash).not.toBe(devOutcome.ok && devOutcome.report.inputHash)
   })
 
+  // @covers: plan-validation › Dry runs validate a draft without storing anything › Draft dry run
   test('a dry run is computed as if submitted, marked dryRun, and stores nothing', async () => {
     const b = use(fakeAdapter())
     b.approveStrategy({ useCases: [{ ref: 'UC1' }] })
@@ -275,6 +276,9 @@ describe('ValidationService.validate (D8)', () => {
     const outcome = await b.validation.validate(b.agent('lead'), { planId, draftId: 'lead' })
     expect(outcome).toMatchObject({ ok: true, reportId: null, stored: false, dryRun: true })
     expect(outcome.ok && outcome.report.dryRun).toBe(true)
+    // The agent receives the findings and the relations with that dry run.
+    expect(outcome.ok && outcome.report.findings.length > 0).toBe(true)
+    expect(outcome.ok && outcome.report.relations).toEqual([])
     // As if submitted: the pin the submission would take, alignment not yet assessable.
     expect(outcome.ok && outcome.report.inputs.plan.revision).toBe(2)
     expect(outcome.ok && outcome.report.readiness.alignment).toEqual({ state: 'blocked', reason: 'not assessed', effective: null })
@@ -299,6 +303,7 @@ describe('the validation-current approval precondition (D9)', () => {
     expect(outcome.ok === false && outcome.failures?.find(failure => failure.name === 'validation-current')?.message).toBe('not validated: run Validate')
   })
 
+  // @covers: plan-alignment › The newest assessment decides, with its conditions › Not assessed
   test('blocked: the refusal carries the counts and the alignment reason', async () => {
     const b = use(fakeAdapter({ invalid: ['api'] }))
     b.approveStrategy({ useCases: [{ ref: 'UC1' }] })
@@ -352,6 +357,44 @@ describe('the validation-current approval precondition (D9)', () => {
     const prepared = await b.validation.prepareStanding(planId, revision)
     expect(prepared).not.toBeNull()
     expect(prepared!.file.changes.map(change => change.status)).toEqual(['registered', 'registered'])
+  })
+
+  // @covers: plan-validation › The input hash covers every input the checks read › An artifact edit changes the hash
+  test('a design.md edited after a report changes that change\'s artifacts, and no other change\'s', async () => {
+    const b = use(fakeAdapter())
+    const { planId, revision } = await b.draftInReview()
+    await b.validation.validate(b.human, { planId, revision })
+    const design = path.join(world.repo, 'openspec', 'changes', 'api', 'design.md')
+    const original = fs.readFileSync(design, 'utf8')
+    try {
+      fs.appendFileSync(design, '\nAn extra paragraph.\n')
+      const refusal = await approveRefusal(b, planId, revision)
+      expect(refusal).toContain("inputs changed since report 1: api's artifacts")
+      expect(refusal).not.toContain("ui's artifacts")
+    } finally {
+      fs.writeFileSync(design, original)
+    }
+  })
+
+  // @covers: plan-validation › The input hash covers every input the checks read › An unrelated merge leaves the report current
+  test('a merge touching no artifact or base spec the report read leaves the report current', async () => {
+    const b = use(fakeAdapter())
+    const { planId, revision } = await b.draftInReview()
+    const first = await b.validation.validate(b.human, { planId, revision })
+    expect(first).toMatchObject({ ok: true, stored: true })
+    const identity = ['-c', 'user.email=t@e', '-c', 'user.name=T']
+    git(['checkout', '-q', '-b', 'unrelated'], world.repo)
+    fs.writeFileSync(path.join(world.repo, 'README.md'), '# unrelated\n')
+    git(['add', 'README.md'], world.repo)
+    git([...identity, 'commit', '-q', '-m', 'unrelated'], world.repo)
+    git(['checkout', '-q', '-'], world.repo)
+    git([...identity, 'merge', '-q', '--no-ff', '-m', 'merge unrelated', 'unrelated'], world.repo)
+    const after = await b.validation.validate(b.human, { planId, revision })
+    // No input differs, so the stored report is returned again and nothing is written.
+    expect(after).toMatchObject({ ok: true, stored: false })
+    expect(after.ok && after.report.inputHash).toBe(first.ok && first.report.inputHash)
+    expect(after.ok && after.report.seq).toBe(1)
+    expect(b.validationStore.reports(planId, revision)).toHaveLength(1)
   })
 
   test('each changed input part is named in the refusal', async () => {

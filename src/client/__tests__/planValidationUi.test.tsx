@@ -511,7 +511,7 @@ test('Resolve condition names its gate and text in the dialog, from the list and
   }
 })
 
-// @covers: plan-validation › The owner resolves conditions of every gate from the view › Acceptance condition releases a held change
+// Not the witness of `Acceptance condition releases a held change` (acceptanceConditionResolve): this row asserts only the decide the dialog sends.
 test('Resolve condition sends one decide carrying its kind, target, the revision, and the command id armed when its dialog opened', () => {
   const view = mount([WITH_CONTROLS])
   const armed: Record<string, string> = {}

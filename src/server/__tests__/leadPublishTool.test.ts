@@ -126,7 +126,10 @@ describe('plan_publish_operational (P1–P12)', () => {
     expect(bench.plans.events(planId).filter(event => event.commandId === 'k-p8')).toHaveLength(1)
   })
 
-  // @covers: plan-approval › Approval is idempotent by command id › Changed payload refused
+  // A publication command's id resent against the same revision. Not the
+  // witness of plan-approval's `Changed payload refused` (an approval's id
+  // reused for another revision): that is the revision 2→3 resend in
+  // planApproval.test.ts.
   test('P8a, P8b: P1\'s id resent with another rationale names rationale; by L2 names actor', async () => {
     const { planId, n } = await setup()
     await publish('lead', planId, n.revision, n.hash, 'k-p8a')
@@ -210,6 +213,7 @@ describe('plan_publish_operational (P1–P12)', () => {
     callerChangesDuringPrepare(() => { bench.records.set('lead', sessionRow('lead', 'senior-devs', world.repo)) }))
 
   // @covers: plan-alignment › Alignment never authorizes anything › Delegated approval after an exception
+  // @covers: plan-alignment › Alignment never authorizes anything › Exception does not approve
   test('P12: V\'s conflicting assessment on N; the owner records an exception, N is revalidated, L publishes N', async () => {
     const { planId, n } = await setup()
     const conflict = await bench.validation.assess(bench.agent('rev'), { plan_id: planId, revision: n.revision, alignment: aligned({ assessment: 'conflicting', conflicts: ['crosses a non-goal'] }) })

@@ -122,11 +122,15 @@ describe('complete, cancel, reopen', () => {
     expect(await bench.service.approve(otherHuman, { planId, revision: 1, contentHash: 'h', expectedApprovedRevision: null, commandId: 'a' })).toMatchObject({ ok: false, reason: 'not-found' })
   })
 
+  // @covers: plans › A plan is a durable, team-scoped record › Creator killed
   test('a killed creator leaves the plan; the human still approves and closes it', async () => {
     const { planId, revision } = await bench.draftInReview()
     bench.records.delete('lead')
     expect((await bench.approve(planId, revision)).ok).toBe(true)
     expect((await close(planId, 'cancelled', 'Done with it')).ok).toBe(true)
     expect(bench.plans.detail(planId)!.drafts.map(draft => draft.draftId)).toEqual(['lead'])
+    // Its revisions and events remain too, with the human's approval and cancellation at the end.
+    expect(bench.plans.revisions(planId).map(row => row.revision)).toEqual([revision])
+    expect(bench.plans.events(planId).map(event => event.kind).slice(-2)).toEqual(['approved', 'cancelled'])
   })
 })

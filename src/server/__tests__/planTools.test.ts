@@ -26,6 +26,7 @@ beforeEach(() => {
 const tools = (sessionId: string) => planHandlers(bench.service, sessionId)
 
 describe('tool surface', () => {
+  // @covers: plans › Agents read and propose plans › No approving tool exists
   test('exactly the seven plan tools, all allowed without approval cards', () => {
     expect([...PLAN_TOOL_NAMES]).toEqual(['plan_list', 'plan_get', 'plan_create', 'plan_save_draft', 'plan_submit_for_review', 'plan_publish_operational', 'plan_start'])
     expect(Object.keys(tools('lead')).sort()).toEqual([...PLAN_TOOL_NAMES].sort())
@@ -45,6 +46,7 @@ describe('tool surface', () => {
     expect(bench.plans.revision(planId, revision)!.status).toBe('in_review')
   })
 
+  // @covers: plans › Agents read and propose plans › No approving tool exists
   test('no approve, withdraw, close, or reopen tool exists on the plan surface or the team allow-list', () => {
     for (const forbidden of PLAN_FORBIDDEN_TOOL_NAMES) {
       expect(tools('lead')).not.toHaveProperty(forbidden)
@@ -56,6 +58,7 @@ describe('tool surface', () => {
 })
 
 describe('refusals', () => {
+  // @covers: plans › Agents read and propose plans › Group without the right cannot create
   test('plan_create needs canCreatePlans, read from the current group file at each call', async () => {
     await expect(tools('dev').plan_create({ title: 'Wave C' })).rejects.toThrow('cannot create plans')
     writeGroup(world, 'middle-devs', '---\ncanCreatePlans: true\n---\nBuild.')
@@ -67,6 +70,7 @@ describe('refusals', () => {
     await expect(tools('dev').plan_create({ title: 'Again' })).rejects.toThrow('cannot create plans')
   })
 
+  // @covers: plans › Agents read and propose plans › Other team's plan is not found
   test('another team\'s plan ids read as not found for every tool', async () => {
     const { planId } = await bench.draftInReview()
     const stranger = tools('stranger')
@@ -93,6 +97,7 @@ describe('refusals', () => {
 })
 
 describe('the record', () => {
+  // @covers: plans › A plan is a durable, team-scoped record › Repository file is not the record
   test('a plan-like file in the repository is never read: plan_get and the store return only the SQLite rows', async () => {
     const lead = tools('lead')
     const { plan } = await lead.plan_create({ title: 'Wave C', content: planInput() })
