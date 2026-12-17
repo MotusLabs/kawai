@@ -7,7 +7,7 @@
 
 ## 2. Whole-pixel chrome
 
-- [ ] 2.1 Make the session list's filter row and the terminal pane's desktop header a whole 32 px (D3). Verify with `sessionsTopBarLayout.test.tsx` and with `tests/e2e/workspace-panes.spec.ts` passing unchanged.
+- [ ] 2.1 Make the session list's filter row and the terminal pane's desktop header a whole 32 px (D3). Verify with `tests/e2e/workspace-panes.spec.ts` passing unchanged and the 1280 px test of `tests/e2e/page-header.spec.ts` measuring the filter row at 32 px.
 
 ## 3. Browser tests
 
