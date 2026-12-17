@@ -7,12 +7,14 @@
   remark-parse + remark-gfm + remark-rehype with `allowDangerousHtml`, D1)
   and `isDeniedPath` with the D5 defaults as data; add
   `src/server/chat/protectedLocations.ts` composing the configured
-  locations from the existing resolvers (D5); declare `remark-rehype` as a
+  locations from the existing resolvers in either database mode, as one
+  snapshot per request that fails whole when a resolver throws (D5);
+  export `resolveDbPath` from `db.ts`; declare `remark-rehype` as a
   direct dependency pinned to the locked 11.1.2. Verify:
   `bun run test src/shared/__tests__/localLinks.test.ts` passes, and
   `bun install --frozen-lockfile` adds no package.
-- [ ] 1.2 Commit tables C (C1–C19), L (L1–L13) and D (D1–D40) verbatim as
-  table-driven tests, one test per row titled with its oracle id, D21–D40
+- [ ] 1.2 Commit tables C (C1–C19), L (L1–L13) and D (D1–D46) verbatim as
+  table-driven tests, one test per row titled with its oracle id, D21–D46
   on the stated fixtures through `protectedLocations()` with injected
   environment and catalog. Verify (V1): each row passes and these mutants
   each fail at least one named row: `file:` dropped from the local forms
@@ -27,7 +29,8 @@
 
 - [ ] 2.1 Add `src/server/chat/linkedFileReader.ts` (`readLinkedFile`, D4
   steps 1–6) with the test-only `onLexicalChecked`, `onOpened`,
-  `readProcLink` and `readAt` seams. Verify: table F (F1–F20) as
+  `readProcLink` and `readAt` seams and an injected `protectedLocations`.
+  Verify: table F (F1–F22) as
   table-driven tests on real files under a private temporary directory
   pass, F8 with a 2 s guard, and F20 totals the bytes its recording
   `readAt` returned.
@@ -35,7 +38,9 @@
   F16), the ` (deleted)` check removed (F17), a realpath fallback on a
   `/proc` failure (F12), `O_NONBLOCK` removed (F8 times out), a cut that is
   not on a character boundary (F4), a NUL check over bytes past the limit
-  (F18), and a whole-file read cut afterwards (F20). Add property P3 (seed `0x11F11E7`, 200 cases, through
+  (F18), a whole-file read cut afterwards (F20), a resolver failure
+  falling back to the defaults (F21), and a second snapshot for the
+  descriptor check (F22). Add property P3 (seed `0x11F11E7`, 200 cases, through
   `propertyCases`). Verify: P3 passes, and the kernel-check mutant fails
   it.
 
@@ -110,5 +115,5 @@
   tests/e2e/chat-local-file-links.spec.ts` passes with an empty HOME.
 - [ ] 5.4 Run `bun run check` on the clean committed tree. Verify: it
   records a pass. The result maps every oracle id (C1–C19, L1–L13,
-  D1–D40, R1–R16, F1–F20, U1–U8, S1–S10, N1–N9, P1–P3, W1–W2) to a test
+  D1–D46, R1–R16, F1–F22, U1–U8, S1–S10, N1–N9, P1–P3, W1–W2) to a test
   title and the mutant it kills.

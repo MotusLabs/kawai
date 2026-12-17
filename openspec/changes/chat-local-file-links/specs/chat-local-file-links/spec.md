@@ -144,12 +144,13 @@ against the session's project directory; `~/` against the server's home.
 - **THEN** the server responds not found
 
 ### Requirement: Secret locations are never served
-The server SHALL refuse a protected linked file: Kawai data (the home except
-`groups/`, the legacy home, and the configured database, log and data files),
-Claude and Codex credential files at default and configured locations,
-`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.config/gh`,
-`~/.netrc`, `~/.npmrc`, `~/.git-credentials`, `.env` and `.env.*` files, and
-`/proc`, `/sys`, `/dev`. It SHALL check the requested and the opened path.
+The server SHALL refuse a protected file: Kawai data (the home except
+`groups/`, the legacy home, the configured database, log and data files),
+Claude and Codex credentials at default and configured locations, `~/.ssh`,
+`~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.netrc`,
+`~/.npmrc`, `~/.git-credentials`, `.env` and `.env.*` files, `/proc`, `/sys`,
+`/dev`, on the requested and the opened path. Unresolvable locations open
+nothing.
 
 #### Scenario: The credential store is refused
 - **WHEN** an assistant message links `~/.kawai/credentials.json` and the user opens it
@@ -174,6 +175,10 @@ Claude and Codex credential files at default and configured locations,
 #### Scenario: A configured database is protected but its neighbours are not
 - **WHEN** the database path is configured as `/tmp/k/kawai.db` and an assistant message links `/tmp/k/kawai.db-wal` and `/tmp/k/review.md`
 - **THEN** the reader shows the first as protected and shows the second document
+
+#### Scenario: Unresolvable protections open nothing
+- **WHEN** an assistant message links `/tmp/a/r2.md` and resolving the configured Codex homes fails
+- **THEN** the reader shows that the file is unavailable, the server opens no file, and the server log names the failed resolver without a path
 
 #### Scenario: Role files stay readable
 - **WHEN** an assistant message links `~/.kawai/groups/reviewers.md` and the file exists

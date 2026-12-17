@@ -193,7 +193,8 @@ because it misses files that Codex writes through shell commands.
 `src/server/chat/linkedFileReader.ts`,
 `readLinkedFile(absolutePath, options)`:
 
-1. Take `locations = protectedLocations()` once for the request. If
+1. Receive the request's single `locations` snapshot (D5); a failed
+   snapshot returns `unavailable` without opening. If
    `isDeniedPath(lexicalPath, locations)`, return `protected` without
    opening.
 2. Open with `O_RDONLY|O_NONBLOCK|O_NOCTTY`; an open error maps to
@@ -230,8 +231,11 @@ can total the bytes acquired (F20).
 
 ### D5 — Protected locations: fixed defaults plus the configured ones
 
-The owner decided (card-eb49d8ba, F1) that protection follows the
-locations Kawai is configured to use, as well as the defaults.
+Proposed rule (F1, option 1 on owner card card-eb49d8ba): protection
+follows the locations Kawai is configured to use, as well as the named
+defaults. The owner stated this preference in chat; the card stays the
+decision record, and this rule is proposed until the answer is recorded
+there.
 
 `isDeniedPath(p, locations)` in the shared module is pure. It is true when
 the normalized absolute `p` equals or lies under an entry of
@@ -255,25 +259,40 @@ setting applies to the next Open. It uses only the resolvers Kawai already
 has:
 
 - Claude: `<dir>/.credentials.json` for each directory `claudeConfigDir`
-  (`chatAuth.ts`) returns for the process environment, for the effective
-  chat environment (`effectiveChatEnv`: `KAWAI_CHAT_ENV` and the
-  credential store over the process env), and for each Claude profile's
-  catalog `env`.
+  (`chatAuth.ts`) returns for the environments Kawai launches Claude
+  with: the process environment, the effective chat environment
+  (`effectiveChatEnv`: `KAWAI_CHAT_ENV` and the credential store over the
+  process env), and each Claude profile's catalog `env` over it.
 - Codex: `<home>/auth.json` for each home `resolveCodexHome`
   (`codexProfiles.ts`) returns for the server's `CODEX_HOME` and for each
-  Codex profile of the resolved catalog.
-- Kawai data: in explicit mode (`selectDataHomeMode`), the database file
-  and its `-wal`, `-shm` and `-journal` siblings. Then, in the data
-  directory (`resolveDataDir()`), the named entries `chat-wire`,
-  `chat-workers`, `chat-tasks`, `chat-images` and `backups` (as trees) and
-  `tmux-server.pid`, `tls-cert.pem` and `tls-key.pem` (as files). Then
-  `LOG_FILE`, or the default log file, and `TMUX_PID_FILE`.
+  Codex profile of the resolved catalog, the homes Codex launches use.
+- Kawai data, in either database mode: the effective disk database file
+  (`resolveDbPath` in `db.ts`, exported for this) and its `-wal`, `-shm`
+  and `-journal` siblings; in the data directory (`resolveDataDir()`), the
+  named entries `chat-wire`, `chat-workers`, `chat-tasks`, `chat-images`
+  and `backups` (as trees) and exactly `tmux-server.pid`, `tls-cert.pem`
+  and `tls-key.pem` (as files); and the effective log and tmux PID files
+  (`config.logFile`, `config.tmuxServerPidFile`). In `:memory:` mode there
+  is no disk database file: `resolveDataDir()` already falls back to the
+  served home, and its named entries are added as above.
 
-Only named entries are added. An explicit data directory is never
+An unset optional setting (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, a profile's
+`codexHome`, `KAWAI_DB_PATH`, `LOG_FILE`, `TMUX_PID_FILE`) takes its
+resolver's normal default, so nothing is skipped for being unset. Only
+named entries are added. An explicit database or data directory is never
 protected whole, so a database configured under `/tmp` leaves the review
-documents beside it readable (D39, D40). A resolver that throws adds
-nothing and is logged by name only. The fixed defaults always apply, so a
-failure narrows nothing below them.
+documents beside it readable (D33, D39, D40).
+
+If any resolver throws, the configured protections cannot be determined:
+`protectedLocations()` returns a failure naming that resolver, the reader
+returns the existing `unavailable` outcome without opening the target, and
+the log line names only the resolver (F21). It never falls back to the
+defaults alone.
+
+The route calls `protectedLocations()` once per request, after the
+cited-message gate (D3 step 2) passes and before any file access. That
+one snapshot serves both the lexical-path check and the descriptor check
+(D4 steps 1 and 3).
 
 ### D6 — The reader sheet
 
@@ -309,8 +328,9 @@ The target block is scrolled into view, and every block overlapping
 `[L, endLine ?? L]` is marked. A text file whose L exceeds its line
 count shows from the top with the past-the-end notice. A refusal
 shows its reason in words, from `missing` ("This file no longer exists or
-cannot be read") to `protected` ("This location is protected"), with the
-path.
+cannot be read") and `unavailable` ("This file is unavailable: its
+protection could not be checked") to `protected` ("This location is
+protected"), with the path.
 
 ## Acceptance oracles
 
@@ -406,6 +426,8 @@ R3–R11 and R16 return byte-identical bodies and identical headers.
 | F18 | allowed | allowed | regular | `LIMIT` bytes of ASCII then a NUL at byte `LIMIT` | ok, truncated, text is the first `LIMIT` bytes |
 | F19 | allowed | allowed | regular | ends with an incomplete UTF-8 sequence, under `LIMIT` | not-text |
 | F20 | allowed | allowed | regular | UTF-8, 3 MiB, every read through a recording `readAt` | ok, truncated; at least one `readAt` call, and the bytes all calls returned total at most `LIMIT + 1` |
+| F21 | any (snapshot failed: the injected Codex catalog resolver throws) | – | * | * | unavailable; no open; one log line naming the resolver and no path |
+| F22 | allowed (snapshot taken once; a recording `protectedLocations` seam) | allowed | regular | UTF-8 | ok; `protectedLocations` called exactly once for the request |
 
 ### D — protected locations (`isDeniedPath` over `protectedLocations()`)
 
@@ -416,7 +438,9 @@ catalog env sets `CLAUDE_CONFIG_DIR=/cfg/c`; server `CODEX_HOME=/cx/s`;
 Codex profiles with `codexHome` `/cx/p` and `~/cx/t`;
 `KAWAI_DB_PATH=/srv/k/kawai.db`; `LOG_FILE=/var/log/kawai.log`;
 `TMUX_PID_FILE=/run/k.pid`. D39–D40 use home `/h` with
-`KAWAI_DB_PATH=/tmp/kawai.db`.
+`KAWAI_DB_PATH=/tmp/kawai.db`. D41–D44 use home `/h` in default mode with
+nothing else set (every optional setting at its resolver default).
+D45–D46 use home `/h` with `KAWAI_DB_PATH=:memory:`.
 
 | id | path | denied |
 |---|---|---|
@@ -460,6 +484,12 @@ Codex profiles with `codexHome` `/cx/p` and `~/cx/t`;
 | D38 | `/h/.codex/auth.json` (default, still) | yes |
 | D39 | `/tmp/kawai.db` | yes |
 | D40 | `/tmp/review.md` | no |
+| D41 | `/h/.kawai/kawai.db-wal` | yes |
+| D42 | `/h/.kawai/kawai.log` | yes |
+| D43 | `/h/.kawai/tls-cert.pem` | yes |
+| D44 | `/h/.kawai/groups/lead.md` | no |
+| D45 | `/h/.kawai/chat-wire/s.log` | yes |
+| D46 | `/h/:memory:` | no |
 
 ### U — URL transform scope (`Markdown`, rendered)
 
@@ -594,9 +624,11 @@ chips revert to anchors and the route disappears.
   `linkTargets` returns exactly the hast `a` hrefs of react-markdown's
   pipeline (D1), with `remark-rehype` pinned to the locked 11.1.2.
 - A2: `isDeniedPath` over `protectedLocations()` implements table D
-  (D1–D40) exactly: the fixed defaults are defined once, in
-  `src/shared/localLinks.ts`, and the configured locations come per
-  request from the existing resolvers named in D5.
+  (D1–D46) exactly: the fixed defaults are defined once, in
+  `src/shared/localLinks.ts`; the configured locations come from the
+  existing resolvers named in D5, as one snapshot per request taken after
+  the gate; and a resolver failure yields `unavailable` before any open
+  (F21, F22).
 - A3: In chat assistant and command-output rows and in the session log
   preview, a local href renders as a path chip with the link text, path,
   line reference and Copy, never as an anchor to the local path, and the
@@ -609,7 +641,7 @@ chips revert to anchors and the route disappears.
   R3–R11 and R16 return byte-identical 404 bodies and headers without
   calling the reader, and
   every response carries `Cache-Control: no-store`.
-- A6: `readLinkedFile` implements table F (F1–F20): the denylist checked
+- A6: `readLinkedFile` implements table F (F1–F22): the denylist checked
   on the lexical path before the open and on the descriptor's
   `/proc/self/fd` path after it, no fallback when that read fails, at most
   1 MiB plus one byte acquired from the descriptor, at most 1 MiB served,
@@ -652,6 +684,7 @@ chips revert to anchors and the route disappears.
 - `src/client/__tests__/*linkedFile*.test.tsx`
 - `src/server/chat/linkedFileReader.ts`
 - `src/server/chat/protectedLocations.ts`
+- `src/server/db.ts`
 - `src/server/chat/ChatSessionManager.ts`
 - `src/server/routes/chatLinkedFile.ts`
 - `src/server/bootstrap.ts`
@@ -675,13 +708,16 @@ chips revert to anchors and the route disappears.
   Mutants: the type check removed (R6, R7), `includes` on the raw text
   instead of `linkTargets` (R8), the mount removed (W1, R1, R3), and an
   `event` id lookup across sessions (R5).
-- V3: Reader tests for F1–F19 on real files under a temporary directory,
-  with the `onLexicalChecked`, `onOpened` and `readProcLink` seams for F16,
-  F17 and F12. Mutants: the kernel-path denylist check removed (F11, F16),
+- V3: Reader tests for F1–F22 on real files under a temporary directory,
+  with the `onLexicalChecked`, `onOpened`, `readProcLink`, `readAt` and
+  injected `protectedLocations` seams for F16, F17, F12, F20, F21 and
+  F22. Mutants: the kernel-path denylist check removed (F11, F16),
   the ` (deleted)` check removed (F17), a realpath fallback on a `/proc`
   failure (F12), `O_NONBLOCK` removed (F8 times out at 2 s), a cut not on a
   character boundary (F4), a NUL check over the bytes past `LIMIT`
-  (F18), and a whole-file read cut afterwards (F20).
+  (F18), a whole-file read cut afterwards (F20), a resolver failure
+  falling back to the defaults (F21), and a second snapshot taken for the
+  descriptor check (F22).
 - V4: Properties P1, P2 and P3 with their seeds and case counts. Mutants:
   `linkTargets` reading raw mdast `link.url` plus every `definition` (P2:
   unused definitions and `normalizeUri`), `linkTargets` skipping

@@ -40,9 +40,12 @@ as at a desk.
 - A new read-only, session-scoped route serves the file. It serves a path
   only when that exact link target appears in the cited assistant message
   of that session (the "mentioned" rule). It refuses protected locations:
-  Kawai's credential store and data, Claude and Codex credential files at
-  their default and configured locations, SSH and cloud credentials,
-  `.env` files, `/proc`, `/sys` and `/dev`. These are checked against the
+  Kawai's credential store and data, SSH and cloud credentials, `.env`
+  files, `/proc`, `/sys` and `/dev`, and Claude and Codex credential files.
+  Under the proposed F1 rule, which awaits the owner's recorded answer on
+  card-eb49d8ba, it also covers the configured credential and Kawai data
+  locations, and opens nothing when it cannot resolve them. These are
+  checked against the
   path the kernel reports for the opened file, so a symlink cannot route
   around it. It serves only regular UTF-8 text files, reading at most
   1 MiB plus one byte and serving at most 1 MiB.
