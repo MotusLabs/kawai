@@ -14,17 +14,21 @@ newest one per window is enough to show that.
 
 - The human's Insights snapshot (`process-metrics-snapshot`) leaves out every
   report with zero proposals except the newest such report per window (1d,
-  3d, 7d). Reports with at least one proposal are listed as before.
-- The newest-20 bound (`REPORTS_IN_SNAPSHOT`) counts the listed reports after
-  this filter. The newest report without proposals in each window stays
-  listed even when it falls past the bound, and older reports with an
-  actionable proposal stay listed as before.
-- The snapshot carries the number of reports it left out for having no
-  proposals. The Reports section shows it as one line, such as "41 earlier
-  reports without proposals hidden".
+  3d, 7d). Reports with at least one proposal stay subject to today's rules.
+- The snapshot's list, newest first: the newest 20 (`REPORTS_IN_SNAPSHOT`)
+  reports left after that filter, then every older one left after it that
+  holds an actionable proposal (as today) or is its window's newest report
+  without proposals. Older reports with proposals and nothing to act on
+  stay out, as today.
+- The snapshot, and only the snapshot, carries the number of reports it left
+  out for having no proposals. The Reports section shows it as one line,
+  such as "41 earlier reports without proposals hidden".
 - Nothing is deleted. A hidden report still opens by its URL
-  (`process-report-open`). `process_reports_list`, `process_report_get`,
-  report references, and the per-window freshness line are unchanged.
+  (`process-report-open`) with its whole detail.
+- Unchanged: `process_reports_list` (the same reports up to its limit, the
+  same response fields, and no hidden count), `process_report_get`, report
+  references, the Needs a link section, and the per-window freshness line,
+  which still reads every stored report.
 - Non-goal: the Daily digests list is out of scope.
 
 ## Capabilities
@@ -36,15 +40,15 @@ None.
 ### Modified Capabilities
 
 - `process-reports`: "Reports are listed with their freshness" changes. The
-  Metrics tab lists every report with a proposal, plus only the newest
-  proposal-less report per window, and states how many it hid. Agent reads
-  stay whole.
+  Metrics tab lists a report without proposals only when it is its window's
+  newest one, applies the newest-20 bound after that filter, and states how
+  many it hid. `process_reports_list` keeps its limit, fields, and reports.
 
 ## Impact
 
-- `src/server/metrics/reportService.ts` (`list`, behind a new option used
-  only by the human's snapshot) and `src/server/metrics/metricsConnections.ts`
-  (passes the option and the hidden count).
+- `src/server/metrics/reportService.ts`: a new snapshot-only method beside
+  `list`, which stays unchanged, and `src/server/metrics/metricsConnections.ts`,
+  which builds the snapshot from the new method.
 - `src/shared/metricsMessages.ts`: a new `hiddenWithoutProposals: number`
   field on `process-metrics-snapshot`.
 - `src/client/stores/metricsStore.ts` and
@@ -52,7 +56,9 @@ None.
   count.
 - Tests: `src/server/__tests__/reportConnections.test.ts` (its "older reports
   with work left" test submits 20 proposal-less 1d reports and expects all
-  of them listed, so its expectation changes) and
+  of them listed, so its expectation changes),
+  `src/server/__tests__/reportTools.test.ts` (an oracle that the agent
+  response keeps its exact fields and reports), and
   `src/client/__tests__/metricsReports.test.tsx`.
 - `docs/architecture/metrics.md`, the "Process reports and proposals" bullet.
 - No migration, no stored-data change, no agent tool change.

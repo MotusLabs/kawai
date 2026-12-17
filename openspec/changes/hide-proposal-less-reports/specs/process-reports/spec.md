@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Reports are listed with their freshness
-The Metrics tab SHALL list reports newest first with window, author, summary, frozen snapshot, and proposals with their state, and SHALL show the latest report per window and its age. It SHALL list a report without proposals only when it is its window's newest such report, and SHALL state how many it hid. `process_reports_list` SHALL return every report to any team member without frozen snapshots, and `process_report_get` SHALL return one report with its snapshot.
+The Metrics tab SHALL list reports newest first with window, author, summary, frozen snapshot, and proposals with their state, and SHALL show the latest report per window and its age. It SHALL list a report without proposals only if it is its window's newest one, bound the list after that, and state how many it hid. `process_reports_list` SHALL return any member the newest reports up to its limit, with no snapshot or hidden count; `process_report_get` SHALL return one report with its snapshot.
 
 #### Scenario: Missed daily report
 - **WHEN** no 1d report was submitted for 30 hours
@@ -21,12 +21,12 @@ The Metrics tab SHALL list reports newest first with window, author, summary, fr
 
 #### Scenario: The newest report without proposals stays past the bound
 - **WHEN** a 7d report without proposals is older than the 20 newest reports with proposals
-- **THEN** the tab lists it after them, as the 7d window's newest report without proposals
+- **THEN** the tab lists it after them, in stored order, as the 7d window's newest report without proposals
 
 #### Scenario: A hidden report opens by its link
 - **WHEN** the human opens the link of a report the tab hides
 - **THEN** the report is shown whole, as before the change
 
 #### Scenario: Agents still read every report
-- **WHEN** an agent calls `process_reports_list` with limit 20 for a team with 12 reports, 9 of them hidden in the tab
-- **THEN** all 12 reports are returned, newest first
+- **WHEN** an agent calls `process_reports_list` with limit 20 for a team with 12 reports, 6 of them hidden in the tab
+- **THEN** the response carries only `reports` and `freshness`, and all 12 reports, newest first, without snapshots
