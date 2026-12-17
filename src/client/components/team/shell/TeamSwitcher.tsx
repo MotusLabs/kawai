@@ -35,7 +35,7 @@ export default function TeamSwitcher({ location, repositories, onSwitch }: {
   return <label className="inline-flex min-w-0 items-center gap-1 text-sm text-secondary">
     <span className="sr-only">Team</span>
     <select data-testid="team-switcher" aria-label="Team" value={location.teamKey}
-      className="max-w-[14rem] truncate rounded border border-border bg-transparent px-1.5 py-1 text-sm text-primary"
+      className="min-w-0 max-w-[14rem] truncate rounded border border-border bg-transparent px-1.5 py-1 text-sm text-primary"
       onChange={event => { if (event.target.value !== location.teamKey) onSwitch(switchedLocation(location, event.target.value)) }}>
       {choices.map(choice => <option key={choice.key} value={choice.key}>{choice.label}</option>)}
     </select>

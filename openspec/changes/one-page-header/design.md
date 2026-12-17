@@ -12,7 +12,7 @@ Goals:
 - Every ADDED or MODIFIED scenario has a test that checks its THEN.
 
 Non-Goals:
-- No change to the header's behaviour beyond #581, apart from D3's half-pixel heights.
+- No change to the header's behaviour beyond #581, apart from D3's half-pixel heights and D2's shrinking team switcher.
 - No change to the chat pane's own header (`chat-header`) or to the Team rail, bottom bar and phone inbox.
 - No server, protocol or storage change.
 
@@ -32,6 +32,8 @@ The update chip, Settings, the Tailscale address and the connection state are th
 ### D2 — The compact bar
 
 Below 768 px (`useIsMobileLayout`) the bar is compact. It is a whole `h-[48px]` tall, and its mode switch buttons are `min-h-[44px]` (team-workspace-redesign N1). Settings and the Tailscale address are not rendered. The connection state keeps its dot, with its text `sr-only`. The update chip is a 44 px icon button whose `aria-label` is `Update available: <base>`. `.sessions-shell` declares `--shell-top-bar-height: 48px` below 768 px, which the iOS terminal overlay subtracts. `TeamAreaMenu` lists Strategy, Agents, Insights and Outbound audit (`MENU_AREAS`). Its Sessions entry is gone, because the compact bar keeps the mode switch.
+
+The compact bar holds more than the old phone header did (the mode switch and the update chip), so a long team name must give way. The heading already truncates (`min-w-0 shrink truncate`). #581 left the team switcher's `select` at its intrinsic width (`max-w-[14rem]` without `min-w-0`), and a name of about 24 characters drew it over the More areas button and the update chip at 390 and 360 px. The select gains `min-w-0` (approved by the Lead on 2026-12-17, task revision r2 A5), so it shrinks and truncates inside its slot, and no two header controls overlap. Hiding the switcher on phones was rejected because it removes a phone function the old header had.
 
 ### D3 — Whole-pixel chrome
 
@@ -56,12 +58,12 @@ A test-side `Math.round` was rejected. It would hide the drift the `TopBar` head
 
 ### Acceptance
 - A1: Both modes render one page header in D1's order. Sessions fills the slots with Back to Team (when `returnTo` is set and the pane is not a chat) and New session; Team fills them with the team switcher and the ⌘K button. The session navigator has no header of its own.
-- A2: Below 768 px the header is a whole 48 px tall with mode targets at least 44 px tall. It hides Settings and the Tailscale address and shows the update chip as an icon named `Update available: <base>`. Sessions shows no New session in it. Team's More areas menu lists Strategy, Agents, Insights and Outbound audit and no Sessions.
+- A2: Below 768 px the header is a whole 48 px tall with mode targets at least 44 px tall. It hides Settings and the Tailscale address and shows the update chip as an icon named `Update available: <base>`. Sessions shows no New session in it. Team's More areas menu lists Strategy, Agents, Insights and Outbound audit and no Sessions. No two header controls overlap at 390 or 360 px, even with a long team name; the team switcher shrinks and truncates.
 - A3: The chrome above the session navigator is a whole number of pixels (D3), and `tests/e2e/workspace-panes.spec.ts` passes unchanged.
 - A4: `tests/e2e/context-heading.spec.ts` names and measures the page header and the session navigator separately.
 
 ### Invariants
-- I1: Apart from D3's two half-pixel heights, user-visible behaviour is #581's.
+- I1: Apart from D3's two half-pixel heights and D2's shrinking team switcher, user-visible behaviour is #581's.
 - I2: The chat pane's header, the Team rail, the bottom bar and the phone inbox are unchanged.
 
 ### Scope

@@ -12,6 +12,7 @@ PR #581 (head 5ad10727) gives both modes one page header, on desktop and on phon
 - **The session navigator has no header of its own.** Its heading, New session, Settings, update chip and Tailscale address move into the page header. The session list starts with its filter row.
 - **Team gains Settings and the update chip** on desktop.
 - **Phones (below 768 px) show the same header in a compact form.** It is a whole 48 px tall, and its mode switch has 44 px targets. Settings and the Tailscale address are hidden. The update chip shows only its icon, and its accessible name names the target version. In Sessions, New session stays in the pane's own header. In Team, the More areas menu sits in the actions slot and no longer has a Sessions entry, because the mode switch replaces it. Team's separate phone header is removed.
+- **The team switcher shrinks on phones (fix beyond #581's diff, approved by the Lead).** #581's compact bar adds the mode switch and the update chip to Team's phone header, and the switcher's `select` kept its intrinsic width, so a long team name drew it over the More areas button and the update chip. It now shrinks and truncates like the heading, and no two header controls overlap.
 - **Whole-pixel chrome (fix beyond #581's diff, in its stated intent).** Removing the navigator header left the session list's filter row (`h-10`, 32.5 px at the 13 px root size) as the only half-pixel element above the navigator, so the desktop chrome became fractional (101.5 px at 900×600). The filter row and the terminal pane's desktop header beside it become a whole 32 px, as TopBar's header comment intends for page chrome. Each loses half a pixel.
 - `tests/e2e/context-heading.spec.ts` measures the page header and the session navigator separately, and names them so.
 
@@ -33,6 +34,6 @@ Searched `openspec/specs/` for "navigator heading", "navigator header", "session
 
 ## Impact
 
-- Client: `src/client/components/team/shell/TopBar.tsx` (the page header), `TeamAreaMenu.tsx` (from `CompactHeader.tsx`), `ModeSwitch.tsx` (compact targets), `src/client/components/shell/SessionsShell.tsx`, `TeamShell.tsx`, `src/client/App.tsx`, `src/client/styles/index.css` (`--shell-top-bar-height: 48px` below 768 px). `src/client/components/Header.tsx` and `CompactHeader.tsx` are removed. The whole-pixel fix touches `SessionList.tsx` and `Terminal.tsx`.
+- Client: `src/client/components/team/shell/TopBar.tsx` (the page header), `TeamAreaMenu.tsx` (from `CompactHeader.tsx`), `ModeSwitch.tsx` (compact targets), `src/client/components/shell/SessionsShell.tsx`, `TeamShell.tsx`, `src/client/App.tsx`, `src/client/styles/index.css` (`--shell-top-bar-height: 48px` below 768 px). `src/client/components/Header.tsx` and `CompactHeader.tsx` are removed. The whole-pixel fix touches `SessionList.tsx` and `Terminal.tsx`, and the switcher fix `TeamSwitcher.tsx`.
 - Tests: client unit tests (`topBar.test.tsx` replaces `header.test.tsx`), `tests/e2e/context-heading.spec.ts`, and a new `tests/e2e/page-header.spec.ts`.
 - No server, protocol, storage or manifest change.

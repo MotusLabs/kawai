@@ -43,7 +43,7 @@ Both modes SHALL show one page header: the Sessions | Team switch, the context h
 - **THEN** the page shows one context heading, one New session control and one Settings control, all inside the page header, and the session navigator starts with its filter row
 
 ### Requirement: Phones show the compact page header
-Below 768 px both modes SHALL show the page header in a compact form, a whole 48 px tall, whose Sessions | Team targets are at least 44 px tall. It SHALL hide Settings and the Tailscale address. Sessions SHALL leave New session to the pane's own header. Team SHALL put the More areas menu among its actions, holding Strategy, Agents, Insights and Outbound audit and no Sessions entry; the mode switch is the way back to Sessions.
+Below 768 px both modes SHALL show the page header compact: a whole 48 px tall, with Sessions | Team targets at least 44 px tall, no Settings and no Tailscale address. Its controls SHALL NOT overlap; the heading and team switcher truncate instead. Sessions SHALL leave New session to the pane's header. Team SHALL put More areas among its actions, holding Strategy, Agents, Insights and Outbound audit and no Sessions entry; the mode switch returns to Sessions.
 
 #### Scenario: The compact header on a phone
 - **WHEN** the viewport is 390 or 360 px wide and the server reports a Tailscale address, in Sessions and in Team
@@ -56,3 +56,7 @@ Below 768 px both modes SHALL show the page header in a compact form, a whole 48
 #### Scenario: The More areas menu leaves Sessions to the mode switch
 - **WHEN** on a phone the human opens More areas in Team
 - **THEN** it lists Strategy, Agents, Insights and Outbound audit and no Sessions entry, and choosing Sessions in the page header's mode switch shows Sessions
+
+#### Scenario: A long team name truncates on a phone
+- **WHEN** Team is shown on a 390 or 360 px wide viewport for a team whose name is wider than the header's free space
+- **THEN** the team switcher and the heading are cut short, and no two of the header's controls overlap

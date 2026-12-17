@@ -7,7 +7,10 @@
 // holds the More areas menu (no Sessions entry) in Team. `/api/server-info` is
 // routed to add a Tailscale address and an update target, so every hidden or
 // icon-only rule is checked against a value that would otherwise show. One
-// screenshot per mode and width. Team mode opens a plain temporary directory.
+// screenshot per mode and width. Team mode opens a plain temporary directory
+// whose name is long enough to overflow the phone header, so the heading and
+// the team switcher must truncate and no two header controls may overlap
+// (A5: the switcher's select shrinks, where #581 kept its intrinsic width).
 // Written for CI; run locally only on a spare E2E_PORT after `bun run build`.
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -19,7 +22,7 @@ const TARGET = { tag: 'v99.0.0-1', base: '99.0.0', htmlUrl: 'https://github.com/
 const MENU = ['Strategy', 'Agents', 'Insights', 'Outbound audit']
 
 let teamDir = ''
-test.beforeAll(() => { teamDir = mkdtempSync(join(tmpdir(), 'kawai-page-header-')) })
+test.beforeAll(() => { teamDir = mkdtempSync(join(tmpdir(), 'kawai-page-header-a-long-team-name-')) })
 test.afterAll(() => { rmSync(teamDir, { recursive: true, force: true }) })
 
 /** The real server information plus a Tailscale address and an update target. */
@@ -65,6 +68,33 @@ async function expectInside(header: Locator) {
     expect(inner.x).toBeGreaterThanOrEqual(box.x - 0.5)
     expect(inner.x + inner.width).toBeLessThanOrEqual(box.x + box.width + 0.5)
   }
+}
+
+/** No two visible controls of the header intersect (half a pixel of rounding allowed). */
+async function expectNoOverlap(header: Locator) {
+  const boxes: Array<{ name: string; x: number; y: number; width: number; height: number }> = []
+  for (const testId of ['mode-switch', 'context-heading', 'back-to-team', 'team-switcher', 'team-compact-menu', 'update-chip', 'connection-state']) {
+    const control = header.getByTestId(testId)
+    if (await control.count() === 0 || !await control.isVisible()) continue
+    boxes.push({ name: testId, ...(await control.boundingBox())! })
+  }
+  expect(boxes.length).toBeGreaterThanOrEqual(4)
+  for (const [i, a] of boxes.entries()) {
+    for (const b of boxes.slice(i + 1)) {
+      const apart = a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 || a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5
+      expect(apart, `${a.name} overlaps ${b.name}`).toBe(true)
+    }
+  }
+}
+
+/** The select is narrower than its chosen option's text: it is cut short. */
+async function expectSelectTruncated(select: Locator) {
+  const [width, textWidth] = await select.evaluate((element: HTMLSelectElement) => {
+    const context = document.createElement('canvas').getContext('2d')!
+    context.font = getComputedStyle(element).font
+    return [element.getBoundingClientRect().width, context.measureText(element.selectedOptions[0]?.textContent ?? '').width]
+  })
+  expect(width).toBeLessThan(textWidth)
 }
 
 test.describe('desktop', () => {
@@ -120,6 +150,7 @@ for (const width of [390, 360]) {
     // @covers: team-workspace › Phones show the compact page header › The compact header on a phone
     // @covers: team-workspace › Phones show the compact page header › Phone Sessions leaves New session to the pane
     // @covers: team-workspace › Phones show the compact page header › The More areas menu leaves Sessions to the mode switch
+    // @covers: team-workspace › Phones show the compact page header › A long team name truncates on a phone
     test(`at ${width} px both modes show the compact header`, async ({ page }, info) => {
       await routeServerInfo(page)
       const compact = async (header: Locator) => {
@@ -137,6 +168,7 @@ for (const width of [390, 360]) {
         await expect(chip).toHaveText('')
         await expect(chip.locator('svg')).toHaveCount(1)
         await expectInside(header)
+        await expectNoOverlap(header)
       }
 
       await openSessions(page)
@@ -153,6 +185,9 @@ for (const width of [390, 360]) {
       const team = page.getByTestId('top-bar-team')
       await compact(team)
       await expect(team.getByTestId('command-palette-trigger')).toHaveCount(0)
+      // The long team name: heading and switcher are cut short, nothing overlaps (compact() checked that).
+      expect(await team.getByTestId('context-heading').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
+      await expectSelectTruncated(team.getByTestId('team-switcher'))
       await page.screenshot({ path: info.outputPath(`team-${width}.png`) })
       await team.getByRole('button', { name: 'More areas' }).click()
       const menu = page.getByTestId('team-compact-menu-list')

@@ -3,7 +3,7 @@
 ## 1. The shared page header (PR #581)
 
 - [ ] 1.1 Render one `TopBar` from `App` in both modes, with `TopBarSlots` filled by `SessionsShell` and `TeamShell`, and remove `Header.tsx` and `CompactHeader.tsx` (D1). Verify with `appTeamMode.test.tsx`'s PH tests: the slot order in both modes, Back to Team after the heading, and one heading, New session and Settings on the page.
-- [ ] 1.2 Give the bar its compact form below 768 px, and move the areas menu into `TeamAreaMenu` without its Sessions entry (D2). Verify with `topBar.test.tsx`, `appTeamMode.test.tsx`'s N test and `updateSurface.test.tsx`'s compact chip test.
+- [ ] 1.2 Give the bar its compact form below 768 px, and move the areas menu into `TeamAreaMenu` without its Sessions entry (D2). Let the team switcher's select shrink and truncate (`min-w-0`, D2). Verify with `topBar.test.tsx`, `appTeamMode.test.tsx`'s N test and `updateSurface.test.tsx`'s compact chip test, and with `tests/e2e/page-header.spec.ts`'s no-overlap check at 390 and 360 px with a long team name.
 
 ## 2. Whole-pixel chrome
 
