@@ -75,40 +75,90 @@ disabled }`. `state` is `idle`, `pending`, `done` or `refused`. It sets
 those states. The refusal text renders through the existing `Refusal`
 (`TodayInlineControls.tsx:19-22`, `role="alert"`).
 
-Controls without a store of their own (Mailbox, Today, Hand off, chat
-requests, ReworkControl Send) use a new `teamCommandStore`
-(`src/client/stores/teamCommandStore.ts`). One entry per target key:
-`mailbox:<teamPath>:<messageId>` and `chat:<sessionId>:<requestId>`. An entry
-holds `{ requestId, action, version, state, error }`, where `version` is the
-target's version at the click: the message's state for mailbox targets, and
-the constant `pending` for chat targets, whose item unmounts once the request
-is gone.
+Controls without a store of their own use a new `teamCommandStore`
+(`src/client/stores/teamCommandStore.ts`). It holds one entry per target key
+and lives outside any view, so it needs no open plan or mailbox view and
+survives unmounts:
 
-- `begin(target, action, version)` mints the correlation id and returns it,
-  or returns null and sends nothing when the target's entry is pending. That
-  null makes the second activation a no-op even when the DOM has not yet
-  disabled the button.
+| Target key | Controls | Entry fields beyond `{ requestId, action, state, error }` |
+|---|---|---|
+| `mailbox:<teamPath>:<messageId>` | Cancel, Retry, Discard, Hand off | `fromState`: the row's state at the click |
+| `chat:<sessionId>:<requestId>` | Approve once, Deny, Allow, Submit answers | none |
+| `hold:<sessionId>:<requestId>` | Wait for me | none |
+| `rework:<teamPath>:<taskId>` | ReworkControl Send | `commandId`, `payload` (recipient, trimmed note, task id) |
+| `bind:<teamPath>:<role>` | role Bind picker | none |
+
+`state` is `idle`, `pending`, `done` or `refused`.
+
+- `begin(target, action, extra)` mints the correlation id and returns it,
+  or returns null and sends nothing when the target's entry is pending or
+  done. That null makes the second activation a no-op even before the DOM
+  disables the button.
 - `settle(result)` matches by correlation id only. A refusal never replaces
-  `done` for the same target, and a result whose id is not the entry's is
-  ignored.
-- `dropPending()` runs on every connection epoch, the same hook the other
-  stores use. It turns `pending` into `idle` and keeps `done` and `refused`.
+  `done` for the same target, and a result whose id is not the entry's
+  current id is ignored.
+- Release on disconnect: `releaseStrandedWaits` (`src/client/protocol/connectionWaits.ts:13-18`,
+  run on every status change away from connected) calls
+  `teamCommandStore.dropPending()`. It turns `pending` into `idle` and keeps
+  `done`, `refused`, and every `commandId`.
 - Controls that share a target (Cancel, Retry, Discard and Hand off on one
-  message; Approve once and Deny, or Allow and Deny, on one request) share
-  its entry. While the entry is pending or done, all of them are disabled.
-  Only the one whose action matches `entry.action` shows the pending or done
-  label, so Retry and Discard can never both be in flight for one message.
-- A control reads its entry only when `entry.version` equals the target's
-  current version, and otherwise reads `idle`. So a result that lands after
-  the snapshot that changed the target never decorates the new controls
-  (spec "A result after the changed snapshot…").
+  message; Approve once and Deny, Allow and Deny, or Submit answers on one
+  request) share its entry. While it is pending or done all of them are
+  disabled, and only the one whose action matches `entry.action` shows the
+  pending or done label. Retry and Discard can never both be in flight for
+  one message. Wait for me has its own `hold:` target, so a hold never
+  disables Submit answers (F2).
 
-Results reach the store through the protocol router
-(`src/client/protocol/teamMessages.ts` for `team-mailbox-*`,
-`src/client/protocol/chatMessages.ts` for `chat-request-result`), not through
-per-component `subscribe` callbacks. A result then settles even when the
-control is unmounted and mounted again in another area (Delivery, Threads,
-Today). `useCommandRefusal` is removed once no caller is left.
+Retirement, per target kind (an entry that is retired is deleted, so a late
+result matches nothing and the control reads `idle`):
+
+- **Mailbox (F3).** The router passes every `team-mailbox-snapshot` to
+  `teamCommandStore.observeMailbox(teamPath, messages)`. A `pending` or
+  `refused` entry is retired when the row's state differs from `fromState`
+  or the row is gone. A `done` entry is retired by the first mailbox
+  snapshot of its team that arrives after its result: the handler sends the
+  correlated result before its own republish on the same connection (D2),
+  so that snapshot already shows the row after the command. The success
+  therefore never outlives the occurrence it acted on. A message that goes
+  dead → queued → dead shows enabled Retry and Discard on the second dead,
+  whether or not the client saw it queued (rows C7, C13).
+- **Chat request.** Chat request ids are minted per tool call and never
+  reused. A `chat:` or `hold:` entry is read only while its request is in
+  the session's pending list, and it is retired when the request leaves
+  that list. A `hold:` entry is also retired when the request's
+  `autoAnswer` deadline is gone (the held event), so a done hold never
+  outlives its deadline line. Submit answers stays usable after a hold, in
+  either order of the hold's result and the held event (rows QC1, QC2).
+- **Rework Send (F5).** On success the control clears the note (as
+  `ReworkControl.tsx:35` does today) and shows "Note sent." while the entry
+  is `done`. The entry is retired when the human next types a non-empty
+  note, so that note is a new command with a new `commandId`. `refused` and
+  `idle` keep `commandId` while the payload is unchanged (D5). The entry
+  lives in the store, not the component, so a pending Send that is
+  unmounted and mounted again (Today item collapsed and reopened) still
+  settles on its result.
+- **Bind (F8).** A result retires the entry. `ok: true` leaves the bindings
+  snapshot to show the new binding; `ok: false` stores the refusal on the
+  `bind:` entry, shown under the picker until the next pick.
+
+Results reach the store through the protocol router, before any existing
+consumer: `team-mailbox-result` and `team-mailbox-hand-off-result`
+(`src/client/protocol/teamMessages.ts`), `chat-request-result`
+(`src/client/protocol/chatMessages.ts`), `team-message-send-result`
+(`teamMessages.ts:69` routes it to the composer's store today; it now goes
+to `teamCommandStore.settle` first, and the composer still ignores ids it
+did not send), and `team-plan-workspace-result` (`teamMessages.ts:80`,
+then the workspace store as today). They do not go through per-component
+`subscribe` callbacks. A result therefore settles even when the control is
+unmounted and later mounted in another area (Delivery, Threads, Today), or
+when the Plans list shows the conversation with no plan selected
+(`TeamPlansView.tsx:124-145`). `useCommandRefusal` and the conversation
+panel's `ownRequests` set (`PlanWorkspaceConversation.tsx:125-140`) are
+removed once nothing uses them.
+
+The Bind control is a `<select>` (`PlanWorkspaceConversation.tsx:361-378`),
+not a button. While its entry is pending the select is disabled and has
+`aria-busy="true"`, and a `role="status"` line beside it reads "Binding…".
 
 Alternative considered: keep per-component state as `useCommandRefusal`
 does. Rejected because the same message renders in Delivery, Threads and
@@ -138,8 +188,12 @@ Handler: `MailboxConnections.handle` (`mailboxConnections.ts:74-125`). When
 frame: an unknown team (`unknownTeamError`), a foreign or unknown message
 ("Message does not belong to this team"), a refusal (`cancelRefusalText`,
 `retryRefusalText`, or the stale text), and a success. The store action,
-`dispatcher.notify()` and `publish` stay as they are. Without `requestId`,
-the handler behaves as at e6ee19f3.
+`dispatcher.notify()` and `publish` stay as they are, except that the result
+is sent before the handler's own `publish` (`mailboxConnections.ts:124`) on
+the same connection, which D1's mailbox retirement relies on. A snapshot
+that another path publishes earlier is harmless: it retires a pending entry
+whose row changed (C12). Without `requestId`, the handler behaves as at
+e6ee19f3.
 
 ### D3 — Hand off: request id and the sticky success
 
@@ -176,12 +230,23 @@ these messages already use `requestId` for the chat's pending request id.
     action: 'approval' | 'answer' | 'hold'; ok: false; error: string }
 ```
 
-Handler: the `chat-approval`, `chat-answer` and `chat-question-hold` cases of
-`ChatConnections` (`ChatConnections.ts:854-876`). With a non-empty
-`clientRequestId`, each sends exactly one `chat-request-result` to the
-sending connection, with `ok` and `error` taken from the manager's
-`ChatActionResult`, and no `error` frame. Without one, behaviour is
-unchanged. The frame goes to the sender only. It is never a `ChatEvent`, so
+Handler: `ChatConnections.handle`, in two places (F1).
+
+- The unknown-session guard (`ChatConnections.ts:699-703`) runs before the
+  switch. For these three types with a non-empty `clientRequestId`, it
+  answers `chat-request-result` with `ok: false` and
+  `error: "Unknown chat session <sessionId>"`, with the chat `requestId` and
+  the action, instead of the untagged `error`. This covers a session that was
+  removed after its request rendered.
+- The `chat-approval`, `chat-answer` and `chat-question-hold` cases
+  (`ChatConnections.ts:854-876`) send one `chat-request-result`, with `ok`
+  and `error` taken from the manager's `ChatActionResult`, and no `error`
+  frame.
+
+Every path from the start of `handle` to these cases is therefore covered:
+the earlier branches (`ChatConnections.ts:663-687`) never match a `chat-*`
+message carrying a `sessionId`. Each keyed command gets exactly one result.
+Without a `clientRequestId`, behaviour is unchanged at both places. The frame goes to the sender only. It is never a `ChatEvent`, so
 it is not sequenced, persisted, replayed or broadcast, matching
 `chat-send-result` (`types.ts:655-663`).
 
@@ -191,8 +256,10 @@ chat form's Allow/Deny (`ChatRequests.tsx:94-98`), Submit answers
 send one and render through D1. The form's automatic hold on the first edit
 (`ChatRequests.tsx:21-27`) sends none: it has no control to decorate, and its
 refusal stays an untagged `error` as today. Done labels: "Approved",
-"Denied", "Answer sent", and for Wait for me "Holding" (the deadline line
-leaves with the held event).
+"Denied", "Answer sent", and for Wait for me "Holding". Wait for me has its
+own `hold:` target (D1). Its done state is retired when the held event
+removes the deadline, and it never disables Submit answers. The held
+question still awaits the human's answer, as `chat-sessions` requires.
 
 ### D5 — `team-message-send` replay, and ReworkControl's Send
 
@@ -219,43 +286,67 @@ Payload fields, compared in this order: `to` (kind, id), `inReplyTo`,
 `messageConnections.ts:195-222`) runs this rule when `commandId` is a
 non-empty string:
 
-1. After the team resolves, look up (team, `commandId`). A row with an equal
-   payload answers `team-message-send-result` with the stored message
-   (`store.get(message_id)`) and `replayed: true`. It writes nothing:
-   no message, no event, no dispatch. A row with a different payload answers
-   `error: "Command <id> was already used with a different <field>"` with
-   `field`, and writes nothing.
-2. With no row, run the mailbox's existing split send:
+1. **Lookup.** After the team resolves, look up (team, `commandId`). A row
+   with an equal payload answers `team-message-send-result` with the stored
+   message (`store.get(message_id)`) and `replayed: true`, and writes
+   nothing: no message, no event, no dispatch. A row with a different
+   payload answers `error: "Command <id> was already used with a different
+   <field>"` with `field`, and writes nothing.
+2. **Checks.** With no row, run the mailbox's existing split send:
    `TeamMailbox.prepareSend` or `prepareReply` (`TeamMailbox.ts:160-197`,
-   `:225`). Its checks run first and return a synchronous `commit`, built
-   "so a caller may run it inside its own transaction". The handler then runs
-   one `immediate` transaction that inserts the ledger row and calls
-   `commit()`, and after the commit it runs `after` (the announcement). A
-   message therefore never commits without its ledger row, and the reverse is
-   equally impossible. `MailboxStore.enqueue` is unchanged.
-3. If that transaction fails on the primary key because a concurrent send
-   with the same command committed first (two handlers interleaved at their
-   awaits), it rolls back its own message row and its `after` never runs.
-   The handler then repeats step 1 and answers the winner's message as a
-   replay. The only effect the loser's checks can leave is
-   `prepareSend`'s restore of an archived recipient (`TeamMailbox.ts:182`),
-   which the winner performed too.
-4. A refusal (validation, unknown recipient, any throw) records no row, so a
-   resend after the state changes is evaluated afresh, as the plan workspace
-   ledger does (`commandLedger.ts:4-5`).
+   `:225`). These are the only awaits. A refusal here (validation, unknown
+   recipient, cooling or exhausted recipient) answers `error` and records
+   nothing. A resend after the cause changes is evaluated afresh, as the
+   plan workspace ledger does (`commandLedger.ts:4-5`).
+3. **Commit, in one synchronous block with no await.** Look up
+   (team, `commandId`) again, because another handler may have committed it
+   while this one awaited. An equal payload replays and a drift refuses, as
+   in step 1, and this handler's prepared send is dropped without being
+   committed. Otherwise run one transaction: `const message =
+   prepared.commit()`, then insert the ledger row with `message.id`.
+   `commit()` is synchronous and returns the message
+   (`TeamMailbox.ts:186-194`), and the ledger row needs that id, so the
+   message row goes first. `MailboxStore.enqueue`'s own transaction
+   (`mailboxStore.ts:155-163`) nests as a savepoint, which slice 2 asserts
+   with a test. JavaScript runs this block without interleaving, and one
+   server process owns the database, so no other handler can insert the
+   same key between the re-check and the insert. The primary key is a
+   backstop only. If the transaction throws for any reason (an I/O error, or
+   the backstop), both rows roll back and the send answers `error` with
+   nothing written.
+4. **Announce.** After the commit, run `prepared.after(message)`, the
+   announcement (`TeamMailbox.ts:195`). The message and its ledger row are
+   now durable, so a failed announcement is not a refusal. The handler
+   answers `team-message-send-result` with the message, and logs the
+   announcement's error. A resend replays that message (row S9). Before this
+   change, `send()` let an announcement failure reach `act`'s catch and
+   answer `error` for a message that had been written
+   (`messageConnections.ts:211-221`). The keyed path stops doing that, and
+   the unkeyed path keeps its behaviour (I3).
+
+Races between two keyed sends with the same `commandId`, both past step 1:
+the first to reach step 3 commits. The second's re-check finds that row. An
+equal payload answers the winner's message with `replayed: true` (S6). A
+different payload is refused, naming the field (S10). Neither writes
+anything. The loser's step 2 may already have restored an archived
+recipient (`TeamMailbox.ts:182`), which the winner did too.
 
 Rows are never pruned, as in the plan workspace ledger. The ledger is a
 replay key, so `docs/recovery-matrix.md` gains its row (AGENTS.md
 "Recovery matrix").
 
-ReworkControl (`today/ReworkControl.tsx:42-50`, button `:60`) keeps
-`{ commandId, payload, done }` in a ref. Send reuses `commandId` while the
-payload (recipient, trimmed note, task id) is unchanged and `done` is false,
-and mints a new one otherwise. Send renders through D1 with the correlation
-`requestId` it already sends ("Sending…"). On success it shows "Note sent."
-and sets `done`, so the next note is a new command. A double click sends one
-frame (D1 `begin`). A resend after a reconnect carries the same `commandId`,
-and the server replays it.
+ReworkControl (`today/ReworkControl.tsx:42-50`, button `:60`) keeps its
+command in `teamCommandStore` under `rework:<teamPath>:<taskId>` (D1),
+holding `{ requestId, commandId, payload, state }`; its own `subscribe`
+listener and `request` ref (`ReworkControl.tsx:29-36`) are removed. Send
+calls `begin`, which reuses the entry's `commandId` when the payload
+(recipient, trimmed note, task id) equals the stored one and the entry is
+not `done`, and mints a new one otherwise. Send renders through
+`PendingButton` ("Sending…"). The router settles `team-message-send-result`
+by `requestId` into the entry (D1). On success the control clears the note
+and shows "Note sent." A double click sends one frame (D1 `begin`). A
+resend after a reconnect carries the same `commandId`, and the server
+replays it.
 
 ### D6 — Armed command ids for Withdraw and reference Add
 
@@ -266,13 +357,41 @@ correlated result settles it. This is the audit dialog's rule
 - Strategy Withdraw (`ProductStrategyView.tsx:74`, `:317`;
   `StrategyRevisionHistory.tsx:59-60`). `strategyStore` gains
   `withdrawCommands: Record<target, commandId>`, keyed `revision:<n>` or
-  `draft:<id>`. The first click on a target mints the id. Every later click
-  on that target reuses it until a `strategy-result` for a request that
-  carried it arrives, which deletes the entry, whether it reports success or
-  refusal. A reconnect keeps the entry, because that is when a resend has to
-  replay. The server already replays a revision withdrawal by command id
-  (`StrategyService.withdraw`, `src/server/strategy/StrategyService.ts:184-198`)
-  and treats a draft withdrawal as idempotent, so no server change is needed.
+  `draft:<id>`. The first click on a target mints the id, and every later
+  click on that target reuses it. The entry is deleted when either happens
+  first:
+  - a `strategy-result` arrives for a request that carried it, success or
+    refusal;
+  - a `strategy-detail` shows the target settled: revision N withdrawn, or
+    the draft gone.
+
+  A reconnect keeps the entry. The server already replays a revision
+  withdrawal by command id (`StrategyService.withdraw`,
+  `src/server/strategy/StrategyService.ts:184-198`, through
+  `strategyStore.withdrawRevision`'s `decisionByCommand` lookup), and a
+  draft withdrawal is idempotent, so no server change is needed.
+
+  What the human sees after a Withdraw whose result was lost (F9):
+  - **The first attempt committed.** The reconnect's fresh `strategy-detail`
+    shows revision N withdrawn. The history hides its Withdraw button
+    (`StrategyRevisionHistory.tsx:59`: only a revision that is not
+    withdrawn shows one) and deletes the armed entry, so no repeat can
+    happen.
+  - **The first attempt never reached the server.** The fresh detail still
+    shows N in review with its Withdraw button. A click sends the armed id
+    K, and the server withdraws N once.
+  - **The detail has not arrived yet.** In the window between reconnect and
+    that detail, the view is the stale one and still shows Withdraw. A click
+    then sends K. The server finds K's recorded decision and answers success
+    (a `strategy-result` with no `error`, `strategyConnections.ts:164-175`),
+    writing no second decision, instead of answering "Revision N is already
+    withdrawn" (`strategyStore.ts:404`). This is the only window in which a same-key
+    replay is visible.
+
+  Rows W1a–W1c test the client side of these three cases. Row W8 tests the
+  replay at the real server seam (`StrategyConnections` over a fresh
+  database). The browser oracle (OW4) does not try to reproduce the stale
+  window.
 - Reference Add (`PlanWorkspaceSection.tsx:251-261`, form
   `PlanWorkspaceReader.tsx:119-166`). The Add form mints a command id when it
   opens and reuses it while the serialized payload is unchanged. An edited
@@ -285,24 +404,30 @@ correlated result settles it. This is the audit dialog's rule
   (`PlanWorkspaceConversation.tsx:128-136`) keep a fresh id per click.
   Remove of a removed ref and a Bind whose expected version moved are
   refused by state, and D1 disables both while pending, so a reused id adds
-  nothing the human can observe (excluded, see the site map).
+  nothing the human can observe (excluded, see the site map). Bind's wait is
+  team-scoped (`bind:` in D1), so it works in the Plans list's conversation
+  with no plan selected (F8).
 
 ### D7 — The six controls whose results are keyed by team
 
-Each of these sends at most one request per team per connection, because the
-control disables while its request is pending. Results go only to the
-sending connection, and every store releases the wait on reconnect, so a
-team-keyed result always answers the one request that could be in flight. A
-per-request id would add nothing observable. Decisions:
+A team-keyed result is enough when two things hold. First, the control has
+at most one request in flight per team on a connection: it is disabled
+while that request is pending, and results go only to the sending
+connection. Second, the wait is released when the connection drops, because
+a reply to the old socket can never arrive. Four controls meet both
+conditions today or after a one-line release. Messages Load more fails the
+first (F7): the server answers filter changes and pages as separate opens,
+and an older open's reply can arrive after the human has chosen new
+filters. It therefore gets a request id. Decisions:
 
-| Control | Site at e6ee19f3 | Result keyed by | Decision and reason |
+| Control | Site at e6ee19f3 | Release on reconnect | Decision and reason |
 |---|---|---|---|
-| Routing reload | `TeamRoutingSection.tsx:18-21`, `:27-28`; `mailboxConnections.ts:49-57` | `teamPath` | No id. The button disables on `reloading`; a second team view in the same tab has its own `teamPath` slot. |
-| Approval default | `TeamApprovalDefaultControl.tsx:38-42`, `:55`; `types.ts:586-587` | `teamPath` | No id. Disabled while `pending`; an absolute set, so a repeat writes the same value. |
-| Team setup | `TeamSetupControl.tsx:38-47`, `:59-60`, `:77-78`; `types.ts:595-597` | `teamPath` | No id. Preview and run share one `pending` slot that disables both. |
-| Rework threshold | `flow/ReworkThresholdControl.tsx:25-28`; `teamReworkStore.ts:34-37` | `teamPath` | No id. Its two mounts (flow strip, Agents) share the store slot, so both disable; an absolute set. |
-| Messages Load more | `TeamMessagesView.tsx:86-90`, `:196-197`; `teamMessageStore.ts:155-166` | `teamPath` (the snapshot echoes `filters`) | No id. Disabled on `loadingMore`; a filter change resets it (`teamMessageStore.ts:123`), and a stale page is replaced by the next snapshot of the current filters, a read with no effect to repeat. |
-| ToolDrill | `metrics/ToolDrill.tsx:32-35`, `:45-47`; `metricsStore.ts:141-156` | window, slice, page size and cursor | No id. `applyToolPage` already drops a page whose request fields differ from the in-flight one. |
+| Routing reload | `TeamRoutingSection.tsx:18-21`, `:27-28`; `mailboxConnections.ts:49-57` | **Missing**: `reloading` survives reopen (`teamMailboxStore.ts:53`, `:63-70`) and only a result clears it; `releaseStrandedWaits` (`connectionWaits.ts:13-18`) does not touch it | No request id. Add `useTeamMailboxStore.getState().dropPending()`, which clears every view's `reloading`, to `releaseStrandedWaits` (row K1). |
+| Approval default | `TeamApprovalDefaultControl.tsx:38-42`, `:55`; `types.ts:586-587` | Present (`connectionWaits.ts:16`) | No request id. An absolute set, so a repeat writes the same value (row K2). |
+| Team setup | `TeamSetupControl.tsx:38-47`, `:59-60`, `:77-78`; `types.ts:595-597` | Present (`connectionWaits.ts:17`) | No request id. Preview and run share one `pending` slot that disables both (row K2). |
+| Rework threshold | `flow/ReworkThresholdControl.tsx:25-28`; `teamReworkStore.ts:34-37` | Present: the reconnect's fresh workspace snapshot drops it (`protocol/teamMessages.ts:53`) | No request id. Its two mounts (flow strip, Agents) share the store slot; an absolute set (row K2). |
+| Messages Load more (and every Threads open) | `TeamMessagesView.tsx:86-90`, `:196-197`; `teamMessageStore.ts:140-143`, `:155-166` | `loadingMore` is reset only by a snapshot or a filter change | **Revised: request id.** `team-messages-open` (`types.ts:938-942`) gains `requestId?: string`; `team-messages-snapshot` echoes it when the open carried one (`messageConnections.ts:71-73`, `:173-185`). The store records the newest open's id per view and drops a snapshot whose `requestId` is set and differs. A stale page therefore neither replaces the list nor overwrites the chosen `filters`. `releaseStrandedWaits` also clears `loadingMore` (rows K3–K5). |
+| ToolDrill | `metrics/ToolDrill.tsx:32-35`, `:45-47`; `metricsStore.ts:141-156` | Present: the reconnect re-runs the Metrics open (`metrics/MetricsView.tsx:113`), and `request` resets `toolDrill` (`metricsStore.ts:125`) | No request id. `applyToolPage` already drops a page whose window, slice, page size or cursor differ from the in-flight one (row K6). |
 
 ### D8 — Controls that already track a pending request
 
@@ -327,13 +452,13 @@ Table P, the pending labels:
 | P8 | Audit Acknowledge confirm (`TeamAuditView.tsx:270-271`) | `teamAuditStore` `pending` value `acknowledge` | "Acknowledging…" |
 | P9 | Reference Add (`PlanWorkspaceReader.tsx:164`) | `teamPlanWorkspaceStore` `pending` value `ref-add` | "Adding…" |
 | P10 | Reference Remove (`PlanWorkspaceReader.tsx:115`) | `pending` value `ref-remove` for this ref id | "Removing…" |
-| P11 | Role Bind (`PlanWorkspaceConversation.tsx:231`, `:251`) | `pending` value `bind` for this role | "Binding…" |
-| P12 | Metrics Refresh (`metrics/MetricsView.tsx:155`) | the view's `loading` after a refresh | "Refreshing…" |
+| P11 | Role Bind picker (`PlanWorkspaceConversation.tsx:231`, `:251`, a `<select>` at `:361-378`) | `teamCommandStore` entry `bind:<teamPath>:<role>` pending (D1; no plan view needed) | select disabled with `aria-busy`, status line "Binding…" |
+| P12 | Metrics Refresh (`metrics/MetricsView.tsx:155`) | the view's `refresh` entry pending (D10), never the shared `loading` | "Refreshing…" |
 | P13 | Messages Load more (`TeamMessagesView.tsx:196-197`) | `loadingMore` | "Loading more…" (as today, now with `aria-busy`) |
 
 `teamPlanWorkspaceStore`'s `pending` value grows from the command kind to
-`{ command, target }` (ref id for remove, role for bind), so P10 and P11 can
-name their row. Its `error` stays the inline refusal.
+`{ command, target }` (a ref id for Remove), so that P10 can name its row.
+Its `error` stays the inline refusal. Bind no longer uses this store (D1).
 
 D1's labels for the new controls: Cancel "Cancelling…"/"Cancelled", Retry
 "Retrying…"/"Retried", Discard "Discarding…"/"Discarded", Hand off
@@ -345,11 +470,53 @@ me "Holding…"/"Holding", ReworkControl Send "Sending…"/"Note sent.".
 
 Every new field is optional, and every handler keeps its e6ee19f3 answer
 when the field is absent (spec "Senders without the new ids…"). The new
-server types `team-mailbox-result` and `chat-request-result` are added to the
-client router's accepted types, and no client message type is new
+server types `team-mailbox-result`, `chat-request-result` and
+`process-metrics-refresh-result` are added to the client router's accepted
+types, and no client message type is new
 (`src/server/chat/chatConnectionTypes.ts` lists client types; it changes
 only if a reviewer finds a list keyed by field). A stale tab sends no ids
 and keeps the old behaviour until it reloads.
+
+### D10 — Metrics Refresh answers with its own result (F6)
+
+The Metrics view's shared `loading` flag cannot tell when a refresh has
+finished. The server also pushes unsolicited snapshots for the same window
+and slice: `publish` and `publishAll` (`metricsConnections.ts:55-70`) run
+after any committed report and after a tool-status change. The store clears
+`loading` on any matching snapshot (`metricsStore.ts:158-164`). A refusal
+(unknown window, bad slice, unknown team) is an untagged `error`
+(`metricsConnections.ts:170-186`) that leaves `loading` set. And a newer
+open or refresh for the same `teamPath` supersedes an older one in flight,
+which then answers nothing (`metricsConnections.ts:182`).
+
+So `process-metrics-refresh` (`src/shared/metricsMessages.ts:98`) gains `requestId?: string`, and a new server
+message answers it:
+
+```ts
+| { type: 'process-metrics-refresh-result'; teamPath: string; requestId: string; ok: true }
+| { type: 'process-metrics-refresh-result'; teamPath: string; requestId: string; ok: false
+    error: string; superseded?: true }
+```
+
+Handler: `MetricsConnections.handle` (`metricsConnections.ts:160-193`).
+With a non-empty `requestId` on a refresh:
+- the window, slice and unknown-team refusals answer `ok: false` with their
+  text, instead of the untagged `error`;
+- a refresh that the token check drops because a newer request superseded it
+  answers `ok: false, superseded: true`;
+- a refresh that sends its snapshot answers `ok: true` right after that
+  snapshot, on the same connection;
+- a throw while computing the snapshot answers `ok: false` with its message.
+
+Each keyed refresh therefore gets exactly one result. Opens and unkeyed
+refreshes behave as at e6ee19f3.
+
+Client: `metricsStore` gains a per-view `refresh: { requestId, state,
+error }`. Refresh (`MetricsView.tsx:115-119`, button `:155`) begins it and
+sends the id. Only `process-metrics-refresh-result` with that id settles it:
+`ok: true` returns Refresh to idle, `superseded` returns it to idle with no
+alert, and any other `ok: false` shows the error inline. `releaseStrandedWaits`
+releases it. An unsolicited snapshot never settles it (rows R1–R5).
 
 ## Site map (task direction sections 2, 4 and 5)
 
@@ -357,25 +524,25 @@ and keeps the old behaviour until it reloads.
 |---|---|---|
 | 2 Mailbox Cancel/Retry/Discard | `MailboxActions.tsx:49-50` | D1, D2; spec "A Team command control shows…", "A settled success…", "Refusals come…", "Mailbox commands answer…"; tables C, M |
 | 2 Today Retry/Discard | `today/TodayInlineControls.tsx:89-90` | D1, D2; same requirements; tables C, M |
-| 2 Today Approve once/Deny | `today/TodayInlineControls.tsx:41`, `:43` | D1, D4; "Chat request commands answer…"; tables C, Q |
+| 2 Today Approve once/Deny | `today/TodayInlineControls.tsx:41`, `:43` | D1, D4; "Chat request commands answer…"; tables C, Q, QC |
 | 2 Hand off | `ParkedHandOff.tsx:34` | D1, D3; "Hand off echoes…"; table H |
-| 2 Submit answers / Wait for me | `chat/ChatRequests.tsx:75`, `:70` | D1, D4; "Chat request commands answer…"; table Q |
-| 2 ReworkControl Send | `today/ReworkControl.tsx:60` | D1, D5; "ReworkControl Send is keyed…"; tables C, S |
-| 2 Audit Acknowledge | `TeamAuditView.tsx:270` (`:250-251` opens the dialog) | D8 P8; "Plan workspace, audit and metrics controls…" |
-| 2 Reference Add/Remove | `PlanWorkspaceSection.tsx:251`, `:263` | D6, D8 P9, P10; "Withdraw and reference Add…", "Plan workspace, audit and metrics…"; table W |
-| 2 Bind | `PlanWorkspaceConversation.tsx:231`, `:251` | D8 P11; "Plan workspace, audit and metrics…" |
-| 2 Metrics Refresh | `metrics/MetricsView.tsx:155` | D8 P12; "Plan workspace, audit and metrics…" |
-| 4 Routing reload | `TeamRoutingSection.tsx:27` | Exclusion, D7 |
-| 4 Approval default | `TeamApprovalDefaultControl.tsx:55` | Exclusion, D7 |
-| 4 Team setup | `TeamSetupControl.tsx:59`, `:77` | Exclusion, D7 |
-| 4 Rework threshold | `flow/ReworkThresholdControl.tsx:27` | Exclusion, D7 |
-| 4 Messages Load more | `TeamMessagesView.tsx:196` | Exclusion, D7 (pending label kept, D8 P13) |
-| 4 ToolDrill | `metrics/ToolDrill.tsx:45` | Exclusion, D7 |
-| 5 ReworkControl double send | `today/ReworkControl.tsx:42-50` | D5; "A keyed team message send replays", "ReworkControl Send is keyed…"; table S, P2 |
+| 2 Submit answers / Wait for me | `chat/ChatRequests.tsx:75`, `:70` | D1 (`chat:` and `hold:` targets), D4; "Chat request commands answer…"; tables Q, QC |
+| 2 ReworkControl Send | `today/ReworkControl.tsx:60` | D1 (`rework:` target), D5; "ReworkControl Send is keyed…"; tables S, RW |
+| 2 Audit Acknowledge | `TeamAuditView.tsx:270` (`:250-251` opens the dialog) | D8 P8; "Plan workspace and audit controls…" |
+| 2 Reference Add/Remove | `PlanWorkspaceSection.tsx:251`, `:263` | D6, D8 P9, P10; "Withdraw and reference Add…", "Plan workspace and audit controls…"; table W |
+| 2 Bind | `PlanWorkspaceConversation.tsx:231`, `:251` | D1 (`bind:` target), D8 P11; "Plan workspace and audit controls…"; table B |
+| 2 Metrics Refresh | `metrics/MetricsView.tsx:155` | D10, D8 P12; "Metrics Refresh answers with its own result"; table R |
+| 4 Routing reload | `TeamRoutingSection.tsx:27` | D7: no request id; reconnect release added; "A lost connection releases…"; row K1 |
+| 4 Approval default | `TeamApprovalDefaultControl.tsx:55` | D7: no request id, released today; row K2 |
+| 4 Team setup | `TeamSetupControl.tsx:59`, `:77` | D7: no request id, released today; row K2 |
+| 4 Rework threshold | `flow/ReworkThresholdControl.tsx:27` | D7: no request id, released today; row K2 |
+| 4 Messages Load more | `TeamMessagesView.tsx:196` | D7: request id on `team-messages-open`; "A stale messages page is dropped"; rows K3–K5; D8 P13 |
+| 4 ToolDrill | `metrics/ToolDrill.tsx:45` | D7: no request id; row K6 |
+| 5 ReworkControl double send | `today/ReworkControl.tsx:42-50` | D5; "A keyed team message send replays", "ReworkControl Send is keyed…"; tables S, RW; property P-S |
 | 5 Hand off refusal over success | `today/TodayInlineControls.tsx:80-82`; `teamMailboxStore.ts:71` | D3; "Hand off echoes…"; table H |
-| 5 Misleading refusal on a repeat | `mailboxConnections.ts:116-121`; `ChatSessionManager.ts:2555` via `ChatConnections.ts:854-858` | D1 held success, D2, D4; "A settled success holds…"; table C rows C6, C7 |
-| 5 Withdraw fresh command id | `ProductStrategyView.tsx:74`, `:317`; `StrategyRevisionHistory.tsx:59` | D6; "Withdraw and reference Add…"; table W |
-| 5 Reference add fresh command id | `PlanWorkspaceSection.tsx:255` | D6; table W |
+| 5 Misleading refusal on a repeat | `mailboxConnections.ts:116-121`; `ChatSessionManager.ts:2555` via `ChatConnections.ts:854-858` | D1 held success and its retirement, D2, D4; "A settled success holds…"; rows C6, C7, C13, QC4 |
+| 5 Withdraw fresh command id | `ProductStrategyView.tsx:74`, `:317`; `StrategyRevisionHistory.tsx:59` | D6; "Withdraw and reference Add…"; rows W1a–W4, W8 |
+| 5 Reference add fresh command id | `PlanWorkspaceSection.tsx:255` | D6; rows W5–W7 |
 
 Explicit exclusions, beyond D7:
 
@@ -391,9 +558,11 @@ Explicit exclusions, beyond D7:
 
 ## Acceptance oracles
 
-Every row is an observable result. `*` means any value.
+Every row is an observable result. `*` means any value. The finding that
+motivated a row is named where a review found the gap (F1–F10,
+findings-ee5d7756).
 
-### C — client command state (`teamCommandStore` with `PendingButton`)
+### C — client command state for mailbox targets (`teamCommandStore` with `PendingButton`)
 
 | Id | Entry state | Event | Result |
 |---|---|---|---|
@@ -403,16 +572,51 @@ Every row is an observable result. `*` means any value.
 | C4 | `pending` (id R) | result R `ok: false`, error E | `refused`; enabled; alert reads E |
 | C5 | `pending` (id R) | result R′ ≠ R, `*` | unchanged |
 | C6 | `done` | result `*` `ok: false` for the same target | `done`; no alert |
-| C7 | `done` (version v) | target version becomes v′ ≠ v | the control reads `idle` (enabled, label) |
+| C7 | `done` | the first mailbox snapshot of the team after the result | retired; the row's current controls, enabled, no done label |
 | C8 | `pending` | untagged `error` frame | unchanged; no alert |
-| C9 | `pending` | connection epoch changes | `idle` after reconnect; no alert |
-| C10 | `done` or `refused` | connection epoch changes | unchanged |
+| C9 | `pending` | connection drops, then reconnects | `idle` after reconnect; no alert |
+| C10 | `done` or `refused` | connection drops, then reconnects | unchanged |
 | C11 | `refused` | click | alert cleared; as C1 |
-| C12 | `pending` (version v) | target version becomes v′, then result R `ok: true` | the control for v′ reads `idle`; no done label |
+| C12 | `pending` (`fromState` s) | snapshot shows the row in s′ ≠ s, then result R `ok: true` | retired at the snapshot; the result matches nothing; the s′ controls are enabled with no done label |
+| C13 (F3) | `done` after Retry on a dead row | the next snapshot shows the row dead again (queued never seen) | retired; Retry and Discard enabled |
+| C14 | `refused` (`fromState` s) | snapshot shows the row still in s / in s′ ≠ s | refusal kept / retired |
+| C15 | `pending` on Retry | render | Discard and Hand off for the message are disabled and show no pending label |
+| C16 | `pending` | the control unmounts, the result arrives, the control mounts in another area | the mounted control shows the settled state |
 
-Unreachable: a result for a target with no entry is ignored (no row needed:
-`settle` matches by id); `done` + click cannot send (button disabled, and
-`begin` refuses a `done` entry whose version is current).
+Unreachable: a result for a target with no entry matches nothing (`settle`
+matches by id); `done` + click cannot send (the button is disabled, and
+`begin` refuses a `done` entry).
+
+### QC — client command state for chat requests (F2)
+
+| Id | Sequence | Result |
+|---|---|---|
+| QC1 | Wait for me pending or done; answers filled; click Submit answers | Submit answers is enabled and sends one `chat-answer` with its own `clientRequestId` |
+| QC2 | Wait for me pending; the held event removes the deadline; then the hold result `ok: true` | the `hold:` entry is retired at the held event; the result matches nothing; Submit answers stays usable |
+| QC3 | Wait for me pending; hold result `ok: true`; then the held event | Wait for me reads "Holding" until the held event, then the deadline line is gone; Submit answers usable throughout |
+| QC4 | Approve once `done`; the request leaves the pending list | the entry is retired; a refusal for that request arriving later shows nothing |
+
+### RW — ReworkControl Send (F5)
+
+| Id | Sequence | Result |
+|---|---|---|
+| RW1 | double click Send | one `team-message-send` frame |
+| RW2 | Send pending; the item collapses (unmount); result `ok: true` through the real router; the item reopens | "Note sent." shows and Send is idle |
+| RW3 | Send pending; connection drops and reconnects; Send with the same note | the frame carries the same `commandId` |
+| RW4 | Send refused; Send with the same note / with an edited note | same `commandId` / a new one |
+| RW5 | Send `done`; the human types a new note; Send | the entry was retired on typing; the frame carries a new `commandId` |
+
+### B — Bind with no plan selected (F8)
+
+The host is the Plans list's conversation panel, with no plan selected
+(`TeamPlansView.tsx:124-145`).
+
+| Id | Sequence | Result |
+|---|---|---|
+| B1 | pick a chat in the Bind picker | one `team-plan-workspace-bind` frame; the select is disabled with `aria-busy="true"`; a status line reads "Binding…" |
+| B2 | B1, then its result `ok: true` | the select is enabled; no alert |
+| B3 | B1, then its result `ok: false` E | the select is enabled; E is shown under it |
+| B4 | B1, then the connection drops and reconnects | the select is enabled; no alert |
 
 ### M — mailbox command handler (with `requestId` R)
 
@@ -426,6 +630,7 @@ Unreachable: a result for a target with no entry is ignored (no row needed:
 | M6 | unknown | `*` | — | R `ok: false`, the `unknownTeamError` text |
 | M7 | known | own | retry and discard succeed | R `ok: true` with the matching `action` |
 | M8 | `*` | `*` | no `requestId` | as e6ee19f3: an `error` frame on refusal, nothing on success |
+| M9 (F3) | known | own | `*` | on the sending connection, the result frame precedes the snapshot the handler publishes |
 
 ### H — hand-off result and the sticky success
 
@@ -441,7 +646,7 @@ Unreachable: a result for a target with no entry is ignored (no row needed:
 
 ### Q — chat request handler (with `clientRequestId` C)
 
-| Id | Command | Manager result | Answer to sender |
+| Id | Command | Session / manager result | Answer to sender |
 |---|---|---|---|
 | Q1 | `chat-approval` | ok | `chat-request-result` C `approval` `ok: true` |
 | Q2 | `chat-approval` | refused E | C `ok: false` E; no `error` frame |
@@ -449,6 +654,8 @@ Unreachable: a result for a target with no entry is ignored (no row needed:
 | Q4 | `chat-question-hold` | ok / refused E | C `hold` `ok: true` / `ok: false` E |
 | Q5 | any of the three | `*`, no `clientRequestId` | as e6ee19f3 |
 | Q6 | any | `*` | no other connection attached to the session receives the frame |
+| Q7 (F1) | each of the three | the session is unknown (removed after its request rendered) | C `ok: false`, "Unknown chat session <id>", with the chat `requestId` and the action; no `error` frame |
+| Q8 | each of the three | the session is unknown, no `clientRequestId` | the untagged `error` as at e6ee19f3 |
 
 ### S — keyed team message send (`commandId` K, team T)
 
@@ -457,23 +664,58 @@ Unreachable: a result for a target with no entry is ignored (no row needed:
 | S1 | none | — | accepted | `message` M | one message, one ledger row, its events |
 | S2 | M, payload p | equal | — | `message` M, `replayed: true` | none |
 | S3 | M, payload p | differs first in f | — | `error` naming f, `field: f` | none |
-| S4 | none | — | refused E | `error` E | none |
+| S4 | none | — | refused E in the checks | `error` E | none |
 | S5 | none, then S4, then the cause fixed | — | accepted | `message` M | one message, one ledger row |
-| S6 | none, two concurrent | equal | — | both answer the same M; the later with `replayed: true` | one message, one ledger row |
+| S6 (F4) | none; two sends with K interleaved at their awaits, both past the lookup | equal | — | both answer M; the second with `replayed: true` | one message, one ledger row |
 | S7 | K recorded in team T′ ≠ T | — | accepted | `message` M | one message in T |
 | S8 | no `commandId` | — | accepted twice | two messages | two messages, no ledger rows |
+| S9 (F4) | none | — | committed; the announcement rejects | `message` M (no `error`); a resend answers M with `replayed: true` | one message, one ledger row |
+| S10 (F4) | none; two sends with K and payloads p, p′ interleaved as in S6 | differs in f | — | the first answers M; the second `error` naming f | one message, one ledger row |
+| S11 (F4) | none | — | the ledger insert throws inside the commit transaction (injected) | `error` | no message row, no event row, no ledger row |
 
 ### W — armed command ids
 
-| Id | Control | Sequence | Command ids sent |
+| Id | Control | Sequence | Result |
 |---|---|---|---|
-| W1 | Withdraw revision N | click, reconnect, click | K, K |
-| W2 | Withdraw revision N | click, result (ok or refused), click | K, K′ ≠ K |
+| W1a (F9) | Withdraw revision N | click (the frame never reaches the server), reconnect, fresh detail shows N in review, click | both frames carry K; one decision row |
+| W1b (F9) | Withdraw revision N | click (committed, result lost), reconnect, fresh detail shows N withdrawn | no Withdraw button for N; the armed entry is deleted |
+| W1c (F9) | Withdraw revision N | click (committed, result lost), reconnect, click before the fresh detail | the frame carries K; success with no alert; one decision row |
+| W2 | Withdraw revision N | click, result (ok or refused), click | K, then K′ ≠ K |
 | W3 | Withdraw | click on N, click on N′ | K, K′ ≠ K |
-| W4 | Withdraw draft | click, reconnect, click | K, K |
+| W4 | Withdraw draft | click (never reached), reconnect, click | K, K |
 | W5 | Add reference | open, Add, refused, Add (unchanged) | K, K |
 | W6 | Add reference | open, Add, refused, edit, Add | K, K′ ≠ K |
 | W7 | Add reference | open, close, open, Add | the id minted at the second open |
+| W8 (F9) | server seam | `strategy-withdraw` for N with K, then again with K / then with K′ | both answer success with one decision row / K′ answers "Revision N is already withdrawn" |
+
+### K — the D7 controls (F7)
+
+| Id | Control | Sequence | Result |
+|---|---|---|---|
+| K1 | Routing reload | reload pending; connection drops and reconnects | Reload is enabled and reads "Reload routing rules" |
+| K2 | Approval default, Team setup, Rework threshold | pending; connection drops and reconnects | each control is enabled (existing releases, kept as regression rows) |
+| K3 | Threads filters | open with filters A (id a), change to filters B (id b); the snapshot for a arrives | dropped: filters stay B, the list is unchanged, still loading |
+| K4 | Load more | Load more (id c) pending; filters change (id d); the snapshot for c arrives, then d's | c's is dropped; d's replaces the list with filters B |
+| K5 | Load more | pending; connection drops and reconnects | Load more is enabled |
+| K6 | ToolDrill | a page whose cursor differs from the in-flight one arrives | dropped (existing `applyToolPage` check, kept as a regression row) |
+
+### R — Metrics Refresh (F6)
+
+| Id | Sequence | Result |
+|---|---|---|
+| R1 | Refresh with id r; its snapshot, then `process-metrics-refresh-result` r `ok: true` | "Refreshing…" until the result, then idle |
+| R2 | Refresh pending; an unsolicited snapshot for the same window and slice (`publish`, `publishAll`) | still "Refreshing…" |
+| R3 | Refresh pending; result r `ok: false` E (bad window, bad slice, unknown team, compute error) | enabled; E inline |
+| R4 | Refresh pending; result r `ok: false, superseded: true` | enabled; no alert |
+| R5 | Refresh pending; connection drops and reconnects | enabled; no alert |
+| R6 | server: a keyed refresh refused for each of the three reasons / superseded by a newer open / answered | one `process-metrics-refresh-result` each, after the snapshot when answered; no untagged `error` |
+| R7 | server: an unkeyed refresh or any open | as at e6ee19f3 |
+
+### MG — migration rollback (F10)
+
+| Id | Sequence | Result |
+|---|---|---|
+| MG1 | a database migrated by this build opened with the registry minus `team-message-commands` | startup refuses before any write, naming the database version, the build version and the `pre-migration-<n>` backup |
 
 ### P — pending labels
 
@@ -483,51 +725,81 @@ plain label once it clears.
 
 ### Properties
 
-- P-C (I1): for any sequence of commands over one target (click, result
-  for its own id or another id with `ok` true or false, untagged error,
-  connection epoch change, target version change), the control is never
-  enabled while a request it sent is unsettled and connected, sends at
-  most one frame per `idle` state, and shows no refusal while a success
-  for its current version is held. Generator: seeded commands over the
-  alphabet above, sequences of length 1–30; seams: `teamCommandStore`
-  through the protocol router; seed `0x7e4d`, 500 declared cases under
-  `propertyCases`.
-- P-S (I2): for any interleaving of keyed sends over a set of command ids
-  and payload variants, including concurrent pairs and refused sends, the
-  number of messages written equals the number of distinct command ids
-  first accepted, every replay answers its first message id, and no
-  payload drift writes. Generator: seeded sends over 1–4 ids and 1–3
-  payloads, with a recipient that toggles between unknown and known; seams:
-  `MessageConnections.act` over a fresh test database; seed `0x5e4d`, 200
-  declared cases under `propertyCases`. Snapshot every `team_messages`,
-  `team_message_events` and `team_message_commands` row, not only the
-  ledger (hazard "An idempotence oracle observing only the uniquely
-  constrained row").
+- P-C (I1): for any sequence of events over one mailbox target and one
+  chat request, the control is never enabled while a request it sent is
+  unsettled and connected. It sends at most one frame per `idle` state.
+  It shows no refusal while it holds a success. A held success never
+  survives the first later snapshot of its team, or its request leaving
+  the pending list. A `hold:` entry never disables Submit answers. Events:
+  - click on each control;
+  - a result for its own id or another id, `ok` true or false;
+  - an untagged error;
+  - a disconnect and reconnect;
+  - a mailbox snapshot with the same state, a new state, or a recurrence
+    of the click-time state;
+  - the held event;
+  - the request leaving the pending list;
+  - unmount and mount.
+
+  Generator: seeded sequences of these events, length 1–40. Seams: the
+  real protocol router into `teamCommandStore`. Seed `0x7e4d`, 500 declared
+  cases under `propertyCases`.
+- P-S (I2): for any interleaving of keyed sends, the number of messages
+  written equals the number of distinct command ids first committed.
+  Every replay answers its first message id, and no payload drift writes.
+  The interleaving covers:
+  - 1–4 command ids and 1–3 payloads;
+  - a recipient that toggles between unknown and known;
+  - announcements that reject at random;
+  - two sends suspended at their awaits and resumed in either order.
+
+  Seams: `MessageConnections.act` with a real `TeamMailbox` over a fresh
+  test database, with a controllable await. Seed `0x5e4d`, 200 declared
+  cases under `propertyCases`. The property snapshots every
+  `team_messages`, `team_message_events` and `team_message_commands` row,
+  not only the ledger (hazard "An idempotence oracle observing only the
+  uniquely constrained row").
 
 ### Production wiring
 
-- OW1: through the real `MailboxConnections` and `ChatConnections` over a
-  fixture team, a cancel, a refused retry, a hand-off and an approval each
-  carrying an id answer their result frame to the sender only. Mutant: the
-  handler sends the untagged `error`.
+- OW1: through the real `MailboxConnections`, `ChatConnections` and
+  `MetricsConnections` over a fixture team, each of these carries an id
+  and answers its result frame to the sender only:
+  - a cancel;
+  - a refused retry;
+  - a hand-off;
+  - an approval;
+  - an approval to a removed session (Q7);
+  - a keyed refresh.
+
+  Mutant: a handler sends the untagged `error`.
 - OW2: a client test drives the real protocol router with server frames
-  into `teamCommandStore` and renders `MailboxActions` and
-  `ApprovalControl`, asserting C1, C3, C4 and C12 (hazard M1: not a
-  hand-built harness). Mutant: the router drops `team-mailbox-result`.
+  into `teamCommandStore`. It renders `MailboxActions`, `ApprovalControl`,
+  `ReworkControl` (mounted, unmounted and mounted again) and the no-plan
+  conversation panel's Bind picker, asserting C1, C3, C4, C12, C13, RW2
+  and B1–B3 (hazard M1: not a hand-built harness). Mutants: the router
+  drops `team-mailbox-result`; the router does not send
+  `team-message-send-result` to the store first.
 - OW3: `MessageConnections.act` with a real `TeamMailbox` and
-  `MailboxStore` asserts S2 and S6. Mutant: the ledger insert moved after
-  the commit transaction (S6 then writes two messages under a forced
-  interleaving).
-- OW4: the Playwright spec `tests/e2e/team-pending-feedback.spec.ts`
-  double-clicks Retry and ReworkControl's Send against a seeded team and
-  asserts one frame and one message, the pending label while the server
-  is held, and the inline refusal of a stale retry.
+  `MailboxStore` asserts S2, S6, S9, S10 and S11. Mutants:
+  - the re-check in step 3 is removed (S6 then writes two messages);
+  - the announcement's rejection is answered as `error` (S9).
+- OW4: the Playwright spec `tests/e2e/team-pending-feedback.spec.ts`, against
+  a seeded team:
+  - a Retry double click sends one frame, shows the pending label while the
+    server is held, and shows a stale retry's refusal inline;
+  - a ReworkControl Send double click leaves one message;
+  - Withdraw shows "Withdrawing…" and then the revision withdrawn (no
+    stale-view case; see W1c);
+  - Metrics Refresh shows "Refreshing…" until its result.
 
 ## Risks / Trade-offs
 
 - [A pending control with no result while connected stays disabled] → every
-  handler here answers each request with an id (tables M, H, Q, S), and a
-  reconnect releases it (C9). No timeout, as in the other Team stores.
+  handler here answers each request that carries an id, on every path
+  including the early guards (tables M, H, Q with Q7, S, R with R6), and a
+  reconnect releases it (C9, B4, R5). No timeout, as in the other Team
+  stores.
 - [Old tabs keep showing the misleading refusal until reloaded] → they send
   no ids, so the server answers as before (M8, H7, Q5, S8).
 - [`team_message_commands` grows without pruning] → one small row per human
@@ -537,48 +809,76 @@ plain label once it clears.
   pending behaviour there is wanted. The chat pane's untagged-error display
   is untouched for its other commands.
 - [Hiding a refusal after a success can hide a real later failure] → only
-  for the same target and only until its version changes (C6, C7). A later
-  command on the changed target shows its own refusal.
+  for the same target, and only until the first later snapshot of its team
+  or until its request leaves the pending list (C6, C7, C13, QC4). A later
+  command on the target shows its own refusal.
+- [A Rework note resent after a database restore can send twice] → the
+  restore drops the ledger rows (Migration Plan). This is accepted: a
+  restore loses everything written after the backup anyway.
 
 ## Migration Plan
 
-One additive migration (`team-message-commands`), no backfill, and nothing
-reconciled at startup: an absent row means "not seen". Rolling back the
-code leaves an unused table. A client loaded before the deploy keeps the old
-behaviour until it reloads.
+One additive migration (`team-message-commands`, the next version in
+`MIGRATIONS`), with no backfill and nothing reconciled at startup: an absent
+row means "not seen". Before it runs, the server takes the
+`pre-migration-<n>` backup (`docs/operations/database-backups.md`).
+
+Rollback is not code-only (F10). A build that predates this migration
+refuses the newer recorded schema at startup, before writing anything
+(`src/server/dbSafety/migrations.ts:312-317`; database-safety spec,
+`openspec/specs/database-safety/spec.md:38-43`). So reverting the code
+alone leaves the service unable to start. There are two ways back:
+
+1. **Roll forward** (preferred): revert the client or handler behaviour in a
+   build that still registers `team-message-commands`. The table stays, and
+   nothing is lost.
+2. **Restore**: stop the server, then restore the `pre-migration-<n>` backup
+   named in the refusal message (that page's restore section), and start the
+   older build. Everything written after the migration is lost with it:
+   messages, task and plan writes, and every `team_message_commands` row. A
+   ReworkControl resend after the restore is therefore evaluated afresh,
+   and can send a note that was already sent before the restore.
+
+Row MG1 pins the refusal: slice 2's migration test opens a database migrated
+by this build with the registry minus `team-message-commands`. It asserts
+the refusal before any write, naming the pre-migration backup. A client
+loaded before the deploy keeps the old behaviour until it reloads.
 
 ## Implementation contract
 
 ### Acceptance
 
-- A1: `team-mailbox-cancel`, `-retry` and `-discard` with a `requestId` are answered to the sender by exactly one `team-mailbox-result` (`requestId`, `messageId`, `action`, `ok`, `error` when refused) for every outcome, including unknown team and foreign message, with no `error` frame (table M rows M1–M7). Without `requestId` the answer is as at e6ee19f3 (M8).
+- A1: `team-mailbox-cancel`, `-retry` and `-discard` with a `requestId` are answered to the sender by exactly one `team-mailbox-result` (`requestId`, `messageId`, `action`, `ok`, `error` when refused) for every outcome, including unknown team and foreign message, with no `error` frame, and before the snapshot the handler publishes (table M rows M1–M7, M9). Without `requestId` the answer is as at e6ee19f3 (M8).
 - A2: `team-mailbox-hand-off` with a `requestId` echoes it on `team-mailbox-hand-off-result` for every outcome, with no `error` frame (H6, H7). The client keeps hand-off results per message and never applies `ok: false` over a stored `ok: true` for the same message (H1–H5).
-- A3: `chat-approval`, `chat-answer` and `chat-question-hold` with a `clientRequestId` are answered to the sending connection only by one `chat-request-result` (`sessionId`, `requestId`, `clientRequestId`, `action`, `ok`, `error` when refused), with no `error` frame; without it, as at e6ee19f3 (table Q rows Q1–Q6).
-- A4: `team-message-send` with a `commandId` follows D5: a ledger row in `team_message_commands` committed in the same transaction as its message, replay of an equal payload with `replayed: true` and no write, refusal naming the first differing field, no row for a refused send, and one message for concurrent duplicates (table S rows S1–S8).
-- A5: `teamCommandStore` and `PendingButton` implement table C rows C1–C12. Mailbox Cancel/Retry/Discard (Delivery, Threads, Today), Hand off, Approve once/Deny, the chat form's Allow/Deny, Submit answers and Wait for me, and ReworkControl's Send render through them with D8's labels.
-- A6: ReworkControl's Send carries a `commandId` reused while recipient, trimmed note and task are unchanged and not yet sent, and a double click sends one frame. Strategy Withdraw and reference Add follow D6 (table W rows W1–W7).
+- A3: `chat-approval`, `chat-answer` and `chat-question-hold` with a `clientRequestId` are answered to the sending connection only by one `chat-request-result` (`sessionId`, `requestId`, `clientRequestId`, `action`, `ok`, `error` when refused), with no `error` frame, including at the unknown-session guard; without it, as at e6ee19f3 (table Q rows Q1–Q8).
+- A4: `team-message-send` with a `commandId` follows D5 steps 1–4: lookup, checks, a synchronous re-check then one transaction holding `commit()` and the ledger insert, and the announcement after commit, which never turns a committed send into an error (table S rows S1–S11).
+- A5: `teamCommandStore` and `PendingButton` implement D1 and tables C (C1–C16), QC (QC1–QC4), RW (RW1–RW5) and B (B1–B4). Mailbox Cancel/Retry/Discard (Delivery, Threads, Today), Hand off, Approve once/Deny, the chat form's Allow/Deny, Submit answers and Wait for me, ReworkControl's Send and the Bind picker render through them with D8's labels.
+- A6: Strategy Withdraw and reference Add follow D6 (table W rows W1a–W8).
 - A7: Every control in table P (P1–P13) shows its label, `disabled` and `aria-busy="true"` while its store signal is set, and its plain label after.
-- A8: Every scenario of the `team-command-feedback` delta has a test annotated `// @covers: team-command-feedback › <requirement> › <scenario>`.
-- A9: `docs/architecture/mailbox.md`, `chat.md`, `team-page.md`, and where their bullets describe per-click ids `strategy.md` and `plan-workspace.md`, describe the result frames, the send replay key and the pending behaviour, and `docs/recovery-matrix.md` has a row for the send replay key citing S2, S6 and OW3.
+- A8: The D7 controls behave as table K (K1–K6): routing reload and Load more are released on reconnect, and `team-messages-open` carries an optional `requestId` echoed on its snapshot, whose stale replies are dropped.
+- A9: `process-metrics-refresh` with a `requestId` gets exactly one `process-metrics-refresh-result` (D10), and Refresh settles only on it (table R rows R1–R7).
+- A10: Every scenario of the `team-command-feedback` delta has a test annotated `// @covers: team-command-feedback › <requirement> › <scenario>`.
+- A11: `docs/architecture/mailbox.md`, `chat.md`, `team-page.md` and `metrics.md`, and where their bullets describe per-click ids `strategy.md` and `plan-workspace.md`, describe the result frames, the send replay key and the pending behaviour. `docs/recovery-matrix.md` has a row for the send replay key citing S2, S6, S9 and OW3.
 
 ### Invariants
 
-- I1: A Team command control is never enabled while a request it sent is unsettled and the connection is up, and never shows a refusal for a target whose success it holds at the current version (property P-C).
-- I2: One keyed team message send writes at most one message per (team, command id), whatever the interleaving, resend or refusal (property P-S).
-- I3: A sender that omits every new field gets exactly the frames it got at e6ee19f3 (M8, H7, Q5, S8).
-- I4: The six team-keyed controls of D7 keep their protocol unchanged.
+- I1: A Team command control is never enabled while a request it sent is unsettled and the connection is up. It never shows a refusal for a target whose success it holds. A held success never outlives the first later snapshot of its team, or its request leaving the pending list (property P-C).
+- I2: One keyed team message send writes at most one message per (team, command id), whatever the interleaving, resend, refusal or announcement failure (property P-S).
+- I3: A sender that omits every new field gets exactly the frames it got at e6ee19f3 (M8, H7, Q5, Q8, S8, R7).
+- I4: Routing reload, approval default, team setup, rework threshold and ToolDrill keep their protocol unchanged (D7).
 
 ### Scope
 
 - `src/shared/types.ts`
 - `src/shared/planWorkspaceMessages.ts`
+- `src/shared/metricsMessages.ts`
 - `src/server/team/mailboxConnections.ts`
 - `src/server/team/messageConnections.ts`
 - `src/server/team/TeamMailbox.ts`
 - `src/server/team/messageCommands.ts`
-- `src/server/team/messageSchema.ts`
 - `src/server/chat/ChatConnections.ts`
 - `src/server/chat/chatConnectionTypes.ts`
+- `src/server/metrics/metricsConnections.ts`
 - `src/server/dbSafety/migrations.ts`
 - `src/client/protocol/**`
 - `src/client/stores/**`
@@ -590,6 +890,7 @@ behaviour until it reloads.
 - `docs/architecture/mailbox.md`
 - `docs/architecture/chat.md`
 - `docs/architecture/team-page.md`
+- `docs/architecture/metrics.md`
 - `docs/architecture/strategy.md`
 - `docs/architecture/plan-workspace.md`
 - `docs/recovery-matrix.md`
@@ -597,17 +898,17 @@ behaviour until it reloads.
 
 ### Verification
 
-- V1: Tables M, H (H6, H7), Q and S are committed verbatim as table-driven server tests. Removing the `requestId` branch fails M1–M7, sending the untagged `error` alongside fails M2, and moving the ledger insert outside the send's commit transaction fails S6.
-- V2: Tables C, H (H1–H5) and W are committed verbatim as client store tests. Dropping the sticky check fails H3, dropping the `begin` refusal fails C2, letting a refusal replace `done` fails C6, ignoring the version fails C12, minting per click fails W1 and W5, and keeping the id after a result fails W2.
+- V1: Tables M, H (H6, H7), Q, S, R (R6, R7) and MG are committed verbatim as table-driven server tests. Removing the `requestId` branch fails M1–M7. Sending the untagged `error` alongside fails M2. Removing the unknown-session result fails Q7. Removing D5's re-check fails S6. Answering a rejected announcement as `error` fails S9. Dropping the superseded result fails R6.
+- V2: Tables C, QC, RW, B, H (H1–H5), W (client rows), K and R (R1–R5) are committed verbatim as client tests through the real protocol router. Dropping the sticky check fails H3, the `begin` refusal C2, `done` retirement C7 and C13, the shared `hold:` split QC1, the store-owned Rework entry RW2, the team-scoped Bind wait B1, the stale-snapshot drop K3, the reload release K1, and the refresh-only settlement R2.
 - V3: Table P is committed as a render test per row. Removing `aria-busy` or the label fails its row.
 - V4: P-C (seed `0x7e4d`, 500 declared cases) and P-S (seed `0x5e4d`, 200 declared cases) run under `propertyCases`. P-S snapshots every `team_messages`, `team_message_events` and `team_message_commands` row.
-- V5: OW1–OW3 pass through the production compositions named in design.md, each failing on its named mutant.
+- V5: OW1–OW3 pass through the production compositions named in design.md, each failing on its named mutants, and W8 runs through `StrategyConnections` over a fresh database.
 - V6: OW4 (`tests/e2e/team-pending-feedback.spec.ts`) passes in an isolated disposable checkout, after `bun run build`, with its own empty HOME and a spare `E2E_PORT`, never through `bun run test:e2e`.
 - V7: `bun run check` passes on the clean committed tree of each slice, and `openspec validate team-pending-feedback --strict` passes.
 
 ### Excluded
 
 - X1: The `.btn` disabled styling (task-5c7e3bcc-906d-4a0c-87f9-d20954229394), a spinner graphic, and a client-side timeout for a result that never arrives.
-- X2: Per-request correlation for routing reload, approval default, team setup, rework threshold, messages Load more and ToolDrill (D7).
+- X2: Per-request correlation for routing reload, approval default, team setup, rework threshold and ToolDrill (D7).
 - X3: Server deduplication of mailbox, hand-off and chat commands; a `commandId` for the message composer; a reused command id for reference Remove and Bind; correlation of the chat form's automatic hold.
-- X4: Pruning `team_message_commands`.
+- X4: Pruning `team_message_commands`, and preserving its rows across a restore of the pre-migration backup.

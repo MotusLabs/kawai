@@ -33,7 +33,10 @@ closes the gap before they do.
     existing `team-mailbox-hand-off-result`.
   - `chat-approval`, `chat-answer` and `chat-question-hold` take an optional
     `clientRequestId` and answer with a new `chat-request-result` frame on
-    success and refusal.
+    success and refusal, including when the session is gone.
+  - `process-metrics-refresh` takes an optional `requestId` and answers with
+    a new `process-metrics-refresh-result`, so Refresh settles on its own
+    answer rather than on any snapshot of the same window.
 - `team-message-send` takes an optional `commandId`. The server records it
   in a new per-team ledger in the same transaction as the message, so a
   resend replays the first message instead of sending a second.
@@ -41,9 +44,12 @@ closes the gap before they do.
   Add reuse one command id while the command stays armed, so a resend after
   a lost result replays instead of reading "already withdrawn".
 - An explicit per-control decision for the six controls whose results are
-  keyed by team only (routing reload, approval default, team setup, rework
-  threshold, messages Load more, ToolDrill): none needs a request id, for the
-  reasons design.md D7 gives.
+  keyed by team only (design.md D7):
+  - Routing reload, approval default, team setup, rework threshold and
+    ToolDrill need no request id. Routing reload gains the reconnect release
+    it lacks today.
+  - Messages Load more gets an optional `requestId` on `team-messages-open`,
+    echoed on its snapshot, so a page for abandoned filters is dropped.
 
 No change is **BREAKING**: every new field is optional and every old message
 shape keeps its old answer.
@@ -69,11 +75,14 @@ is additive and keyed by fields old senders do not send.
   (`src/client/protocol/`), and the controls named above, including the
   shared `src/client/components/chat/ChatRequests.tsx` (the chat pane gets
   the same pending state, since it renders the same form).
-- Server: `src/server/team/mailboxConnections.ts`,
+- Server: `src/server/team/mailboxConnections.ts`, `src/server/metrics/metricsConnections.ts`,
   `src/server/team/messageConnections.ts`, the mailbox's split send
   (`TeamMailbox.prepareSend`/`prepareReply`, unchanged, run inside the handler's transaction), `src/server/chat/ChatConnections.ts`,
   and one migration adding the `team_message_commands` table.
-- Shared types: `src/shared/types.ts`.
-- Docs: `docs/architecture/mailbox.md`, `chat.md`, `team-page.md`, and a
-  `docs/recovery-matrix.md` row for the send replay key.
+- Shared types: `src/shared/types.ts`, `src/shared/metricsMessages.ts`.
+- Docs: `docs/architecture/mailbox.md`, `chat.md`, `team-page.md`,
+  `metrics.md`, and a `docs/recovery-matrix.md` row for the send replay key.
+- Operations: the migration makes a code-only rollback refuse to start;
+  going back means rolling forward or restoring the pre-migration backup
+  (design.md Migration Plan).
 - Depends on task-5c7e3bcc (disabled styling for `.btn`), which lands first.

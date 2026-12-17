@@ -24,7 +24,7 @@ A Team control that sends a command SHALL, from the click until that command's c
 - **THEN** the control stays disabled and pending and shows no refusal
 
 ### Requirement: A settled success holds until its target changes
-On a successful correlated result the control SHALL stay disabled and show its done label until the target it acted on changes: the message's state changes, or the chat request is no longer pending. A refusal that arrives for the same target meanwhile SHALL NOT be shown and SHALL NOT replace the success.
+On a successful correlated result the control SHALL stay disabled and show its done label. For a message, the success SHALL hold until the first mailbox snapshot of its team that arrives after the result. For a chat request, it SHALL hold until the request leaves the pending list. A refusal for the same target meanwhile SHALL NOT be shown or replace the success.
 
 #### Scenario: Success holds the control
 - **WHEN** a pending Approve once on Today receives `chat-request-result` with `ok: true` for its own `clientRequestId`
@@ -34,9 +34,13 @@ On a successful correlated result the control SHALL stay disabled and show its d
 - **WHEN** a control holding a success for message M receives a refusal result for M from a later request
 - **THEN** the control still shows the success and no refusal
 
-#### Scenario: A changed target releases the control
-- **WHEN** a Retry success for message M is held and the next mailbox snapshot shows M in another state
-- **THEN** the controls for M are those of its new state, enabled while connected, with no done label
+#### Scenario: The next snapshot releases the control
+- **WHEN** a Retry success for message M is held and the next mailbox snapshot shows M queued
+- **THEN** M shows an enabled Cancel, with no done label
+
+#### Scenario: A message dead again shows fresh controls
+- **WHEN** a Retry success for dead message M is held and the next mailbox snapshot shows M dead again
+- **THEN** Retry and Discard for M are enabled, with no done label
 
 ### Requirement: Refusals come from the correlated result and show inline
 A refused correlated result SHALL re-enable the control and show the result's `error` text inline under it as an alert. An untagged `error` frame SHALL NOT be shown as the refusal of a control that sent a correlation id. The next click SHALL clear the shown refusal.
@@ -59,6 +63,14 @@ When the connection drops or is replaced, every pending Team control SHALL retur
 #### Scenario: Reconnect releases a pending control
 - **WHEN** Discard is pending and the connection is replaced before its result arrives
 - **THEN** after the reconnect Discard is enabled, not busy, and shows no refusal
+
+#### Scenario: Reconnect releases routing reload
+- **WHEN** Reload routing rules is pending and the connection is replaced before its result arrives
+- **THEN** after the reconnect the button is enabled and reads "Reload routing rules"
+
+#### Scenario: Reconnect releases Load more
+- **WHEN** messages Load more is pending and the connection is replaced before its page arrives
+- **THEN** after the reconnect Load more is enabled
 
 ### Requirement: Controls that already track a pending request show it
 Each control whose store already tracks its request in flight SHALL render through the shared pending behaviour with the pending label design.md table P assigns: plan commands, task actions, strategy actions, metrics commands, the message composer's Send, Let it continue, and the audit and messages Load more buttons. The control that sent the request SHALL show the pending label.
@@ -124,6 +136,18 @@ A `chat-approval`, `chat-answer` or `chat-question-hold` that carries a `clientR
 - **WHEN** the human clicks Wait for me and the result has not arrived
 - **THEN** the button is disabled, busy and reads "Holding…"
 
+#### Scenario: A hold does not block the answer
+- **WHEN** Wait for me has succeeded and the human fills the answers
+- **THEN** Submit answers is enabled and sends one `chat-answer`
+
+#### Scenario: The held event before the hold result
+- **WHEN** Wait for me is pending, the held event removes the deadline, and the hold result arrives after it
+- **THEN** no Wait for me control remains and Submit answers stays usable
+
+#### Scenario: A removed session answers with a result
+- **WHEN** Approve once with `clientRequestId` C is sent for a session that no longer exists
+- **THEN** the sender receives `chat-request-result` with `clientRequestId` C, `ok: false` and "Unknown chat session <id>", and no `error` frame
+
 ### Requirement: A keyed team message send replays
 A `team-message-send` that carries a `commandId` SHALL be recorded under (team, `commandId`) in the same transaction as its message. A resend with the same `commandId` and payload SHALL answer the recorded message with `replayed: true` and write nothing. A different payload SHALL be refused naming the first differing field. A refused send SHALL record nothing.
 
@@ -138,6 +162,14 @@ A `team-message-send` that carries a `commandId` SHALL be recorded under (team, 
 #### Scenario: Two concurrent sends write one message
 - **WHEN** two sends with `commandId` K and the same payload are handled concurrently
 - **THEN** exactly one message is written and both results carry its id
+
+#### Scenario: A failed announcement still answers the message
+- **WHEN** a send with `commandId` K commits as message M and its announcement then fails
+- **THEN** the result carries message M with no error, and a resend with K answers M with `replayed: true`
+
+#### Scenario: A drifting concurrent send is refused
+- **WHEN** two sends with `commandId` K and different bodies are handled concurrently
+- **THEN** exactly one message is written and the other send is refused naming `body`
 
 #### Scenario: A refused send records nothing
 - **WHEN** a send with `commandId` K is refused for an unknown recipient and is resent after the recipient exists
@@ -154,12 +186,28 @@ ReworkControl's Send SHALL carry a `commandId` that it reuses while the note, re
 - **WHEN** Send was pending, the connection was replaced, and the human clicks Send again with the same note
 - **THEN** the frame carries the same `commandId` and the server replays the first message
 
-### Requirement: Withdraw and reference Add reuse one armed command id
-A strategy Withdraw (revision or draft) SHALL mint one command id at its first click for its target and reuse it for every resend to that target until a correlated result settles it. The plan workspace's Add reference form SHALL mint one command id when it opens, reuse it while the payload is unchanged, and mint a new one when the payload changes or the form reopens. Both SHALL show pending and refusal states.
+#### Scenario: A send settles after the control remounts
+- **WHEN** Send is pending, the Today item is collapsed, the result arrives, and the item is opened again
+- **THEN** the control reads "Note sent." and Send is not pending
 
-#### Scenario: A Withdraw resend after reconnect replays
-- **WHEN** Withdraw on revision N was sent with command id K, the connection was replaced, and the human clicks Withdraw on N again
-- **THEN** the frame carries K and the result reports success, not "already withdrawn"
+#### Scenario: A new note after success is a new command
+- **WHEN** a note was sent and the human types and sends another note
+- **THEN** the frame carries a new `commandId`
+
+### Requirement: Withdraw and reference Add reuse one armed command id
+A strategy Withdraw (revision or draft) SHALL mint one command id at its first click for its target and reuse it for every resend to that target until a correlated result settles it or the strategy detail shows the target withdrawn or gone. The plan workspace's Add reference form SHALL mint one command id when it opens, reuse it while the payload is unchanged, and mint a new one when the payload changes or the form reopens. Both SHALL show pending and refusal states.
+
+#### Scenario: A committed Withdraw shows after reconnect
+- **WHEN** Withdraw on revision N committed, its result was lost with the connection, and the reconnect's strategy detail arrives
+- **THEN** N shows withdrawn and has no Withdraw button
+
+#### Scenario: A Withdraw that never arrived is sent again with its id
+- **WHEN** Withdraw on revision N was sent with command id K but never reached the server, and after the reconnect the human clicks Withdraw on N
+- **THEN** the frame carries K and N is withdrawn once
+
+#### Scenario: A same-key Withdraw replays at the server
+- **WHEN** the server receives `strategy-withdraw` for revision N with command id K a second time after the first committed
+- **THEN** it answers success with no error, and N has one withdrawal decision
 
 #### Scenario: A settled Withdraw mints a new id
 - **WHEN** a Withdraw on revision N was refused and the human clicks it again
@@ -169,8 +217,8 @@ A strategy Withdraw (revision or draft) SHALL mint one command id at its first c
 - **WHEN** Add was refused and the human clicks Add again without editing the form
 - **THEN** the frame carries the same command id; after an edit it carries a new one
 
-### Requirement: Plan workspace, audit and metrics controls show their pending state
-The plan workspace's reference Add and Remove and role Bind, the audit dialog's Acknowledge confirm, and Metrics Refresh SHALL be disabled and busy with their table P pending label until their result arrives. A refused Add SHALL keep the form open with the refusal inline; a successful Add SHALL close it.
+### Requirement: Plan workspace and audit controls show their pending state
+The plan workspace's reference Add and Remove and role Bind, and the audit dialog's Acknowledge confirm, SHALL be disabled and busy with their table P pending label until their result arrives. Bind SHALL do so with no plan selected. A refused Add SHALL keep the form open with the refusal inline; a successful Add SHALL close it.
 
 #### Scenario: Remove shows its pending label on its row
 - **WHEN** the human clicks Remove on reference X and the result has not arrived
@@ -184,12 +232,34 @@ The plan workspace's reference Add and Remove and role Bind, the audit dialog's 
 - **WHEN** the human confirms an audit acknowledgement and its result has not arrived
 - **THEN** the confirm button reads "Acknowledging…" and is busy
 
-#### Scenario: Metrics Refresh shows its pending label
-- **WHEN** the human clicks Refresh and the snapshot for the requested window and slice has not arrived
-- **THEN** Refresh reads "Refreshing…" and is busy
+#### Scenario: Bind shows its pending state with no plan selected
+- **WHEN** the Plans list's conversation panel is open with no plan selected and the human picks a chat to bind
+- **THEN** one bind frame is sent, the picker is disabled and busy with a "Binding…" status, and a refusal shows under the picker
+
+### Requirement: Metrics Refresh answers with its own result
+A `process-metrics-refresh` that carries a `requestId` SHALL be answered with exactly one `process-metrics-refresh-result` carrying it: `ok: true` after its snapshot, or `ok: false` with `error` when refused, failed, or superseded by a newer metrics request (`superseded: true`). Refresh SHALL read "Refreshing…" and be busy until that result. No other snapshot SHALL settle it.
+
+#### Scenario: Refresh settles on its own result
+- **WHEN** the human clicks Refresh and an unsolicited snapshot for the same window arrives before the refresh's result
+- **THEN** Refresh still reads "Refreshing…" until its `process-metrics-refresh-result` arrives
+
+#### Scenario: A refused refresh shows inline
+- **WHEN** a refresh with `requestId` R names an unknown team
+- **THEN** the sender receives `process-metrics-refresh-result` R with `ok: false`, no `error` frame, and Refresh shows the refusal
+
+#### Scenario: A superseded refresh releases quietly
+- **WHEN** a refresh is superseded by a newer metrics open before it is answered
+- **THEN** it is answered with `superseded: true`, and Refresh is enabled with no refusal
+
+### Requirement: A stale messages page is dropped
+A `team-messages-open` that carries a `requestId` SHALL be answered by a snapshot echoing it. The Threads view SHALL apply only the snapshot of the newest open it sent, so a reply to an earlier filter or page SHALL change neither the list nor the chosen filters.
+
+#### Scenario: An old page after a filter change
+- **WHEN** Load more is pending, the human changes the filters, and the Load more page arrives
+- **THEN** the list and the filters are those of the new choice and the old page is not shown
 
 ### Requirement: Senders without the new ids keep today's answers
-A mailbox, hand-off or chat request command without its correlation id, and a `team-message-send` without a `commandId`, SHALL be answered exactly as before this change.
+A mailbox, hand-off or chat request command without its correlation id, a metrics refresh or messages open without a `requestId`, and a `team-message-send` without a `commandId`, SHALL be answered exactly as before this change.
 
 #### Scenario: A legacy mailbox refusal
 - **WHEN** a `team-mailbox-retry` without `requestId` is refused
