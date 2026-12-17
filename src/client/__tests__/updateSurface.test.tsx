@@ -23,33 +23,60 @@ afterEach(() => {
 describe('header update chip', () => {
   // Created inside act(): a renderer created bare misses later act()-wrapped
   // store updates under react-test-renderer in bun.
-  const header = () => {
+  const header = (mode: 'sessions' | 'team' = 'sessions', compact = false) => {
     let renderer!: TestRenderer.ReactTestRenderer
     act(() => {
       renderer = TestRenderer.create(
-        <TopBar mode="sessions" markers={{ team: 0, sessions: 0 }} onSessions={() => {}} onTeam={() => {}} teamAvailable
-          connectionStatus="connected" onOpenSettings={() => {}} version="1.0.0-3" heading="KAWAI" />)
+        <TopBar mode={mode} markers={{ team: 0, sessions: 0 }} onSessions={() => {}} onTeam={() => {}} teamAvailable
+          connectionStatus="connected" onOpenSettings={() => {}} version="1.0.0-3" heading="KAWAI" compact={compact} />)
     })
     return renderer
   }
 
-  test('appears naming the target base while an update is reported', () => {
+  // @covers: app-updates › Update availability appears as a persistent header chip › Chip appears when an update is found
+  test('appears naming the target base while an update is reported, in Sessions and in Team mode', () => {
     act(() => { useUpdateStore.setState({ update: withTarget('1.1.0', 'v1.1.0-12') }) })
-    const renderer = header()
-    const chip = renderer.root.findByProps({ 'data-testid': 'update-chip' })
-    expect(textOf(chip)).toContain('1.1.0')
-    expect(chip.props.title).toContain('v1.1.0-12')
-    expect(chip.props.title).toContain('1.0.0-3')
-    renderer.unmount()
+    for (const mode of ['sessions', 'team'] as const) {
+      const renderer = header(mode)
+      const bar = renderer.root.findByProps({ 'data-testid': `top-bar-${mode}` })
+      const chip = bar.findByProps({ 'data-testid': 'update-chip' })
+      expect(textOf(chip)).toContain('1.1.0')
+      expect(chip.props.title).toContain('v1.1.0-12')
+      expect(chip.props.title).toContain('1.0.0-3')
+      renderer.unmount()
+    }
   })
 
-  test('is absent while the running base is current', () => {
+  // @covers: app-updates › Update availability appears as a persistent header chip › The phone chip is an icon
+  test('on a phone the chip is an icon named for the target version, in both modes', () => {
+    act(() => { useUpdateStore.setState({ update: withTarget('1.1.0', 'v1.1.0-12') }) })
+    for (const mode of ['sessions', 'team'] as const) {
+      const renderer = header(mode, true)
+      const chip = renderer.root.findByProps({ 'data-testid': 'update-chip' })
+      expect(textOf(chip)).toBe('')
+      expect(chip.findAll(node => typeof node.type !== 'string')).toHaveLength(1)
+      expect(chip.props['aria-label']).toBe('Update available: 1.1.0')
+      renderer.unmount()
+    }
+  })
+
+  // @covers: app-updates › Update availability appears as a persistent header chip › Chip clears after a successful update
+  test('is absent while the running base is current, and clears when a restarted server reports it current', () => {
     act(() => { useUpdateStore.setState({ update: current }) })
     const renderer = header()
     expect(renderer.root.findAllByProps({ 'data-testid': 'update-chip' })).toHaveLength(0)
     renderer.unmount()
+    // A shown chip clears when the restarted server's information (re-read on
+    // every reconnect) reports no newer base.
+    act(() => { useUpdateStore.setState({ update: withTarget('1.1.0') }) })
+    const updated = header()
+    expect(updated.root.findAllByProps({ 'data-testid': 'update-chip' })).toHaveLength(1)
+    act(() => { useUpdateStore.getState().setFromServerInfo(current) })
+    expect(updated.root.findAllByProps({ 'data-testid': 'update-chip' })).toHaveLength(0)
+    updated.unmount()
   })
 
+  // @covers: app-updates › Update availability appears as a persistent header chip › Chip is not a toast
   test('is persistent, not a toast: still shown long after the state lands', () => {
     jest.useFakeTimers()
     try {
