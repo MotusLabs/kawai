@@ -39,10 +39,13 @@ None.
 
 ### Modified Capabilities
 
-- `process-reports`: "Reports are listed with their freshness" changes. The
-  Metrics tab lists a report without proposals only when it is its window's
-  newest one, applies the newest-20 bound after that filter, and states how
-  many it hid. `process_reports_list` keeps its limit, fields, and reports.
+- `process-reports`: "Reports are listed with their freshness" changes only
+  its agent sentence: `process_reports_list` keeps its limit, fields, and
+  reports, including the ones the tab hides. Two scenarios are added for the
+  agent list and for compact and full detail of a hidden report. A new
+  requirement, "The Metrics tab hides older reports without proposals",
+  states the filter, the newest-20 bound after it, both older exceptions,
+  the hidden count, and freshness over every stored report.
 
 ## Impact
 

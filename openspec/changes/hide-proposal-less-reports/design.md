@@ -112,6 +112,20 @@ Unreachable: a report with 0 proposals is never actionable, and a report
 with proposals is never in `kept`. Every report matches exactly one row by
 its proposal count, its `kept` membership, and (for H1–H5) its position.
 
+Snapshot examples (exact values over a fixed clock; the delta scenarios of
+"The Metrics tab hides older reports without proposals" carry them):
+
+| id | team's reports, newest first | `reports` (ids, in order) | `hiddenWithoutProposals` | `freshness` |
+|----|------------------------------|---------------------------|--------------------------|-------------|
+| K1 | R1–R20 with rejected proposals; 7d A without proposals; 7d B without proposals; 3d C with an undecided proposal; 1d D with a rejected proposal | R1–R20, A, C | 1 (B) | not asserted (K2 is the freshness witness) |
+| K2 | R1–R20, all 1d with rejected proposals, created 1–20 hours before the read; 7d S with a rejected proposal, created 50 hours before the read; no other 7d report | R1–R20 (S absent) | 0 | 7d: `latestReportId` S, `ageHours` 50 |
+
+K1 covers H1, H5 (A), H2 (C), H6 (B) and H3 (D) in one list, and its two
+older 7d reports tell "the window's newest proposal-less report" from "any
+proposal-less report past the bound". K2 is the human freshness witness: S
+is H3, outside the returned rows, and the only 7d report, so its id and age
+can come only from freshness over every stored report (D2 step 6).
+
 Properties (seeded, no new dependency):
 
 - P1 (partition and order). Generator: 0–60 reports over random windows
@@ -122,7 +136,8 @@ Properties (seeded, no new dependency):
   newest-first subsequence of `stored`. Each listed report matches H1, H2,
   H4, or H5, and each unlisted one H3 or H6. At most one proposal-less
   report per window is listed. `hiddenWithoutProposals` equals the H6
-  count. Seed `0x5EED_4E1D`, 200 cases through `propertyCases(CASES)`.
+  count. `freshness` equals `reportFreshness(stored, now)`, listed or not.
+  Seed `0x5EED_4E1D`, 200 cases through `propertyCases(CASES)`.
 - P2 (agent read unchanged). Same generator, with a random `limit` in 1–50
   per case. Seam: the real `reportHandlers` over the same service, called
   as `process_reports_list({ limit })`. Property: the response's own keys
@@ -138,7 +153,12 @@ Agent oracles (examples; exact values over a fixed clock):
 |----|------------------------------|------|----------|
 | G1 | 12 reports: 3 with proposals, 9 proposal-less over 1d, 3d, 7d (6 of them hidden in the tab) | `process_reports_list({ limit: 20 })` | keys exactly `freshness`, `reports`; all 12 ids in stored order; no `hiddenWithoutProposals` key anywhere |
 | G2 | the same 12 | `process_reports_list({})` | the newest 10 ids in stored order (default limit) |
-| G3 | the same 12 | `process_report_get({ report_id })` of a report hidden in the tab | the report whole, as before the change |
+| G3 | the same 12, where one hidden 7d report was inserted with `ProcessReportStore.insertReport` with a snapshot whose first metric's `drill.messages` holds 60 refs | `process_report_get({ report_id })` of that hidden report | compact, as today: that list holds 50 refs, its owner carries `messagesTotal: 60`, and the snapshot has `projectionTruncated: true` |
+| G4 | the same 12 | `process_report_get({ report_id, detail: 'full' })` of the same report | whole, as today: the stored snapshot with all 60 refs and the live measurement status, and no `messagesTotal` or `projectionTruncated` |
+
+G3 and G4 use a snapshot that compaction actually shortens, so they tell the
+two modes apart; a hidden report is read exactly as a listed one. The human
+open (`process-report-open`) still returns the whole snapshot (V4).
 
 ## Risks / Trade-offs
 
@@ -159,9 +179,9 @@ data is untouched, and an older client ignores the new field.
 ## Implementation contract
 
 ### Acceptance
-- A1: `ProcessReportService.snapshotReports` returns, for every stored report, the listing and hidden count that rows H1–H6 state, newest first, with the newest-20 bound applied after the filter and freshness over every stored report (D2 steps 1–6).
+- A1: `ProcessReportService.snapshotReports` returns, for every stored report, the listing and hidden count that rows H1–H6 and examples K1 and K2 state, newest first, with the newest-20 bound applied after the filter and freshness over every stored report (D2 steps 1–6).
 - A2: `list`, its signature, and `ReportList` are unchanged. `process_reports_list` returns exactly what rows G1 and G2 and property P2 state: the keys `freshness` and `reports` only, the newest reports up to its limit (default 10, at most 50) in stored order with proposal-less ones included, the same per-report fields, and no hidden count.
-- A3: `process-metrics-snapshot` carries `hiddenWithoutProposals`, and the human's snapshot is built by `snapshotReports`. A hidden report still opens by id through `process-report-open`, and through `process_report_get` (G3), with its whole detail.
+- A3: `process-metrics-snapshot` carries `hiddenWithoutProposals`, and the human's snapshot is built by `snapshotReports`; its `freshness` names a report outside the list when that report is its window's newest (K2). A hidden report reads exactly as a listed one: `process-report-open` returns its whole snapshot, and `process_report_get` returns it compact by default (G3) and whole with detail `full` (G4).
 - A4: The Reports section shows the `reports-hidden` line, worded as D3 states, only when the count is above 0, and the section heading counts the listed reports.
 
 ### Invariants
@@ -183,10 +203,10 @@ data is untouched, and an older client ignores the new field.
 - `docs/architecture/metrics.md`
 
 ### Verification
-- V1: `src/server/__tests__/reportListFilter.test.ts` commits rows H1–H6 verbatim as a table-driven test over a real `ProcessReportService.snapshotReports`. It kills M1 (`kept` takes each window's oldest proposal-less report), M2 (the bound is applied to `stored` before the filter), and M3 (step 5 drops a `kept` report past the bound, failing H5).
+- V1: `src/server/__tests__/reportListFilter.test.ts` commits rows H1–H6 verbatim as a table-driven test over a real `ProcessReportService.snapshotReports`. It kills M1 (`kept` takes each window's oldest proposal-less report), M2 (the bound is applied to `stored` before the filter), and M3 (step 5 drops a `kept` report past the bound, failing H5). Example K1, committed as a literal test, kills M7 (step 5 appends every proposal-less report past the bound, listing B) and M8 (step 5 drops older actionable reports, omitting C).
 - V2: The same file runs P1 and P2 through `propertyCases` with the stated seeds and counts. P1 kills M4 (`hiddenWithoutProposals` also counts H3 reports). P2 kills M5 (`list` applies the filter).
-- V3: `src/server/__tests__/reportTools.test.ts` commits rows G1–G3 as literal tests through `reportHandlers`. G1 asserts the response's exact key set and the 12 ids in order, and kills M6 (`hiddenWithoutProposals` added to `ReportList`, so it reaches the agent response).
-- V4: `src/server/__tests__/reportConnections.test.ts` updates its "older reports with work left" test to the new snapshot: its newest proposal-less 1d report, then the accepted, rejected, and undecided 7d reports (all with proposals, so within the bound), asserts `hiddenWithoutProposals` is 19, and opens one hidden 1d report by id with its whole snapshot.
+- V3: `src/server/__tests__/reportTools.test.ts` commits rows G1–G4 as literal tests through `reportHandlers`. G1 asserts the response's exact key set and the 12 ids in order, and kills M6 (`hiddenWithoutProposals` added to `ReportList`, so it reaches the agent response). G3 and G4 assert 50 refs with `messagesTotal: 60` by default and 60 refs with detail `full`, and kill M9 (`process_report_get` skips compaction for a report the tab hides).
+- V4: `src/server/__tests__/reportConnections.test.ts` updates its "older reports with work left" test to the new snapshot: its newest proposal-less 1d report, then the accepted, rejected, and undecided 7d reports (all with proposals, so within the bound), asserts `hiddenWithoutProposals` is 19, and opens one hidden 1d report by id with its whole snapshot. A new test in the same file builds example K2 at a fixed clock, opens the human snapshot (`process-metrics-open`), and asserts that S is absent from `reports` while the 7d `freshness` row carries `latestReportId` S and `ageHours` 50; it kills M10 (`snapshotReports` computes freshness from the listed rows, leaving the 7d row empty).
 - V5: `src/client/__tests__/metricsReports.test.tsx` asserts the `reports-hidden` line for counts 0, 1, and 2, with D3's wording.
 - V6: Each delta scenario has a `@covers` annotation above the test that asserts its THEN, and `bun run check` passes on the committed tree.
 - V7: After `bun run build`, a Playwright capture of the Insights page, from a disposable checkout and database seeded with reports with and without proposals on a spare port (never the live server), shows the hidden line and only the kept proposal-less reports. The capture is attached to the result.
