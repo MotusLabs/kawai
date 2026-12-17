@@ -9,46 +9,62 @@ together with the correlated result frames and replay keys behind it.
 ## ADDED Requirements
 
 ### Requirement: A Team command control shows its request in flight
-A Team control that sends a command SHALL, from the click until that command's correlated result or the loss of the connection, be disabled, carry `aria-busy="true"`, and show its pending label instead of its label. While it is pending, a second activation SHALL send nothing. Other controls of the same view that the view disables today SHALL stay disabled, without the pending label.
+From the click until the command's correlated result or the loss of the connection, a Team control's command SHALL block every command on its target, and a second activation SHALL send nothing. The clicked control, while rendered, SHALL be disabled, carry `aria-busy="true"` and show its pending label. Every other control of the target that the current data still renders SHALL be disabled without that label.
 
 #### Scenario: A click marks the control pending
 - **WHEN** the human clicks Retry on a dead-lettered message in Conversations › Delivery
-- **THEN** exactly one `team-mailbox-retry` frame is sent, and the Retry button is disabled, has `aria-busy="true"` and reads "Retrying…"
+- **THEN** exactly one `team-mailbox-retry` frame is sent, the Retry button is disabled, has `aria-busy="true"` and reads "Retrying…", and Discard is disabled and not busy
 
 #### Scenario: A second activation while pending sends nothing
 - **WHEN** the Retry button is pending and its click handler runs again
 - **THEN** no second frame is sent and the button stays pending
+
+#### Scenario: A row that changes before the result keeps the guard
+- **WHEN** a Retry for dead message M is pending and Threads applies a push showing M queued before the result
+- **THEN** Threads shows M's Cancel disabled and not busy, and no Retry or Discard for M
 
 #### Scenario: A result for another request leaves the control pending
 - **WHEN** a pending control receives a result frame whose correlation id is not its own
 - **THEN** the control stays disabled and pending and shows no refusal
 
 ### Requirement: A settled success holds until its target changes
-On a successful correlated result the control SHALL stay disabled and show its done label. For a message, the success SHALL hold in each view that shows it until that view's own feed delivers its first update after the result: Delivery its mailbox snapshot, Threads its messages page, push or thread, Today its workspace snapshot. For a chat request, it SHALL hold until the request leaves the pending list. A refusal for the same target meanwhile SHALL NOT replace the success.
+On a successful result, each view SHALL release a message's controls at once if its data since the click shows the transition or no message, and otherwise hold every command on the message disabled, with the done label on the clicked action if offered, until its data for the message updates after the result. A chat request SHALL hold until it leaves the pending list. Results for a held or older id SHALL NOT be shown.
 
 #### Scenario: Success holds the control
 - **WHEN** a pending Approve once on Today receives `chat-request-result` with `ok: true` for its own `clientRequestId`
 - **THEN** both Approve once and Deny are disabled, the item reads "Approved", and no refusal is shown
 
 #### Scenario: A later refusal does not replace the success
-- **WHEN** a control holding a success for message M receives a refusal result for M from a later request
-- **THEN** the control still shows the success and no refusal
+- **WHEN** a success for message M is held and a refusal for M arrives for the held request's id or an older id
+- **THEN** the controls still show the held success and no refusal, and after the release no alert appears for it
+
+#### Scenario: A result before the data holds the old controls
+- **WHEN** a Retry on dead message M in Delivery receives its `ok: true` result before any snapshot showing M changed
+- **THEN** Retry is disabled and reads "Retried", Discard is disabled with its plain label, nothing is busy, and clicking either sends no frame and shows no alert
 
 #### Scenario: The next snapshot releases the control
-- **WHEN** a Retry success for message M is held and the next mailbox snapshot shows M queued
-- **THEN** M shows an enabled Cancel, with no done label
+- **WHEN** a Retry success for M is held in Delivery and the next applied mailbox snapshot shows M queued
+- **THEN** M shows an enabled Cancel with its plain label
+
+#### Scenario: Data before the result releases at the result
+- **WHEN** a Retry for M is pending, the view applies data showing M queued, and then the `ok: true` result arrives
+- **THEN** M's Cancel is enabled at the result with no further frame, and a Retry handler captured before the change sends nothing
 
 #### Scenario: A message dead again shows fresh controls
-- **WHEN** a Retry success for dead message M is held and the next mailbox snapshot shows M dead again
-- **THEN** Retry and Discard for M are enabled, with no done label
+- **WHEN** a Retry success for dead message M is held in Delivery with no newer data, and the first applied snapshot after the result shows M dead again
+- **THEN** Retry and Discard for M are enabled with their plain labels
 
 #### Scenario: A message dead again in Threads shows fresh controls
-- **WHEN** the human retries dead message M from Threads, stays there, and a later messages push shows M dead again
-- **THEN** Threads shows enabled Retry and Discard for M, with no done label, whether or not Delivery was ever opened
+- **WHEN** the human retries dead message M from Threads, its result arrives before any push for M, and a later applied push covering M shows M dead again
+- **THEN** Threads shows enabled Retry and Discard for M, whether or not Delivery was ever opened, while a push for another row alone leaves them held
 
 #### Scenario: A delivery item that returns to Today shows fresh controls
-- **WHEN** the human retries M from Today, M's item leaves Today, and a later workspace snapshot shows M's delivery item again
-- **THEN** that item shows enabled Retry and Discard, with no done label
+- **WHEN** the human retries uncertain M from Today, a full workspace frame drops M's item, and a later full frame shows M uncertain again
+- **THEN** that item shows enabled Retry and Discard with their plain labels, and an attention-only frame alone changes nothing
+
+#### Scenario: Another view's release does not unlock a stale view
+- **WHEN** a Retry success for M is released in Threads and still held in Delivery, and the human starts a new command on M from Threads
+- **THEN** Delivery keeps the old success held until its own data for M updates
 
 ### Requirement: Refusals come from the correlated result and show inline
 A refused correlated result SHALL re-enable the control and show the result's `error` text inline under it as an alert. A correlated result SHALL settle and show only on the control that sent its id. An untagged `error` frame SHALL NOT be shown as the refusal of a control that sent a correlation id. The next click SHALL clear the shown refusal.
@@ -70,11 +86,15 @@ A refused correlated result SHALL re-enable the control and show the result's `e
 - **THEN** the alert is gone and Retry is pending
 
 ### Requirement: A lost connection releases pending controls
-When the connection drops or is replaced, every pending Team control SHALL return to its enabled state as soon as it is connected again, showing no refusal, because the result of its request can no longer arrive. A settled success or refusal SHALL be kept.
+When the connection drops or is replaced, every pending Team control SHALL return to its normal eligibility for the current data as soon as it is connected again, showing no refusal, because the result of its request can no longer arrive. A held success SHALL stay held until its view applies data for its target, and a refusal SHALL be kept.
 
 #### Scenario: Reconnect releases a pending control
 - **WHEN** Discard is pending and the connection is replaced before its result arrives
 - **THEN** after the reconnect Discard is enabled, not busy, and shows no refusal
+
+#### Scenario: Reconnect keeps a held success until the data
+- **WHEN** a Retry success for M is held in Delivery and the connection is replaced
+- **THEN** after the reconnect M's controls stay held until the re-open's snapshot is applied, and then show M's current controls
 
 #### Scenario: Reconnect releases routing reload
 - **WHEN** Reload routing rules is pending and the connection is replaced before its result arrives
@@ -108,11 +128,11 @@ A `team-mailbox-cancel`, `team-mailbox-retry` or `team-mailbox-discard` that car
 
 #### Scenario: A cancel succeeds
 - **WHEN** the human cancels a queued message with `requestId` R
-- **THEN** the sender receives `team-mailbox-result` with `requestId` R, `action: 'cancel'` and `ok: true`, and a snapshot showing the message cancelled
+- **THEN** the sender receives `team-mailbox-result` with `requestId` R, `action: 'cancel'` and `ok: true`, and the next Delivery snapshot no longer lists the message
 
 #### Scenario: A snapshot before the result keeps the control pending
 - **WHEN** a Retry for message M is pending and a snapshot showing M queued arrives before its result
-- **THEN** M's controls stay disabled and Retry stays busy until the `ok: true` result; after the next snapshot M shows an enabled Cancel with no done label and no refusal
+- **THEN** M shows a disabled Cancel that is not busy until the `ok: true` result, and at the result Cancel is enabled with no second snapshot and no refusal
 
 #### Scenario: A retry is refused
 - **WHEN** a retry with `requestId` R names a message that is no longer dead or uncertain

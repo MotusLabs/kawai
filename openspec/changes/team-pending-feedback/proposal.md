@@ -15,9 +15,10 @@ closes the gap before they do.
 ## What Changes
 
 - A shared pending-button primitive for Team controls: disabled and marked
-  busy while its request is in flight, a pending label, a settled success
-  that later refusals for the same target never replace, and a refusal shown
-  inline. Every Team control that already tracks a pending request (plans,
+  busy while its request is in flight, a pending label, and a refusal shown
+  inline. A success holds the old action disabled with its done label, and
+  late refusals for it are never shown. Once the view's data for the message
+  is updated, the view shows that row's normal actions. Every Team control that already tracks a pending request (plans,
   tasks, strategy, metrics commands, the composer, Let it continue, audit
   Load more) renders through it.
 - Pending state and inline results for the controls that have none today:

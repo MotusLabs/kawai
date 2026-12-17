@@ -32,7 +32,8 @@ HOME and a spare `E2E_PORT`, never `bun run test:e2e`.
   - Verify: table M rows M1–M9 and H6–H7 are committed verbatim.
     - M2 kills "the untagged `error` is still sent".
     - M5 and M6 kill "early refusals skip the result".
-    - M9 kills "publish before the result".
+    - M1 asserts that the subscribed Delivery snapshot omits the cancelled M.
+    - M9 kills "the handler publishes before the result". It also allows a store-driven push to precede the result.
     - M8 and H7 kill "the legacy path changed".
 - [ ] 1.3 Implement D4 at the unknown-session guard and in the three `ChatConnections` cases.
   - Verify: table Q rows Q1–Q8 are committed verbatim.
@@ -74,26 +75,30 @@ HOME and a spare `E2E_PORT`, never `bun run test:e2e`.
 
 - [ ] 3.1 Add `PendingButton` and `teamCommandStore` (D1):
   - the five target kinds, `begin` and `settle`;
-  - the router's frame counter, each host's `lastFeedFrame` (Delivery `team-mailbox-snapshot`; Threads `team-messages-snapshot`, `team-messages`, `team-thread`; Today the workspace frames), and per-host retirement of `done` and `refused` (D1);
+  - D1's mailbox rule: the observation sequence with each rendering's `replacedAt` and `pushedAt` (Delivery, Threads list, Threads detail, Today); `clickSeq`, `resultSeq` and `fromState`; release in both orders; the send-time guard on eligibility; and `held` earlier successes;
   - retirement per target kind;
   - `dropPending` called from `releaseStrandedWaits`.
 
   Route `team-mailbox-result`, `team-mailbox-hand-off-result` and `chat-request-result` to the store through the protocol router.
   - Verify: table C rows C1–C20 and table QC rows QC1–QC4 are committed verbatim as tests through the real router.
     - C2 kills "`begin` does not refuse a pending entry".
-    - C6 kills "a refusal replaces `done`".
-    - C7 and C13 kill "`done` is kept until the state string differs".
+    - C3 kills "the result changes the row's actions".
+    - C6 kills "a refusal for a held or older id is shown".
+    - C7 and C13 kill "a held success is released without an observation of M after the result".
+    - C10 kills "a reconnect releases a held success".
     - C8 kills "untagged errors settle".
     - C9 kills "a reconnect keeps it pending".
-    - C12 kills "a feed frame retires a pending entry".
-    - C17 and C18 kill "retirement reads only `team-mailbox-snapshot`".
-    - C19 kills "retirement is global rather than per host", and C20 kills "Threads holds the success until its next frame".
+    - C12 and C20 kill "no early release at the result" and "a pre-result change that still offers the action releases".
+    - C14 kills "an untouched frame clears the alert".
+    - C17 and C18 kill "observations are per host rather than per rendering" and "an irrelevant frame releases".
+    - C19 kills "one rendering's release or new command unlocks another".
+    - C20 also kills "a captured handler sends against an ineligible action".
     - C16 kills "per-component state".
     - QC1 kills "hold shares the `chat:` target".
     - QC2 kills "the hold entry survives the held event".
 - [ ] 3.2 Render the following through the store and `PendingButton`, with D8's labels:
   - Mailbox Cancel/Retry/Discard (`MailboxActions`);
-  - Today's Retry/Discard (`DeliveryControl`);
+  - Today's Retry, Discard and Hand off (`DeliveryControl`, rendered from accepted full workspace data);
   - Hand off (`ParkedHandOff`);
   - Approve once/Deny (`ApprovalControl`);
   - the chat form's Allow/Deny, Submit answers and Wait for me (`ChatRequests`).
@@ -101,8 +106,13 @@ HOME and a spare `E2E_PORT`, never `bun run test:e2e`.
   Make hand-off results per message, with the sticky rule (D3). Remove `useCommandRefusal` once nothing uses it.
   - Verify: table H rows H1–H5 are committed verbatim. H3 kills "a refusal replaces a success", and H5 kills "results are per team". Render tests assert each control's pending and done labels, and `aria-busy`.
 - [ ] 3.3 Add property P-C (seed `0x7e4d`, 500 declared cases under `propertyCases`), and the mailbox and approval part of OW2.
-  - Verify: P-C kills dropping the `begin` refusal, letting a refusal replace `done`, and keeping `done` past a host's next feed frame. OW2 renders Delivery, the Threads row actions and Today's `DeliveryControl` from their own feed frames. It kills the router dropping `team-mailbox-result`, and retirement that reads only `team-mailbox-snapshot`.
-- [ ] 3.4 Add the Retry part of OW4: a double click sends one frame, the pending label shows while the server is held, and a stale retry's refusal shows inline. Update `docs/architecture/team-page.md`.
+  - Verify: P-C kills dropping the `begin` refusal, letting a refusal replace a held success, removing early release, letting an irrelevant frame release a hold, and letting a stale handler send. OW2 drives C7 and C12–C20 through the real row renderers (Delivery rows, the Threads list and detail, Today's `DeliveryControl`) in both orders of result and data. It kills the router dropping `team-mailbox-result` and the same three release mutants.
+- [ ] 3.4 Add the Retry part of OW4, which has three cases:
+  - a double click sends one frame, and the pending label shows while the server is held;
+  - stale first attempt: a stale retry's refusal shows inline;
+  - post-success repeat: clicking the held "Retried" sends no frame and shows no alert.
+
+  Update `docs/architecture/team-page.md`.
   - Verify: the spec passes in the disposable checkout, and the result cites the command and its output.
 
 ## 4. ReworkControl Send (client, D1 `rework:`, D5)
