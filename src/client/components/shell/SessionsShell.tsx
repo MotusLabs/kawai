@@ -118,7 +118,7 @@ export default function SessionsShell(props: SessionsShellProps) {
     })}
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Left column: the session list - always hidden on mobile (drawer handles it) */}
-      <div className="hidden h-full flex-col md:flex md:shrink-0" style={{ width: sidebarWidth }}>
+      <div data-testid="session-navigator-column" className="hidden h-full flex-col md:flex md:shrink-0" style={{ width: sidebarWidth }}>
         <SessionList
           sessions={props.sessions}
           hibernatingSessions={props.hibernatingSessions}
