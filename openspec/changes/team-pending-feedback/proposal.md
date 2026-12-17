@@ -38,8 +38,12 @@ closes the gap before they do.
     a new `process-metrics-refresh-result`, so Refresh settles on its own
     answer rather than on any snapshot of the same window.
 - `team-message-send` takes an optional `commandId`. The server records it
-  in a new per-team ledger in the same transaction as the message, so a
-  resend replays the first message instead of sending a second.
+  in a new per-team ledger in the same transaction as the message, and
+  announces the message only after that transaction commits. A resend
+  therefore writes one message in total, whether the first frame or only
+  its result was lost.
+- The Threads composer settles only its own sends and is released when the
+  connection drops.
 - Strategy Withdraw (revision and draft) and the plan workspace's reference
   Add reuse one command id while the command stays armed, so a resend after
   a lost result replays instead of reading "already withdrawn".
@@ -49,7 +53,9 @@ closes the gap before they do.
     ToolDrill need no request id. Routing reload gains the reconnect release
     it lacks today.
   - Messages Load more gets an optional `requestId` on `team-messages-open`,
-    echoed on its snapshot, so a page for abandoned filters is dropped.
+    routed by message type and echoed on its snapshot. The view holds the id
+    it expects in its store, so a page for abandoned filters is dropped even
+    before the new open is sent.
 
 No change is **BREAKING**: every new field is optional and every old message
 shape keeps its old answer.

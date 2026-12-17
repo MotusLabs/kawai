@@ -2,8 +2,10 @@
 
 Seven slices, each one worktree and one dev. Order: 1 and 2 can run in
 parallel. Both add to `src/shared/types.ts` in different unions, and the
-second to land merges master. 3 needs 1. 4 needs 2 and 3. 5, 6 and 7 need 3
-and can run in parallel with each other. Every slice:
+second to land merges master. 3 needs 1. 4 needs 2 and 3. 5 and 6 need 3
+and can run in parallel with each other and with 4. 7 needs 4, because it
+extends the messages store's `dropPending` that 4 adds and the
+`MessageConnections` routing next to 2's `act`. Every slice:
 
 - commits its oracle tables verbatim as table-driven tests, together with
   the code they cover;
@@ -51,37 +53,41 @@ HOME and a spare `E2E_PORT`, never `bun run test:e2e`.
 - [ ] 2.2 Implement D5 steps 1–4 in `MessageConnections.act`:
   - the lookup;
   - `prepareSend` or `prepareReply` as the only awaits;
-  - a synchronous re-check, then one transaction holding `commit()` and the ledger insert;
+  - a synchronous re-check, then one `mailbox.store.writeWithCommittedObservations` write holding `commit()` and the ledger insert, with the ledger written through the mailbox store's `Database`;
   - the announcement after commit, whose failure still answers the message.
 
   Add `commandId` to `team-message-send`, and `replayed`/`field` to `team-message-send-result`.
-  - Verify: table S rows S1–S11 are committed verbatim.
+  - Verify: table S rows S1–S13 are committed verbatim.
     - S2 kills "a replay writes a message", and S3 kills "a drift is accepted".
     - S4 and S5 kill "a refusal records a row".
     - S6 and S10 kill "the re-check in step 3 is removed": both sends are suspended at their awaits through a controllable seam.
     - S7 kills "the key is global", and S8 kills "keyless sends are deduplicated".
     - S9 kills "a rejected announcement answers `error`".
-    - S11 kills "the message commits outside the ledger's transaction", and proves that `enqueue`'s nested transaction rolls back with it.
-- [ ] 2.3 Add property P-S (seed `0x5e4d`, 200 declared cases under `propertyCases`). It snapshots every `team_messages`, `team_message_events` and `team_message_commands` row. Add OW3 with a real `TeamMailbox` and `MailboxStore`.
-  - Verify: P-S and OW3 kill the removed re-check and the announcement answered as `error`. P-S also kills "a replay answers a new message id".
+    - S11 kills "the message commits outside the ledger's transaction" and "step 3 uses a plain `db.transaction`": with a Threads watch and an `enqueued` listener attached, it asserts no rows, no `team-messages` push and no listener call. It also proves that `enqueue`'s nested transaction rolls back with it.
+    - S12 and S13 run over two connections. S12 kills "a resend after a lost frame is answered as a replay of nothing", and S13 kills "a resend after a lost result writes again".
+- [ ] 2.3 Add property P-S (seed `0x5e4d`, 200 declared cases under `propertyCases`). It snapshots every `team_messages`, `team_message_events` and `team_message_commands` row. Add OW3's send rows (S2, S6, S9–S13) with a real `TeamMailbox`, `MailboxStore` and `MessageFeed`.
+  - Verify: P-S and OW3 kill the removed re-check, the announcement answered as `error`, and the plain transaction in step 3. P-S also kills "a replay answers a new message id".
 - [ ] 2.4 Add the `docs/recovery-matrix.md` row for the send replay key, citing S2, S6, S9 and OW3 by exact test title. Describe the key and the Migration Plan's restore consequence in `docs/architecture/mailbox.md`.
   - Verify: `src/server/__tests__/recoveryMatrix.test.ts` passes with the new citations.
 
 ## 3. Pending primitive and the mailbox and chat request controls (client, D1, D3, D4)
 
 - [ ] 3.1 Add `PendingButton` and `teamCommandStore` (D1):
-  - the five target kinds, `begin`, `settle`, and `observeMailbox`;
+  - the five target kinds, `begin` and `settle`;
+  - the router's frame counter, each host's `lastFeedFrame` (Delivery `team-mailbox-snapshot`; Threads `team-messages-snapshot`, `team-messages`, `team-thread`; Today the workspace frames), and per-host retirement of `done` and `refused` (D1);
   - retirement per target kind;
   - `dropPending` called from `releaseStrandedWaits`.
 
   Route `team-mailbox-result`, `team-mailbox-hand-off-result` and `chat-request-result` to the store through the protocol router.
-  - Verify: table C rows C1–C16 and table QC rows QC1–QC4 are committed verbatim as tests through the real router.
+  - Verify: table C rows C1–C20 and table QC rows QC1–QC4 are committed verbatim as tests through the real router.
     - C2 kills "`begin` does not refuse a pending entry".
     - C6 kills "a refusal replaces `done`".
     - C7 and C13 kill "`done` is kept until the state string differs".
     - C8 kills "untagged errors settle".
     - C9 kills "a reconnect keeps it pending".
-    - C12 kills "a pending entry survives a state change".
+    - C12 kills "a feed frame retires a pending entry".
+    - C17 and C18 kill "retirement reads only `team-mailbox-snapshot`".
+    - C19 kills "retirement is global rather than per host", and C20 kills "Threads holds the success until its next frame".
     - C16 kills "per-component state".
     - QC1 kills "hold shares the `chat:` target".
     - QC2 kills "the hold entry survives the held event".
@@ -95,7 +101,7 @@ HOME and a spare `E2E_PORT`, never `bun run test:e2e`.
   Make hand-off results per message, with the sticky rule (D3). Remove `useCommandRefusal` once nothing uses it.
   - Verify: table H rows H1–H5 are committed verbatim. H3 kills "a refusal replaces a success", and H5 kills "results are per team". Render tests assert each control's pending and done labels, and `aria-busy`.
 - [ ] 3.3 Add property P-C (seed `0x7e4d`, 500 declared cases under `propertyCases`), and the mailbox and approval part of OW2.
-  - Verify: P-C kills dropping the `begin` refusal, letting a refusal replace `done`, and keeping `done` past the next snapshot. OW2 kills the router dropping `team-mailbox-result`.
+  - Verify: P-C kills dropping the `begin` refusal, letting a refusal replace `done`, and keeping `done` past a host's next feed frame. OW2 renders Delivery, the Threads row actions and Today's `DeliveryControl` from their own feed frames. It kills the router dropping `team-mailbox-result`, and retirement that reads only `team-mailbox-snapshot`.
 - [ ] 3.4 Add the Retry part of OW4: a double click sends one frame, the pending label shows while the server is held, and a stale retry's refusal shows inline. Update `docs/architecture/team-page.md`.
   - Verify: the spec passes in the disposable checkout, and the result cites the command and its output.
 
@@ -110,7 +116,9 @@ HOME and a spare `E2E_PORT`, never `bun run test:e2e`.
     - RW5 kills "reused after `done`".
 
     The OW2 Rework case kills "the router does not send `team-message-send-result` to the store first".
-- [ ] 4.2 Add the Send part of OW4: double-clicking Send against a seeded team leaves exactly one new team message.
+- [ ] 4.2 Make the composer settle only its own sends, and release it on reconnect (D7a). `applyResult` ignores a `requestId` not in the view's `pending`. Add `useTeamMessageStore.dropPending()`, clearing every view's `pending` and `loadingMore`, and call it from `releaseStrandedWaits`.
+  - Verify: table CM rows CM1–CM3 are committed verbatim through the real router, with the composer and ReworkControl mounted together. CM1 kills "`applyResult` without the ownership check", CM2 kills "no composer release", and CM3 stays as a regression row.
+- [ ] 4.3 Add the Send part of OW4: double-clicking Send against a seeded team leaves exactly one new team message.
   - Verify: the spec passes in the disposable checkout, and the result cites the command and its output.
 
 ## 5. Plans, tasks, strategy and plan workspace (client, D1 `bind:`, D6, D8 P1–P3, P9–P11)
@@ -149,12 +157,16 @@ HOME and a spare `E2E_PORT`, never `bun run test:e2e`.
 - [ ] 6.3 Add an OW4 case for Metrics Refresh and audit Acknowledge, asserting each pending label while the server is held.
   - Verify: the spec passes in the disposable checkout, and the result cites the command and its output.
 
-## 7. The D7 controls: routing reload and Threads paging (client and server, D7)
+## 7. The D7 controls: routing reload and Threads paging (client and server, D7, D7b)
 
-- [ ] 7.1 Add `useTeamMailboxStore.getState().dropPending()` (clearing `reloading`) and the messages store's `loadingMore` release to `releaseStrandedWaits`.
-  - Verify: rows K1, K2 and K5 are committed verbatim. K1 kills "no reload release", and K5 kills "no Load more release". K2 stays as a regression row for the existing releases.
-- [ ] 7.2 Add the optional `requestId` to `team-messages-open`, echoed on `team-messages-snapshot` (`messageConnections.ts`). The messages store records the newest open's id per view and drops a snapshot whose `requestId` differs. Render Load more with P13.
-  - Verify: rows K3, K4, K6 and P13 are committed verbatim. K3 and K4 kill "a stale snapshot overwrites the filters". K6 stays as a regression row for `applyToolPage`. A server test asserts that an open without `requestId` answers as at e6ee19f3.
+- [ ] 7.1 Add `useTeamMailboxStore.getState().dropPending()` (clearing `reloading`) to `releaseStrandedWaits`.
+  - Verify: rows K1, K2 and K5 are committed verbatim. K1 kills "no reload release", and K5 kills "no Load more release" (4.2's `dropPending`). K2 stays as a regression row for the existing releases.
+- [ ] 7.2 Server half of D7b: `MessageConnections.handle` routes by type, so only `team-message-send` reaches `act`. Add the optional `requestId` to `team-messages-open`, passed through `open` to `sendSnapshot` and echoed on `team-messages-snapshot`.
+  - Verify: row K8 is committed verbatim through the real `MessageConnections` and kills "routing by `'requestId' in message`". A server test asserts that an open without `requestId` answers as at e6ee19f3.
+- [ ] 7.3 Client half of D7b: `MessageView.openRequestId`; `setFilters`, `open` with filters and `dropPending` null it in the same update; `beginOpen` and `beginMore` mint it, and `TeamMessagesView` sends the id they return; `applySnapshot` applies only a snapshot whose `requestId` equals it. Render Load more with P13.
+  - Verify: rows K3, K4, K6, K7, K9 and P13 are committed verbatim through the real router. K3 and K4 kill "a stale snapshot overwrites the filters". K7 kills "the expected id lives in the effect", and is driven by calling `setFilters` with no effect run. K9 kills "an unkeyed snapshot is applied". K6 stays as a regression row for `applyToolPage`.
+- [ ] 7.4 Add OW5 to `tests/e2e/team-pending-feedback.spec.ts`: the Threads paging case, the reconnect case and the routing reload case, each through `page.routeWebSocket` and the production router, as design.md OW5 lists. Update `docs/architecture/team-page.md` for the keyed open.
+  - Verify: the spec passes in the disposable checkout, and the result cites the command and its output. OW5 kills `applySnapshot` without the `openRequestId` check and `releaseStrandedWaits` without the messages store's `dropPending`.
 
 ## Workflow follow-up
 

@@ -24,7 +24,7 @@ A Team control that sends a command SHALL, from the click until that command's c
 - **THEN** the control stays disabled and pending and shows no refusal
 
 ### Requirement: A settled success holds until its target changes
-On a successful correlated result the control SHALL stay disabled and show its done label. For a message, the success SHALL hold until the first mailbox snapshot of its team that arrives after the result. For a chat request, it SHALL hold until the request leaves the pending list. A refusal for the same target meanwhile SHALL NOT be shown or replace the success.
+On a successful correlated result the control SHALL stay disabled and show its done label. For a message, the success SHALL hold in each view that shows it until that view's own feed delivers its first update after the result: Delivery its mailbox snapshot, Threads its messages page, push or thread, Today its workspace snapshot. For a chat request, it SHALL hold until the request leaves the pending list. A refusal for the same target meanwhile SHALL NOT replace the success.
 
 #### Scenario: Success holds the control
 - **WHEN** a pending Approve once on Today receives `chat-request-result` with `ok: true` for its own `clientRequestId`
@@ -42,8 +42,16 @@ On a successful correlated result the control SHALL stay disabled and show its d
 - **WHEN** a Retry success for dead message M is held and the next mailbox snapshot shows M dead again
 - **THEN** Retry and Discard for M are enabled, with no done label
 
+#### Scenario: A message dead again in Threads shows fresh controls
+- **WHEN** the human retries dead message M from Threads, stays there, and a later messages push shows M dead again
+- **THEN** Threads shows enabled Retry and Discard for M, with no done label, whether or not Delivery was ever opened
+
+#### Scenario: A delivery item that returns to Today shows fresh controls
+- **WHEN** the human retries M from Today, M's item leaves Today, and a later workspace snapshot shows M's delivery item again
+- **THEN** that item shows enabled Retry and Discard, with no done label
+
 ### Requirement: Refusals come from the correlated result and show inline
-A refused correlated result SHALL re-enable the control and show the result's `error` text inline under it as an alert. An untagged `error` frame SHALL NOT be shown as the refusal of a control that sent a correlation id. The next click SHALL clear the shown refusal.
+A refused correlated result SHALL re-enable the control and show the result's `error` text inline under it as an alert. A correlated result SHALL settle and show only on the control that sent its id. An untagged `error` frame SHALL NOT be shown as the refusal of a control that sent a correlation id. The next click SHALL clear the shown refusal.
 
 #### Scenario: A refusal shows inline
 - **WHEN** a pending Cancel receives `team-mailbox-result` with `ok: false` and `error` E for its own `requestId`
@@ -52,6 +60,10 @@ A refused correlated result SHALL re-enable the control and show the result's `e
 #### Scenario: An untagged error is not a refusal
 - **WHEN** a Cancel that sent a `requestId` is pending and an untagged `error` frame arrives
 - **THEN** Cancel stays pending and no refusal is shown
+
+#### Scenario: A Rework refusal does not show on the composer
+- **WHEN** the Threads composer has a send pending and a refused `team-message-send-result` for ReworkControl's request arrives
+- **THEN** the composer stays pending and shows no error, and the refusal shows under ReworkControl's Send
 
 #### Scenario: A new click clears the refusal
 - **WHEN** a refusal is shown under Retry and the human clicks Retry again
@@ -67,6 +79,10 @@ When the connection drops or is replaced, every pending Team control SHALL retur
 #### Scenario: Reconnect releases routing reload
 - **WHEN** Reload routing rules is pending and the connection is replaced before its result arrives
 - **THEN** after the reconnect the button is enabled and reads "Reload routing rules"
+
+#### Scenario: Reconnect releases the composer
+- **WHEN** the Threads composer's send is pending and the connection is replaced before its result arrives
+- **THEN** after the reconnect the composer's fields and Send are enabled and no error is shown
 
 #### Scenario: Reconnect releases Load more
 - **WHEN** messages Load more is pending and the connection is replaced before its page arrives
@@ -94,9 +110,9 @@ A `team-mailbox-cancel`, `team-mailbox-retry` or `team-mailbox-discard` that car
 - **WHEN** the human cancels a queued message with `requestId` R
 - **THEN** the sender receives `team-mailbox-result` with `requestId` R, `action: 'cancel'` and `ok: true`, and a snapshot showing the message cancelled
 
-#### Scenario: A result after the changed snapshot leaves the new controls alone
-- **WHEN** a Retry for message M is pending, a snapshot shows M queued, and then its `ok: true` result arrives
-- **THEN** M shows an enabled Cancel with no done label and no refusal
+#### Scenario: A snapshot before the result keeps the control pending
+- **WHEN** a Retry for message M is pending and a snapshot showing M queued arrives before its result
+- **THEN** M's controls stay disabled and Retry stays busy until the `ok: true` result; after the next snapshot M shows an enabled Cancel with no done label and no refusal
 
 #### Scenario: A retry is refused
 - **WHEN** a retry with `requestId` R names a message that is no longer dead or uncertain
@@ -149,7 +165,7 @@ A `chat-approval`, `chat-answer` or `chat-question-hold` that carries a `clientR
 - **THEN** the sender receives `chat-request-result` with `clientRequestId` C, `ok: false` and "Unknown chat session <id>", and no `error` frame
 
 ### Requirement: A keyed team message send replays
-A `team-message-send` that carries a `commandId` SHALL be recorded under (team, `commandId`) in the same transaction as its message. A resend with the same `commandId` and payload SHALL answer the recorded message with `replayed: true` and write nothing. A different payload SHALL be refused naming the first differing field. A refused send SHALL record nothing.
+A `team-message-send` that carries a `commandId` SHALL be recorded under (team, `commandId`) in the same transaction as its message, and no subscriber SHALL see the message before that transaction commits. A resend with the same `commandId` and payload SHALL answer the recorded message with `replayed: true` and write nothing. A different payload SHALL be refused naming the first differing field. A refused send SHALL record nothing.
 
 #### Scenario: A resend replays
 - **WHEN** a send with `commandId` K succeeded as message M and the same send arrives again
@@ -171,6 +187,18 @@ A `team-message-send` that carries a `commandId` SHALL be recorded under (team, 
 - **WHEN** two sends with `commandId` K and different bodies are handled concurrently
 - **THEN** exactly one message is written and the other send is refused naming `body`
 
+#### Scenario: A failed ledger write leaves no trace
+- **WHEN** a send with `commandId` K fails while writing its ledger row
+- **THEN** no message, event or ledger row exists, no open Threads view or dispatcher saw the message, and the sender receives an error
+
+#### Scenario: A resend after a lost frame sends once
+- **WHEN** a send with `commandId` K never reached the server and the same send arrives on a new connection
+- **THEN** it is written as one message and answered without `replayed`
+
+#### Scenario: A resend after a lost result replays
+- **WHEN** a send with `commandId` K committed as message M, its result was lost with the connection, and the same send arrives on a new connection
+- **THEN** it answers M with `replayed: true` and nothing is written
+
 #### Scenario: A refused send records nothing
 - **WHEN** a send with `commandId` K is refused for an unknown recipient and is resent after the recipient exists
 - **THEN** the resend is evaluated afresh and sends one message
@@ -184,7 +212,7 @@ ReworkControl's Send SHALL carry a `commandId` that it reuses while the note, re
 
 #### Scenario: A resend after reconnect reuses the command id
 - **WHEN** Send was pending, the connection was replaced, and the human clicks Send again with the same note
-- **THEN** the frame carries the same `commandId` and the server replays the first message
+- **THEN** the frame carries the same `commandId`, and the team has exactly one message with that note whether or not the first frame was committed
 
 #### Scenario: A send settles after the control remounts
 - **WHEN** Send is pending, the Today item is collapsed, the result arrives, and the item is opened again
@@ -252,11 +280,19 @@ A `process-metrics-refresh` that carries a `requestId` SHALL be answered with ex
 - **THEN** it is answered with `superseded: true`, and Refresh is enabled with no refusal
 
 ### Requirement: A stale messages page is dropped
-A `team-messages-open` that carries a `requestId` SHALL be answered by a snapshot echoing it. The Threads view SHALL apply only the snapshot of the newest open it sent, so a reply to an earlier filter or page SHALL change neither the list nor the chosen filters.
+A `team-messages-open` that carries a `requestId` SHALL be answered by a `team-messages-snapshot` echoing it and never by a send result. The Threads view SHALL apply only the snapshot of the newest open it sent, so a reply to an earlier filter or page SHALL change neither the list nor the chosen filters, including one that arrives after a filter change and before the new open is sent.
 
 #### Scenario: An old page after a filter change
 - **WHEN** Load more is pending, the human changes the filters, and the Load more page arrives
 - **THEN** the list and the filters are those of the new choice and the old page is not shown
+
+#### Scenario: An old page before the new open is sent
+- **WHEN** the human changes the filters and the reply to the previous open arrives before the view has sent its new open
+- **THEN** the reply is dropped: the filters stay the new choice and no old row is shown
+
+#### Scenario: A keyed open is answered by a snapshot
+- **WHEN** the server receives `team-messages-open` with `requestId` R
+- **THEN** it answers `team-messages-snapshot` with `requestId` R and sends no `team-message-send-result`
 
 ### Requirement: Senders without the new ids keep today's answers
 A mailbox, hand-off or chat request command without its correlation id, a metrics refresh or messages open without a `requestId`, and a `team-message-send` without a `commandId`, SHALL be answered exactly as before this change.
