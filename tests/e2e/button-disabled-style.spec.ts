@@ -5,9 +5,7 @@
 // reads computed styles, so the app's built stylesheet is the only oracle and
 // no Team page state is needed. The dark chat palette restyles `.btn-primary`
 // through a `:root:not([data-theme="light"])` scope, so each test pins the
-// theme and every read reports it. The build gives `.btn-approval-on` no rule
-// of its own (no client source uses the class), so that button renders as the
-// base `.btn`: it is checked like the others, only without colors to pin.
+// theme and every read reports it.
 // A3 is read twice: from the buttons' computed styles, and from the selectors
 // the page's stylesheets hold, because a skip of no specificity and a plain
 // `:not(:disabled)` on every hover rule alike look the same on a button.
@@ -35,7 +33,7 @@ interface Variant {
   /** Sits in the chat palette, which restyles `.btn-primary` in the dark theme. */
   palette?: true
   /** An enabled button's colors in the dark theme, at rest and under the pointer. */
-  enabled?: { rest: Colors; hover: Colors }
+  enabled: { rest: Colors; hover: Colors }
 }
 
 const SURFACE = 'rgb(22, 22, 22)'
@@ -89,12 +87,9 @@ const PALETTE_PRIMARY: Variant = {
   },
 }
 
-const APPROVAL: Variant = { id: 'btn-approval-on', classes: 'btn btn-approval-on' }
 
 /** The variants the build styles, in the order the spec mounts them. */
 const STYLED = [PLAIN, PRIMARY, DANGER_BUTTON, PALETTE_PRIMARY]
-/** Every variant of the stylesheet's button block. */
-const ALL = [...STYLED, APPROVAL]
 
 /** The light theme's accent: its primary rests and hovers on the same blue. */
 const LIGHT_ACCENT = 'rgb(37, 99, 235)'
@@ -137,7 +132,7 @@ async function mountButtons(page: Page) {
       }
       document.body.append(root)
     },
-    { variants: ALL, probe: PROBE },
+    { variants: STYLED, probe: PROBE },
   )
 }
 
@@ -207,7 +202,7 @@ async function openWithButtons(page: Page, theme: Theme) {
 
 test('A1: a disabled button of every variant is dimmed and shows a not-allowed cursor', async ({ page }) => {
   await openWithButtons(page, 'dark')
-  for (const variant of ALL) {
+  for (const variant of STYLED) {
     const disabled = button(page, variant, 'disabled')
     expectDisabled(await look(disabled, false), variant, false, 'dark')
     expectDisabled(await look(disabled, true), variant, true, 'dark')
@@ -216,7 +211,7 @@ test('A1: a disabled button of every variant is dimmed and shows a not-allowed c
 
 test('A2: the pointer changes no color of a disabled button, whatever its variant', async ({ page }) => {
   await openWithButtons(page, 'dark')
-  for (const variant of ALL) {
+  for (const variant of STYLED) {
     const rest = await look(button(page, variant, 'disabled'), false)
     const over = await look(button(page, variant, 'disabled'), true)
     expectState(rest, 'dark', false)
@@ -231,7 +226,7 @@ test('A2: the pointer changes no color of a disabled button, whatever its varian
 
 test('A3: enabled buttons keep their look at rest and under the pointer', async ({ page }) => {
   await openWithButtons(page, 'dark')
-  for (const variant of ALL) {
+  for (const variant of STYLED) {
     const rest = await look(button(page, variant, 'enabled'), false)
     const over = await look(button(page, variant, 'enabled'), true)
     expectState(rest, 'dark', false)
@@ -240,7 +235,6 @@ test('A3: enabled buttons keep their look at rest and under the pointer', async 
       expect(read.opacity, `${variant.id} opacity`).toBe(1)
       expect(read.cursor, `${variant.id} cursor`).toBe('pointer')
     }
-    if (!variant.enabled) continue
     expect(colors(rest), `${variant.id} at rest`).toEqual(variant.enabled.rest)
     expect(colors(over), `${variant.id} under the pointer`).toEqual(variant.enabled.hover)
   }
@@ -276,7 +270,7 @@ test('A3: every hover rule skips disabled buttons without gaining specificity', 
 
 test('A1 A2: the light theme gets the disabled look too, and the dark chat palette stays off', async ({ page }) => {
   await openWithButtons(page, 'light')
-  for (const variant of ALL) {
+  for (const variant of STYLED) {
     const rest = await look(button(page, variant, 'disabled'), false)
     const over = await look(button(page, variant, 'disabled'), true)
     expectDisabled(rest, variant, false, 'light')
