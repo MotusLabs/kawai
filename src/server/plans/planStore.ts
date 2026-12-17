@@ -22,6 +22,7 @@ import type {
   PlanSummary,
 } from '../../shared/plans'
 import { planDisplayState, planProgress } from '../../shared/plans'
+import { noDelivery, type PlanDeliveryReading } from '../../shared/planDelivery'
 import { fixesReferenceWarnings } from '../../shared/planDecisions'
 import { mapPlan, mapPlanDraft, mapPlanEvent, mapPlanRevision } from './planSchema'
 
@@ -68,8 +69,20 @@ const isUnique = (error: unknown) => String(error).includes('UNIQUE constraint f
 
 export class PlanStore {
   private readonly listeners = new Set<(plan: Plan) => void>()
+  /** plan-completes-on-promotion D1: set once by `composePlanServices`; unset reads `none`, today's states. */
+  private deliveryReader: ((planId: string) => PlanDeliveryReading) | null = null
 
   constructor(private readonly db: Database) {}
+
+  /** D1: late-bind the one delivery derivation (`planDeliveryOf`); the store keeps no import of the execution or integration stores. */
+  setDeliveryReader(reader: (planId: string) => PlanDeliveryReading): void {
+    this.deliveryReader = reader
+  }
+
+  /** D1, I4: the plan's delivery reading through the bound reader; a throw propagates, never read as `none`. */
+  delivery(planId: string): PlanDeliveryReading {
+    return this.deliveryReader === null ? noDelivery() : this.deliveryReader(planId)
+  }
 
   /** Every committed change, with the plan as it is now. */
   subscribe(listener: (plan: Plan) => void): () => void {
@@ -128,7 +141,8 @@ export class PlanStore {
   summary(plan: Plan): PlanSummary {
     const linkedTaskCount = (this.db.prepare('SELECT COUNT(*) AS n FROM team_tasks WHERE plan_id = ?').get(plan.id) as { n: number }).n
     const approved = plan.currentApprovedRevision === null ? null : this.revision(plan.id, plan.currentApprovedRevision)
-    return { ...plan, state: planDisplayState(plan, linkedTaskCount), pin: approved?.pin ?? null, linkedTaskCount }
+    const state = planDisplayState(plan, linkedTaskCount, this.delivery(plan.id).delivery)
+    return { ...plan, state, pin: approved?.pin ?? null, linkedTaskCount }
   }
 
   detail(id: string): PlanDetail | null {

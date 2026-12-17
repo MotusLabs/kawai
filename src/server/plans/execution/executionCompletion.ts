@@ -5,7 +5,9 @@
 // not counted; a change of the content that is cancelled (or has no row)
 // keeps the execution running. Then the plan completes as the system when
 // that revision is still the plan's current approved one (`completeBySystem`
-// refuses otherwise and the plan stays open). Called after every landing
+// refuses otherwise and the plan stays open), unless the plan's delivery
+// reads `awaiting-promotion` (plan-completes-on-promotion D2): then a merged
+// promotion completes it (`promotionFinish.ts`). Called after every landing
 // fact and after an Apply commits — an Apply that removes the last unlanded
 // change completes the run without any landing.
 import { logger } from '../../logger'
@@ -29,12 +31,18 @@ export function currentRevisionLanded(deps: Pick<CompletionDeps, 'executions' | 
   return content.changes.every(entry => rows.get(entry.change)?.state === 'landed')
 }
 
-/** Completes a running execution whose current revision has fully landed, then the plan as the system. */
+/** Completes a running execution whose current revision has fully landed, then the plan as the system unless it awaits promotion. */
 export function completeIfLanded(deps: CompletionDeps, executionId: string): boolean {
   const execution = deps.executions.execution(executionId)
   if (execution === null || execution.state !== 'running') return false
   if (!currentRevisionLanded(deps, executionId)) return false
   if (!deps.executions.finishExecution(executionId, 'completed')) return false
+  // plan-completes-on-promotion D2: an integration plan whose landed work is unpromoted waits for its merged promotion.
+  const reading = deps.plans.delivery(execution.planId)
+  if (reading.delivery === 'awaiting-promotion') {
+    logger.info('plan_execution_plan_left_open', { executionId, reason: 'awaiting-promotion', unpromoted: reading.unpromoted })
+    return true
+  }
   const completed = deps.plansService.completeBySystem(execution.planId, executionId)
   if (!completed.ok) logger.info('plan_execution_plan_left_open', { executionId, reason: completed.reason, message: completed.message })
   return true

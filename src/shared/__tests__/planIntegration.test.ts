@@ -1,6 +1,6 @@
 // integration-candidates task 1.3: the pure chain, reference, and promotion functions (D4, D11).
 import { describe, expect, test } from 'bun:test'
-import { candidateChain, candidatePromoted, promotedThrough, referenceCommit, type IntegrationCandidate } from '../planIntegration'
+import { candidateChain, candidatePromoted, promotedThrough, referenceCommit, somethingToPromote, unpromoted, type IntegrationCandidate, type PlanIntegrationView, type PromotionView } from '../planIntegration'
 
 function candidate(seq: number, state: IntegrationCandidate['state'], extra: Partial<IntegrationCandidate> = {}): IntegrationCandidate {
   return {
@@ -65,5 +65,33 @@ describe('promotedThrough', () => {
     expect([1, 2, 3].map(seq => candidatePromoted(candidate(seq, 'landed'), through))).toEqual([true, true, false])
     expect(candidatePromoted(candidate(1, 'failed'), through)).toBe(false)
     expect(candidatePromoted(candidate(1, 'landed', { branch: 'other' }), through)).toBe(false)
+  })
+})
+
+describe('unpromoted (plan-completes-on-promotion 1.1, D1, D6)', () => {
+  const view = (name: string, candidates: IntegrationCandidate[], promotedThroughSeq: number, running = false): PlanIntegrationView => ({
+    branch: name, targetBranch: 'master', head: null, createdSha: 'created', candidates, promotedThroughSeq,
+    promotions: running ? [{ state: 'running' } as PromotionView] : [],
+  })
+
+  test('a running promotion does not hide the landed work it has not delivered yet', () => {
+    const running = view('wave/int', [candidate(1, 'landed'), candidate(2, 'landed')], 0, true)
+    expect(somethingToPromote(running)).toBe(false)
+    expect(unpromoted([running])).toBe(true)
+  })
+
+  test('a merged promotion through the last landed seq leaves nothing unpromoted; a later landing is unpromoted again', () => {
+    expect(unpromoted([view('wave/int', [candidate(1, 'landed'), candidate(2, 'landed')], 2)])).toBe(false)
+    expect(unpromoted([view('wave/int', [candidate(1, 'landed'), candidate(2, 'landed'), candidate(3, 'landed')], 2)])).toBe(true)
+  })
+
+  test('any of two branches with landed work above its promoted seq counts; failed, superseded and promotion candidates never do', () => {
+    const done = view('wave/a', [candidate(1, 'landed')], 1)
+    const owed = view('wave/b', [candidate(1, 'landed', { branch: 'wave/b' })], 0)
+    expect(unpromoted([done, owed])).toBe(true)
+    expect(unpromoted([done])).toBe(false)
+    const noise = view('wave/c', [candidate(2, 'failed'), candidate(3, 'superseded'), candidate(4, 'landed', { kind: 'promotion' })], 1)
+    expect(unpromoted([done, noise])).toBe(false)
+    expect(unpromoted([])).toBe(false)
   })
 })

@@ -63,6 +63,7 @@ describe('withdraw and discard', () => {
 })
 
 describe('complete, cancel, reopen', () => {
+  // @covers: plans › The human closes and reopens plans › Cancel without a reason refused
   test('cancel without a reason is refused and the plan stays open', async () => {
     const { planId } = await bench.draftInReview()
     const outcome = await close(planId, 'cancelled', '  ')
@@ -71,6 +72,7 @@ describe('complete, cancel, reopen', () => {
     expect(bench.plans.get(planId)!.lifecycle).toBe('open')
   })
 
+  // @covers: plans › The human closes and reopens plans › Completing with unfinished changes needs a reason
   test('complete needs an approved revision, plus a reason while a change is not done', async () => {
     const { planId, revision } = await bench.draftInReview()
     expect(await close(planId, 'completed', null, 'c0')).toMatchObject({ ok: false, reason: 'state' })
@@ -92,6 +94,7 @@ describe('complete, cancel, reopen', () => {
     expect(await close(planId, 'completed', null)).toMatchObject({ ok: true, event: { reason: null } })
   })
 
+  // @covers: plans › The human closes and reopens plans › Reopen
   test('reopen a cancelled plan: it accepts submissions and approvals, and its history shows both events', async () => {
     const { planId, revision } = await bench.draftInReview()
     await close(planId, 'cancelled', 'Paused')
@@ -103,6 +106,7 @@ describe('complete, cancel, reopen', () => {
     expect(await bench.service.reopen(bench.human, { planId, commandId: 'r2' })).toMatchObject({ ok: false, reason: 'state' })
   })
 
+  // @covers: plans › The human closes and reopens plans › Close is idempotent by command id
   test('a close resend replays — also when its reason differs only in whitespace — and another outcome is refused naming outcome', async () => {
     const { planId } = await bench.draftInReview()
     const first = await close(planId, 'cancelled', 'Dropped')

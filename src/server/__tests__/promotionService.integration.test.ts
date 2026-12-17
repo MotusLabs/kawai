@@ -39,9 +39,14 @@ describe('PromotionService (5.1, D9)', () => {
     expect(preview.preview.outside).toEqual(outside)
   })
 
+  // @covers: integration-promotion › Promotion works whatever the plan's state › Promoting a completed plan
   test('a completed plan is promoted, its lifecycle unchanged, with promotion-started recorded once', async () => {
     const branch = `wave/svc-${n}`
     const planId = await twoLandings(h, i, p, branch, String(n))
+    // plan-completes-on-promotion: the last landing leaves the plan open, awaiting promotion; the owner completes it by hand with a reason.
+    expect(h.bench.plans.summary(h.bench.plans.get(planId)!).state).toBe('awaiting-promotion')
+    const completed = await h.plansService.close(h.bench.human, { planId, outcome: 'completed', reason: 'Shipping it as is', commandId: `done-${n}` })
+    expect(completed).toMatchObject({ ok: true, event: { kind: 'completed', reason: 'Shipping it as is' } })
     expect(h.bench.plans.get(planId)!.lifecycle).toBe('completed')
     const fromSha = originHead(matrix, branch)!
     const outcome = await p.service.promote(p.human, { planId, branch, fromSha, commandId: `go-${n}` })
@@ -51,6 +56,7 @@ describe('PromotionService (5.1, D9)', () => {
     expect(promotionEvents(planId).map(event => [event.kind, event.commandId])).toEqual([['promotion-started', `go-${n}`]])
   })
 
+  // @covers: integration-promotion › Promotion works whatever the plan's state › Promoting part of a cancelled plan
   test('a cancelled plan is promoted carrying its two landed changes, and stays cancelled', async () => {
     const branch = `wave/svc-${n}`
     const planId = await twoLandings(h, i, p, branch, String(n))

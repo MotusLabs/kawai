@@ -5,8 +5,14 @@
 // or may have been opened and the promotion did not merge, and records `promotion-finished`
 // through `PlanService.recordPromotionEvent` under `promo:<id>:finish`, so
 // the event is written exactly once whoever finishes it — the runner, a
-// Cancel, or a restart repeating the step.
+// Cancel, or a restart repeating the step. A merged finish then completes the
+// plan it delivers in the same transaction (plan-completes-on-promotion D3):
+// a reading that is not delivered, landed work still unpromoted, or a replay
+// or refusal from `completeBySystemWithin` writes nothing and the finish
+// commits alone; any thrown error rolls the whole finish back, so the runner
+// repeats it and a promotion never finishes merged without its completion.
 import type { PromotionOutcome } from '../../../../shared/planIntegration'
+import { logger } from '../../../logger'
 import type { ExecutionStore } from '../../execution/executionStore'
 import { PlanRefusal } from '../../planCommands'
 import type { PlanService } from '../../PlanService'
@@ -54,6 +60,22 @@ export function finishPromotion(core: PromotionCore, promotion: PromotionRow, ou
       })
     }
     return true
-  })
+  }, outcome === 'merged' ? () => completeDelivered(core, promotion) : undefined)
   return recorded.ok && !recorded.replayed
+}
+
+/**
+ * D3's merged-finish callback, after `promotion-finished` and inside its
+ * transaction. No try/catch: a thrown error must roll the finish back (I1).
+ */
+function completeDelivered(core: PromotionCore, promotion: PromotionRow): void {
+  const reading = core.plans.delivery(promotion.planId)
+  const left = { planId: promotion.planId, promotionId: promotion.id, delivery: reading.delivery, unpromoted: reading.unpromoted }
+  if (reading.delivery !== 'delivered' || reading.unpromoted.length > 0 || reading.executionId === null) {
+    logger.info('plan_promotion_plan_left_open', left)
+    return
+  }
+  const completion = core.plans.completeBySystemWithin(promotion.planId, reading.executionId)
+  if (!completion.ok) logger.info('plan_promotion_plan_left_open', { ...left, executionId: reading.executionId, reason: completion.reason, message: completion.message })
+  else if (completion.replayed) logger.info('plan_promotion_plan_left_open', { ...left, executionId: reading.executionId, reason: 'replayed' })
 }
