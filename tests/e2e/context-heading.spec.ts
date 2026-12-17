@@ -87,8 +87,6 @@ async function createTerminal(page: Page, root: string) {
 }
 
 // @covers: workspace-navigation › The page heading shows the context name › A long name truncates in the page header
-// Until one-page-header archives, the main spec still holds the scenario it replaces:
-// @covers: workspace-navigation › The navigator heading shows the context name › A long name keeps the navigator width
 test('a long repository name truncates the page heading on one line; the navigator keeps its width and the header its controls', async ({ page }, info) => {
   test.setTimeout(150_000)
   const { state, root } = repositoryRoot()

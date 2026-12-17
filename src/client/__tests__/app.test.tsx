@@ -2871,13 +2871,9 @@ describe('App context labels (table L)', () => {
     // @covers: instance-identity › Title follows the current context › A filter that moves the selection retitles
     // @covers: instance-identity › Workspace fallback follows server information › Reconnect refreshes instance information
     // @covers: workspace-navigation › The page heading shows the context name › The heading follows the selected chat
-    // @covers: workspace-navigation › The navigator heading shows the context name › The heading follows the selected chat
     // @covers: workspace-navigation › The page heading shows the context name › The heading falls back to the server workspace
-    // @covers: workspace-navigation › The navigator heading shows the context name › The heading falls back to the server workspace
     // @covers: workspace-navigation › The page heading shows the context name › The heading has a last-resort fallback
-    // @covers: workspace-navigation › The navigator heading shows the context name › The heading has a last-resort fallback
     // @covers: workspace-navigation › The page heading shows the context name › Leaving a Team page shows the chat's heading
-    // @covers: workspace-navigation › The navigator heading shows the context name › Leaving a Team page shows the chat's heading
     // @covers: workspace-navigation › The current context names its repository › Archived chats name their repository too
     // @covers: workspace-navigation › The current context names its repository › Terminals and hibernating sessions name their repository
     // @covers: workspace-navigation › The current context names its repository › The repository name replaces the directory name once discovered
