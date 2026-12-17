@@ -512,9 +512,28 @@ Two defects make an old page land on new filters, and D7 fixes both:
   handler now routes by type: only `team-message-send` goes to `act`, and
   every open and close keeps the subscription path. `open` passes the
   open's `requestId` to `sendSnapshot` (`:86-100`, `:173-185`), which echoes
-  it. The open's superseding token (`:57-60`) is unchanged. The unknown-team
-  refusal stays an untagged `error`; it leaves `loading` set as today, and
-  the reconnect or the next filter change re-opens.
+  it. The open's superseding token (`:57-60`) is unchanged.
+
+  Two outcomes of a keyed open get no snapshot (F13); each states how the
+  client's wait ends:
+  - **Superseded.** A later open or close of the same view on the same
+    connection replaces the token while the team resolves, and the older
+    open is dropped with no answer (`:57-63`). The client minted the newer
+    id before sending the newer frame (`beginOpen`, `beginMore`), so it no
+    longer waits for the older one. The newer open's snapshot or refusal
+    ends the wait, and a close removes the view (rows K10, K12).
+  - **Refused.** The unknown-team branch (`:65-70`) keeps the `error`
+    frame and adds the open's `requestId` to it. That field already exists
+    on `error` (`types.ts:654`) and is how a send's refusal is correlated
+    today (`pendingSendRecovery.ts:40`), so this adds no new frame. The
+    router's `handleError` (`serverMessages.ts:51-59`) also passes a keyed
+    `error` to `teamMessageStore.applyOpenRefusal(requestId, message)`. When
+    the id equals a view's `openRequestId`, that view gets `loading: false`,
+    `loadingMore: false`, `openRequestId: null` and `error` set to the
+    message; any other id changes nothing. The transient banner shows the
+    error as today (rows K11, K13).
+
+  Without a `requestId`, the unknown-team answer is unchanged.
 - **The gap before the new open.** `setFilters` changes the view's filters
   at once (`teamMessageStore.ts:140-142`), but the open for them is sent
   later by an effect (`TeamMessagesView.tsx:69-74`). A reply to the
@@ -523,7 +542,9 @@ Two defects make an old page land on new filters, and D7 fixes both:
   gains `openRequestId: string | null`. `setFilters`, `open` with filters,
   and `dropPending` set it to null in the same update that changes the
   view. `beginOpen(teamKey)` and `beginMore(teamKey)` mint it, and the view
-  sends the frame with the id they return. `applySnapshot` applies a
+  sends the frame with the id they return. `beginOpen` changes only
+  `openRequestId` and `loading`, never `loadingMore` or `pending`, so only
+  a snapshot, a filter change or `dropPending` ends those waits (F12). `applySnapshot` applies a
   snapshot only when its `requestId` equals `openRequestId`. Every other
   snapshot is dropped: an older id, one that arrives while the id is null,
   and one with no `requestId`. That is safe because this client sends an id
@@ -809,14 +830,18 @@ The host is the Plans list's conversation panel, with no plan selected
 | K7 (F7) | Threads filters, before the effect | open for A (id a) sent; `setFilters(B)` with no effect run yet (no open for B sent); the snapshot for a arrives | dropped: filters are B, no A row is shown, `openRequestId` is null |
 | K8 (F7) | server round trip | `team-messages-open` with `requestId` R through the real `MessageConnections.handle` | one `team-messages-snapshot` with `requestId` R and the open's filters; no `team-message-send-result`; a later push for the team still arrives |
 | K9 (F7) | Threads, unkeyed snapshot | a `team-messages-snapshot` without `requestId` arrives for an open view | dropped |
+| K10 (F13) | server, superseded | two `team-messages-open` frames for one view on one connection, R1 then R2, with team resolution held so that R2 replaces R1's token | exactly one `team-messages-snapshot`, carrying R2; nothing for R1; no `error` |
+| K11 (F13) | server, refused | `team-messages-open` with `requestId` R for an unknown team / the same without `requestId` | one `error` with the unknown-team text and `requestId` R, and no snapshot / the `error` without `requestId`, as at e6ee19f3 |
+| K12 (F13) | client, superseded | Load more (id c) pending, then a filter change and the open for B (id d); no answer to c ever arrives; d's snapshot arrives | the view applies d's snapshot; `loading` and `loadingMore` are false; Load more is enabled |
+| K13 (F13) | client, refused | Load more (id c) pending; `error` with `requestId` c arrives through the real router / `error` with another id | `loadingMore` false, Load more enabled, the error shown in the view, `openRequestId` null / nothing in the view changes |
 
 ### CM — the composer (F11)
 
 | Id | Sequence | Result |
 |---|---|---|
 | CM1 | composer send pending (id x); Rework Send pending (id y); result y `ok: false` E through the real router | the composer stays pending and its `error` stays null; ReworkControl shows E |
-| CM2 | composer send pending (id x); connection drops and reconnects | the composer's fields and Send are enabled; `pending` is empty; no error |
-| CM3 | composer send pending (id x); result x `ok: false` E | the composer is enabled and shows E (regression row) |
+| CM2 (F11) | a real composer send pending (id x; the composer cleared its body, `TeamMessageComposer.tsx:73`); connection drops and reconnects | `pending` is empty; the textarea and recipient fields are enabled; Send is disabled while the body is empty (`:60`); after a new body is typed, Send is enabled; no error |
+| CM3 (F11) | a real composer send pending (id x); result x `ok: false` E | E is shown; the fields are enabled; the body stays empty (no draft is restored, as at e6ee19f3), so Send is disabled until a new body is typed, then enabled |
 
 ### R — Metrics Refresh (F6)
 
@@ -905,7 +930,7 @@ plain label once it clears.
   retirement reads only `team-mailbox-snapshot` (C17 and C18 then fail);
   `applyResult` without the ownership check (CM1).
 - OW3: `MessageConnections` with a real `TeamMailbox`, `MailboxStore` and
-  `MessageFeed` asserts S2, S6, S9–S13 and K8. Mutants:
+  `MessageFeed` asserts S2, S6, S9–S13, K8, K10 and K11. Mutants:
   - the re-check in step 3 is removed (S6 then writes two messages);
   - the announcement's rejection is answered as `error` (S9);
   - `handle` routes by `'requestId' in message` (K8 then gets a send
@@ -931,8 +956,14 @@ plain label once it clears.
     `aria-busy="true"`. Change a filter, release the held reply, and assert
     that no row of the old page shows and the filter control keeps the new
     choice (K4, K7);
-  - with the reply to a filter change held, close the socket. After the
-    reconnect Load more and the composer are enabled (K5, CM2);
+  - stranded waits (F12): click Load more and hold its reply; type a body
+    and click the composer's Send, and hold its `team-message-send-result`.
+    Close the socket. After the reconnect, hold the re-open's
+    `team-messages-snapshot` as well. While it is held, assert that Load
+    more is enabled and not busy, and that the composer's fields are
+    enabled with Send enabled after a new body is typed (K5, CM2). Nothing
+    in this sequence changes the filters or applies a snapshot, so only
+    `dropPending` can release these waits;
   - with Reload routing rules' result held, close the socket. After the
     reconnect Reload is enabled and reads "Reload routing rules" (K1).
 
@@ -1008,7 +1039,7 @@ loaded before the deploy keeps the old behaviour until it reloads.
 - A5: `teamCommandStore` and `PendingButton` implement D1, including per-host retirement, and tables C (C1–C20), QC (QC1–QC4), RW (RW1–RW5), B (B1–B4) and CM (CM1–CM3, D7a). Mailbox Cancel/Retry/Discard (Delivery, Threads, Today), Hand off, Approve once/Deny, the chat form's Allow/Deny, Submit answers and Wait for me, ReworkControl's Send and the Bind picker render through them with D8's labels.
 - A6: Strategy Withdraw and reference Add follow D6 (table W rows W1a–W8).
 - A7: Every control in table P (P1–P13) shows its label, `disabled` and `aria-busy="true"` while its store signal is set, and its plain label after.
-- A8: The D7 controls behave as table K (K1–K9): routing reload and Load more are released on reconnect; `team-messages-open` carries an optional `requestId`, is routed by type and answered by a snapshot echoing it (D7b); and the store applies only the snapshot of its current `openRequestId`.
+- A8: The D7 controls behave as table K (K1–K13): routing reload and Load more are released on reconnect; `team-messages-open` carries an optional `requestId`, is routed by type and answered by a snapshot echoing it (D7b); and the store applies only the snapshot of its current `openRequestId`.
 - A9: `process-metrics-refresh` with a `requestId` gets exactly one `process-metrics-refresh-result` (D10), and Refresh settles only on it (table R rows R1–R7).
 - A10: Every scenario of the `team-command-feedback` delta has a test annotated `// @covers: team-command-feedback › <requirement> › <scenario>`.
 - A11: `docs/architecture/mailbox.md`, `chat.md`, `team-page.md` and `metrics.md`, and where their bullets describe per-click ids `strategy.md` and `plan-workspace.md`, describe the result frames, the send replay key and the pending behaviour. `docs/recovery-matrix.md` has a row for the send replay key citing S2, S6, S9 and OW3.
@@ -1051,8 +1082,8 @@ loaded before the deploy keeps the old behaviour until it reloads.
 
 ### Verification
 
-- V1: Tables M, H (H6, H7), Q, S, R (R6, R7), MG and row K8 are committed verbatim as table-driven server tests. Removing the `requestId` branch fails M1–M7. Sending the untagged `error` alongside fails M2. Removing the unknown-session result fails Q7. Removing D5's re-check fails S6. Answering a rejected announcement as `error` fails S9. A plain transaction in step 3 fails S11. Routing by `requestId` presence fails K8. Dropping the superseded result fails R6.
-- V2: Tables C, QC, RW, B, CM, H (H1–H5), W (client rows), K (all but K8) and R (R1–R5) are committed verbatim as client tests through the real protocol router. Dropping the sticky check fails H3, the `begin` refusal C2, `done` retirement C7 and C13, Threads or Today retirement C17 or C18, the shared `hold:` split QC1, the store-owned Rework entry RW2, the team-scoped Bind wait B1, composer ownership CM1, the composer release CM2, the stale-snapshot drop K3, the store-owned open id K7, the reload release K1, and the refresh-only settlement R2.
+- V1: Tables M, H (H6, H7), Q, S, R (R6, R7), MG and rows K8, K10 and K11 are committed verbatim as table-driven server tests. Removing the `requestId` branch fails M1–M7. Sending the untagged `error` alongside fails M2. Removing the unknown-session result fails Q7. Removing D5's re-check fails S6. Answering a rejected announcement as `error` fails S9. A plain transaction in step 3 fails S11. Routing by `requestId` presence fails K8. Dropping `requestId` from the unknown-team `error` fails K11. Dropping the superseded result fails R6.
+- V2: Tables C, QC, RW, B, CM, H (H1–H5), W (client rows), K (all but K8, K10 and K11) and R (R1–R5) are committed verbatim as client tests through the real protocol router. Dropping the sticky check fails H3, the `begin` refusal C2, `done` retirement C7 and C13, Threads or Today retirement C17 or C18, the shared `hold:` split QC1, the store-owned Rework entry RW2, the team-scoped Bind wait B1, composer ownership CM1, the composer release CM2, the stale-snapshot drop K3, the store-owned open id K7, the keyed open refusal K13, the reload release K1, and the refresh-only settlement R2.
 - V3: Table P is committed as a render test per row. Removing `aria-busy` or the label fails its row.
 - V4: P-C (seed `0x7e4d`, 500 declared cases) and P-S (seed `0x5e4d`, 200 declared cases) run under `propertyCases`. P-S snapshots every `team_messages`, `team_message_events` and `team_message_commands` row.
 - V5: OW1–OW3 pass through the production compositions named in design.md, each failing on its named mutants, and W8 runs through `StrategyConnections` over a fresh database.

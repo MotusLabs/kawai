@@ -82,7 +82,7 @@ When the connection drops or is replaced, every pending Team control SHALL retur
 
 #### Scenario: Reconnect releases the composer
 - **WHEN** the Threads composer's send is pending and the connection is replaced before its result arrives
-- **THEN** after the reconnect the composer's fields and Send are enabled and no error is shown
+- **THEN** after the reconnect the composer's fields are enabled and no error is shown, and Send is enabled once a new body is typed
 
 #### Scenario: Reconnect releases Load more
 - **WHEN** messages Load more is pending and the connection is replaced before its page arrives
@@ -280,7 +280,7 @@ A `process-metrics-refresh` that carries a `requestId` SHALL be answered with ex
 - **THEN** it is answered with `superseded: true`, and Refresh is enabled with no refusal
 
 ### Requirement: A stale messages page is dropped
-A `team-messages-open` that carries a `requestId` SHALL be answered by a `team-messages-snapshot` echoing it and never by a send result. The Threads view SHALL apply only the snapshot of the newest open it sent, so a reply to an earlier filter or page SHALL change neither the list nor the chosen filters, including one that arrives after a filter change and before the new open is sent.
+A `team-messages-open` that carries a `requestId` SHALL be answered by a `team-messages-snapshot` echoing it, or by an `error` echoing it when refused, and never by a send result; a later open of the same view MAY replace it unanswered. The Threads view SHALL apply only the snapshot of the newest open it sent, so a reply to an earlier filter or page SHALL change neither the list nor the chosen filters, including one that arrives after a filter change and before the new open is sent.
 
 #### Scenario: An old page after a filter change
 - **WHEN** Load more is pending, the human changes the filters, and the Load more page arrives
@@ -291,8 +291,16 @@ A `team-messages-open` that carries a `requestId` SHALL be answered by a `team-m
 - **THEN** the reply is dropped: the filters stay the new choice and no old row is shown
 
 #### Scenario: A keyed open is answered by a snapshot
-- **WHEN** the server receives `team-messages-open` with `requestId` R
+- **WHEN** the server receives `team-messages-open` with `requestId` R for a known team and no later open or close of the same view replaces it
 - **THEN** it answers `team-messages-snapshot` with `requestId` R and sends no `team-message-send-result`
+
+#### Scenario: A superseded open ends its wait with the newer answer
+- **WHEN** Load more is pending, the human changes the filters, and the server drops the Load more open because the newer open replaced it
+- **THEN** the newer open's snapshot is applied, and Load more is enabled with no stale row
+
+#### Scenario: A refused keyed open ends its wait
+- **WHEN** a keyed open with `requestId` R names a team the server cannot resolve
+- **THEN** the server answers an `error` carrying `requestId` R and no snapshot, and the view stops loading, enables Load more and shows the error
 
 ### Requirement: Senders without the new ids keep today's answers
 A mailbox, hand-off or chat request command without its correlation id, a metrics refresh or messages open without a `requestId`, and a `team-message-send` without a `commandId`, SHALL be answered exactly as before this change.
