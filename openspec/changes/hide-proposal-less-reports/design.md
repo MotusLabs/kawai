@@ -1,0 +1,172 @@
+# Design
+
+## Context
+
+See proposal.md, "Why", for the motivation. The current path:
+
+- `ProcessReportStore.reports(teamId)` returns every stored report ordered
+  `created_at DESC, rowid DESC`, each with its stored proposals.
+- `ProcessReportService.list(teamId, limit?, { keepActionable? })` reads the
+  first `limit` reports. With `keepActionable`, it then appends every older
+  report holding an actionable proposal (undecided, or accepted without a
+  current link), so the result stays newest first. Freshness comes from
+  `reportFreshness` over all stored reports.
+- Two callers use it. `MetricsConnections.send` builds the human's
+  `process-metrics-snapshot` with `REPORTS_IN_SNAPSHOT` (20) and
+  `keepActionable: true`. The agent tool `process_reports_list` passes its
+  `limit` (default 10, max 50) and nothing else.
+- A report outside the snapshot opens by id through `process-report-open`,
+  which reads `ProcessReportService.report` and never consults the list.
+- The client keeps `message.reports` in `metricsStore` and renders
+  `ReportList`, whose section heading counts `view.reports.length`.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Filter only the human's snapshot, on the server, so the payload shrinks
+  as well as the list.
+- Keep each window's newest proposal-less report listed, whatever its age
+  relative to the bound.
+- Tell the human how many reports were hidden.
+
+**Non-Goals:**
+- No deletion, retention, or migration. Stored reports are unchanged.
+- No change to `process_reports_list`, `process_report_get`, report
+  references, freshness, the Needs a link and Unproposed changes sections,
+  or opening a report by id.
+- No filter toggle ("show all") in the UI. A hidden report stays reachable
+  by its link, and agents read every report.
+- The Daily digests list is not touched.
+
+## Decisions
+
+### D1. "Without proposals" means zero stored proposals
+
+A report is proposal-less when it was submitted with no proposals. A report
+whose proposals are all decided and linked still has proposals, and it is
+listed under today's rules: within the bound, or not at all past it.
+Alternative considered: hiding every report with nothing left to act on.
+Rejected, because a decided proposal's outcome is what the human returns to
+read, and the user asked about reports without proposals only.
+
+### D2. A new list option, used only by the snapshot
+
+`list` gains `hideProposalLess?: boolean`. With it, and with `limit` and
+`keepActionable` set as the snapshot sets them, the steps are:
+
+1. `stored` is the store's order (newest first).
+2. `kept` is the set of ids holding, for each window, the first stored
+   report with zero proposals. This is that window's newest one, with ties
+   on `created_at` broken by `rowid DESC`, as the store orders them.
+3. `visible` is `stored` without every zero-proposal report outside `kept`.
+   `hiddenWithoutProposals` is `stored.length - visible.length`.
+4. The first `limit` entries of `visible` are listed.
+5. Each later entry of `visible` is appended in order when it holds an
+   actionable proposal (today's rule) or its id is in `kept`.
+
+The bound is applied after the filter (step 4 runs on `visible`), so 20
+listed rows are 20 rows worth reading. Without the option, `list` behaves
+exactly as today, so `process_reports_list` is unchanged by construction.
+`ReportList` keeps the `reports` and `freshness` fields and gains
+`hiddenWithoutProposals` (0 without the option).
+
+Alternative considered: filtering in `ReportList.tsx`. Rejected, because
+the snapshot would still carry every hidden report, and the server-side
+bound would still be spent on them.
+
+### D3. The wire field and its display
+
+`process-metrics-snapshot` gains `hiddenWithoutProposals: number`.
+`metricsStore` keeps it beside `reports` (0 in the initial view). When it is
+above 0, `ReportList` renders one line under the freshness line, with test id
+`reports-hidden`: "N earlier report(s) without proposals hidden" ("report"
+when N is 1). The Reports section heading keeps counting the listed reports.
+
+### Acceptance oracles
+
+Per stored report, in the snapshot's list with the option set:
+
+| id | proposals | window's newest proposal-less | position in `visible` | actionable | listed | counted hidden |
+|----|-----------|-------------------------------|-----------------------|------------|--------|----------------|
+| H1 | ≥ 1 | n/a | within the first 20 | * | yes, at its place | no |
+| H2 | ≥ 1 | n/a | after the first 20 | yes | yes, in the tail | no |
+| H3 | ≥ 1 | n/a | after the first 20 | no | no | no |
+| H4 | 0 | yes | within the first 20 | n/a | yes, at its place | no |
+| H5 | 0 | yes | after the first 20 | n/a | yes, in the tail | no |
+| H6 | 0 | no | not in `visible` | n/a | no | yes |
+
+Unreachable: a report with 0 proposals is never actionable, and a report
+with proposals is never in `kept`. Every report matches exactly one row by
+its proposal count, its `kept` membership, and (for H1–H5) its position.
+
+Properties (seeded, no new dependency):
+
+- P1 (partition and order). Generator: 0–60 reports over random windows
+  with random `created_at` (including equal ones), each with 0–2 proposals
+  in random states (undecided, rejected, accepted with or without a link).
+  Seam: a real `ProcessReportService` over `freshTestDatabase`, reports
+  inserted through the store, a fixed clock. Property: the listed ids are a
+  newest-first subsequence of `stored`. Each listed report matches H1, H2,
+  H4, or H5, and each unlisted one H3 or H6. At most one proposal-less
+  report per window is listed. `hiddenWithoutProposals` equals the H6
+  count. Seed `0x5EED_4E1D`, 200 cases through `propertyCases(CASES)`.
+- P2 (agent read unchanged). Same generator. `list(team, limit)` without the
+  option returns the same ids as the pre-change rule, `stored.slice(0,
+  limit)`, for every `limit` in 1–50. Seed `0x5EED_4E1E`, 100 cases through
+  `propertyCases(CASES)`.
+
+## Risks / Trade-offs
+
+- [A useful summary is hidden with its report] → Every hidden report opens
+  by URL, agents still read it, and the newest one per window stays listed.
+  The summary of a report without proposals is the same period's metrics,
+  which the families below show live.
+- [The human may expect "Reports (N)" to be the total] → The hidden line
+  states the rest in the same section.
+- [More snapshot reads per report] → None. `list` already reads every
+  stored report for freshness. The filter is one pass over the same array.
+
+## Migration Plan
+
+None. The change is read-side only. Rollback is reverting the code: stored
+data is untouched, and an older client ignores the new field.
+
+## Implementation contract
+
+### Acceptance
+- A1: With the option, `ProcessReportService.list` returns, for every stored report, the listing and hidden count that rows H1–H6 state, newest first, with the bound applied after the filter (D2 steps 1–5).
+- A2: Without the option, `list` returns exactly what it returned before the change, so `process_reports_list` is unchanged.
+- A3: `process-metrics-snapshot` carries `hiddenWithoutProposals`, and the human's snapshot is built with the option. A hidden report still opens by id through `process-report-open` with its whole snapshot.
+- A4: The Reports section shows the `reports-hidden` line, worded as D3 states, only when the count is above 0, and the section heading counts the listed reports.
+
+### Invariants
+- I1: No stored report, proposal, decision, link, or reference is written, deleted, or migrated by this change.
+- I2: The Needs a link section and every older report with an actionable proposal are listed as before.
+- I3: At most one report without proposals per window is listed in the snapshot.
+
+### Scope
+- `src/server/metrics/reportService.ts`
+- `src/server/metrics/reportRead.ts`
+- `src/server/metrics/metricsConnections.ts`
+- `src/shared/metricsMessages.ts`
+- `src/shared/processReports.ts`
+- `src/client/stores/metricsStore.ts`
+- `src/client/components/team/metrics/ReportList.tsx`
+- `src/client/components/team/metrics/MetricsReports.tsx`
+- `src/server/__tests__/**`
+- `src/client/__tests__/**`
+- `docs/architecture/metrics.md`
+
+### Verification
+- V1: `src/server/__tests__/reportListFilter.test.ts` commits rows H1–H6 verbatim as a table-driven test over a real `ProcessReportService`. It kills M1 (`kept` takes each window's oldest proposal-less report), M2 (the bound is applied to `stored` before the filter), and M3 (step 5 drops a `kept` report past the bound, failing H5).
+- V2: The same file runs P1 and P2 through `propertyCases` with the stated seeds and counts. P1 kills M4 (`hiddenWithoutProposals` also counts H3 reports). P2 kills M5 (`list` applies the filter without the option).
+- V3: `src/server/__tests__/reportConnections.test.ts` updates its "older reports with work left" test to the new list (the newest of its 20 proposal-less 1d reports, then the actionable older ones), asserts `hiddenWithoutProposals` is 19, and opens one hidden report by id with its whole snapshot.
+- V4: `src/client/__tests__/metricsReports.test.tsx` asserts the `reports-hidden` line for counts 0, 1, and 2, with D3's wording.
+- V5: Each delta scenario has a `@covers` annotation above the test that asserts its THEN, and `bun run check` passes on the committed tree.
+- V6: After `bun run build`, a Playwright capture of the Insights page, from a disposable checkout and database seeded with reports with and without proposals on a spare port (never the live server), shows the hidden line and only the kept proposal-less reports. The capture is attached to the result.
+
+### Excluded
+- X1: No deletion, pruning, or retention of reports.
+- X2: No change to the Daily digests list.
+- X3: No UI toggle to show hidden reports.
+- X4: No committed e2e spec. V6 is a one-off capture.
