@@ -8,6 +8,9 @@
 // theme and every read reports it. The build gives `.btn-approval-on` no rule
 // of its own (no client source uses the class), so that button renders as the
 // base `.btn`: it is checked like the others, only without colors to pin.
+// A3 is read twice: from the buttons' computed styles, and from the selectors
+// the page's stylesheets hold, because a skip of no specificity and a plain
+// `:not(:disabled)` on every hover rule alike look the same on a button.
 // Written for CI; run locally only on a spare E2E_PORT after `bun run build`.
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
@@ -98,6 +101,13 @@ const LIGHT_ACCENT = 'rgb(37, 99, 235)'
 
 const PROBE = 'btn-style-probe'
 
+/** The hover rules outside the chat palette, each skipping a disabled button through `:where(...)`. */
+const UNSCOPED_HOVER_SELECTORS = [
+  '.btn:hover:where(:not(:disabled))',
+  '.btn-primary:hover:where(:not(:disabled))',
+  '.btn-danger:hover:where(:not(:disabled))',
+]
+
 /** A corner nothing of the probe occupies; the pointer parks there for a rest read. */
 const PARK = { x: 0, y: 0 }
 
@@ -157,6 +167,17 @@ async function look(target: Locator, hovered: boolean) {
       hovered: node.matches(':hover'),
       theme: document.documentElement.getAttribute('data-theme'),
     }
+  })
+}
+
+/** Selectors of every style rule the page's stylesheets hold, grouping rules opened. */
+async function stylesheetSelectors(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const walk = (rules: CSSRuleList): string[] =>
+      [...rules].flatMap(rule =>
+        rule instanceof CSSStyleRule ? [rule.selectorText] : rule instanceof CSSGroupingRule ? walk(rule.cssRules) : [],
+      )
+    return [...document.styleSheets].flatMap(sheet => walk(sheet.cssRules))
   })
 }
 
@@ -232,6 +253,25 @@ test('A3: enabled buttons keep their look at rest and under the pointer', async 
   expectState(plain, 'dark', true)
   expect(primary.background).toBe(ACCENT_HOVER)
   expect(primary.background).not.toBe(plain.background)
+})
+
+test('A3: every hover rule skips disabled buttons without gaining specificity', async ({ page }) => {
+  await openWithButtons(page, 'dark')
+  // The selectors as the page's stylesheets hold them. A `:not(:disabled)` on
+  // every hover rule alike changes no enabled look, so the buttons cannot
+  // tell it from the zero-specificity skip: the selectors are read instead.
+  const selectors = (await stylesheetSelectors(page)).map(selector => selector.replaceAll('"', ''))
+  const hover = selectors.filter(selector => /\.btn[\w-]*:hover/.test(selector))
+  const unscoped = hover.filter(selector => !selector.includes('.chat-palette '))
+  expect(unscoped).toEqual(expect.arrayContaining(UNSCOPED_HOVER_SELECTORS))
+  for (const selector of unscoped) expect(selector, 'hover rule skip').toMatch(/:hover:where\(:not\(:disabled\)\)$/)
+  // The dark palette's primary keeps its hover selector: a disabled rule after
+  // it restates the resting colors, which the A2 test reads off the button.
+  expect(hover.filter(selector => selector.includes('.chat-palette '))).toEqual([
+    ':root:not([data-theme=light]) .chat-palette .btn-primary:hover',
+  ])
+  expect(selectors).toContain('.btn:disabled')
+  expect(selectors).toContain(':root:not([data-theme=light]) .chat-palette .btn-primary:disabled')
 })
 
 test('A1 A2: the light theme gets the disabled look too, and the dark chat palette stays off', async ({ page }) => {
