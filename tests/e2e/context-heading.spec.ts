@@ -1,10 +1,12 @@
-// E2E (chat-context-name 2.3, contract A4): the navigator heading names the
-// selected session's repository and, for a name wider than the navigator,
-// truncates on one line without widening it, while hovering still shows the
-// server version. The browser title carries the same name. Runs its own
-// isolated server (fresh DB, private tmux socket, stopped through the shared
-// bounded sequence) so the navigator holds only this spec's session; never
-// run test:e2e against a live kawai.
+// E2E (chat-context-name 2.3, contract A4; one-page-header D4): the page
+// header's heading names the selected session's repository and, for a name
+// wider than its space, truncates on one line. The session navigator below
+// the header keeps its width, and the header's last control (the connection
+// state) stays inside the header, while hovering still shows the server
+// version. The browser title carries the same name. Runs its own isolated
+// server (fresh DB, private tmux socket, stopped through the shared bounded
+// sequence) so the navigator holds only this spec's session; never run
+// test:e2e against a live kawai.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,7 +17,7 @@ import { ServerProcess } from './fixtures/serverProcess'
 // Workspace discovery trails the session; on hosts without fs.watch it waits
 // for the 30 s reconciliation, so the timeout covers a full cycle.
 const SNAPSHOT_TIMEOUT = 45_000
-const LONG_NAME = 'context-heading-a-repository-name-long-enough-to-overflow-the-navigator'
+const LONG_NAME = 'context-heading-a-repository-name-long-enough-to-overflow-the-page-heading'
 
 /**
  * A short state directory (the tmux socket path must stay under the Unix
@@ -84,8 +86,10 @@ async function createTerminal(page: Page, root: string) {
   return row.first()
 }
 
+// @covers: workspace-navigation › The page heading shows the context name › A long name truncates in the page header
+// Until one-page-header archives, the main spec still holds the scenario it replaces:
 // @covers: workspace-navigation › The navigator heading shows the context name › A long name keeps the navigator width
-test('a long repository name truncates the heading on one line and keeps the navigator width', async ({ page }, info) => {
+test('a long repository name truncates the page heading on one line; the navigator keeps its width and the header its controls', async ({ page }, info) => {
   test.setTimeout(150_000)
   const { state, root } = repositoryRoot()
   const name = basename(root)
@@ -93,10 +97,14 @@ test('a long repository name truncates the heading on one line and keeps the nav
   try {
     await isolated.start(page)
     await page.goto(isolated.url())
-    const navigator = page.locator('header').first()
-    const heading = page.getByTestId('context-heading')
+    // The page header both modes share, and the session navigator below it.
+    const pageHeader = page.getByTestId('top-bar-sessions')
+    const navigator = page.getByTestId('session-navigator-column')
+    const heading = pageHeader.getByTestId('context-heading')
+    const connection = pageHeader.getByTestId('connection-state')
     await expect(heading).toBeVisible()
-    const widthBefore = (await navigator.boundingBox())!.width
+    await expect(navigator).toBeVisible()
+    const navigatorWidthBefore = (await navigator.boundingBox())!.width
     const lineHeight = (await heading.boundingBox())!.height
 
     const row = await createTerminal(page, root)
@@ -105,12 +113,18 @@ test('a long repository name truncates the heading on one line and keeps the nav
     await expect(heading).toHaveText(name, { timeout: SNAPSHOT_TIMEOUT })
     await expect(page).toHaveTitle(`${name} - Kawai`)
 
-    // One line, cut short, navigator unchanged.
+    // One line, cut short with an ellipsis.
     const box = (await heading.boundingBox())!
     expect(box.height).toBeLessThanOrEqual(lineHeight + 1)
     expect(await heading.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
     expect(await heading.evaluate(el => getComputedStyle(el).textOverflow)).toBe('ellipsis')
-    expect((await navigator.boundingBox())!.width).toBe(widthBefore)
+    // The session navigator keeps its width.
+    expect((await navigator.boundingBox())!.width).toBe(navigatorWidthBefore)
+    // The header's controls stay in view: the connection state ends inside the page header.
+    const headerBox = (await pageHeader.boundingBox())!
+    const connectionBox = (await connection.boundingBox())!
+    expect(connectionBox.x + connectionBox.width).toBeLessThanOrEqual(headerBox.x + headerBox.width)
+    expect(connectionBox.x).toBeGreaterThan(box.x + box.width)
 
     // Hover keeps the version tooltip.
     const info2 = await (await page.request.get(`${isolated.url()}/api/server-info`)).json() as { version?: string }

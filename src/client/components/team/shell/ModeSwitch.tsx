@@ -46,18 +46,20 @@ export const teamMarkerLabel = (count: number): string =>
 export const sessionsMarkerLabel = (count: number): string =>
   count === 1 ? '1 chat needs you' : `${count} chats need you`
 
-export default function ModeSwitch({ mode, markers, onSessions, onTeam, teamAvailable }: {
+export default function ModeSwitch({ mode, markers, onSessions, onTeam, teamAvailable, compact = false }: {
   mode: ShellMode
   markers: { team: number; sessions: number }
   onSessions: () => void
   onTeam: () => void
   /** False when there is no team to open (no repository discovered and no chat). */
   teamAvailable: boolean
+  /** The phone bar's switch: 44 px targets (N1). */
+  compact?: boolean
 }) {
-  const button = 'inline-flex min-h-[32px] items-center gap-1.5 rounded px-2.5 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--team-focus,#7aa2ff)]'
+  const button = `inline-flex ${compact ? 'min-h-[44px]' : 'min-h-[32px]'} items-center gap-1.5 rounded px-2.5 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--team-focus,#7aa2ff)]`
   const active = 'bg-white/10 text-primary font-medium'
   const idle = 'text-secondary hover:text-primary hover:bg-white/5'
-  return <div role="group" aria-label="Mode" className="flex items-center gap-0.5 rounded border border-border p-0.5" data-testid="mode-switch">
+  return <div role="group" aria-label="Mode" className={`flex shrink-0 items-center gap-0.5 rounded border border-border ${compact ? '' : 'p-0.5'}`} data-testid="mode-switch">
     <button type="button" aria-pressed={mode === 'sessions'} data-testid="mode-sessions"
       className={`${button} ${mode === 'sessions' ? active : idle}`} onClick={onSessions}>
       Sessions

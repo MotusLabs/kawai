@@ -112,6 +112,11 @@ test('RL1–RL2: the rail groups Today; Work: Plans, Tasks, Conversations; Direc
   const rail = renderer.root.findByProps({ 'data-testid': 'team-rail' })
   const groups = rail.findAll(node => node.props.role === 'group' && typeof node.type === 'string')
   expect(groups.map(group => group.props['aria-label'])).toEqual(['Home', 'Work', 'Direction', 'Team'])
+  // Each group holds exactly its own links.
+  const isLink = (node: TestRenderer.ReactTestInstance) => typeof node.props['data-testid'] === 'string' && /^team-area-[a-z]+$/.test(node.props['data-testid']) && node.type === 'button'
+  expect(groups.map(group => [group.props['aria-label'], group.findAll(isLink).map(link => textOf(link))])).toEqual([
+    ['Home', ['Today']], ['Work', ['Plans', 'Tasks', 'Conversations']], ['Direction', ['Strategy']], ['Team', ['Agents', 'Insights', 'Outbound audit']],
+  ])
   const links = rail.findAll(node => typeof node.props['data-testid'] === 'string' && /^team-area-[a-z]+$/.test(node.props['data-testid']) && node.type === 'button')
   expect(links.map(link => link.props['data-testid'])).toEqual([
     'team-area-today', 'team-area-plans', 'team-area-tasks', 'team-area-conversations', 'team-area-strategy',

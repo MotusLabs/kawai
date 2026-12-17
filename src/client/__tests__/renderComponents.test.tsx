@@ -207,7 +207,7 @@ mock.module('../hooks/useWebSocket', () => ({
 const [{ default: App }, { default: Header }, { default: SessionList }, { default: Terminal }, { default: TerminalControls }, { default: NewSessionModal }, { default: SettingsModal }, { default: ArrowKeys }, { default: NumPad }, { useSessionStore }] =
   await Promise.all([
     import('../App'),
-    import('../components/Header'),
+    import('../components/team/shell/TopBar'),
     import('../components/SessionList'),
     import('../components/Terminal'),
     import('../components/TerminalControls'),
@@ -257,7 +257,8 @@ describe('component rendering', () => {
 
   test('renders header', () => {
     const html = renderMarkup(
-      <Header connectionStatus="connected" onNewSession={() => {}} onOpenSettings={() => {}} tailscaleIp={null} contextLabel="KAWAI" />
+      <Header mode="sessions" markers={{ team: 0, sessions: 0 }} onSessions={() => {}} onTeam={() => {}} teamAvailable
+        connectionStatus="connected" onOpenSettings={() => {}} heading="KAWAI" />
     )
     expect(html).toContain('KAWAI')
   })

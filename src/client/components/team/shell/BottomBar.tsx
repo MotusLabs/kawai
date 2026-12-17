@@ -1,7 +1,7 @@
 // The phone bottom bar (team-workspace-redesign D9): below 768 px it replaces
 // the rail with four destinations — Needs you (Today), Plans, Task flow
 // (Tasks), and Messages (Conversations › Threads) — each with the rail's
-// count as text; the other areas sit under the compact header's menu. Every
+// count as text; the other areas sit under the page header's More areas menu. Every
 // target is at least 44 by 44 px (N1).
 import type { TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import type { PlanSummary } from '@shared/plans'

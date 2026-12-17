@@ -1,17 +1,21 @@
-// The Sessions shell (team-workspace-redesign D1, 1.3): today's left column
-// (navigator header and session list), its resize handle, and the chat or
-// terminal pane, moved out of App unchanged, under the shared top bar with
-// the Sessions | Team switch. After a chat was opened from Team mode the top
-// bar offers Back to Team when the pane is not a chat (a chat's own header
-// shows it, chat-header spec). App renders this shell exactly when no team
-// location is shown, so Team mode mounts none of it (SH1, SH2).
+// The Sessions shell (team-workspace-redesign D1, 1.3): the left column (the
+// session list), its resize handle, and the chat or terminal pane, under the
+// page header (TopBar) it shares with the Team shell. App builds that header;
+// this shell fills its two Sessions slots: Back to Team after the heading,
+// once a chat was opened from Team mode and the pane is not a chat (a chat's
+// own header shows it, chat-header spec), and New session on the right
+// (desktop; on a phone the pane's own header carries it). App renders this
+// shell exactly when no team location is shown, so Team mode mounts none of
+// it (SH1, SH2).
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import type { AgentSession, SendClientMessage, ServerMessage, Session, SessionKillSource } from '@shared/types'
 import type { WorkspaceView } from '../../utils/workspaceView'
 import { useTeamLocationStore } from '../../hooks/useTeamLocation'
 import type { ConnectionStatus } from '../../stores/sessionStore'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, useSettingsStore } from '../../stores/settingsStore'
-import Header from '../Header'
+import PlusIcon from '@untitledui-icons/react/line/esm/PlusIcon'
+import { useIsMobileLayout } from '../../hooks/useMobileLayout'
+import { getEffectiveModifier, getModifierDisplay } from '../../utils/device'
 import SessionList from '../SessionList'
 import Terminal from '../Terminal'
 import ChatView from '../chat/ChatView'
@@ -40,16 +44,19 @@ export interface SessionActions {
   onOpenTeam: (teamKey: string) => void
 }
 
+/** A shell's content for the shared page header (TopBar's `start` and `end`). */
+export interface TopBarSlots {
+  start?: ReactNode
+  end?: ReactNode
+}
+
 export interface SessionsShellProps {
-  topBar: (backToTeamControl: ReactNode) => ReactNode
+  topBar: (slots: TopBarSlots) => ReactNode
   actions: SessionActions
   connectionStatus: ConnectionStatus
   connectionEpoch: number
   sendMessage: SendClientMessage
   subscribe: (listener: (message: ServerMessage) => void) => () => void
-  tailscaleIp: string | null
-  version: string | null
-  contextHeading: string
   sessions: Session[]
   hibernatingSessions: AgentSession[]
   historySessions: AgentSession[]
@@ -67,6 +74,8 @@ export default function SessionsShell(props: SessionsShellProps) {
   const { actions, selectedSession } = props
   const sidebarWidth = useSettingsStore((state) => state.sidebarWidth)
   const setSidebarWidth = useSettingsStore((state) => state.setSidebarWidth)
+  const shortcutModifier = useSettingsStore((state) => state.shortcutModifier)
+  const narrow = useIsMobileLayout()
 
   // Sidebar resize handling
   const isResizing = useRef(false)
@@ -99,18 +108,17 @@ export default function SessionsShell(props: SessionsShellProps) {
 
   const chatShown = selectedSession?.kind === 'chat'
   return <div data-testid="sessions-shell" className="sessions-shell flex min-h-0 min-w-0 flex-1 flex-col">
-    {props.topBar(chatShown ? null : <BackToTeamButton />)}
+    {props.topBar({
+      start: chatShown ? null : <BackToTeamButton />,
+      end: narrow ? null : <button type="button" onClick={actions.onNewSession}
+        className="flex size-7 items-center justify-center rounded bg-accent text-white transition-all hover:bg-accent/90 active:scale-95"
+        title={`New session (${getModifierDisplay(getEffectiveModifier(shortcutModifier))}N)`} aria-label="New session">
+        <PlusIcon width={16} height={16} />
+      </button>,
+    })}
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      {/* Left column: header + sidebar - always hidden on mobile (drawer handles it) */}
-      <div className="hidden h-full flex-col md:flex md:shrink-0" style={{ width: sidebarWidth }}>
-        <Header
-          connectionStatus={props.connectionStatus}
-          onNewSession={actions.onNewSession}
-          onOpenSettings={actions.onOpenSettings}
-          tailscaleIp={props.tailscaleIp}
-          version={props.version}
-          contextLabel={props.contextHeading}
-        />
+      {/* Left column: the session list - always hidden on mobile (drawer handles it) */}
+      <div data-testid="session-navigator-column" className="hidden h-full flex-col md:flex md:shrink-0" style={{ width: sidebarWidth }}>
         <SessionList
           sessions={props.sessions}
           hibernatingSessions={props.hibernatingSessions}

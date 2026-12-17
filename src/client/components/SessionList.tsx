@@ -672,7 +672,7 @@ export default function SessionList({
 
       {/* Filter bar outside the scroll regions; as a flex item its z-10
           keeps open dropdowns painting over the regions below. */}
-      <div className="z-10 flex h-10 shrink-0 items-center justify-start gap-2 border-b border-border bg-elevated px-3">
+      <div data-testid="session-filter-row" className="z-10 flex h-[32px] shrink-0 items-center justify-start gap-2 border-b border-border bg-elevated px-3">
         {showHostInfo && (
           <HostFilterDropdown
             hosts={uniqueHosts}

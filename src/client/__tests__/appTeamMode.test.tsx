@@ -4,8 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, spy
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ServerMessage, Session } from '@shared/types'
 import type { TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
-import Header from '../components/Header'
 import SessionList from '../components/SessionList'
+import SettingsModal from '../components/SettingsModal'
 import { toastManager } from '../components/Toast'
 import { useSessionStore } from '../stores/sessionStore'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -181,7 +181,7 @@ describe('SH — shell mount', () => {
     expect(byTestId('team-shell')).toHaveLength(1)
     expect(byTestId('sessions-shell')).toHaveLength(0)
     expect(renderer!.root.findAllByType(SessionList)).toHaveLength(0)
-    expect(renderer!.root.findAllByType(Header)).toHaveLength(0)
+    expect(byTestId('top-bar-sessions')).toHaveLength(0)
     expect(useSessionStore.getState().selectedSessionId).toBe('c1')
     // SH2: leaving the route mounts the Sessions shell and no Team shell.
     act(() => { one('mode-sessions').props.onClick() })
@@ -195,7 +195,7 @@ describe('SH — shell mount', () => {
     fakeLocation.hash = '#/team/%2Fproj%2Fmain/today'
     const commits: Array<{ team: number; sessions: number; lists: number; headers: number }> = []
     const observe = () => commits.push({ team: byTestId('team-shell').length, sessions: byTestId('sessions-shell').length,
-      lists: renderer!.root.findAllByType(SessionList).length, headers: renderer!.root.findAllByType(Header).length })
+      lists: renderer!.root.findAllByType(SessionList).length, headers: byTestId('top-bar-sessions').length })
     // Outside act the first commit is observable before its effects run.
     renderer = TestRenderer.create(<App />, { createNodeMock: () => ({ focus: () => {}, scrollIntoView: () => {} }) })
     observe()
@@ -248,6 +248,15 @@ describe('M — mode switch', () => {
     act(() => { one('mode-team').props.onClick() })
     expect(location()).toEqual(T)
     expect(useSessionStore.getState().selectedSessionId).toBe('c1')
+    // Full width without the navigator: the shell takes the row's free space
+    // (flex-1) and sets no width of its own; the page header holds the team
+    // switcher and no New session.
+    expect(renderer!.root.findAllByType(SessionList)).toHaveLength(0)
+    const shellClasses = String(one('team-shell').props.className).split(/\s+/)
+    expect(shellClasses).toContain('flex-1')
+    expect(shellClasses.filter(name => /^(w|max-w|basis)-/.test(name))).toEqual([])
+    expect(one('top-bar-team').findAll(node => node.props['data-testid'] === 'team-switcher' && typeof node.type === 'string')).toHaveLength(1)
+    expect(one('top-bar-team').findAll(node => node.props['aria-label'] === 'New session')).toHaveLength(0)
     // M3: Team at T → Sessions: chat c1 shown, no team route, one history entry.
     pushes = []
     act(() => { one('mode-sessions').props.onClick() })
@@ -478,24 +487,99 @@ describe('RL3', () => {
   })
 })
 
+describe('PH — one page header in both modes', () => {
+  /** The header's landmarks in document order: heading, the shell's slot content, Settings, connection state. */
+  const landmarks = (mode: 'sessions' | 'team') => one(`top-bar-${mode}`).findAll(node => typeof node.type === 'string' && (
+    ['mode-switch', 'context-heading', 'team-switcher', 'back-to-team', 'command-palette-trigger', 'connection-state'].includes(node.props['data-testid'])
+    || ['New session', 'Settings'].includes(node.props['aria-label']))).map(node => node.props['data-testid'] ?? node.props['aria-label'])
+
+  // @covers: team-workspace › Sessions and Team share one page header › Both modes show the same header
+  test('Sessions and Team render the same header: mode switch, heading, slot controls, Settings, connection', () => {
+    mountApp()
+    expect(landmarks('sessions')).toEqual(['mode-switch', 'context-heading', 'New session', 'Settings', 'connection-state'])
+    act(() => { one('mode-team').props.onClick() })
+    expect(landmarks('team')).toEqual(['mode-switch', 'context-heading', 'team-switcher', 'command-palette-trigger', 'Settings', 'connection-state'])
+    // The Sessions navigator keeps no header of its own: one heading, one
+    // New session and one Settings on the page, all in the page header.
+    act(() => { one('mode-sessions').props.onClick() })
+    const onPage = (match: (node: TestRenderer.ReactTestInstance) => boolean) => renderer!.root.findAll(node => typeof node.type === 'string' && match(node))
+    const inBar = (match: (node: TestRenderer.ReactTestInstance) => boolean) => one('top-bar-sessions').findAll(node => typeof node.type === 'string' && match(node))
+    for (const match of [(node: TestRenderer.ReactTestInstance) => node.props['data-testid'] === 'context-heading',
+      (node: TestRenderer.ReactTestInstance) => node.props['aria-label'] === 'New session',
+      (node: TestRenderer.ReactTestInstance) => node.props['aria-label'] === 'Settings']) {
+      expect(onPage(match)).toHaveLength(1)
+      expect(inBar(match)).toHaveLength(1)
+    }
+  })
+
+  test('Settings in Team opens the Settings dialog and Team stays shown', () => {
+    mountApp()
+    act(() => { one('mode-team').props.onClick() })
+    const settingsOpen = () => renderer!.root.findByType(SettingsModal).props.isOpen as boolean
+    expect(settingsOpen()).toBe(false)
+    const settings = one('top-bar-team').find(node => node.type === 'button' && node.props['aria-label'] === 'Settings')
+    act(() => { settings.props.onClick() })
+    expect(settingsOpen()).toBe(true)
+    expect(renderer!.root.findAll(node => node.type === 'div' && node.props.role === 'dialog' && node.props['aria-labelledby'] === 'settings-title')).toHaveLength(1)
+    expect(byTestId('team-shell')).toHaveLength(1)
+    expect(location()).toEqual({ teamKey: '/proj/main', tab: 'today' })
+  })
+
+  // @covers: team-workspace › Sessions and Team share one page header › Back to Team follows the heading
+  test('a terminal opened from Team puts Back to Team in the page header, directly after the heading', () => {
+    const t1: Session = { ...chat('t1', '/proj/main'), kind: undefined }
+    useSessionStore.setState({ sessions: [c1, c2, c3, t1] })
+    // A terminal pane under the renderer: it opens xterm only once fonts are
+    // ready (terminal/setup.ts), which the fake document's never are, and its
+    // container needs listeners and a ResizeObserver.
+    Object.assign(globalAny.document, { fonts: { ready: new Promise(() => {}) } })
+    const g = globalThis as { ResizeObserver?: unknown }
+    const hadObserver = 'ResizeObserver' in g
+    if (!hadObserver) g.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
+    const noop = () => {}
+    try {
+      act(() => {
+        renderer = TestRenderer.create(<App />, { createNodeMock: () => ({ focus: noop, scrollIntoView: noop, addEventListener: noop,
+          removeEventListener: noop, appendChild: noop, querySelector: () => null, getBoundingClientRect: () => ({ width: 0, height: 0 }), style: {} }) })
+      })
+      act(() => { useTeamLocationStore.getState().navigate(T) })
+      act(() => { useSessionStore.getState().setSelectedSessionId('t1') })
+      expect(location()).toBeNull()
+      expect(landmarks('sessions')).toEqual(['mode-switch', 'context-heading', 'back-to-team', 'New session', 'Settings', 'connection-state'])
+      act(() => { one('back-to-team').props.onClick() })
+      expect(location()).toEqual(T)
+      act(() => { renderer?.unmount() })
+      renderer = null
+    } finally {
+      if (!hadObserver) delete g.ResizeObserver
+    }
+  })
+})
+
 describe('N — narrow viewport shell', () => {
   // @covers: team-workspace › The workspace supports one-handed list and detail navigation › A narrow viewport shows the phone layout
-  test('below 768 px the real TeamShell renders the compact header, the bottom bar, and the phone inbox', () => {
+  // @covers: team-workspace › Phones show the compact page header › The More areas menu leaves Sessions to the mode switch
+  test('below 768 px the real TeamShell renders the compact page header, the bottom bar, and the phone inbox', () => {
     (globalAny.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) =>
       ({ matches: query === '(max-width: 767px)', addEventListener: () => {}, removeEventListener: () => {} })
     fakeLocation.hash = '#/team/%2Fproj%2Fmain/today'
     mountApp()
-    expect(byTestId('team-compact-header')).toHaveLength(1)
+    expect(one('top-bar-team').props['data-compact']).toBe('true')
     expect(byTestId('team-bottom-bar')).toHaveLength(1)
     expect(byTestId('team-rail')).toHaveLength(0)
     expect(byTestId('phone-today')).toHaveLength(1)
     act(() => { one('team-bottom-plans').props.onClick() })
     expect(location()).toEqual({ teamKey: '/proj/main', tab: 'plans' })
     act(() => { one('team-compact-menu').props.onClick() })
+    // More areas lists the areas the bottom bar leaves out, and no Sessions entry.
+    expect(one('team-compact-menu-list').findAll(node => node.type === 'button').map(node => textOf(node)))
+      .toEqual(['Strategy', 'Agents', 'Insights', 'Outbound audit'])
+    expect(byTestId('team-menu-sessions')).toHaveLength(0)
     act(() => { one('team-menu-agents').props.onClick() })
     expect(location()).toEqual({ teamKey: '/proj/main', tab: 'agents' })
-    act(() => { one('team-compact-menu').props.onClick() })
-    act(() => { one('team-menu-sessions').props.onClick() })
+    // The compact header keeps the mode switch: Sessions is one tap away.
+    act(() => { one('mode-sessions').props.onClick() })
     expect(byTestId('sessions-shell')).toHaveLength(1)
+    expect(byTestId('team-shell')).toHaveLength(0)
   })
 })
