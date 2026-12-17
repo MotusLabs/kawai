@@ -5,7 +5,10 @@
 // reads computed styles, so the app's built stylesheet is the only oracle and
 // no Team page state is needed. The dark chat palette restyles `.btn-primary`
 // through a `:root:not([data-theme="light"])` scope, so each test pins the
-// theme and every read reports it.
+// theme and every read reports it. The build styles only the classes its
+// source uses, and a variant whose rule it leaves out renders as the base
+// `.btn`: one test checks that the built stylesheet holds each mounted
+// variant's own rule, so no row here repeats the base button's checks.
 // A3 is read twice: from the buttons' computed styles, and from the selectors
 // the page's stylesheets hold, because a skip of no specificity and a plain
 // `:not(:disabled)` on every hover rule alike look the same on a button.
@@ -30,6 +33,8 @@ type Colors = Pick<Look, 'background' | 'border' | 'text'>
 interface Variant {
   id: string
   classes: string
+  /** The selector of the rule the built stylesheet gives this variant on its own. */
+  rule: string
   /** Sits in the chat palette, which restyles `.btn-primary` in the dark theme. */
   palette?: true
   /** An enabled button's colors in the dark theme, at rest and under the pointer. */
@@ -53,6 +58,7 @@ const PALETTE_TEXT_HOVER = 'rgb(173, 186, 199)'
 const PLAIN: Variant = {
   id: 'btn',
   classes: 'btn',
+  rule: '.btn',
   enabled: {
     rest: { background: SURFACE, border: BORDER, text: TEXT },
     hover: { background: SURFACE_HOVER, border: BORDER, text: TEXT_HOVER },
@@ -62,6 +68,7 @@ const PLAIN: Variant = {
 const PRIMARY: Variant = {
   id: 'btn-primary',
   classes: 'btn btn-primary',
+  rule: '.btn-primary',
   enabled: {
     rest: { background: ACCENT, border: ACCENT, text: WHITE },
     hover: { background: ACCENT_HOVER, border: ACCENT_HOVER, text: TEXT_HOVER },
@@ -71,6 +78,7 @@ const PRIMARY: Variant = {
 const DANGER_BUTTON: Variant = {
   id: 'btn-danger',
   classes: 'btn btn-danger',
+  rule: '.btn-danger',
   enabled: {
     rest: { background: CLEAR, border: DANGER, text: DANGER },
     hover: { background: DANGER, border: DANGER, text: WHITE },
@@ -81,12 +89,12 @@ const PALETTE_PRIMARY: Variant = {
   id: 'chat-palette-btn-primary',
   classes: 'btn btn-primary',
   palette: true,
+  rule: ':root:not([data-theme=light]) .chat-palette .btn-primary',
   enabled: {
     rest: { background: PALETTE_ACCENT, border: PALETTE_ACCENT, text: WHITE },
     hover: { background: PALETTE_ACCENT_HOVER, border: PALETTE_ACCENT_HOVER, text: PALETTE_TEXT_HOVER },
   },
 }
-
 
 /** The variants the build styles, in the order the spec mounts them. */
 const STYLED = [PLAIN, PRIMARY, DANGER_BUTTON, PALETTE_PRIMARY]
@@ -165,12 +173,19 @@ async function look(target: Locator, hovered: boolean) {
   })
 }
 
-/** Selectors of every style rule the page's stylesheets hold, grouping rules opened. */
+/**
+ * Selectors of every style rule the page's stylesheets hold, grouping rules
+ * opened, without the quotes the browser puts around attribute values.
+ */
 async function stylesheetSelectors(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const walk = (rules: CSSRuleList): string[] =>
       [...rules].flatMap(rule =>
-        rule instanceof CSSStyleRule ? [rule.selectorText] : rule instanceof CSSGroupingRule ? walk(rule.cssRules) : [],
+        rule instanceof CSSStyleRule
+          ? [rule.selectorText.replaceAll('"', '')]
+          : rule instanceof CSSGroupingRule
+            ? walk(rule.cssRules)
+            : [],
       )
     return [...document.styleSheets].flatMap(sheet => walk(sheet.cssRules))
   })
@@ -199,6 +214,15 @@ async function openWithButtons(page: Page, theme: Theme) {
   await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme)
   await mountButtons(page)
 }
+
+test('V1: every variant the spec mounts has a rule of its own in the built stylesheet', async ({ page }) => {
+  await openWithButtons(page, 'dark')
+  // The build leaves out a class no client source uses, and a button of that
+  // class renders as the base `.btn`: a row for it would repeat the base
+  // button's checks and pass.
+  const selectors = await stylesheetSelectors(page)
+  for (const variant of STYLED) expect(selectors, `${variant.id} rule`).toContain(variant.rule)
+})
 
 test('A1: a disabled button of every variant is dimmed and shows a not-allowed cursor', async ({ page }) => {
   await openWithButtons(page, 'dark')
@@ -254,7 +278,7 @@ test('A3: every hover rule skips disabled buttons without gaining specificity', 
   // The selectors as the page's stylesheets hold them. A `:not(:disabled)` on
   // every hover rule alike changes no enabled look, so the buttons cannot
   // tell it from the zero-specificity skip: the selectors are read instead.
-  const selectors = (await stylesheetSelectors(page)).map(selector => selector.replaceAll('"', ''))
+  const selectors = await stylesheetSelectors(page)
   const hover = selectors.filter(selector => /\.btn[\w-]*:hover/.test(selector))
   const unscoped = hover.filter(selector => !selector.includes('.chat-palette '))
   expect(unscoped).toEqual(expect.arrayContaining(UNSCOPED_HOVER_SELECTORS))
