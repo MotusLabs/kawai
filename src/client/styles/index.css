@@ -308,7 +308,10 @@ body {
     color: var(--text-secondary);
   }
 
-  .btn:hover {
+  /* Each hover rule skips a disabled button through `:where(:not(:disabled))`,
+     which adds no specificity: an enabled primary still takes its own hover
+     over the base one. */
+  .btn:hover:where(:not(:disabled)) {
     background: var(--bg-hover);
     color: var(--text-primary);
   }
@@ -324,7 +327,7 @@ body {
     color: white;
   }
 
-  .btn-primary:hover {
+  .btn-primary:hover:where(:not(:disabled)) {
     background: #2563eb;
     border-color: #2563eb;
   }
@@ -335,6 +338,9 @@ body {
     border-color: #316dca;
   }
 
+  /* Keeps its selector: chatPalette.test.ts reads this rule by its literal
+     text, so it still matches a disabled button. The :disabled rule at the end
+     of the button rules restates the resting colors after it. */
   :root:not([data-theme="light"]) .chat-palette .btn-primary:hover {
     background: #2a5fb3;
     border-color: #2a5fb3;
@@ -346,7 +352,7 @@ body {
     background: transparent;
   }
 
-  .btn-danger:hover {
+  .btn-danger:hover:where(:not(:disabled)) {
     background: var(--danger);
     color: white;
   }
@@ -358,9 +364,22 @@ body {
     background: transparent;
   }
 
-  .btn-approval-on:hover {
+  .btn-approval-on:hover:where(:not(:disabled)) {
     background: var(--approval);
     color: white;
+  }
+
+  /* A disabled button looks disabled: dimmed, with a not-allowed cursor. */
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* The chat-palette primary's hover rule keeps its selector (see above), so a
+     disabled one restates the resting colors here, after that rule. */
+  :root:not([data-theme="light"]) .chat-palette .btn-primary:disabled {
+    background: #316dca;
+    border-color: #316dca;
   }
 
   .input {
