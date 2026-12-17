@@ -569,8 +569,8 @@ The system SHALL derive one context name. While a Team page is shown it SHALL na
 - **WHEN** no session is selected and no Team page is shown
 - **THEN** there is no context name
 
-### Requirement: The navigator heading shows the context name
-Wherever the navigator heading is shown, it SHALL show the context name. With no context name it SHALL show the server workspace name the browser title uses, and with neither it SHALL show `KAWAI`. Names SHALL keep their spelling, case, spaces, and Unicode characters. A long name SHALL truncate on one line without widening the navigator. The heading's tooltip SHALL stay `Kawai v<version>` when the server version is known.
+### Requirement: The page heading shows the context name
+The page header's heading SHALL show the context name in Sessions and Team mode. With no context name it SHALL show the server workspace name the browser title uses, and with neither it SHALL show `KAWAI`. Names SHALL keep their spelling, case, spaces, and Unicode characters. A long name SHALL truncate on one line without widening the session navigator or pushing the header's other controls out of view. The heading's tooltip SHALL stay `Kawai v<version>` when the server version is known.
 
 #### Scenario: The heading follows the selected chat
 - **WHEN** the user selects a chat whose context name is `kawai`, then a chat whose context name is `Manga Studio 日本`
@@ -587,11 +587,11 @@ Wherever the navigator heading is shown, it SHALL show the context name. With no
 #### Scenario: Leaving a Team page shows the chat's heading
 - **GIVEN** a chat whose context name is `kawai` is selected and a Team page is shown
 - **WHEN** the user returns to Sessions
-- **THEN** the navigator heading is shown and reads `kawai`
+- **THEN** the page header's heading reads `kawai`
 
-#### Scenario: A long name keeps the navigator width
+#### Scenario: A long name truncates in the page header
 - **WHEN** the context name is longer than the heading's space
-- **THEN** the heading shows it truncated on one line and the navigator keeps its width
+- **THEN** the heading shows it truncated on one line, the session navigator keeps its width, and the connection state stays inside the page header
 - **AND** hovering the heading shows `Kawai v<version>`
 
 ### Requirement: Custom terminal command starts from /bin/bash

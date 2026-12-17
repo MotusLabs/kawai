@@ -33,11 +33,11 @@ Update discovery SHALL run on server startup and periodically thereafter, and MU
 - **THEN** no update chip is shown
 
 ### Requirement: Update availability appears as a persistent header chip
-While an update is available, the header SHALL show a small persistent chip naming the target version. The chip MUST NOT be a transient toast, and it SHALL disappear once the running build's base is current.
+While an update is available, the page header SHALL show a small persistent chip naming the target version, in Sessions and in Team mode. Below 768 px the chip SHALL show only its icon, and its accessible name SHALL name the target version. The chip MUST NOT be a transient toast, and it SHALL disappear once the running build's base is current.
 
 #### Scenario: Chip appears when an update is found
 - **WHEN** discovery reports an update to `1.1.0-12`
-- **THEN** the header shows a persistent chip naming `1.1.0`
+- **THEN** the page header shows a persistent chip naming `1.1.0`, in Sessions and in Team mode
 
 #### Scenario: Chip is not a toast
 - **WHEN** the chip has been visible longer than a transient notification timeout
@@ -46,6 +46,10 @@ While an update is available, the header SHALL show a small persistent chip nami
 #### Scenario: Chip clears after a successful update
 - **WHEN** the server restarts on a build whose base matches the latest release
 - **THEN** the chip is not shown
+
+#### Scenario: The phone chip is an icon
+- **WHEN** discovery reports an update to `1.1.0-12` and the viewport is below 768 px wide
+- **THEN** the chip shows its icon and no version text, and its accessible name is `Update available: 1.1.0`
 
 ### Requirement: Update install verifies the tarball before extracting
 Applying an update SHALL download the release tarball for the running platform and verify that tarball's SHA256 against an entry in the release's published checksum file **before** extracting it and before any write to the live install root. The tarball SHALL be `kawai-<platform>.tar.gz`. A mismatch, a missing checksum file, or a missing entry for that tarball MUST refuse the update and leave the running install unchanged. There is no alternate acceptance path.
