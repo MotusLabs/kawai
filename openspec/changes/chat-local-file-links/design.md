@@ -100,7 +100,8 @@ A new pure module, `src/shared/localLinks.ts`, exports:
   span and raw HTML count as nothing. `remark-rehype` becomes a direct
   dependency, pinned to the 11.1.2 the lockfile already resolves, so no
   package is added to the install.
-- `isDeniedPath(absolutePath, home)`, the denylist of table D.
+- `isDeniedPath(absolutePath, locations)` and the fixed default
+  locations, the protected list of D5 and table D.
 
 *Alternatives:* a regex over the raw text was rejected, because it
 disagrees with the renderer on reference links, escapes, code spans and
@@ -192,12 +193,14 @@ because it misses files that Codex writes through shell commands.
 `src/server/chat/linkedFileReader.ts`,
 `readLinkedFile(absolutePath, options)`:
 
-1. If `isDeniedPath(lexicalPath)`, return `protected` without opening.
+1. Take `locations = protectedLocations()` once for the request. If
+   `isDeniedPath(lexicalPath, locations)`, return `protected` without
+   opening.
 2. Open with `O_RDONLY|O_NONBLOCK|O_NOCTTY`; an open error maps to
    `missing`.
 3. Read `/proc/self/fd/<fd>`. A failure returns `unavailable` (fail closed,
    no realpath fallback). A ` (deleted)` suffix returns `missing`. If
-   `isDeniedPath(kernelPath)`, return `protected`.
+   `isDeniedPath(kernelPath, locations)`, return `protected`.
 4. `fstat` the descriptor; anything other than a regular file returns
    `not-file`.
 5. Read from the descriptor, in a loop of positioned reads into one
@@ -225,23 +228,52 @@ steps 2 and 3, `readProcLink(fd)` replaces step 3's read, and
 read of step 5 (production: `fs.promises` `FileHandle.read`), so a test
 can total the bytes acquired (F20).
 
-### D5 — The denylist is fixed data, matched on path segments
+### D5 — Protected locations: fixed defaults plus the configured ones
 
-`isDeniedPath(p, home)` is true when the normalized absolute `p` equals or
-lies under one of these entries, compared by whole segments (`/home/u/.sshx`
-is not under `/home/u/.ssh`):
+The owner decided (card-eb49d8ba, F1) that protection follows the
+locations Kawai is configured to use, as well as the defaults.
 
-- `<home>/.kawai`, except paths under `<home>/.kawai/groups`;
-- `<home>/.ssh`, `<home>/.gnupg`, `<home>/.aws`, `<home>/.kube`,
-  `<home>/.docker`, `<home>/.config/gh`, `<home>/.netrc`, `<home>/.npmrc`,
-  `<home>/.git-credentials`;
-- `<home>/.claude/.credentials.json`, `<home>/.codex/auth.json`;
-- `/proc`, `/sys`, `/dev`.
+`isDeniedPath(p, locations)` in the shared module is pure. It is true when
+the normalized absolute `p` equals or lies under an entry of
+`locations.trees`, or equals an entry of `locations.files`, compared by
+whole segments (`/home/u/.sshx` is not under `/home/u/.ssh`), and the
+`locations.allowTrees` exception does not apply. It is also true when the
+basename is `.env` or starts with `.env.`. The fixed defaults are data in
+the shared module, with `<home>` the server's `os.homedir()` (the home the
+credential store uses):
 
-It is also true when the basename is `.env` or starts with `.env.`.
-`<home>` is `os.homedir()` of the server, the same home the credential
-store uses. The list lives in the shared module as data, so the tests and
-the docs cite one source.
+- trees: `<home>/.kawai` (with the exception tree `<home>/.kawai/groups`),
+  `<home>/.agentboard` (the legacy home), `<home>/.ssh`, `<home>/.gnupg`,
+  `<home>/.aws`, `<home>/.kube`, `<home>/.docker`, `<home>/.config/gh`,
+  `/proc`, `/sys`, `/dev`;
+- files: `<home>/.netrc`, `<home>/.npmrc`, `<home>/.git-credentials`,
+  `<home>/.claude/.credentials.json`, `<home>/.codex/auth.json`.
+
+`protectedLocations()` in the new `src/server/chat/protectedLocations.ts`
+adds the configured locations. It runs on every request, so a changed
+setting applies to the next Open. It uses only the resolvers Kawai already
+has:
+
+- Claude: `<dir>/.credentials.json` for each directory `claudeConfigDir`
+  (`chatAuth.ts`) returns for the process environment, for the effective
+  chat environment (`effectiveChatEnv`: `KAWAI_CHAT_ENV` and the
+  credential store over the process env), and for each Claude profile's
+  catalog `env`.
+- Codex: `<home>/auth.json` for each home `resolveCodexHome`
+  (`codexProfiles.ts`) returns for the server's `CODEX_HOME` and for each
+  Codex profile of the resolved catalog.
+- Kawai data: in explicit mode (`selectDataHomeMode`), the database file
+  and its `-wal`, `-shm` and `-journal` siblings. Then, in the data
+  directory (`resolveDataDir()`), the named entries `chat-wire`,
+  `chat-workers`, `chat-tasks`, `chat-images` and `backups` (as trees) and
+  `tmux-server.pid`, `tls-cert.pem` and `tls-key.pem` (as files). Then
+  `LOG_FILE`, or the default log file, and `TMUX_PID_FILE`.
+
+Only named entries are added. An explicit data directory is never
+protected whole, so a database configured under `/tmp` leaves the review
+documents beside it readable (D39, D40). A resolver that throws adds
+nothing and is logged by name only. The fixed defaults always apply, so a
+failure narrows nothing below them.
 
 ### D6 — The reader sheet
 
@@ -375,7 +407,16 @@ R3–R11 and R16 return byte-identical bodies and identical headers.
 | F19 | allowed | allowed | regular | ends with an incomplete UTF-8 sequence, under `LIMIT` | not-text |
 | F20 | allowed | allowed | regular | UTF-8, 3 MiB, every read through a recording `readAt` | ok, truncated; at least one `readAt` call, and the bytes all calls returned total at most `LIMIT + 1` |
 
-### D — denylist (`isDeniedPath`, home `/h`)
+### D — protected locations (`isDeniedPath` over `protectedLocations()`)
+
+D1–D20 use the defaults only: home `/h`, nothing configured. D21–D38 use
+the configured fixture: home `/h`; process `CLAUDE_CONFIG_DIR=/cfg/a`; the
+credential store's `CLAUDE_CONFIG_DIR=/cfg/b`; a Claude profile whose
+catalog env sets `CLAUDE_CONFIG_DIR=/cfg/c`; server `CODEX_HOME=/cx/s`;
+Codex profiles with `codexHome` `/cx/p` and `~/cx/t`;
+`KAWAI_DB_PATH=/srv/k/kawai.db`; `LOG_FILE=/var/log/kawai.log`;
+`TMUX_PID_FILE=/run/k.pid`. D39–D40 use home `/h` with
+`KAWAI_DB_PATH=/tmp/kawai.db`.
 
 | id | path | denied |
 |---|---|---|
@@ -399,6 +440,26 @@ R3–R11 and R16 return byte-identical bodies and identical headers.
 | D18 | `/dev/tty` | yes |
 | D19 | `/h/.git-credentials` | yes |
 | D20 | `/tmp/a/r2.md` | no |
+| D21 | `/cfg/a/.credentials.json` | yes |
+| D22 | `/cfg/b/.credentials.json` | yes |
+| D23 | `/cfg/c/.credentials.json` | yes |
+| D24 | `/cfg/a/projects/x.jsonl` | no |
+| D25 | `/cx/s/auth.json` | yes |
+| D26 | `/cx/p/auth.json` | yes |
+| D27 | `/h/cx/t/auth.json` | yes |
+| D28 | `/cx/p/sessions/r.jsonl` | no |
+| D29 | `/srv/k/kawai.db` | yes |
+| D30 | `/srv/k/kawai.db-wal`, `-shm`, `-journal` | yes |
+| D31 | `/srv/k/chat-wire/s.log` | yes |
+| D32 | `/srv/k/backups/b.db` | yes |
+| D33 | `/srv/k/notes.md` | no |
+| D34 | `/var/log/kawai.log` | yes |
+| D35 | `/run/k.pid` | yes |
+| D36 | `/h/.agentboard/agentboard.db` | yes |
+| D37 | `/h/.claude/.credentials.json` (default, still) | yes |
+| D38 | `/h/.codex/auth.json` (default, still) | yes |
+| D39 | `/tmp/kawai.db` | yes |
+| D40 | `/tmp/review.md` | no |
 
 ### U — URL transform scope (`Markdown`, rendered)
 
@@ -495,11 +556,16 @@ dependency.
 
 ## Risks / Trade-offs
 
-- [An agent links a sensitive file outside the denylist, for example a
-  token in a project file] → The denylist covers known credential
-  locations only. Anyone with the chat already has a terminal, so this
-  adds one click, not access. The reader shows the path before you scroll,
-  and the list is data that is easy to extend.
+- [An agent links a sensitive file outside the protected list, for example
+  a token in a project file] → The list covers known credential and Kawai
+  data locations, default and configured (D5), not arbitrary secrets.
+  Anyone with the chat already has a terminal, so this adds one click,
+  not access. The reader shows the path before you scroll, and the
+  defaults are data that is easy to extend.
+- [A Claude or Codex home configured outside the sources D5 reads,
+  for example by a wrapper script's own environment] → It is not
+  protected. Those sources are every place Kawai itself resolves
+  these homes from today.
 - [Hard links to a denied inode from an allowed path] → They are not
   detected, as in the plan workspace reader. Creating one needs write
   access to the same filesystem, which the agent already has.
@@ -527,8 +593,10 @@ chips revert to anchors and the route disappears.
   and L (L1–L13) exactly, one table-driven test row per oracle id, and
   `linkTargets` returns exactly the hast `a` hrefs of react-markdown's
   pipeline (D1), with `remark-rehype` pinned to the locked 11.1.2.
-- A2: `isDeniedPath` implements table D (D1–D20) exactly, and the list is
-  defined once, in `src/shared/localLinks.ts`.
+- A2: `isDeniedPath` over `protectedLocations()` implements table D
+  (D1–D40) exactly: the fixed defaults are defined once, in
+  `src/shared/localLinks.ts`, and the configured locations come per
+  request from the existing resolvers named in D5.
 - A3: In chat assistant and command-output rows and in the session log
   preview, a local href renders as a path chip with the link text, path,
   line reference and Copy, never as an anchor to the local path, and the
@@ -583,6 +651,7 @@ chips revert to anchors and the route disappears.
 - `src/client/__tests__/*localLink*.test.tsx`
 - `src/client/__tests__/*linkedFile*.test.tsx`
 - `src/server/chat/linkedFileReader.ts`
+- `src/server/chat/protectedLocations.ts`
 - `src/server/chat/ChatSessionManager.ts`
 - `src/server/routes/chatLinkedFile.ts`
 - `src/server/bootstrap.ts`
@@ -598,7 +667,10 @@ chips revert to anchors and the route disappears.
 - V1: Table-driven tests for C, L and D, one test per row, titled with the
   oracle id. Mutants to kill: `file:` dropped from the local forms (C8),
   the line grammar accepting `:0` (L7), a prefix match instead of a segment
-  match (D4, D6, D13), and the `groups/` exception dropped (D3).
+  match (D4, D6, D13), the `groups/` exception dropped (D3), the Claude
+  directory taken from the process env only (D22, D23), Codex homes limited
+  to the default and `CODEX_HOME` (D26, D27), and the explicit data
+  directory protected whole (D33, D40).
 - V2: Route tests for R1–R16 through the bootstrap app with a reader spy.
   Mutants: the type check removed (R6, R7), `includes` on the raw text
   instead of `linkTargets` (R8), the mount removed (W1, R1, R3), and an

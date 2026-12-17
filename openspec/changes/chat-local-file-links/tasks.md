@@ -5,17 +5,23 @@
 - [ ] 1.1 Add `src/shared/localLinks.ts` with `classifyHref`,
   `splitLineReference`, `linkTargets` (the hast `a` hrefs of unified +
   remark-parse + remark-gfm + remark-rehype with `allowDangerousHtml`, D1)
-  and `isDeniedPath` with the D5 list as data; declare `remark-rehype` as a
+  and `isDeniedPath` with the D5 defaults as data; add
+  `src/server/chat/protectedLocations.ts` composing the configured
+  locations from the existing resolvers (D5); declare `remark-rehype` as a
   direct dependency pinned to the locked 11.1.2. Verify:
   `bun run test src/shared/__tests__/localLinks.test.ts` passes, and
   `bun install --frozen-lockfile` adds no package.
-- [ ] 1.2 Commit tables C (C1–C19), L (L1–L13) and D (D1–D20) verbatim as
-  table-driven tests, one test per row titled with its oracle id. Verify
-  (V1): each row passes and these mutants each fail at least one named
-  row: `file:` dropped from the local forms (C8), the line grammar
-  accepting `:0` (L7), a prefix match instead of a segment match (D4, D6,
-  D13), and the `groups/` exception dropped (D3). Record each mutant's
-  failing titles.
+- [ ] 1.2 Commit tables C (C1–C19), L (L1–L13) and D (D1–D40) verbatim as
+  table-driven tests, one test per row titled with its oracle id, D21–D40
+  on the stated fixtures through `protectedLocations()` with injected
+  environment and catalog. Verify (V1): each row passes and these mutants
+  each fail at least one named row: `file:` dropped from the local forms
+  (C8), the line grammar accepting `:0` (L7), a prefix match instead of a
+  segment match (D4, D6, D13), the `groups/` exception dropped (D3), the
+  Claude directory from the process env only (D22, D23), Codex homes
+  limited to the default and `CODEX_HOME` (D26, D27), and the explicit
+  data directory protected whole (D33, D40). Record each mutant's failing
+  titles.
 
 ## 2. Bounded reader
 
@@ -104,5 +110,5 @@
   tests/e2e/chat-local-file-links.spec.ts` passes with an empty HOME.
 - [ ] 5.4 Run `bun run check` on the clean committed tree. Verify: it
   records a pass. The result maps every oracle id (C1–C19, L1–L13,
-  D1–D20, R1–R16, F1–F20, U1–U8, S1–S10, N1–N9, P1–P3, W1–W2) to a test
+  D1–D40, R1–R16, F1–F20, U1–U8, S1–S10, N1–N9, P1–P3, W1–W2) to a test
   title and the mutant it kills.

@@ -39,9 +39,10 @@ as at a desk.
   streaming.
 - A new read-only, session-scoped route serves the file. It serves a path
   only when that exact link target appears in the cited assistant message
-  of that session (the "mentioned" rule). It refuses a fixed denylist of
-  secret locations (Kawai's credential store and database, SSH and cloud
-  credentials, `.env` files, `/proc`, `/sys`, `/dev`), checked against the
+  of that session (the "mentioned" rule). It refuses protected locations:
+  Kawai's credential store and data, Claude and Codex credential files at
+  their default and configured locations, SSH and cloud credentials,
+  `.env` files, `/proc`, `/sys` and `/dev`. These are checked against the
   path the kernel reports for the opened file, so a symlink cannot route
   around it. It serves only regular UTF-8 text files, reading at most
   1 MiB plus one byte and serving at most 1 MiB.
@@ -70,7 +71,8 @@ as at a desk.
   a new chip, peer body renderer and reader sheet under
   `src/client/components/chat/`.
 - Shared: a new pure module that classifies hrefs, parses line suffixes,
-  lists a message's link targets, and holds the denylist.
+  lists a message's link targets, and holds the default protected
+  locations; a server module adds the configured ones per request.
 - Dependencies: `package.json` and `bun.lock` (the `remark-rehype` pin).
 - Server: a new route,
   `GET /api/chat/sessions/:sessionId/linked-file`, that looks the event up

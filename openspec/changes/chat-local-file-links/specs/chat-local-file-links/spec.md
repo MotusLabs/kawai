@@ -144,12 +144,12 @@ against the session's project directory; `~/` against the server's home.
 - **THEN** the server responds not found
 
 ### Requirement: Secret locations are never served
-The server SHALL refuse a linked file whose path is on a fixed denylist: the
-Kawai data directory except its `groups/` folder, `~/.ssh`, `~/.gnupg`,
-`~/.aws`, `~/.kube`, `~/.docker`, `~/.config/gh`, Claude and Codex credential
-files, `~/.netrc`, `~/.npmrc`, `~/.git-credentials`, any `.env` or `.env.*`
-file, and anything under `/proc`, `/sys`, or `/dev`. The check SHALL apply to
-the requested path and to the path the kernel reports for the opened file.
+The server SHALL refuse a protected linked file: Kawai data (the home except
+`groups/`, the legacy home, and the configured database, log and data files),
+Claude and Codex credential files at default and configured locations,
+`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.config/gh`,
+`~/.netrc`, `~/.npmrc`, `~/.git-credentials`, `.env` and `.env.*` files, and
+`/proc`, `/sys`, `/dev`. It SHALL check the requested and the opened path.
 
 #### Scenario: The credential store is refused
 - **WHEN** an assistant message links `~/.kawai/credentials.json` and the user opens it
@@ -162,6 +162,18 @@ the requested path and to the path the kernel reports for the opened file.
 #### Scenario: The process environment is refused
 - **WHEN** an assistant message links `/proc/self/environ`
 - **THEN** the reader shows that the location is protected and the server opens nothing
+
+#### Scenario: A configured Claude credential file is refused
+- **WHEN** the server resolves `CLAUDE_CONFIG_DIR` to `/srv/claude-a` and an assistant message links `/srv/claude-a/.credentials.json`
+- **THEN** the reader shows that the location is protected and no file content reaches the client
+
+#### Scenario: A configured Codex home's auth file is refused
+- **WHEN** a Codex profile's home resolves to `/srv/codex-p` and an assistant message links `/srv/codex-p/auth.json`
+- **THEN** the reader shows that the location is protected and no file content reaches the client
+
+#### Scenario: A configured database is protected but its neighbours are not
+- **WHEN** the database path is configured as `/tmp/k/kawai.db` and an assistant message links `/tmp/k/kawai.db-wal` and `/tmp/k/review.md`
+- **THEN** the reader shows the first as protected and shows the second document
 
 #### Scenario: Role files stay readable
 - **WHEN** an assistant message links `~/.kawai/groups/reviewers.md` and the file exists
