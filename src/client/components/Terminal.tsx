@@ -1313,7 +1313,7 @@ export default function Terminal({
       }}
     >
       {/* Mobile header - always show on mobile for drawer access */}
-      <div className={`flex min-h-[52px] shrink-0 items-center justify-between border-b border-border bg-elevated px-[6px] md:h-[32px] md:min-h-0 md:px-3 ${session || hibernatingSession ? '' : 'md:hidden'}`}>
+      <div data-testid="terminal-header" className={`flex min-h-[52px] shrink-0 items-center justify-between border-b border-border bg-elevated px-[6px] md:h-[32px] md:min-h-0 md:px-3 ${session || hibernatingSession ? '' : 'md:hidden'}`}>
         <div className="flex min-w-0 items-center gap-[7px] md:gap-3">
           <button
             onClick={() => setIsDrawerOpen(true)}

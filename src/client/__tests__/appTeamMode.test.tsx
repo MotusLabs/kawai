@@ -5,6 +5,7 @@ import TestRenderer, { act } from 'react-test-renderer'
 import type { ServerMessage, Session } from '@shared/types'
 import type { TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import SessionList from '../components/SessionList'
+import SettingsModal from '../components/SettingsModal'
 import { toastManager } from '../components/Toast'
 import { useSessionStore } from '../stores/sessionStore'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -247,8 +248,13 @@ describe('M — mode switch', () => {
     act(() => { one('mode-team').props.onClick() })
     expect(location()).toEqual(T)
     expect(useSessionStore.getState().selectedSessionId).toBe('c1')
-    // Full width without the navigator; the page header holds the team switcher and no New session.
+    // Full width without the navigator: the shell takes the row's free space
+    // (flex-1) and sets no width of its own; the page header holds the team
+    // switcher and no New session.
     expect(renderer!.root.findAllByType(SessionList)).toHaveLength(0)
+    const shellClasses = String(one('team-shell').props.className).split(/\s+/)
+    expect(shellClasses).toContain('flex-1')
+    expect(shellClasses.filter(name => /^(w|max-w|basis)-/.test(name))).toEqual([])
     expect(one('top-bar-team').findAll(node => node.props['data-testid'] === 'team-switcher' && typeof node.type === 'string')).toHaveLength(1)
     expect(one('top-bar-team').findAll(node => node.props['aria-label'] === 'New session')).toHaveLength(0)
     // M3: Team at T → Sessions: chat c1 shown, no team route, one history entry.
@@ -504,6 +510,19 @@ describe('PH — one page header in both modes', () => {
       expect(onPage(match)).toHaveLength(1)
       expect(inBar(match)).toHaveLength(1)
     }
+  })
+
+  test('Settings in Team opens the Settings dialog and Team stays shown', () => {
+    mountApp()
+    act(() => { one('mode-team').props.onClick() })
+    const settingsOpen = () => renderer!.root.findByType(SettingsModal).props.isOpen as boolean
+    expect(settingsOpen()).toBe(false)
+    const settings = one('top-bar-team').find(node => node.type === 'button' && node.props['aria-label'] === 'Settings')
+    act(() => { settings.props.onClick() })
+    expect(settingsOpen()).toBe(true)
+    expect(renderer!.root.findAll(node => node.type === 'div' && node.props.role === 'dialog' && node.props['aria-labelledby'] === 'settings-title')).toHaveLength(1)
+    expect(byTestId('team-shell')).toHaveLength(1)
+    expect(location()).toEqual({ teamKey: '/proj/main', tab: 'today' })
   })
 
   // @covers: team-workspace › Sessions and Team share one page header › Back to Team follows the heading

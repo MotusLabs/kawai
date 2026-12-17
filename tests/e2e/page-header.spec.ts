@@ -139,7 +139,15 @@ test.describe('desktop', () => {
     ])
     await expect(team.getByTestId('update-chip')).toHaveText(TARGET.base)
     await expect(page.getByTestId('session-navigator-column')).toHaveCount(0)
+    // Team is full width: no navigator beside it.
+    const teamShell = (await page.getByTestId('team-shell').boundingBox())!
+    expect([teamShell.x, teamShell.width]).toEqual([0, 1280])
     await page.screenshot({ path: info.outputPath('team-1280.png') })
+    // Team's Settings opens the Settings dialog; Team stays shown.
+    await team.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect(page.locator('[role="dialog"][aria-labelledby="settings-title"]')).toBeVisible()
+    await expect(page.getByTestId('team-shell')).toBeVisible()
+    await expect(page).toHaveURL(/#\/team\//)
   })
 })
 
@@ -174,11 +182,10 @@ for (const width of [390, 360]) {
       await openSessions(page)
       const sessions = page.getByTestId('top-bar-sessions')
       await compact(sessions)
-      // New session is the pane's, not the page header's.
+      // New session is the terminal pane's, not the page header's.
       await expect(sessions.getByRole('button', { name: 'New session', exact: true })).toHaveCount(0)
-      const newSession = page.getByRole('button', { name: 'New session', exact: true })
-      await expect(newSession).toHaveCount(1)
-      await expect(newSession).toBeVisible()
+      await expect(page.getByRole('button', { name: 'New session', exact: true })).toHaveCount(1)
+      await expect(page.getByTestId('terminal-header').getByRole('button', { name: 'New session', exact: true })).toBeVisible()
       await page.screenshot({ path: info.outputPath(`sessions-${width}.png`) })
 
       await openTeam(page)
