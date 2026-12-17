@@ -20,7 +20,7 @@ The Metrics tab SHALL list reports newest first with window, author, summary, fr
 - **THEN** the response carries only `reports` and `freshness`, and all 12 reports, newest first, without snapshots
 
 #### Scenario: Agents read a hidden report compactly or whole
-- **WHEN** an agent calls `process_report_get` for a report hidden in the tab whose snapshot holds 60 entries in one drill list, first by default and then with detail `full`
+- **WHEN** an agent calls `process_report_get` for a report hidden in the tab whose small synthetic snapshot holds 60 short entries in one drill list and serializes below 32,000 bytes once that list is cut to 50, first by default and then with detail `full`
 - **THEN** the default snapshot keeps 50 of those entries with the list's total of 60 marked, and the `full` snapshot carries all 60
 
 ## ADDED Requirements
@@ -38,7 +38,7 @@ The Metrics tab SHALL hide every report without proposals except each window's n
 
 #### Scenario: Freshness reads a report outside the list
 - **WHEN** at a fixed time a team has 20 1d reports with rejected proposals and, older than all of them, one 7d report with a rejected proposal created 50 hours earlier, and no other 7d report
-- **THEN** the tab does not list the 7d report, and shows the latest 7d report as that report's id with an age of 50 hours
+- **THEN** the human's `process-metrics-snapshot` omits the 7d report from `reports`, and its 7d `freshness` row carries that report's id as `latestReportId` and an `ageHours` of 50, which the tab shows as the 7d age
 
 #### Scenario: A hidden report opens by its link
 - **WHEN** the human opens the link of a report the tab hides

@@ -153,11 +153,18 @@ Agent oracles (examples; exact values over a fixed clock):
 |----|------------------------------|------|----------|
 | G1 | 12 reports: 3 with proposals, 9 proposal-less over 1d, 3d, 7d (6 of them hidden in the tab) | `process_reports_list({ limit: 20 })` | keys exactly `freshness`, `reports`; all 12 ids in stored order; no `hiddenWithoutProposals` key anywhere |
 | G2 | the same 12 | `process_reports_list({})` | the newest 10 ids in stored order (default limit) |
-| G3 | the same 12, where one hidden 7d report was inserted with `ProcessReportStore.insertReport` with a snapshot whose first metric's `drill.messages` holds 60 refs | `process_report_get({ report_id })` of that hidden report | compact, as today: that list holds 50 refs, its owner carries `messagesTotal: 60`, and the snapshot has `projectionTruncated: true` |
+| G3 | the same 12, where one hidden 7d report was inserted with `ProcessReportStore.insertReport` with a small synthetic snapshot whose first metric's `drill.messages` holds 60 refs with short ids, so that once the list is cut to 50 it serializes below `COMPACT_METRICS_BYTES` (32,000) and the byte loop removes nothing | `process_report_get({ report_id })` of that hidden report | compact, as today: that list holds 50 refs, its owner carries `messagesTotal: 60`, and the snapshot has `projectionTruncated: true` |
 | G4 | the same 12 | `process_report_get({ report_id, detail: 'full' })` of the same report | whole, as today: the stored snapshot with all 60 refs and the live measurement status, and no `messagesTotal` or `projectionTruncated` |
 
 G3 and G4 use a snapshot that compaction actually shortens, so they tell the
-two modes apart; a hidden report is read exactly as a listed one. The human
+two modes apart; a hidden report is read exactly as a listed one. Exactly 50
+refs survive only under the byte bound: `compactMetrics` first cuts each
+list to 50, then drops entries from the largest list while the JSON is
+32,000 bytes or more. A probe of the real `compactMetrics` over one
+metric's 60 message refs kept 50 refs at 813 bytes with 4-character ids,
+but 39 refs at 31,703 bytes with 800-character ids. The G3 test therefore asserts
+that its compacted snapshot serializes below 32,000 bytes before it asserts
+the 50 refs. The human
 open (`process-report-open`) still returns the whole snapshot (V4).
 
 ## Risks / Trade-offs
@@ -205,7 +212,7 @@ data is untouched, and an older client ignores the new field.
 ### Verification
 - V1: `src/server/__tests__/reportListFilter.test.ts` commits rows H1–H6 verbatim as a table-driven test over a real `ProcessReportService.snapshotReports`. It kills M1 (`kept` takes each window's oldest proposal-less report), M2 (the bound is applied to `stored` before the filter), and M3 (step 5 drops a `kept` report past the bound, failing H5). Example K1, committed as a literal test, kills M7 (step 5 appends every proposal-less report past the bound, listing B) and M8 (step 5 drops older actionable reports, omitting C).
 - V2: The same file runs P1 and P2 through `propertyCases` with the stated seeds and counts. P1 kills M4 (`hiddenWithoutProposals` also counts H3 reports). P2 kills M5 (`list` applies the filter).
-- V3: `src/server/__tests__/reportTools.test.ts` commits rows G1–G4 as literal tests through `reportHandlers`. G1 asserts the response's exact key set and the 12 ids in order, and kills M6 (`hiddenWithoutProposals` added to `ReportList`, so it reaches the agent response). G3 and G4 assert 50 refs with `messagesTotal: 60` by default and 60 refs with detail `full`, and kill M9 (`process_report_get` skips compaction for a report the tab hides).
+- V3: `src/server/__tests__/reportTools.test.ts` commits rows G1–G4 as literal tests through `reportHandlers`. G1 asserts the response's exact key set and the 12 ids in order, and kills M6 (`hiddenWithoutProposals` added to `ReportList`, so it reaches the agent response). G3 and G4, over the small synthetic snapshot whose compacted JSON stays below 32,000 bytes, assert 50 refs with `messagesTotal: 60` and `projectionTruncated: true` by default and all 60 refs with detail `full`, and kill M9 (`process_report_get` skips compaction for a report the tab hides).
 - V4: `src/server/__tests__/reportConnections.test.ts` updates its "older reports with work left" test to the new snapshot: its newest proposal-less 1d report, then the accepted, rejected, and undecided 7d reports (all with proposals, so within the bound), asserts `hiddenWithoutProposals` is 19, and opens one hidden 1d report by id with its whole snapshot. A new test in the same file builds example K2 at a fixed clock, opens the human snapshot (`process-metrics-open`), and asserts that S is absent from `reports` while the 7d `freshness` row carries `latestReportId` S and `ageHours` 50; it kills M10 (`snapshotReports` computes freshness from the listed rows, leaving the 7d row empty).
 - V5: `src/client/__tests__/metricsReports.test.tsx` asserts the `reports-hidden` line for counts 0, 1, and 2, with D3's wording.
 - V6: Each delta scenario has a `@covers` annotation above the test that asserts its THEN, and `bun run check` passes on the committed tree.
