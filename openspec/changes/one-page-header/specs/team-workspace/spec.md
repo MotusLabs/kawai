@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Team mode has its own shell
-The Team page SHALL render in its own shell exactly when the URL names a team location, without mounting the session navigator. Its page header SHALL be the one Sessions shows, with the team switcher after the heading and the command palette among its actions. Switching to Sessions SHALL leave the team route without changing the selected chat. The mode SHALL toggle with ⌘. except while focus is in a text field.
+The Team page SHALL render in its own shell exactly when the URL names a team location, without mounting the session navigator. Its page header SHALL be the one Sessions shows, with the team switcher after the heading; at 768 px and wider the command palette is among its actions, and below 768 px the header follows the compact page header. Switching to Sessions SHALL leave the team route without changing the selected chat. The mode SHALL toggle with ⌘. except while focus is in a text field.
 
 #### Scenario: Areas are grouped by work
 - **WHEN** Team mode renders its rail
@@ -28,7 +28,7 @@ The Team page SHALL render in its own shell exactly when the URL names a team lo
 ## ADDED Requirements
 
 ### Requirement: Sessions and Team share one page header
-Both modes SHALL show one page header: the Sessions | Team switch, the context heading, the mode's context control, then the mode's actions, the update chip while an update exists, Settings, the Tailscale address when known, and the connection state. Sessions SHALL fill the slots with Back to Team when offered and New session; Team with the team switcher and the command palette. The session navigator SHALL have no header of its own.
+Both modes SHALL show one page header: the Sessions | Team switch, the context heading, the mode's context control (Sessions: Back to Team when offered; Team: the team switcher), then the mode's actions, the update chip while an update exists, and the connection state. At 768 px and wider the actions SHALL be New session or the command palette, followed by Settings and the Tailscale address when known; narrower, the compact page header applies. The navigator SHALL have no header.
 
 #### Scenario: Both modes show the same header
 - **WHEN** at desktop width the human views Sessions, then Team
@@ -43,15 +43,15 @@ Both modes SHALL show one page header: the Sessions | Team switch, the context h
 - **THEN** the page shows one context heading, one New session control and one Settings control, all inside the page header, and the session navigator starts with its filter row
 
 ### Requirement: Phones show the compact page header
-Below 768 px both modes SHALL show the page header compact: a whole 48 px tall, with Sessions | Team targets at least 44 px tall, no Settings and no Tailscale address. Its controls SHALL NOT overlap; the heading and team switcher truncate instead. Sessions SHALL leave New session to the pane's header. Team SHALL put More areas among its actions, holding Strategy, Agents, Insights and Outbound audit and no Sessions entry; the mode switch returns to Sessions.
+Below 768 px both modes SHALL show the page header compact: a whole 48 px tall, with Sessions | Team targets at least 44 px tall, no Settings and no Tailscale address. Its controls SHALL NOT overlap; the heading and team switcher truncate. New session SHALL stay in the terminal pane's header (a terminal or no selection); a selected chat offers none. Team's actions SHALL hold More areas: Strategy, Agents, Insights and Outbound audit, no Sessions; the mode switch returns to Sessions.
 
 #### Scenario: The compact header on a phone
 - **WHEN** the viewport is 390 or 360 px wide and the server reports a Tailscale address, in Sessions and in Team
 - **THEN** the page header is 48 px tall, its Sessions and Team targets are at least 44 px tall, and it shows no Settings control and no Tailscale address
 
 #### Scenario: Phone Sessions leaves New session to the pane
-- **WHEN** Sessions is shown on a 390 px wide viewport
-- **THEN** the page header has no New session control, and the pane's header offers it
+- **WHEN** Sessions shows the terminal pane on a 390 px wide viewport
+- **THEN** the page header has no New session control, and the terminal pane's header offers it
 
 #### Scenario: The More areas menu leaves Sessions to the mode switch
 - **WHEN** on a phone the human opens More areas in Team

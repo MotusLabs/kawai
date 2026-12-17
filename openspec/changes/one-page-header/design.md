@@ -24,7 +24,7 @@ Non-Goals:
 
 | Mode | `start` | `end`, desktop | `end`, below 768 px |
 |---|---|---|---|
-| Sessions | Back to Team, while `returnTo` is set and the pane is not a chat | New session | nothing; the pane's header keeps its own New session |
+| Sessions | Back to Team, while `returnTo` is set and the pane is not a chat | New session | nothing; the terminal pane's header (a terminal or no selection) keeps its own New session, and a selected chat's pane offers none, as before #581 |
 | Team | the team switcher | the ⌘K palette button | the More areas menu (`TeamAreaMenu`) |
 
 The update chip, Settings, the Tailscale address and the connection state are the same in both modes. Team therefore gains Settings and the update chip, which it lacked before #581.
