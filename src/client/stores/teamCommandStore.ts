@@ -69,6 +69,8 @@ interface TeamCommandState {
   retireChat: (sessionId: string, pending: readonly ChatPendingRequest[]) => void
   /** An accepted full workspace frame for `teamPath`: retire its Today-begun entries whose request it omits. */
   retireToday: (teamPath: string, attention: readonly AttentionItem[]) => void
+  /** The team's views moved to a new key (teamViewMigration): entries and observations follow; existing ones under `to` win. */
+  rekey: (from: string, to: string) => void
 }
 
 const parseMailboxTarget = (target: string): { teamPath: string; messageId: string } | null => {
@@ -110,9 +112,10 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
     const success = entry ? successOf(entry) : null
     const held = pruneHeld(state, teamPath, messageId, [...(success ? [success] : []), ...(entry?.held ?? [])])
     const requestId = newClientId()
+    const atClick = Object.fromEntries(MAILBOX_RENDERINGS.map(each => [each, mailboxRowState(each, teamPath, messageId)]))
     const next: MailboxEntry = {
       kind: 'mailbox', requestId, action, state: 'pending', error: null, rendering,
-      fromState: current, clickSeq: state.seq, resultSeq: null, seen: {}, early: [], cleared: [], held,
+      fromState: current, atClick, clickSeq: state.seq, resultSeq: null, seen: {}, early: [], cleared: [], held,
     }
     set({ entries: { ...state.entries, [target]: next } })
     return requestId
@@ -133,7 +136,7 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
       // Early release: the rendering's latest observation since the click showed the transition or no M.
       const early = MAILBOX_RENDERINGS.filter(rendering => {
         const seen = entry.seen[rendering]
-        return seen !== undefined && showsTransition(rendering, entry.action, seen.state)
+        return seen !== undefined && showsTransition(rendering, entry.action, seen.state, entry.atClick[rendering] ?? null)
       })
       next = { ...entry, state: 'done', error: null, resultSeq: state.seq, early }
     } else {
@@ -176,6 +179,22 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
       }
       return false
     })
+  }),
+  rekey: (from, to) => set(state => {
+    if (from === to) return state
+    const prefix = `mailbox:${from}:`
+    const entries: Record<string, CommandEntry> = {}
+    for (const [target, entry] of Object.entries(state.entries)) {
+      const moved = target.startsWith(prefix) ? mailboxTarget(to, target.slice(prefix.length)) : target
+      const next = entry.kind !== 'mailbox' && entry.teamPath === from ? { ...entry, teamPath: to } : entry
+      if (moved === target || !(moved in state.entries)) entries[moved] = next
+    }
+    const observed = { ...state.observed }
+    if (observed[from]) {
+      if (!observed[to]) observed[to] = observed[from]
+      delete observed[from]
+    }
+    return { entries, observed }
   }),
   retireToday: (teamPath, attention) => set(state => {
     const listed = new Set(attention.flatMap(item => item.detail && 'requestId' in item.detail

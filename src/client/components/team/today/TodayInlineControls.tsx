@@ -78,6 +78,6 @@ export function DeliveryControl({ teamPath, messageId, groups, connected, sendMe
     </div>
     <div className="mt-2"><ParkedHandOff teamPath={teamPath} messageId={messageId} groups={groups} sendMessage={sendMessage}
       disabled={!connected} rendering="today" view={view} /></div>
-    <Refusal text={view.alert} />
+    <Refusal text={view.alertAction === 'hand-off' ? null : view.alert} />
   </div>
 }

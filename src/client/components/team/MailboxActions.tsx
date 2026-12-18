@@ -52,6 +52,6 @@ export default function MailboxActions({ teamPath, row, sendMessage, disabled, g
           disabled={disabled || view.locked} onClick={() => sendMailboxCommand(sendMessage, teamPath, row.id, action, rendering)} />
       })}
     </div>
-    <Refusal text={view.alert} />
+    <Refusal text={view.alertAction === 'hand-off' ? null : view.alert} />
   </div>
 }

@@ -12,8 +12,8 @@ import ConversationsView from '../components/team/ConversationsView'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { mailboxTarget, useTeamCommandStore } from '../stores/teamCommandStore'
 import {
-  TEAM, buttonState, click, createRouterHarness, deliveryFrame, listPush, mailboxSends, message, mountRenderings,
-  okResult, openRenderings, refusedResult, renderingAlert, renderingButtons, resetCommandStores, textOf,
+  TEAM, buttonState, click, createRouterHarness, deliveryFrame, deliveryItem, listPush, mailboxSends, message, mountRenderings,
+  okResult, openRenderings, refusedResult, renderingAlert, renderingButtons, resetCommandStores, textOf, todayFrame,
 } from './support/teamCommandHarness'
 
 let h: ReturnType<typeof createRouterHarness>
@@ -194,4 +194,30 @@ describe('table C through the router, every rendering mounted', () => {
     h.push(listPush([message('other', 'delivered')]))
     expect(renderingButtons(renderer!.root, 'threads-list')['mailbox-retry']).toEqual({ label: 'Retried', disabled: true, busy: false })
   })
+})
+
+describe('V2: each mailbox control\'s labels, disabled and aria-busy (D8)', () => {
+  const ROWS = [
+    { rendering: 'delivery', state: 'queued', button: 'mailbox-cancel', labels: ['Cancel', 'Cancelling…', 'Cancelled'] },
+    { rendering: 'delivery', state: 'dead', button: 'mailbox-retry', labels: ['Retry', 'Retrying…', 'Retried'] },
+    { rendering: 'delivery', state: 'dead', button: 'mailbox-discard', labels: ['Discard', 'Discarding…', 'Discarded'] },
+    { rendering: 'today', state: 'uncertain', button: 'mailbox-retry', labels: ['Retry', 'Retrying…', 'Retried'] },
+    { rendering: 'today', state: 'uncertain', button: 'mailbox-discard', labels: ['Discard', 'Discarding…', 'Discarded'] },
+  ] as const
+  for (const row of ROWS) {
+    test(`${row.rendering} ${row.labels[0]}: "${row.labels[1]}" disabled and busy while pending, "${row.labels[2]}" while done, "${row.labels[0]}" after`, () => {
+      openRenderings()
+      const frame = () => row.rendering === 'today' ? todayFrame([deliveryItem('m')]) : deliveryFrame([message('m', row.state)])
+      h.push(frame())
+      renderer = mountRenderings('m', sent)
+      const shown = () => renderingButtons(renderer!.root, row.rendering)[row.button]
+      expect(shown()).toEqual({ label: row.labels[0], disabled: false, busy: false })
+      click(renderer.root, row.rendering, row.button)
+      expect(shown()).toEqual({ label: row.labels[1], disabled: true, busy: true })
+      h.push(okResult(requestIdOf()))
+      expect(shown()).toEqual({ label: row.labels[2], disabled: true, busy: false })
+      h.push(frame())
+      expect(shown()).toEqual({ label: row.labels[0], disabled: false, busy: false })
+    })
+  }
 })

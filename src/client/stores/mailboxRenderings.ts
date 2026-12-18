@@ -53,16 +53,18 @@ export function offeredActions(rendering: MailboxRendering, state: MessageState 
 
 /**
  * D1's named successful transition for `action`, or M removed. Today knows
- * M only by its delivery item, so there only the item's removal counts.
+ * M only by its delivery item, so there only the item's removal counts. Hand
+ * off's "no longer parked" counts only in a rendering that showed M parked at
+ * the click (`before`); elsewhere any other state would read as the change.
  */
-export function showsTransition(rendering: MailboxRendering, action: MailboxAction, state: MessageState | null): boolean {
+export function showsTransition(rendering: MailboxRendering, action: MailboxAction, state: MessageState | null, before: MessageState | null): boolean {
   if (state === null) return true
   if (rendering === 'today') return false
   switch (action) {
     case 'retry': return state === 'queued'
     case 'cancel': return state === 'cancelled'
     case 'discard': return state === 'discarded'
-    case 'hand-off': return state !== 'parked'
+    case 'hand-off': return before === 'parked' && state !== 'parked'
   }
 }
 
@@ -92,6 +94,8 @@ export interface MailboxEntry {
   rendering: MailboxRendering
   /** The calling rendering's state for M at the click. */
   fromState: MessageState | null
+  /** Every rendering's state for M at the click (null: no data). */
+  atClick: Partial<Record<MailboxRendering, MessageState | null>>
   clickSeq: number
   /** The observation sequence at the result; null until it arrives. */
   resultSeq: number | null
@@ -139,9 +143,11 @@ export interface MailboxControlView {
   doneAction: MailboxAction | null
   /** The refusal shown under the row's controls. */
   alert: string | null
+  /** The action the shown refusal answers (Hand off's shows in its own form). */
+  alertAction: MailboxAction | null
 }
 
-const IDLE: MailboxControlView = { locked: false, pendingAction: null, doneAction: null, alert: null }
+const IDLE: MailboxControlView = { locked: false, pendingAction: null, doneAction: null, alert: null, alertAction: null }
 
 /**
  * What `rendering` shows for M. Pending blocks everything everywhere; a
@@ -152,10 +158,9 @@ const IDLE: MailboxControlView = { locked: false, pendingAction: null, doneActio
  */
 export function mailboxControlView(entry: MailboxEntry | undefined, rendering: MailboxRendering, observed: number): MailboxControlView {
   if (!entry) return IDLE
-  if (entry.state === 'pending') return { locked: true, pendingAction: entry.action, doneAction: null, alert: null }
+  if (entry.state === 'pending') return { ...IDLE, locked: true, pendingAction: entry.action }
   const held = heldSuccesses(entry, rendering, observed)
-  if (held.length > 0) return { locked: true, pendingAction: null, doneAction: held[0]!.action, alert: null }
-  // A Hand off refusal shows through D3's per-message result (ParkedHandOff), not twice.
-  if (entry.state === 'refused' && entry.action !== 'hand-off' && !entry.cleared.includes(rendering)) return { ...IDLE, alert: entry.error }
+  if (held.length > 0) return { ...IDLE, locked: true, doneAction: held[0]!.action }
+  if (entry.state === 'refused' && !entry.cleared.includes(rendering)) return { ...IDLE, alert: entry.error, alertAction: entry.action }
   return IDLE
 }

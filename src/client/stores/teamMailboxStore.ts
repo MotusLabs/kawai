@@ -57,12 +57,21 @@ export const useTeamMailboxStore = create<MailboxState>(set => ({
   handOffResults: {},
   open: id => set(state => ({ views: { ...state.views, [id]: { ...(state.views[id] ?? closedMailbox()), open: true, loading: true } } })),
   rekey: (from, to) => set(state => {
+    if (from === to) return state
     const view = state.views[from]
-    if (!view || from === to) return state
+    const results = state.handOffResults[from]
+    if (!view && !results) return state
     const views = { ...state.views }
-    delete views[from]
-    if (!views[to]) views[to] = view
-    return { views }
+    if (view) {
+      delete views[from]
+      if (!views[to]) views[to] = view
+    }
+    const handOffResults = { ...state.handOffResults }
+    if (results) {
+      delete handOffResults[from]
+      handOffResults[to] = { ...results, ...handOffResults[to] }
+    }
+    return { views, handOffResults }
   }),
   close: id => set(state => { const views = { ...state.views }; delete views[id]; return { views } }),
   apply: message => set(state => patch(state, message.teamPath, {

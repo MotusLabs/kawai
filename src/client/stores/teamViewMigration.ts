@@ -18,6 +18,7 @@ import { aliasTeamKey } from '../utils/teamKeyAliases'
 import { useTeamLocationStore } from '../hooks/useTeamLocation'
 import { useStrategyStore } from './strategyStore'
 import { useTeamMailboxStore } from './teamMailboxStore'
+import { useTeamCommandStore } from './teamCommandStore'
 import { useTeamMessageStore } from './teamMessageStore'
 import { useTeamTaskStore } from './teamTaskStore'
 import { useTeamWorkspaceDataStore } from './teamWorkspaceDataStore'
@@ -45,6 +46,8 @@ function rekeyTeamViews(from: string, to: string) {
   // Replies still in flight for the old key follow the views (teamKeyAliases).
   aliasTeamKey(from, to)
   useTeamMailboxStore.getState().rekey(from, to)
+  // Command entries, observations and hand-off results follow (team-pending-feedback D1, D3).
+  useTeamCommandStore.getState().rekey(from, to)
   useTeamTaskStore.getState().rekey(from, to)
   useTeamMessageStore.getState().rekey(from, to)
   useStrategyStore.getState().rekey(from, to)
