@@ -166,7 +166,11 @@ mounted beside the tool-output route. `ChatSessionManager` gets
    `type === 'assistant_text'` and `linkTargets(event.text)` containing
    `href`, byte for byte. Any failure is 404 with one fixed body and the
    same headers, whether the query, the session, the event, its type or
-   the target is wrong. No file is touched before this step passes.
+   the target is wrong. That lookup is kept as it is: for a chat that is
+   not loaded it replays the app-owned stored transcript transiently
+   (`searchableEvents`), which may read the transcript file. Nothing
+   touches the requested target, and neither `protectedLocations()` nor
+   the reader runs, before this step passes (R17).
 3. Resolves the path: `classifyHref(href)` must be `local` (else 404).
    `absolute` and `file-url` use the path as is; `home` joins
    `os.homedir()`; `relative` joins the session record's project
@@ -235,16 +239,25 @@ Owner decision (F1, option 1 on card card-eb49d8ba, recorded as
 decision-37857978 on 2026-12-18): protection follows the locations Kawai is
 configured to use, as well as the named defaults.
 
-`isDeniedPath(p, locations)` in the shared module is pure. It is true when
-the normalized absolute `p` equals or lies under an entry of
-`locations.trees`, or equals an entry of `locations.files`, compared by
-whole segments (`/home/u/.sshx` is not under `/home/u/.ssh`), and the
-`locations.allowTrees` exception does not apply. It is also true when the
-basename is `.env` or starts with `.env.`. The fixed defaults are data in
-the shared module, with `<home>` the server's `os.homedir()` (the home the
+`isDeniedPath(p, locations)` in the shared module is pure. Paths are
+compared by whole segments (`/home/u/.sshx` is not under `/home/u/.ssh`).
+It is true when any of these holds for the normalized absolute `p`:
+
+1. `p` equals or lies under `<home>/.kawai` and not under its one
+   exception tree, `<home>/.kawai/groups`;
+2. `p` equals or lies under any other entry of `locations.trees`;
+3. `p` equals an entry of `locations.files`;
+4. the basename is `.env` or starts with `.env.`.
+
+The `groups/` exception relaxes rule 1 alone. A configured tree or file
+inside `groups/`, such as a `LOG_FILE` or a `CODEX_HOME` there, and a
+`.env` file there stay denied (D47–D50), while an ordinary role file
+stays readable (D3, D44, D48). The fixed defaults are data in the shared
+module, with `<home>` the server's `os.homedir()` (the home the
 credential store uses):
 
-- trees: `<home>/.kawai` (with the exception tree `<home>/.kawai/groups`),
+- trees: `<home>/.kawai` (rule 1, with the exception tree
+  `<home>/.kawai/groups`),
   `<home>/.agentboard` (the legacy home), `<home>/.ssh`, `<home>/.gnupg`,
   `<home>/.aws`, `<home>/.kube`, `<home>/.docker`, `<home>/.config/gh`,
   `/proc`, `/sys`, `/dev`;
@@ -258,9 +271,12 @@ has:
 
 - Claude: `<dir>/.credentials.json` for each directory `claudeConfigDir`
   (`chatAuth.ts`) returns for the environments Kawai launches Claude
-  with: the process environment, the effective chat environment
-  (`effectiveChatEnv`: `KAWAI_CHAT_ENV` and the credential store over the
-  process env), and each Claude profile's catalog `env` over it.
+  with: the process environment and the effective chat environment
+  (`effectiveChatEnv`: `KAWAI_CHAT_ENV`, parsed by
+  `parseChatProviderEnv`, and the credential store over the process env).
+  A Claude profile's catalog `env` is not a source: `parseCatalogValue`
+  (`catalogParse.ts`) refuses `CLAUDE_CONFIG_DIR` there, because it is not
+  in `PROFILE_CONTROLLED_ENV`, so no profile can move the directory (D23).
 - Codex: `<home>/auth.json` for each home `resolveCodexHome`
   (`codexProfiles.ts`) returns for the server's `CODEX_HOME` and for each
   Codex profile of the resolved catalog, the homes Codex launches use.
@@ -313,17 +329,29 @@ that sets `data-source-start` and `data-source-end` (the node's
 `position` lines) on each element that is a direct child of the hast
 root. Those are the top-level blocks: headings, paragraphs, lists,
 fenced code, tables, block quotes and rules. Block HTML is a `raw` node,
-not an element, so it is never a target. After the render the reader
-picks the target block for the first referenced line L (table N):
+not an element, so it is never a target.
+
+The position must reach the DOM. Today's overrides in `Markdown.tsx`
+destructure only `children` (and `start`, `style`), so they drop these
+attributes. With the prop set, each top-level override forwards
+`data-source-start` and `data-source-end` to its outermost DOM element:
+`p`, `h1`–`h6`, `ul`, `ol`, `blockquote`, `hr` and `pre` to that
+element, and `table` to its `div` wrapper, the element that is a direct
+child of the rendered root. Without the prop no attribute is rendered,
+so chat rows are unchanged. After the render the reader queries the
+rendered root's direct children carrying `data-source-start` and picks
+the target block for the first referenced line L (table N):
 
 - the block whose range contains L;
-- else, the first block that starts after L;
+- else, the first block that starts after L (a blank line or a line of
+  block HTML before a block);
 - else, no block: the document shows from the top, with the notice
   "Line L has no rendered content", or "Line L is past the end of the file"
   when L exceeds the file's line count.
 
-The target block is scrolled into view, and every block overlapping
-`[L, endLine ?? L]` is marked. A text file whose L exceeds its line
+Whenever a target block exists, it is scrolled into view and marked. With
+an explicit range (`endLine` set), every block overlapping
+`[L, endLine]` is marked too. A text file whose L exceeds its line
 count shows from the top with the past-the-end notice. A refusal
 shows its reason in words, from `missing` ("This file no longer exists or
 cannot be read") and `unavailable` ("This file is unavailable: its
@@ -397,8 +425,11 @@ and whether the reader was called (a spy at the reader seam).
 | R14 | known | in session | assistant_text | yes | absent | 200 `{ok:false, reason:'missing'}` | yes |
 | R15 | known (archived) | in session | assistant_text | yes | readable | 200 ok | yes |
 | R16 | known | in session | assistant_text | no (only an unused definition's URL) | * | 404 | no |
+| R17 | known, not loaded (no memo; a synthetic stored transcript) | absent from the replayed transcript | – | – | `/tmp/a/r2.md` readable | 404 | no |
 
-R3–R11 and R16 return byte-identical bodies and identical headers.
+R3–R11, R16 and R17 return byte-identical bodies and identical headers.
+R17 goes through the existing cold lookup (the transcript replay runs),
+and its recording `protectedLocations` and reader seams see zero calls.
 
 ### F — bounded reader (`readLinkedFile`)
 
@@ -430,15 +461,24 @@ R3–R11 and R16 return byte-identical bodies and identical headers.
 ### D — protected locations (`isDeniedPath` over `protectedLocations()`)
 
 D1–D20 use the defaults only: home `/h`, nothing configured. D21–D38 use
-the configured fixture: home `/h`; process `CLAUDE_CONFIG_DIR=/cfg/a`; the
-credential store's `CLAUDE_CONFIG_DIR=/cfg/b`; a Claude profile whose
-catalog env sets `CLAUDE_CONFIG_DIR=/cfg/c`; server `CODEX_HOME=/cx/s`;
-Codex profiles with `codexHome` `/cx/p` and `~/cx/t`;
-`KAWAI_DB_PATH=/srv/k/kawai.db`; `LOG_FILE=/var/log/kawai.log`;
-`TMUX_PID_FILE=/run/k.pid`. D39–D40 use home `/h` with
+the configured fixture, built through the production parsers and
+resolvers, never hand-built `locations`: home `/h`; process
+`CLAUDE_CONFIG_DIR=/cfg/a`; `KAWAI_CHAT_ENV` text
+`CLAUDE_CONFIG_DIR=/cfg/b` through `parseChatProviderEnv` and
+`effectiveChatEnv`; server `CODEX_HOME=/cx/s`; a trusted catalog file
+(`codexHome` is trusted-tier only), parsed by `parseCatalogValue`, with
+Codex profiles whose `codexHome` is `/cx/p` and
+`~/cx/t`; `KAWAI_DB_PATH=/srv/k/kawai.db`; `LOG_FILE=/var/log/kawai.log`;
+`TMUX_PID_FILE=/run/k.pid`. D23 is the unreachable catalog source: a
+catalog file whose Claude profile sets `env.CLAUDE_CONFIG_DIR=/cfg/c` is
+refused by `parseCatalogValue` (the test asserts its not-profile-controlled
+error), so `/cfg/c` reaches no snapshot, and the row checks that the
+D21–D38 snapshot does not deny it. D39–D40 use home `/h` with
 `KAWAI_DB_PATH=/tmp/kawai.db`. D41–D44 use home `/h` in default mode with
 nothing else set (every optional setting at its resolver default).
-D45–D46 use home `/h` with `KAWAI_DB_PATH=:memory:`.
+D45–D46 use home `/h` with `KAWAI_DB_PATH=:memory:`. D47–D50 use home `/h`
+with `LOG_FILE=/h/.kawai/groups/kawai.log` and
+`CODEX_HOME=/h/.kawai/groups/cx`.
 
 | id | path | denied |
 |---|---|---|
@@ -464,7 +504,7 @@ D45–D46 use home `/h` with `KAWAI_DB_PATH=:memory:`.
 | D20 | `/tmp/a/r2.md` | no |
 | D21 | `/cfg/a/.credentials.json` | yes |
 | D22 | `/cfg/b/.credentials.json` | yes |
-| D23 | `/cfg/c/.credentials.json` | yes |
+| D23 | `/cfg/c/.credentials.json` (unreachable source; the catalog is refused) | no |
 | D24 | `/cfg/a/projects/x.jsonl` | no |
 | D25 | `/cx/s/auth.json` | yes |
 | D26 | `/cx/p/auth.json` | yes |
@@ -488,6 +528,10 @@ D45–D46 use home `/h` with `KAWAI_DB_PATH=:memory:`.
 | D44 | `/h/.kawai/groups/lead.md` | no |
 | D45 | `/h/.kawai/chat-wire/s.log` | yes |
 | D46 | `/h/:memory:` | no |
+| D47 | `/h/.kawai/groups/kawai.log` (the configured log) | yes |
+| D48 | `/h/.kawai/groups/lead.md` | no |
+| D49 | `/h/.kawai/groups/cx/auth.json` (the configured Codex home) | yes |
+| D50 | `/h/.kawai/groups/.env` | yes |
 
 ### U — URL transform scope (`Markdown`, rendered)
 
@@ -544,6 +588,16 @@ list on lines 10–11. It ends without a trailing newline.
 | N7 | `:3-7` | paragraph | paragraph, fenced block | none |
 | N8 | a second fixture whose lines 1–3 are a paragraph and lines 5–6 block HTML, ending there; `:5` | none (top shown) | none | no rendered content |
 | N9 | text file of 10 lines, `:12` | – (top shown) | – | past the end |
+| N10 | the first fixture, `:2-4` (starts on the blank line) | paragraph (next block) | paragraph | none |
+| N11 | a third fixture whose lines 1–3 are a paragraph, line 4 blank, lines 5–7 a GFM table; `:6` | the table's wrapper `div` | the table's wrapper `div` | none |
+
+Every N row renders through the production `Markdown` component with the
+reader's props, in a DOM test. It asserts the final DOM: which of the
+rendered root's direct children carry the mark, and that a recording
+`scrollIntoView` stub on `Element.prototype` was called once, on the
+target element, or not at all when there is no target (N6, N8, N9). The
+attributes are asserted on those real elements, so an override that drops
+them fails N1, N2, N4, N5 and N11.
 
 ### Properties
 
@@ -622,9 +676,10 @@ chips revert to anchors and the route disappears.
   `linkTargets` returns exactly the hast `a` hrefs of react-markdown's
   pipeline (D1), with `remark-rehype` pinned to the locked 11.1.2.
 - A2: `isDeniedPath` over `protectedLocations()` implements table D
-  (D1–D46) exactly: the fixed defaults are defined once, in
-  `src/shared/localLinks.ts`; the configured locations come from the
-  existing resolvers named in D5, as one snapshot per request taken after
+  (D1–D50) exactly: the fixed defaults are defined once, in
+  `src/shared/localLinks.ts`; the `groups/` exception relaxes only the
+  fixed home-tree rule; the configured locations come from the existing
+  parsers and resolvers named in D5, as one snapshot per request taken after
   the gate; and a resolver failure yields `unavailable` before any open
   (F21, F22).
 - A3: In chat assistant and command-output rows and in the session log
@@ -635,9 +690,10 @@ chips revert to anchors and the route disappears.
 - A4: Open appears only on chips in an `assistant_text` entry whose newest
   merged event is an `assistant_text`, and it requests the route with that
   event's id and the href as the `a` override received it.
-- A5: The route implements table R (R1–R16) through the bootstrap app.
-  R3–R11 and R16 return byte-identical 404 bodies and headers without
-  calling the reader, and
+- A5: The route implements table R (R1–R17) through the bootstrap app.
+  R3–R11, R16 and R17 return byte-identical 404 bodies and headers
+  without calling `protectedLocations()` or the reader; a cold chat's
+  event lookup keeps its transient transcript replay (R17); and
   every response carries `Cache-Control: no-store`.
 - A6: `readLinkedFile` implements table F (F1–F22): the denylist checked
   on the lexical path before the open and on the descriptor's
@@ -646,7 +702,8 @@ chips revert to anchors and the route disappears.
   and UTF-8 and NUL checks over the served prefix only.
 - A7: The reader sheet renders Markdown with Copy-only chips and inert
   image placeholders that make no request, navigates a Markdown line
-  reference by table N (N1–N9), renders text with line numbers and the
+  reference by table N (N1–N11) on the rendered root's real top-level
+  elements, renders text with line numbers and the
   linked line or range marked and scrolled into view, shows the refusal
   reasons in words with the path, fills a viewport under 640 px wide, and
   closes on Escape and Close.
@@ -658,8 +715,9 @@ chips revert to anchors and the route disappears.
 
 ### Invariants
 
-- I1: No byte of a file is read unless the cited `assistant_text` event of
-  the named session links that exact href (P1).
+- I1: The requested target is never accessed unless the cited
+  `assistant_text` event of the named session links that exact href (P1,
+  R17). Finding the event may replay the session's own stored transcript.
 - I2: No byte of a file whose lexical or kernel path is denied reaches the
   client (P3, F10, F11, F16).
 - I3: The client never renders a local href as a navigable anchor, and
@@ -698,14 +756,16 @@ chips revert to anchors and the route disappears.
 - V1: Table-driven tests for C, L and D, one test per row, titled with the
   oracle id. Mutants to kill: `file:` dropped from the local forms (C8),
   the line grammar accepting `:0` (L7), a prefix match instead of a segment
-  match (D4, D6, D13), the `groups/` exception dropped (D3), the Claude
-  directory taken from the process env only (D22, D23), Codex homes limited
+  match (D4, D6, D13), the `groups/` exception dropped (D3), the `groups/`
+  exception applied to every rule (D47, D49, D50), the Claude directory
+  taken from the process env only (D22), Codex homes limited
   to the default and `CODEX_HOME` (D26, D27), and the explicit data
   directory protected whole (D33, D40).
-- V2: Route tests for R1–R16 through the bootstrap app with a reader spy.
-  Mutants: the type check removed (R6, R7), `includes` on the raw text
-  instead of `linkTargets` (R8), the mount removed (W1, R1, R3), and an
-  `event` id lookup across sessions (R5).
+- V2: Route tests for R1–R17 through the bootstrap app with a reader spy
+  and a recording `protectedLocations`. Mutants: the type check removed
+  (R6, R7), `includes` on the raw text instead of `linkTargets` (R8), the
+  mount removed (W1, R1, R3), an `event` id lookup across sessions (R5),
+  and the protection snapshot taken before the gate (R17).
 - V3: Reader tests for F1–F22 on real files under a temporary directory,
   with the `onLexicalChecked`, `onOpened`, `readProcLink`, `readAt` and
   injected `protectedLocations` seams for F16, F17, F12, F20, F21 and
@@ -726,8 +786,10 @@ chips revert to anchors and the route disappears.
   applied with resolvers (U6), the peer body rendered through `Markdown`
   (S2, S4), Open on peer rows, the first event id sent instead of the
   newest, `onOpenLocalLink` passed to nested Markdown, the reader
-  rendering `<img>` (a request-recording test fails), and the no-block
-  rule taking the previous block (N3).
+  rendering `<img>` (a request-recording test fails), the no-block
+  rule taking the previous block (N3), marking only blocks that overlap
+  the reference (N3, N10), and a top-level override that drops the source
+  attributes (N1, N2, N4, N5, N11).
 - V6: A Playwright spec on the fixture chat: an assistant message links a
   temporary `.md` file and a `.ts:3` file. On a 390×844 viewport, Open
   shows the rendered document full screen; at desktop width the `.ts`

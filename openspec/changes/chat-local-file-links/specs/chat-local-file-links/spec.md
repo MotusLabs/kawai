@@ -69,8 +69,8 @@ line. A suffix that does not match this grammar SHALL stay part of the path.
 ### Requirement: Assistant messages open linked files in a reader
 A chip in a settled assistant message (its text block has finished
 streaming) SHALL offer Open, which shows the file in a reader sheet: a `.md`
-or `.markdown` file rendered with images never loaded and scrolled to the
-block holding the linked line, other text in monospace with line numbers
+or `.markdown` file rendered with images never loaded, scrolled to and
+marking the block holding the linked line (else the next block), other text in monospace with line numbers
 scrolled to that line. A line with no rendered content SHALL be stated. The
 sheet SHALL fill a narrow screen. Other chips SHALL offer Copy only.
 
@@ -111,13 +111,13 @@ sheet SHALL fill a narrow screen. Other chips SHALL offer Copy only.
 - **THEN** each chip offers Copy and no Open control
 
 ### Requirement: Only a link the cited message contains is served
-The server SHALL serve a linked file only for a request that names a chat
-session, an assistant message event of that session, and a link target that
-appears, byte for byte, among the link destinations the chat renders for that
-message's Markdown.
-Any other request, including one with a missing or malformed parameter, SHALL
-get the same not-found response, before any file is touched. Relative targets SHALL resolve
-against the session's project directory; `~/` against the server's home.
+The server SHALL serve a linked file only when the request names a chat
+session, an assistant message of it, and a target that is, byte for byte, a
+link destination the chat renders for that message. Any other request,
+malformed ones included, SHALL get one not-found response without accessing
+the requested target; finding the event MAY replay the stored transcript.
+Relative targets SHALL resolve against the session's project directory;
+`~/` against the server's home.
 
 #### Scenario: A target the message links is served
 - **WHEN** assistant event E of session S contains `[r2](/tmp/a/r2.md)`, the file exists, and the client requests session S, event E, target `/tmp/a/r2.md`
@@ -125,7 +125,7 @@ against the session's project directory; `~/` against the server's home.
 
 #### Scenario: A target the message does not link is refused
 - **WHEN** event E links `/tmp/a/r2.md` and the client requests session S, event E, target `/tmp/a/other.md`
-- **THEN** the server responds not found and reads no file
+- **THEN** the server responds not found and does not access the requested target
 
 #### Scenario: A path mentioned only as text is refused
 - **WHEN** event E contains `/tmp/a/r2.md` only inside inline code and the client requests that target for event E
@@ -137,20 +137,24 @@ against the session's project directory; `~/` against the server's home.
 
 #### Scenario: A request without its parameters is refused alike
 - **WHEN** the client requests session S with no `event` parameter, or with no `href` parameter
-- **THEN** the server responds with the same not-found response as for an unlinked target, and reads no file
+- **THEN** the server responds with the same not-found response as for an unlinked target, and does not access the requested target
+
+#### Scenario: An unknown event of a cold chat is refused alike
+- **WHEN** session S is not loaded, the client requests session S, an event id its stored transcript does not contain, and target `/tmp/a/r2.md`
+- **THEN** the server replays the stored transcript, responds with the same not-found response as for an unlinked target, and does not access `/tmp/a/r2.md`
 
 #### Scenario: A non-assistant event is refused
 - **WHEN** a peer message event P links `/tmp/a/r2.md` and the client requests event P
 - **THEN** the server responds not found
 
 ### Requirement: Secret locations are never served
-The server SHALL refuse a protected file: Kawai data (the home except
-`groups/`, the legacy home, the configured database, log and data files),
-Claude and Codex credentials at default and configured locations, `~/.ssh`,
-`~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.netrc`,
-`~/.npmrc`, `~/.git-credentials`, `.env` and `.env.*` files, `/proc`, `/sys`,
-`/dev`, on the requested and the opened path. Unresolvable locations open
-nothing.
+The server SHALL refuse a protected file on the requested and the opened
+path: Kawai data (the home, the legacy home, the configured database, log and
+data files), Claude and Codex credentials at default and configured
+locations, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`,
+`~/.config/gh`, `~/.netrc`, `~/.npmrc`, `~/.git-credentials`, `.env` and
+`.env.*` files, `/proc`, `/sys`, `/dev`. The home's `groups/` is exempt from
+the home rule alone. Unresolvable locations open nothing.
 
 #### Scenario: The credential store is refused
 - **WHEN** an assistant message links `~/.kawai/credentials.json` and the user opens it
@@ -165,7 +169,7 @@ nothing.
 - **THEN** the reader shows that the location is protected and the server opens nothing
 
 #### Scenario: A configured Claude credential file is refused
-- **WHEN** the server resolves `CLAUDE_CONFIG_DIR` to `/srv/claude-a` and an assistant message links `/srv/claude-a/.credentials.json`
+- **WHEN** the server's environment or `KAWAI_CHAT_ENV` sets `CLAUDE_CONFIG_DIR` to `/srv/claude-a` and an assistant message links `/srv/claude-a/.credentials.json`
 - **THEN** the reader shows that the location is protected and no file content reaches the client
 
 #### Scenario: A configured Codex home's auth file is refused
@@ -183,6 +187,10 @@ nothing.
 #### Scenario: Role files stay readable
 - **WHEN** an assistant message links `~/.kawai/groups/reviewers.md` and the file exists
 - **THEN** the reader shows the document
+
+#### Scenario: A configured file inside groups stays protected
+- **WHEN** `LOG_FILE` is `~/.kawai/groups/kawai.log` and an assistant message links that file and `~/.kawai/groups/reviewers.md`
+- **THEN** the reader shows the first as protected and shows the second document
 
 ### Requirement: Only regular UTF-8 text is served, bounded
 The server SHALL serve only a regular file. It SHALL read at most 1 MiB plus

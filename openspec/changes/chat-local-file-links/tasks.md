@@ -13,14 +13,18 @@
   direct dependency pinned to the locked 11.1.2. Verify:
   `bun run test src/shared/__tests__/localLinks.test.ts` passes, and
   `bun install --frozen-lockfile` adds no package.
-- [ ] 1.2 Commit tables C (C1–C19), L (L1–L13) and D (D1–D46) verbatim as
-  table-driven tests, one test per row titled with its oracle id, D21–D46
-  on the stated fixtures through `protectedLocations()` with injected
-  environment and catalog. Verify (V1): each row passes and these mutants
+- [ ] 1.2 Commit tables C (C1–C19), L (L1–L13) and D (D1–D50) verbatim as
+  table-driven tests, one test per row titled with its oracle id, D21–D50
+  on the stated fixtures through `protectedLocations()`, with the
+  environment, `KAWAI_CHAT_ENV` text and catalog file passed through
+  `parseChatProviderEnv`, `effectiveChatEnv` and `parseCatalogValue`; D23
+  also asserts the catalog parser's refusal of `CLAUDE_CONFIG_DIR` in a
+  profile `env`. Verify (V1): each row passes and these mutants
   each fail at least one named row: `file:` dropped from the local forms
   (C8), the line grammar accepting `:0` (L7), a prefix match instead of a
   segment match (D4, D6, D13), the `groups/` exception dropped (D3), the
-  Claude directory from the process env only (D22, D23), Codex homes
+  `groups/` exception applied to every rule (D47, D49, D50), the Claude
+  directory from the process env only (D22), Codex homes
   limited to the default and `CODEX_HOME` (D26, D27), and the explicit
   data directory protected whole (D33, D40). Record each mutant's failing
   titles.
@@ -49,12 +53,15 @@
 - [ ] 3.1 Add `ChatSessionManager.getLinkedFile` (D3 steps 1–4, with the
   event lookup shared with `getToolOutput`) and
   `src/server/routes/chatLinkedFile.ts`, mounted in `bootstrap.ts` beside
-  the tool-output route. Verify: table R (R1–R16) passes through the
-  bootstrap app with a reader spy, and the R3–R11 and R16 responses
-  have byte-identical bodies and identical headers (no 400 status).
+  the tool-output route. Verify: table R (R1–R17) passes through the
+  bootstrap app with a reader spy and a recording `protectedLocations`,
+  the R3–R11, R16 and R17 responses have byte-identical bodies and
+  identical headers (no 400 status), and R17's cold lookup replays a
+  synthetic stored transcript with zero snapshot and reader calls.
 - [ ] 3.2 Kill the V2 mutants: the event-type check removed (R6, R7),
   `includes` on the raw text instead of `linkTargets` (R8), the mount
-  removed (W1: R1 and R3), and an event lookup that crosses sessions (R5).
+  removed (W1: R1 and R3), an event lookup that crosses sessions (R5), and
+  the protection snapshot taken before the gate (R17).
   Add property P1 (seed `0x11F11E5`, 400 cases). Verify: P1 passes, and a
   `linkTargets` that skips reference links fails R12 (V4).
 
@@ -81,13 +88,19 @@
 - [ ] 4.3 Add `LinkedFileReader.tsx` (D6): dialog, path, line reference,
   Copy, Reload, Close and Escape; Markdown rendered without
   `onOpenLocalLink`, with the `img` override that renders inert
-  placeholders, and with the block-tagging plugin and the D6 target rule;
+  placeholders, and with the block-tagging plugin, the top-level
+  overrides in `Markdown.tsx` forwarding `data-source-start` and
+  `data-source-end` (the table to its wrapper) only under the reader's
+  prop, and the D6 target rule;
   text with line numbers and the marked, scrolled line or range; the
   refusal reasons in words. Verify (A7, V5): component tests pass,
-  including table N (N1–N9) on its synthetic fixtures. These mutants each
-  fail one: `onOpenLocalLink` passed to nested Markdown, `<img>` rendered
-  (a request-recording test sees a fetch), and the no-block rule taking
-  the previous block (N3).
+  including table N (N1–N11) on its synthetic fixtures through the
+  production `Markdown`, asserting the marked top-level DOM elements and a
+  recording `scrollIntoView`. These mutants each fail one: `onOpenLocalLink`
+  passed to nested Markdown, `<img>` rendered (a request-recording test
+  sees a fetch), the no-block rule taking the previous block (N3), marking
+  only overlapping blocks (N3, N10), and an override dropping the source
+  attributes (N1, N2, N4, N5, N11).
 - [ ] 4.4 Add property P2 (seed `0x11F11E6`, 200 cases, with unused
   definitions, undefined references, shared definitions and destinations
   `normalizeUri` changes): the local hrefs the rendered chat Markdown hands
@@ -115,5 +128,5 @@
   tests/e2e/chat-local-file-links.spec.ts` passes with an empty HOME.
 - [ ] 5.4 Run `bun run check` on the clean committed tree. Verify: it
   records a pass. The result maps every oracle id (C1–C19, L1–L13,
-  D1–D46, R1–R16, F1–F22, U1–U8, S1–S10, N1–N9, P1–P3, W1–W2) to a test
+  D1–D50, R1–R17, F1–F22, U1–U8, S1–S10, N1–N11, P1–P3, W1–W2) to a test
   title and the mutant it kills.

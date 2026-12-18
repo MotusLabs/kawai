@@ -33,18 +33,23 @@ as at a desk.
 - On an assistant message, the chip also has an Open control. It opens a
   reader sheet (full screen on a narrow screen) showing the file: Markdown
   rendered with its images shown as inert placeholders (never fetched) and
-  scrolled to the block holding the linked line, any other UTF-8 text in
+  scrolled to and marking the block holding the linked line (or the next
+  block after a blank line), any other UTF-8 text in
   monospace scrolled to the linked line. A line with no rendered content is
   stated. Open appears once the message's text block has finished
   streaming.
 - A new read-only, session-scoped route serves the file. It serves a path
   only when that exact link target appears in the cited assistant message
-  of that session (the "mentioned" rule). It refuses protected locations:
+  of that session (the "mentioned" rule); any other request gets one
+  not-found response without touching the requested file. It refuses
+  protected locations:
   Kawai's credential store and data, SSH and cloud credentials, `.env`
   files, `/proc`, `/sys` and `/dev`, and Claude and Codex credential files.
   By the owner's decision on card-eb49d8ba (F1, option 1), it also covers
   the configured credential and Kawai data locations, and opens nothing
-  when it cannot resolve them. These are checked against the
+  when it cannot resolve them. Role files under `~/.kawai/groups/` stay
+  readable, but that exemption lifts only the Kawai home rule. These are
+  checked against the
   path the kernel reports for the opened file, so a symlink cannot route
   around it. It serves only regular UTF-8 text files, reading at most
   1 MiB plus one byte and serving at most 1 MiB.
