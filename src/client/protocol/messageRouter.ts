@@ -65,6 +65,11 @@ export function createMessageRouter(
       // Streamed terminal output has its own pipe (useTerminal); ignore it here.
       case 'terminal-output':
         return
+      // The correlated answer of a keyed Metrics Refresh (team-pending-feedback
+      // D10). Accepted and ignored here until the client settles the button
+      // from it; it never reaches the error banner.
+      case 'process-metrics-refresh-result':
+        return
       case 'sessions': return handleSessions(message, deps)
       case 'session-update': return handleSessionUpdate(message, deps)
       case 'session-created': return handleSessionCreated(message, deps)

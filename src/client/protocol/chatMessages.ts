@@ -36,5 +36,9 @@ export function handleChatMessage(message: ChatMessage, _deps: MessageRouterDeps
     // the pending contextual send at the connection consumer, never in a
     // mounted surface.
     case 'chat-send-result': consumeSendAnswer(message); return
+    // The correlated answer of a keyed chat request command
+    // (team-pending-feedback D4). Accepted and ignored here until the client
+    // settles its controls from it; it never reaches the error banner.
+    case 'chat-request-result': return
   }
 }
