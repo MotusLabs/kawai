@@ -1,5 +1,6 @@
-// Browser oracle OW4 for team-pending-feedback, Retry part (design.md D1,
-// "Production wiring" OW4), against a seeded team on the SDK-free fixture:
+// Browser oracle OW4 for team-pending-feedback, Retry and Send parts
+// (design.md D1, D5, "Production wiring" OW4), against a seeded team on the
+// SDK-free fixture:
 // - a Retry double click sends one frame and shows "Retrying…" while the
 //   server's result is held;
 // - a stale first attempt (the message was already retried by another path)
@@ -7,7 +8,11 @@
 //   the assertion) shows the message queued and clears it;
 // - post-success repeat: the result arrives before Delivery's snapshot, so
 //   the held "Retried" control sends no frame and shows no alert, and the
-//   snapshot then shows Cancel.
+//   snapshot then shows Cancel;
+// - ReworkControl Send: a double click on a task stuck in rework sends one
+//   frame with a `commandId`, reads "Sending…" while the result is held and
+//   "Note sent." after it, and the team holds exactly one message with the
+//   note.
 // The page's WebSocket goes through `page.routeWebSocket`, which counts the
 // client's frames and holds server frames when a case asks. The dead letter
 // carries a future `deliverAt`, so a retry requeues it as scheduled and it
@@ -78,6 +83,7 @@ async function tapSocket(page: Page) {
   })
   return {
     retries: () => sent.filter(frame => frame.type === 'team-mailbox-retry'),
+    frames: (type: ClientMessage['type']) => sent.filter(frame => frame.type === type),
     holdWhile: (predicate: (frame: ServerMessage) => boolean) => { hold = predicate },
     release: () => { hold = () => false; for (const send of held.splice(0)) send() },
   }
@@ -152,5 +158,87 @@ test('Retry: a double click sends one frame, pending while held; a stale attempt
     await expect(row(repeat).getByTestId('mailbox-cancel')).toHaveText('Cancel')
     await expect(row(repeat).getByTestId('mailbox-cancel')).toBeEnabled()
     expect(tap.retries().filter(frame => frame.messageId === repeat)).toHaveLength(1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+/**
+ * Seed a task stuck in rework, held by `session`: an assignment whose
+ * instruction mail is addressed to that session (so the task's row names it
+ * as accountable and ReworkControl has a recipient), and three failing
+ * review rounds, in one immediate transaction on the isolated database.
+ */
+function seedReworkTask(root: string, session: string, title: string): string {
+  const dbPath = process.env.KAWAI_DB_PATH!
+  if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
+  return JSON.parse(execFileSync('bun', ['-e', `
+    import { Database } from 'bun:sqlite';
+    import { MailboxStore } from './src/server/team/mailboxStore';
+    import { AssignmentStore } from './src/server/team/assignmentStore';
+    import { TaskStore } from './src/server/team/taskStore';
+    import { resolveTeam } from './src/server/team/teamIdentity';
+    import { retryOnSqliteBusy } from './src/server/__tests__/sqliteBusyRetry';
+    const [file, input] = JSON.parse(await Bun.stdin.text());
+    const { teamId } = await resolveTeam(input.root);
+    const db = new Database(file); db.exec('PRAGMA busy_timeout = 5000');
+    const mail = new MailboxStore(db); const assignments = new AssignmentStore(db, mail);
+    const tasks = new TaskStore(db, mail, assignments);
+    const human = { kind: 'human', sessionId: null };
+    const out = await retryOnSqliteBusy(() => db.transaction(() => {
+      const task = tasks.create({ teamId, title: input.title, direction: 'Seeded by the pending feedback spec', creator: human });
+      const instruction = mail.enqueue({ teamId, fromSession: 'chat-lead', fromGroup: 'leads', originPath: input.root,
+        toKind: 'session', toId: input.session, body: 'Work on ' + input.title, taskId: task.id });
+      assignments.insert({ teamId, taskId: task.id, requestKey: 'seed-' + task.id, targetKind: 'session', targetId: input.session,
+        role: null, instruction: 'Work on it', creator: human, messageId: instruction.id });
+      for (let round = 0; round < 3; round++) {
+        const result = tasks.results.insert({ teamId, taskId: task.id, summary: 'Seeded result', commit: null, diff: null, worktree: null,
+          tests: [], limitations: null, taskRevision: task.revision, submittedBy: { kind: 'agent', sessionId: input.session } });
+        tasks.results.insertFindings({ teamId, taskId: task.id, resultId: result.id, handoffId: null, kind: 'review', verdict: 'fail',
+          findings: 'Round ' + (round + 1) + ': not yet', author: { kind: 'agent', sessionId: input.session } });
+      }
+      return task.id;
+    }).immediate());
+    console.log(JSON.stringify(out)); db.close();
+  `], { cwd: process.cwd(), input: JSON.stringify([dbPath, { root, session, title }]), encoding: 'utf8' }))
+}
+
+test('ReworkControl Send: a double click sends one frame, reads "Sending…" while held, then "Note sent.", and the team has one new message', async ({ page }, info) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kawai-pending-rework-')))
+  mkdirSync(join(root, '.kawai/groups'), { recursive: true })
+  writeFileSync(join(root, '.kawai/groups/devs.md'), '---\nlabel: Developers\n---\nBuild features')
+  const note = `Split the export ${Date.now()}`
+  try {
+    const tap = await tapSocket(page)
+    await page.goto('/')
+    const dev = await createChat(page, root, 'Rework developer', 'devs')
+    const taskId = seedReworkTask(root, dev, 'Pending feedback export')
+    // Rows seeded behind the server's back wait for a change; a turn in the team is the wake-up.
+    await page.getByLabel('Message Claude').fill('hello')
+    await page.getByRole('button', { name: /^Send( now)?$/ }).click()
+    await expect(page.getByTestId('chat-transcript')).toContainText('Fixture response')
+    await page.evaluate(team => { window.location.hash = `#/team/${encodeURIComponent(team)}/today` }, root)
+    const item = page.getByTestId('attention-human').locator(`[data-item-id="rework-stuck:${taskId}"]`)
+    await expect(item).toContainText('Sent back 3 times', { timeout: 30_000 })
+    await item.getByTestId('attention-expand').click()
+    const control = item.getByTestId('today-rework')
+    await control.getByTestId('today-rework-note').fill(note)
+
+    tap.holdWhile(frame => frame.type === 'team-message-send-result')
+    const send = control.getByTestId('today-rework-send')
+    await expect(send).toHaveText('Send')
+    await send.dblclick()
+    await expect(send).toHaveText('Sending…')
+    await expect(send).toBeDisabled()
+    await expect(send).toHaveAttribute('aria-busy', 'true')
+    const frames = tap.frames('team-message-send') as Array<Extract<ClientMessage, { type: 'team-message-send' }>>
+    expect(frames.filter(frame => frame.body === note)).toHaveLength(1)
+    expect(frames.find(frame => frame.body === note)!.commandId).toEqual(expect.any(String))
+    await page.screenshot({ path: info.outputPath('rework-send-pending.png') })
+    tap.release()
+    await expect(send).toHaveText('Note sent.')
+    await expect(send).toBeDisabled()
+    await expect(send).not.toHaveAttribute('aria-busy', 'true')
+    await expect(control.getByRole('alert')).toHaveCount(0)
+    expect(tap.frames('team-message-send').filter(frame => (frame as { body?: string }).body === note)).toHaveLength(1)
+    expect(store('return db.query("SELECT COUNT(*) AS n FROM team_messages WHERE body = ?").get(input.note).n;', { note })).toBe(1)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
