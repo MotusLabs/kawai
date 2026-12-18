@@ -14,7 +14,8 @@
 // per target (team-pending-feedback D6): the first click mints it, a click
 // after a lost result reuses it, and a correlated result or a detail showing
 // the target settled (the revision withdrawn, the draft gone) retires it. The
-// armed ids outlive a (re)open, so a reconnect keeps them.
+// armed ids outlive a (re)open, so a reconnect keeps them, and a repeat
+// activation of a Withdraw still in flight sends nothing.
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { ProductStrategy, StrategyContent, StrategyDetail, StrategyDraft } from '@shared/productStrategy'
@@ -59,7 +60,7 @@ export interface StrategyView {
   pending: Record<string, StrategyAction>
   /** Armed Withdraw command ids by target (D6): kept until a correlated result or a detail showing the target settled. */
   withdrawCommands: Record<string, string>
-  /** The target of each unsettled Withdraw request, by request id: the newest request per target. */
+  /** The target of each unsettled Withdraw request, by request id; emptied with `pending` on a (re)open, so each names a request of this connection. */
   withdrawRequests: Record<string, WithdrawTarget>
   /** The last refused action's message, until the next action or reopen. */
   error: string | null
@@ -101,7 +102,7 @@ interface StrategyState {
   /** Reload after a CAS refusal: the stored draft it returned replaces the stale copy in detail. */
   adoptConflict: (teamKey: string) => void
   begin: (teamKey: string, requestId: string, action: StrategyAction) => void
-  /** A Withdraw of `target` (D6): records the request and returns the target's armed command id, minted now when it has none; null when the view is closed. */
+  /** A Withdraw of `target` (D6): records the request and returns the target's armed command id, minted now when it has none; null when the view is closed or a Withdraw of the target is in flight. */
   beginWithdraw: (teamKey: string, requestId: string, target: WithdrawTarget) => string | null
   /** An impact dialog opened: mint its command id (a reopened dialog is a new command). */
   armImpact: (teamKey: string, slot: string) => void
@@ -122,9 +123,11 @@ export const useStrategyStore = create<StrategyState>(set => ({
   views: {},
   open: teamKey => set(state => {
     const view = state.views[teamKey] ?? closedStrategyView()
-    // A (re)open is a new connection's subscription: earlier requests' results are lost. The armed Withdraw ids stay (D6).
+    // A (re)open is a new connection's subscription: earlier requests' results
+    // are lost, so their waits end with the targets they name. The armed
+    // Withdraw ids stay (D6).
     return { views: { ...state.views, [teamKey]: {
-      ...view, open: true, loading: !view.seen, error: null, conflict: null, pending: {}, impactRequests: {}, impactError: null,
+      ...view, open: true, loading: !view.seen, error: null, conflict: null, pending: {}, withdrawRequests: {}, impactRequests: {}, impactError: null,
     } } }
   }),
   rekey: (from, to) => set(state => {
@@ -161,15 +164,16 @@ export const useStrategyStore = create<StrategyState>(set => ({
       const view = state.views[teamKey]
       // A closed view records nothing, so its caller sends nothing.
       if (!view?.open) return state
+      // A Withdraw of this target is in flight: a repeat activation (a double
+      // click, a handler held from before the first) sends nothing, and the
+      // first request keeps its target, so its own result retires the id.
+      if (Object.values(view.withdrawRequests ?? {}).includes(target)) return state
       const armed = (view.withdrawCommands ?? {})[target]
       commandId = armed ?? newClientId()
-      // The newest request stands for the target — an earlier one's result
-      // was lost with its connection — so its result retires the id.
-      const earlier = Object.fromEntries(Object.entries(view.withdrawRequests ?? {}).filter(([, forTarget]) => forTarget !== target))
       return update(state, teamKey, {
         pending: { ...view.pending, [requestId]: 'withdraw' }, error: null, conflict: null, impactError: null, impactNotice: null,
         withdrawCommands: { ...view.withdrawCommands, [target]: commandId },
-        withdrawRequests: { ...earlier, [requestId]: target },
+        withdrawRequests: { ...view.withdrawRequests, [requestId]: target },
       })
     })
     return commandId

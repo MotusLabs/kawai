@@ -10,13 +10,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:te
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage, ServerMessage } from '@shared/types'
 import ProductStrategyView from '../components/team/ProductStrategyView'
-import { closedStrategyView, useStrategyStore, type StrategyView } from '../stores/strategyStore'
+import { closedStrategyView, draftTarget, revisionTarget, useStrategyStore, type StrategyView } from '../stores/strategyStore'
 import { SEAM_TEAM_PATH, openStrategyWithdrawSeam, type StrategyWithdrawSeam } from '../../server/__tests__/helpers/strategyWithdrawSeam'
 import { buttonState, createRouterHarness, findButton, textOf, type ButtonState } from './support/teamCommandHarness'
 
 type WithdrawFrame = Extract<ClientMessage, { type: 'strategy-withdraw' }>
 const KEY = SEAM_TEAM_PATH
 const IDLE_WITHDRAW = { label: 'Withdraw', disabled: false, busy: false }
+const IDLE_WITHDRAW_DRAFT = { label: 'Withdraw draft', disabled: false, busy: false }
 const PENDING_WITHDRAW = { label: 'Withdrawing…', disabled: true, busy: true }
 
 let seam: StrategyWithdrawSeam
@@ -218,6 +219,43 @@ test('W3: Withdraw: click on N, click on N′ — K, K′ ≠ K', async () => {
   expect(forN!.commandId).not.toBe(forNext!.commandId)
   expect(view().withdrawCommands).toEqual({ [`revision:${n}`]: forN!.commandId, [`revision:${next}`]: forNext!.commandId })
   expect(state(`withdraw-revision-${next}`)).toEqual(PENDING_WITHDRAW)
+})
+
+test('a repeat activation of a Withdraw in flight sends no second frame, from either of a revision\'s controls or the draft\'s; the first request keeps its target, so its result retires the armed id', async () => {
+  const n = await seam.submitRevision()
+  const revision = revisionTarget(n)
+  const rows = [
+    { where: 'the history article', target: revision, idle: IDLE_WITHDRAW,
+      open: async () => { await mount(); expand(n); return `withdraw-revision-${n}` } },
+    { where: 'the review footer', target: revision, idle: IDLE_WITHDRAW,
+      open: async () => { await mount(); go(`review-${n}`); return `withdraw-${n}` } },
+    { where: 'the draft sub-view', target: draftTarget('human'), idle: IDLE_WITHDRAW_DRAFT,
+      open: async () => { await mount('draft'); return 'strategy-withdraw-draft' } },
+  ]
+  for (const row of rows) {
+    reset()
+    const control = await row.open()
+    // One handler answers three activations, as a double click or a held key holds it.
+    const handler = button(control).props.onClick as () => void
+    act(() => { handler(); handler(); handler() })
+    const [first] = withdraws()
+    expect({ where: row.where, frames: withdraws().length, control: state(control), requests: view().withdrawRequests, armed: view().withdrawCommands })
+      .toEqual({ where: row.where, frames: 1, control: PENDING_WITHDRAW, requests: { [first!.requestId]: row.target }, armed: { [row.target]: first!.commandId } })
+    settle('strategy-withdraw')
+    // The request the result answers is the one that named the target: no later request replaced it.
+    expect({ where: row.where, armed: view().withdrawCommands, requests: view().withdrawRequests, pending: view().pending, control: state(control) })
+      .toEqual({ where: row.where, armed: {}, requests: {}, pending: {}, control: row.idle })
+  }
+  // A revision's other control is the same target: a handler held there from before the first activation sends nothing either.
+  reset()
+  await mount()
+  go(`review-${n}`)
+  const held = button(`withdraw-${n}`).props.onClick as () => void
+  go('history')
+  expand(n)
+  click(`withdraw-revision-${n}`)
+  act(() => held())
+  expect({ frames: withdraws().length, requests: view().withdrawRequests }).toEqual({ frames: 1, requests: { [withdraws()[0]!.requestId]: revision } })
 })
 
 test('W4: Withdraw draft: click (never reached), reconnect, click — K, K', async () => {
