@@ -13,6 +13,8 @@
 // The human's proposal commands (D6) — decide, and link/replace/unlink — run
 // through the report service as the human for the resolved team, answered by
 // `process-proposal-result`; the service's commit hook does the re-send.
+// A refresh that carries a `requestId` (team-pending-feedback D10) is also
+// answered once by `process-metrics-refresh-result`, to its sender only.
 import { isMetricWindow, type MetricSlice, type MetricWindow } from '../../shared/processMetrics'
 import { RECOMMENDATIONS_IN_SNAPSHOT, REPORTS_IN_SNAPSHOT, type MetricsClientMessage, type WorkflowClientMessage } from '../../shared/metricsMessages'
 import { unknownTeamError } from '../../shared/team'
@@ -21,6 +23,10 @@ import type { ChatSessionManager } from '../chat/ChatSessionManager'
 import { parseSlice } from './metricsTools'
 import type { ProcessWorkflow } from './workflow/processWorkflow'
 import { runWorkflowCommand, workflowCommandKind } from './workflow/workflowCommands'
+
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
+/** The `error` of a superseded refresh's result (D10): the client shows no alert for it. */
+const SUPERSEDED = 'Superseded by a newer metrics request'
 
 interface OpenReport {
   teamId: string
@@ -167,29 +173,54 @@ export class MetricsConnections {
       this.subscriptions.get(connection)?.delete(teamPath)
       return
     }
+    // A refresh that carried a non-empty `requestId` (team-pending-feedback
+    // D10) is answered by exactly one `process-metrics-refresh-result`, to its
+    // sender: a refusal, a superseding request and a failed computation
+    // answer `ok: false`, and a refresh that sends its snapshot answers
+    // `ok: true` right after it. Opens and unkeyed refreshes keep the untagged
+    // `error` on a refusal and answer nothing otherwise, as before.
+    const requestId = message.type === 'process-metrics-refresh' && typeof message.requestId === 'string' && message.requestId.length > 0
+      ? message.requestId
+      : null
+    const refuse = (error: string, superseded = false) => {
+      if (requestId === null) connection.send({ type: 'error', message: error })
+      else if (superseded) connection.send({ type: 'process-metrics-refresh-result', teamPath, requestId, ok: false, error, superseded: true })
+      else connection.send({ type: 'process-metrics-refresh-result', teamPath, requestId, ok: false, error })
+    }
     if (!isMetricWindow(message.window)) {
-      connection.send({ type: 'error', message: `Unknown metrics window: ${String(message.window)}` })
+      refuse(`Unknown metrics window: ${String(message.window)}`)
       return
     }
     let slice
     try {
       slice = parseSlice(message.slice ?? undefined)
     } catch (error) {
-      connection.send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+      refuse(errorText(error))
       return
     }
     const team = await this.manager.teamScopes.resolve(teamPath)
-    if (this.pending.get(connection)?.get(teamPath) !== token) return
+    if (this.pending.get(connection)?.get(teamPath) !== token) {
+      // A newer open, refresh or close of this view arrived while the team resolved.
+      if (requestId !== null) refuse(SUPERSEDED, true)
+      return
+    }
     this.pending.get(connection)?.delete(teamPath)
     if (!team) {
-      connection.send({ type: 'error', message: unknownTeamError(teamPath) })
+      refuse(unknownTeamError(teamPath))
       return
     }
     const views = this.subscriptions.get(connection) ?? new Map<string, Subscription>()
     this.subscriptions.set(connection, views)
     const subscription = { teamId: team.teamId, window: message.window, slice, advice: typeof message.advice === 'string' ? message.advice : null }
     views.set(teamPath, subscription)
-    this.send(connection, teamPath, subscription, message.type === 'process-metrics-refresh')
+    try {
+      this.send(connection, teamPath, subscription, message.type === 'process-metrics-refresh')
+    } catch (error) {
+      // Answered, and still thrown so the router logs the failed computation as before.
+      if (requestId !== null) refuse(errorText(error))
+      throw error
+    }
+    if (requestId !== null) connection.send({ type: 'process-metrics-refresh-result', teamPath, requestId, ok: true })
   }
 
   /** A human workflow command (process-workflow-observability D3, D5, D6), by command key. */

@@ -36,6 +36,10 @@ export function handleTeamMessage(message: TeamMessage, _deps: MessageRouterDeps
     case 'team-mailbox-snapshot': mailbox.apply(routed(message, mailbox.views)); return
     case 'team-mailbox-rules-result': mailbox.applyRulesResult(routed(message, mailbox.views)); return
     case 'team-mailbox-hand-off-result': mailbox.applyHandOffResult(routed(message, mailbox.views)); return
+    // The correlated answer of a keyed cancel, retry or discard
+    // (team-pending-feedback D2). Accepted and ignored here until the client
+    // settles its controls from it; it never reaches the error banner.
+    case 'team-mailbox-result': return
     case 'team-mailbox-dead-letter': notifyMailboxDeadLetter(message); return
     case 'team-mailbox-delivered-to-human': notifyDeliveredToHuman(message); return
     case 'team-tasks-snapshot': tasks.applySnapshot(routed(message, tasks.views)); return

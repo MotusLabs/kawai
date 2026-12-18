@@ -38,7 +38,7 @@ import type {
 import type { ClientMessage, ServerMessage } from '../../shared/types'
 import { parseWorkspaceMessageEnvelope } from '../../shared/planWorkspace'
 import type { WorkspaceMessageEnvelope } from '../../shared/planWorkspace'
-import type { ChatSessionManager } from './ChatSessionManager'
+import type { ChatActionResult, ChatSessionManager } from './ChatSessionManager'
 import type { ChatWireLogs } from './ChatWireLogs'
 import { MailboxConnections } from '../team/mailboxConnections'
 import { TaskConnections } from '../team/taskConnections'
@@ -74,6 +74,36 @@ interface EventBatch {
 
 export interface ChatConnection {
   send(message: ServerMessage): void
+}
+
+type ChatRequestAction = Extract<ServerMessage, { type: 'chat-request-result' }>['action']
+
+/**
+ * A chat-approval, chat-answer or chat-question-hold that carried a non-empty
+ * `clientRequestId` (team-pending-feedback D4), with what its one answer
+ * echoes. Keyed by message type, never by the field's presence: another
+ * type's field of that name names something else. An id that is not a
+ * non-empty string reads as absent, so that sender keeps the untagged answers.
+ */
+interface KeyedChatRequest {
+  readonly sessionId: string
+  readonly requestId: string
+  readonly clientRequestId: string
+  readonly action: ChatRequestAction
+}
+
+function keyedChatRequest(message: ClientMessage): KeyedChatRequest | null {
+  const key = (action: ChatRequestAction, sessionId: string, requestId: string, clientRequestId: string | undefined) =>
+    typeof clientRequestId === 'string' && clientRequestId.length > 0 ? { action, sessionId, requestId, clientRequestId } : null
+  if (message.type === 'chat-approval') return key('approval', message.sessionId, message.requestId, message.clientRequestId)
+  if (message.type === 'chat-answer') return key('answer', message.sessionId, message.requestId, message.clientRequestId)
+  if (message.type === 'chat-question-hold') return key('hold', message.sessionId, message.requestId, message.clientRequestId)
+  return null
+}
+
+/** The one correlated answer of a keyed chat request command (D4). */
+function chatRequestResult(request: KeyedChatRequest, outcome: ChatActionResult): Extract<ServerMessage, { type: 'chat-request-result' }> {
+  return { type: 'chat-request-result', ...request, ...outcome }
 }
 
 export class ChatConnections {
@@ -643,6 +673,30 @@ export class ChatConnections {
     return epoch
   }
 
+  /**
+   * Answers a chat request command (team-pending-feedback D4) with what
+   * `act()` returns. A keyed command gets exactly one `chat-request-result`,
+   * to its sender only, `ok` and `error` taken from the manager's answer. A
+   * throw answers `ok: false` with its message and still reaches the router's
+   * log, as for a chat-send. Without the id the command keeps its frames of
+   * the base: the untagged `error` on a refusal, nothing on success.
+   */
+  private settleChatRequest(connection: ChatConnection, request: KeyedChatRequest | null, act: () => ChatActionResult) {
+    if (!request) {
+      const result = act()
+      if (!result.ok) connection.send({ type: 'error', message: result.error })
+      return
+    }
+    let outcome: ChatActionResult
+    try {
+      outcome = act()
+    } catch (cause) {
+      connection.send(chatRequestResult(request, { ok: false, error: cause instanceof Error ? cause.message : String(cause) }))
+      throw cause
+    }
+    connection.send(chatRequestResult(request, outcome))
+  }
+
   async handle(connection: ChatConnection, message: ClientMessage): Promise<void> {
     const epoch = this.epochOf(connection)
     // Attaches and detaches of one session order against each other before
@@ -696,9 +750,16 @@ export class ChatConnections {
       && message.requestId.length > 0 && message.requestId.length <= 200
       ? { requestId: message.requestId, sessionId }
       : {}
+    // Command correlation (team-pending-feedback D4): the three request
+    // commands answer a non-empty `clientRequestId` with one
+    // `chat-request-result`, to the sender only, on every outcome from this
+    // unknown-session guard (a session removed after its request rendered)
+    // to a manager refusal, in place of the untagged `error`.
+    const request = keyedChatRequest(message)
     if (!this.manager.has(sessionId)) {
       if (this.pendingAttach.get(connection)?.get(sessionId) === token) this.pendingAttach.get(connection)?.delete(sessionId)
-      connection.send({ type: 'error', message: `Unknown chat session ${sessionId}`, ...sendCorrelation })
+      if (request) connection.send(chatRequestResult(request, { ok: false, error: `Unknown chat session ${sessionId}` }))
+      else connection.send({ type: 'error', message: `Unknown chat session ${sessionId}`, ...sendCorrelation })
       return
     }
     switch (message.type) {
@@ -851,30 +912,21 @@ export class ChatConnections {
         if (!result.ok) connection.send({ type: 'error', message: result.error })
         return
       }
-      case 'chat-approval': {
-        const result = this.manager.resolveApproval(sessionId, message.requestId, message.decision)
-        if (!result.ok) connection.send({ type: 'error', message: result.error })
-        return
-      }
-      case 'chat-answer': {
-        const result = this.manager.answerQuestion(sessionId, message.requestId, message.answers)
-        if (!result.ok) connection.send({ type: 'error', message: result.error })
-        return
-      }
+      case 'chat-approval':
+        return this.settleChatRequest(connection, request, () => this.manager.resolveApproval(sessionId, message.requestId, message.decision))
+      case 'chat-answer':
+        return this.settleChatRequest(connection, request, () => this.manager.answerQuestion(sessionId, message.requestId, message.answers))
       case 'chat-set-approval-policy': {
         // The manager validates the value; failures echo to the sender only.
         const result = this.manager.setApprovalPolicy(sessionId, message.policy)
         if (!result.ok) connection.send({ type: 'error', message: result.error })
         return
       }
-      case 'chat-question-hold': {
+      case 'chat-question-hold':
         // Wait for me (question-auto-answer D4): the hold rides the driver's
         // ordinary event broadcast, so every attached client sees the held
         // event; failures echo to the sender only.
-        const result = this.manager.holdQuestion(sessionId, message.requestId)
-        if (!result.ok) connection.send({ type: 'error', message: result.error })
-        return
-      }
+        return this.settleChatRequest(connection, request, () => this.manager.holdQuestion(sessionId, message.requestId))
       case 'chat-dismiss-notification': {
         // The manager removes the key and pushes the new list to every
         // subscribed connection (notification strip design D6); unknown keys

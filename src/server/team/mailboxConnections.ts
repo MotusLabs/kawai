@@ -3,12 +3,51 @@
 // scopes the view, each action checks the target row, and an unknown path is
 // refused. Snapshots carry the team's routing state (rule load status,
 // decisions); the human reloads routing rules and hands parked work off here.
+// A command that carries a request id (team-pending-feedback D2, D3) is
+// answered on every outcome by one correlated result to its sender, in place
+// of the untagged `error`, before the snapshot this handler publishes.
 import type { ClientMessage } from '../../shared/types'
 import { unknownTeamError, type TeamMessage } from '../../shared/team'
 import type { ChatSessionManager } from '../chat/ChatSessionManager'
 import type { ChatConnection } from '../chat/ChatConnections'
 import type { TeamIdentity } from './teamIdentity'
 import { cancelRefusalText } from './mailboxManagement'
+
+type MailboxAction = 'cancel' | 'retry' | 'discard'
+type MailboxCommand = Extract<ClientMessage,
+  { type: 'team-mailbox-cancel' | 'team-mailbox-retry' | 'team-mailbox-discard' | 'team-mailbox-hand-off' }>
+
+/**
+ * A command that carried a non-empty `requestId`, with the ids its answer
+ * echoes. `hand-off` answers with `team-mailbox-hand-off-result` (D3), the
+ * other three with `team-mailbox-result` (D2).
+ */
+interface KeyedCommand {
+  readonly requestId: string
+  readonly messageId: string
+  readonly action: MailboxAction | 'hand-off'
+}
+
+const isMailboxCommand = (message: ClientMessage): message is MailboxCommand => message.type === 'team-mailbox-cancel'
+  || message.type === 'team-mailbox-retry' || message.type === 'team-mailbox-discard' || message.type === 'team-mailbox-hand-off'
+
+/**
+ * Keyed by message type, never by the field's presence: another type's
+ * `requestId` names something else. An id that is not a non-empty string
+ * reads as absent, so that sender keeps the untagged answers.
+ */
+function keyedCommand(message: ClientMessage): KeyedCommand | null {
+  if (!isMailboxCommand(message) || typeof message.requestId !== 'string' || message.requestId.length === 0) return null
+  return {
+    requestId: message.requestId,
+    messageId: message.messageId,
+    action: message.type === 'team-mailbox-cancel' ? 'cancel'
+      : message.type === 'team-mailbox-retry' ? 'retry'
+      : message.type === 'team-mailbox-discard' ? 'discard' : 'hand-off',
+  }
+}
+
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export class MailboxConnections {
   private pendingOpen = new Map<ChatConnection, Map<string, object>>()
@@ -56,17 +95,19 @@ export class MailboxConnections {
     this.manager.dispatcher.notify()
   }
 
-  private handOff(connection: ChatConnection, teamPath: string, team: TeamIdentity, messageId: string, target: { kind: 'group' | 'session'; id: string }) {
-    const fail = (error: string) => connection.send({ type: 'team-mailbox-hand-off-result', teamPath, messageId, ok: false, error })
+  private handOff(connection: ChatConnection, teamPath: string, team: TeamIdentity, messageId: string, target: { kind: 'group' | 'session'; id: string }, requestId: string | undefined) {
+    // The request id is echoed exactly when the request carried one (D3).
+    const echo = requestId === undefined ? {} : { requestId }
+    const fail = (error: string) => connection.send({ type: 'team-mailbox-hand-off-result', teamPath, messageId, ...echo, ok: false, error })
     const valid = target.kind === 'group'
       ? this.manager.teams.catalogForTeam(team).groups.has(target.id)
       : target.kind === 'session' && this.manager.has(target.id) && this.manager.teams.teamOf(target.id)?.teamId === team.teamId
     if (!valid) return fail(`Unknown ${target.kind === 'group' ? 'group' : 'session'} in this team: ${target.id}`)
     try {
       const forwarded = this.manager.handOff(messageId, target)
-      connection.send({ type: 'team-mailbox-hand-off-result', teamPath, messageId, ok: true, forwardedId: forwarded.id })
+      connection.send({ type: 'team-mailbox-hand-off-result', teamPath, messageId, ...echo, ok: true, forwardedId: forwarded.id })
     } catch (error) {
-      fail(error instanceof Error ? error.message : String(error))
+      fail(errorText(error))
     }
     this.publish(team.teamId)
   }
@@ -90,8 +131,21 @@ export class MailboxConnections {
       if (this.pendingOpen.get(connection)?.get(teamPath) !== token) return
       this.pendingOpen.get(connection)?.delete(teamPath)
     }
+    const command = keyedCommand(message)
+    // Every refusal of a keyed command answers its correlated result, to the
+    // sender only, where an unkeyed one sends the untagged `error`
+    // (team-pending-feedback D2, D3): an unknown team, a foreign or unknown
+    // message, a refused action.
+    const refuse = (error: string) => {
+      if (!command) connection.send({ type: 'error', message: error })
+      else if (command.action === 'hand-off') {
+        connection.send({ type: 'team-mailbox-hand-off-result', teamPath, messageId: command.messageId, requestId: command.requestId, ok: false, error })
+      } else {
+        connection.send({ type: 'team-mailbox-result', teamPath, requestId: command.requestId, messageId: command.messageId, action: command.action, ok: false, error })
+      }
+    }
     if (!team) {
-      connection.send({ type: 'error', message: unknownTeamError(teamPath) })
+      refuse(unknownTeamError(teamPath))
       return
     }
     if (message.type === 'team-mailbox-open') {
@@ -103,22 +157,49 @@ export class MailboxConnections {
     }
     if (message.type === 'team-mailbox-reload-rules') return this.reloadRules(connection, teamPath)
     if (!('messageId' in message)) return
-    const row = this.manager.mailbox.store.get(message.messageId)
+    // The lookup can fail as the action can: a keyed command is answered
+    // then too, and the throw still reaches the router's log. A sender
+    // without the id is answered by nothing, as at the base.
+    let row: TeamMessage | null
+    try {
+      row = this.manager.mailbox.store.get(message.messageId)
+    } catch (error) {
+      if (command) refuse(errorText(error))
+      throw error
+    }
     if (!row || row.teamId !== team.teamId) {
-      connection.send({ type: 'error', message: 'Message does not belong to this team' })
+      refuse('Message does not belong to this team')
       return
     }
-    if (message.type === 'team-mailbox-hand-off') return this.handOff(connection, teamPath, team, row.id, message.target)
+    if (message.type === 'team-mailbox-hand-off') return this.handOff(connection, teamPath, team, row.id, message.target, command?.requestId)
     const action = message.type === 'team-mailbox-cancel' ? 'cancel'
       : message.type === 'team-mailbox-retry' ? 'retry' : message.type === 'team-mailbox-discard' ? 'discard' : null
     if (!action) return
     const store = this.manager.mailbox.store
     const stale = 'Message state changed; this action is no longer available'
-    if (action === 'cancel') {
-      const result = store.cancelResult(row.id, { kind: 'human' })
-      if (!result.ok) connection.send({ type: 'error', message: cancelRefusalText(result) ?? stale })
-    } else if (!store[action](row.id, { kind: 'human' })) {
-      connection.send({ type: 'error', message: action === 'retry' ? retryRefusalText(store.get(row.id)) ?? stale : stale })
+    // The refusal's text, or null when the action succeeded.
+    let refusal: string | null
+    try {
+      if (action === 'cancel') {
+        const result = store.cancelResult(row.id, { kind: 'human' })
+        refusal = result.ok ? null : cancelRefusalText(result) ?? stale
+      } else {
+        refusal = store[action](row.id, { kind: 'human' }) ? null : action === 'retry' ? retryRefusalText(store.get(row.id)) ?? stale : stale
+      }
+    } catch (error) {
+      // A keyed command is answered even when its action throws, and the
+      // throw still reaches the router's log, as for a chat-send.
+      if (command) refuse(errorText(error))
+      throw error
+    }
+    // A keyed command's success answers here too. Both answers precede the
+    // dispatch and this handler's own snapshot (M9); a publication the store
+    // drives meanwhile may reach the socket first.
+    if (command) {
+      const result = { type: 'team-mailbox-result', teamPath, requestId: command.requestId, messageId: row.id, action } as const
+      connection.send(refusal === null ? { ...result, ok: true } : { ...result, ok: false, error: refusal })
+    } else if (refusal !== null) {
+      connection.send({ type: 'error', message: refusal })
     }
     this.manager.dispatcher.notify()
     this.publish(team.teamId)

@@ -449,8 +449,17 @@ export type ServerMessage =
     }
   | { type: 'team-mailbox-rules-result'; teamPath: string; ok: true; report: RuleLoadReport }
   | { type: 'team-mailbox-rules-result'; teamPath: string; ok: false; error: string }
-  | { type: 'team-mailbox-hand-off-result'; teamPath: string; messageId: string; ok: true; forwardedId: string }
-  | { type: 'team-mailbox-hand-off-result'; teamPath: string; messageId: string; ok: false; error: string }
+  // Hand off (team-pending-feedback D3): `requestId` is echoed exactly when
+  // the request carried one.
+  | { type: 'team-mailbox-hand-off-result'; teamPath: string; messageId: string; requestId?: string; ok: true; forwardedId: string }
+  | { type: 'team-mailbox-hand-off-result'; teamPath: string; messageId: string; requestId?: string; ok: false; error: string }
+  // The answer to a mailbox command (cancel, retry, discard) that carried a
+  // non-empty `requestId` (team-pending-feedback D2): to the sending
+  // connection only, exactly once per command, in place of the untagged
+  // `error` a refusal sent before. A command without the id gets neither
+  // variant and keeps its earlier frames. Additive.
+  | { type: 'team-mailbox-result'; teamPath: string; requestId: string; messageId: string; action: 'cancel' | 'retry' | 'discard'; ok: true }
+  | { type: 'team-mailbox-result'; teamPath: string; requestId: string; messageId: string; action: 'cancel' | 'retry' | 'discard'; ok: false; error: string }
   | { type: 'team-mailbox-dead-letter'; teamId: string; messageId: string; senderSession: string | null }
   // A reply reached the human (team-message-threads D5): settled on send, so
   // a toast is the only client-side signal. Additive and ephemeral.
@@ -666,6 +675,14 @@ export type ServerMessage =
   // `held` (chat-held-messages D1, additive): the server held the message
   // until the running turn ends instead of sending it now.
   | { type: 'chat-send-result'; sessionId: string; requestId: string; accepted: true; held?: true }
+  // The answer to `chat-approval`, `chat-answer` or `chat-question-hold` that
+  // carried a non-empty `clientRequestId` (team-pending-feedback D4): once
+  // per command, to the sending connection only, success or refusal, also at
+  // the unknown-session guard, in place of the untagged `error`. Like
+  // chat-send-result it is never a ChatEvent: not sequenced, persisted,
+  // replayed, or broadcast. Additive.
+  | { type: 'chat-request-result'; sessionId: string; requestId: string; clientRequestId: string; action: 'approval' | 'answer' | 'hold'; ok: true }
+  | { type: 'chat-request-result'; sessionId: string; requestId: string; clientRequestId: string; action: 'approval' | 'answer' | 'hold'; ok: false; error: string }
   | { type: 'kill-failed'; sessionId: string; message: string }
 
 /** How a chat-send reaches the agent (chat-held-messages D1). */
@@ -754,11 +771,16 @@ export type ClientMessage =
   // Both idempotent; confirmation for in-flight turns is a client concern (D3).
   | { type: 'chat-archive'; sessionId: string }
   | { type: 'chat-restore'; sessionId: string }
+  // The three request commands take a `clientRequestId` (team-pending-feedback
+  // D4), answered by `chat-request-result`. The name differs from plans'
+  // `requestId` because these messages already use it for the chat's pending
+  // request id. Without the id the answers are as before.
   | {
       type: 'chat-approval'
       sessionId: string
       requestId: string
       decision: ChatApprovalDecision
+      clientRequestId?: string
     }
   | {
       type: 'chat-answer'
@@ -766,6 +788,7 @@ export type ClientMessage =
       requestId: string
       /** Answers keyed by question text (matches the SDK's answer map). */
       answers: Record<string, ChatQuestionAnswer>
+      clientRequestId?: string
     }
   // Hold a question's auto-answer deadline — Wait for me (question-auto-answer
   // D4): the question waits for the user and never auto-answers.
@@ -773,6 +796,7 @@ export type ClientMessage =
       type: 'chat-question-hold'
       sessionId: string
       requestId: string
+      clientRequestId?: string
     }
   // Switches the session's approval policy live (chat-auto-approve-tools
   // design D4): manual/auto only, no agent restart.
@@ -787,9 +811,12 @@ export type ClientMessage =
   // only for a discovered repository or an existing chat's team (refused as
   // `unknown-team`). Replies echo the same `teamPath` beside the `teamId`.
   | { type: 'team-mailbox-open' | 'team-mailbox-close'; teamPath: string }
-  | { type: 'team-mailbox-cancel' | 'team-mailbox-retry' | 'team-mailbox-discard'; teamPath: string; messageId: string }
+  // Cancel, retry and discard take a `requestId` (team-pending-feedback D2),
+  // answered by `team-mailbox-result`; hand off takes one too (D3), echoed on
+  // its result. A sender that omits the id gets the earlier answers.
+  | { type: 'team-mailbox-cancel' | 'team-mailbox-retry' | 'team-mailbox-discard'; teamPath: string; messageId: string; requestId?: string }
   | { type: 'team-mailbox-reload-rules'; teamPath: string }
-  | { type: 'team-mailbox-hand-off'; teamPath: string; messageId: string; target: { kind: 'group' | 'session'; id: string } }
+  | { type: 'team-mailbox-hand-off'; teamPath: string; messageId: string; requestId?: string; target: { kind: 'group' | 'session'; id: string } }
   // Team tasks (team-tasks 6.1/6.2): list and detail subscriptions scoped by
   // the addressed team; human actions answer with team-task-result.
   | { type: 'team-tasks-open' | 'team-tasks-close'; teamPath: string }
