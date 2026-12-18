@@ -9,6 +9,8 @@
 //   order (S6, S10);
 // - `announce.reject` makes the announcement (`PreparedMail.after`, which
 //   calls the mailbox's onChange) throw after the commit (S9);
+// - `prepares` counts the mailbox checks run, and `parent()` seeds a message
+//   to reply to;
 // - `rows()` reads every team_messages, team_message_events and
 //   team_message_commands row, so an oracle never watches only the ledger.
 import fs from 'node:fs'
@@ -25,6 +27,7 @@ import { TaskStore } from '../../team/taskStore'
 import { clearTeamCache, resolveTeam, type TeamIdentity } from '../../team/teamIdentity'
 import type { ClientMessage, ServerMessage } from '../../../shared/types'
 import { freshTestDatabase } from './testDatabase'
+import { schemaCopy } from '../schemaDb'
 
 export type SendResult = Extract<ServerMessage, { type: 'team-message-send-result' }>
 
@@ -46,13 +49,21 @@ export interface Rows {
 export interface Gate {
   /** Resolves once `count` sends have parked after their checks. */
   parked(count: number): Promise<void>
+  /** How many sends have parked at this gate so far. */
+  count(): number
+  /** Stop holding: later sends pass straight through, and every parked send resumes. */
+  free(): void
   /** Resume the parked send with this index (arrival order, from 0). */
   release(index: number): void
 }
 
 export type KeyedSendFixture = Awaited<ReturnType<typeof keyedSendFixture>>
 
-export async function keyedSendFixture() {
+/**
+ * `memory: true` opens an in-memory copy of the migrated schema instead of a
+ * fresh file database: the same tables, for the property's many cases.
+ */
+export async function keyedSendFixture(options: { memory?: boolean } = {}) {
   clearTeamCache()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-keyed-send-'))
   const project = path.join(dir, 'project')
@@ -68,8 +79,8 @@ export async function keyedSendFixture() {
     sessionId: 'dev', projectPath: project, groupId: 'devs', name: 'dev', sdkSessionId: null,
     status: 'waiting', createdAt: '', lastActivityAt: '',
   }
-  const session = freshTestDatabase(path.join(dir, 'kawai.db'))
-  const db = session.db
+  const session = options.memory ? null : freshTestDatabase(path.join(dir, 'kawai.db'))
+  const db = session?.db ?? schemaCopy()
   const store = new MailboxStore(db)
   const tasks = new TaskStore(db)
   const announce = { reject: false, calls: 0 }
@@ -112,8 +123,10 @@ export async function keyedSendFixture() {
   let park: (() => Promise<void>) | null = null
   const realSend = mailbox.prepareSend.bind(mailbox)
   const realReply = mailbox.prepareReply.bind(mailbox)
-  mailbox.prepareSend = async (...args) => { const prepared = await realSend(...args); await park?.(); return prepared }
-  mailbox.prepareReply = async (...args) => { const prepared = await realReply(...args); await park?.(); return prepared }
+  // `prepares` counts the mailbox's checks run, so a replay can show it ran none.
+  const prepares = { send: 0, reply: 0 }
+  mailbox.prepareSend = async (...args) => { prepares.send += 1; const prepared = await realSend(...args); await park?.(); return prepared }
+  mailbox.prepareReply = async (...args) => { prepares.reply += 1; const prepared = await realReply(...args); await park?.(); return prepared }
   const holdPrepares = (): Gate => {
     const waiting: Array<() => void> = []
     const arrivals: Array<() => void> = []
@@ -124,6 +137,11 @@ export async function keyedSendFixture() {
     return {
       parked: async count => {
         while (waiting.length < count) await new Promise<void>(resolve => arrivals.push(resolve))
+      },
+      count: () => waiting.length,
+      free: () => {
+        park = null
+        for (const resume of waiting) resume()
       },
       release: index => {
         const resume = waiting[index]
@@ -141,12 +159,18 @@ export async function keyedSendFixture() {
 
   const close = () => {
     feed.close()
-    session.close()
+    if (session) session.close()
+    else db.close()
     fs.rmSync(dir, { recursive: true, force: true })
   }
 
   return {
-    dir, project, elsewhere, db, store, tasks, mailbox, feed, team, other, announce, connections,
+    dir, project, elsewhere, db, store, tasks, mailbox, feed, team, other, announce, connections, prepares,
+    /** An agent message from session `dev` to the human, which the human may reply to. */
+    parent: (body: string) => store.enqueue({
+      teamId: team.teamId, toKind: 'human', toId: null, fromKind: 'agent', fromSession: 'dev', fromGroup: 'devs',
+      originPath: project, body,
+    }),
     /** Make the session recipient `dev` known (true) or unknown (false). */
     setRecipient: (known: boolean) => { if (known) records.set('dev', recipient); else records.delete('dev') },
     connect, holdPrepares, rows, close,

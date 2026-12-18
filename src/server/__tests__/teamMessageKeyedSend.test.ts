@@ -72,29 +72,67 @@ test('S1: a first keyed send is accepted with one message, one ledger row and it
   }])
 })
 
+/** A keyed reply to a seeded agent message, with its own key. */
+const keyedReply = (parentId: string, fields: Partial<Send> = {}): Send => keyed({ commandId: 'cmd-reply', to: undefined, inReplyTo: parentId, body: 'Done', ...fields })
+
+test('S1: a first keyed reply is accepted through prepareReply with one message, one ledger row and its events', async () => {
+  f.setRecipient(true)
+  const parent = f.parent('Please review')
+  const before = f.rows()
+  const client = f.connect()
+  const request = keyedReply(parent.id)
+  await client.handle(request)
+  const result = resultOf(client.results(), request)
+  expect(result.error).toBeUndefined()
+  expect(result.replayed).toBeUndefined()
+  expect(f.prepares).toEqual({ send: 0, reply: 1 })
+  // The reply joins the parent's thread and goes back to its sender.
+  expect(result.message).toMatchObject({ inReplyTo: parent.id, threadId: parent.threadId, toKind: 'session', toId: 'dev', body: 'Done', fromKind: 'human' })
+  const rows = f.rows()
+  expect(rows.messages.map(message => message.id)).toEqual([...before.messages.map(message => message.id), result.message!.id])
+  expect(rows.events.filter(event => event.message_id === result.message!.id).map(event => event.kind)).toEqual(['sent'])
+  expect(rows.commands).toEqual([{
+    team_id: f.team.teamId, command_id: 'cmd-reply', message_id: result.message!.id, created_at: expect.any(String),
+    payload: JSON.stringify({ to: null, inReplyTo: parent.id, body: 'Done', taskId: null, urgent: false, tags: [] }),
+  }])
+})
+
 // @covers: team-command-feedback › A keyed team message send replays › A resend replays
 test('S2: a resend with an equal payload answers M with replayed and writes nothing', async () => {
   exercise('S2')
+  f.setRecipient(true)
+  const parent = f.parent('Please review')
   const client = f.connect()
-  await client.handle(keyed())
+  const toDev = { kind: 'session' as const, id: 'dev' }
+  await client.handle(keyed({ to: toDev }))
+  const reply = keyedReply(parent.id)
+  await client.handle(reply)
   const first = client.results()[0]!.message!
+  const firstReply = resultOf(client.results(), reply).message!
   const before = f.rows()
   const announcements = f.announce.calls
+  expect(f.prepares).toEqual({ send: 1, reply: 1 })
+  // The recipient is gone now: a replay that ran the checks would be refused.
+  f.setRecipient(false)
   // Equal payloads: the same frame, `to` with its keys reversed, and urgent
   // and tags sent as their defaults instead of omitted.
-  const equal: Send[] = [
-    keyed(),
-    keyed({ to: { id: 'devs', kind: 'group' } as Send['to'] }),
-    keyed({ urgent: false, tags: [] }),
+  const equal: Array<[Send, string]> = [
+    [keyed({ to: toDev }), first.id],
+    [keyed({ to: { id: 'dev', kind: 'session' } as Send['to'] }), first.id],
+    [keyed({ to: toDev, urgent: false, tags: [] }), first.id],
+    [keyedReply(parent.id), firstReply.id],
+    [keyedReply(parent.id, { urgent: false, tags: [] }), firstReply.id],
   ]
-  for (const resend of equal) {
+  for (const [resend, messageId] of equal) {
     await client.handle(resend)
     const second = resultOf(client.results(), resend)
     expect(second.error).toBeUndefined()
     expect(second.replayed).toBe(true)
-    expect(second.message).toEqual(f.store.get(first.id)!)
+    expect(second.message).toEqual(f.store.get(messageId)!)
   }
-  // No message, event, ledger row or announcement is added.
+  // Answered at the lookup: no check ran, and no message, event, ledger row
+  // or announcement is added.
+  expect(f.prepares).toEqual({ send: 1, reply: 1 })
   expect(f.rows()).toEqual(before)
   expect(f.announce.calls).toBe(announcements)
 })
@@ -125,6 +163,23 @@ test('S3: a resend whose payload differs is refused naming the first differing f
     })
   }
   expect(f.rows()).toEqual(before)
+  // A keyed reply, then the same key against a second existing parent: the
+  // drift names inReplyTo, and no check runs.
+  f.setRecipient(true)
+  const parents = [f.parent('First'), f.parent('Second')]
+  const reply = keyedReply(parents[0]!.id)
+  await client.handle(reply)
+  expect(resultOf(client.results(), reply).message!.inReplyTo).toBe(parents[0]!.id)
+  const afterReply = f.rows()
+  const prepares = { ...f.prepares }
+  const moved = keyedReply(parents[1]!.id)
+  await client.handle(moved)
+  expect(resultOf(client.results(), moved)).toEqual({
+    type: 'team-message-send-result', teamPath: f.project, requestId: moved.requestId,
+    error: 'Command cmd-reply was already used with a different inReplyTo', field: 'inReplyTo',
+  })
+  expect(f.prepares).toEqual(prepares)
+  expect(f.rows()).toEqual(afterReply)
 })
 
 // @covers: team-command-feedback › A keyed team message send replays › A refused send records nothing
@@ -168,6 +223,7 @@ async function interleaved(first: Send, second: Send, order: [number, number]) {
   expect(f.rows().commands.filter(entry => entry.command_id === first.commandId)).toEqual([])
   gate.release(order[0]); await done[order[0]]
   gate.release(order[1]); await done[order[1]]
+  gate.free()
   return [resultOf(client.results(), first), resultOf(client.results(), second)] as const
 }
 
