@@ -199,3 +199,41 @@ test('F7: a refusal a rendering cleared stays cleared when the rekey keeps the c
   h.push(refusedResult(mailboxSends(sent)[0]!.requestId!, 'second refusal'))
   expect(renderingAlert(renderer.root, 'delivery')).toContain('second refusal')
 })
+
+// Review finding F2 (findings-21447c3e): every request in flight owns its observations. Both keys send Retry on
+// dead M, the rekey merges them, Delivery shows M queued while both are in flight, then the worktree request
+// succeeds and the canonical one is refused, in either order: at the last result Cancel is enabled with no further
+// frame (C12, C20), and the newest click's refusal shows only when the refused request is the newest click.
+// Reproduction (fails on 55fc7a4e): `test.failing` until the F2 correction lands, then `test`.
+test.failing('F2: after a rekey every in-flight request records each observation; queued M before both results enables Cancel at the last result, in both orders', () => {
+  type Case = { first: 'canonical' | 'worktree'; order: 'success first' | 'refusal first'; kept: 'moved' | 'canonical' }
+  const cases: Case[] = (['canonical', 'worktree'] as const).flatMap(first => (['success first', 'refusal first'] as const)
+    .flatMap(order => (['moved', 'canonical'] as const).map(kept => ({ first, order, kept }))))
+  const mismatches: unknown[] = []
+  const check = (name: string, step: string, actual: unknown, wanted: unknown) => {
+    if (!Bun.deepEquals(actual, wanted)) mismatches.push({ row: name, step, actual, wanted })
+  }
+  for (const row of cases) {
+    const name = JSON.stringify(row)
+    reset()
+    const ids: Record<string, string> = {}
+    for (const key of row.first === 'canonical' ? [TEAM, WT] : [WT, TEAM]) {
+      openRenderings('t-1', key)
+      h.push(deliveryFrame([message('m', 'dead')], key))
+      under(key, (root, sent) => { click(root, 'delivery', 'mailbox-retry'); ids[key] = mailboxSends(sent)[0]!.requestId! })
+    }
+    if (row.kept === 'moved') closeStore('delivery', TEAM)
+    act(() => { rekeyTeamViewsForTests(WT, TEAM) })
+    renderer = mountRenderings('m', [], TEAM)
+    h.push(deliveryFrame([message('m', 'queued')]))
+    check(name, 'both in flight', renderingButtons(renderer.root, 'delivery')['mailbox-cancel'], { label: 'Cancel', disabled: true, busy: false })
+    const success = okResult(ids[WT]!), refusal = refusedResult(ids[TEAM]!, 'canonical refused')
+    h.push(...(row.order === 'success first' ? [success] : [refusal]))
+    check(name, 'one in flight', renderingButtons(renderer.root, 'delivery')['mailbox-cancel']?.disabled, true)
+    h.push(...(row.order === 'success first' ? [refusal] : [success]))
+    check(name, 'both settled', renderingButtons(renderer.root, 'delivery')['mailbox-cancel'], { label: 'Cancel', disabled: false, busy: false })
+    check(name, 'refusal shown', renderingAlert(renderer.root, 'delivery')?.includes('canonical refused') ?? false, row.first === 'worktree')
+    act(() => renderer!.unmount()); renderer = null
+  }
+  expect(mismatches).toEqual([])
+})
