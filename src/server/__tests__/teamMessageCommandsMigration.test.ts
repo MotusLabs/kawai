@@ -85,21 +85,21 @@ const MG = [
   },
 ] as const
 
-for (const row of MG) {
-  test(`${row.id}: ${row.sequence} — ${row.result}`, () => {
-    initDatabase({ path: dbPath, migrations: MIGRATIONS.slice(0, AT) }).close()
-    initDatabase({ path: dbPath, migrations: MIGRATIONS.slice(0, AT + 1) }).close()
-    const before = contents(dbPath)
-    const bytes = fs.readFileSync(dbPath)
-    let error: unknown
-    try { initDatabase({ path: dbPath, migrations: MIGRATIONS.filter(migration => migration.name !== 'team-message-commands') }).close() } catch (caught) { error = caught }
-    expect(error).toBeInstanceOf(DatabaseStartupError)
-    const message = (error as Error).message
-    expect(message).toContain('is at schema version 38')
-    expect(message).toContain('knows only up to version 37')
-    expect(message).toMatch(/-pre-migration-38\.db/)
-    // Before any write: the file is byte-identical and every row is unchanged.
-    expect(fs.readFileSync(dbPath).equals(bytes)).toBe(true)
-    expect(contents(dbPath)).toEqual(before)
-  })
-}
+test('MG1: a database migrated by this build, opened with the registry minus team-message-commands, is refused before any write, naming both versions and the pre-migration-38 backup', () => {
+  const row = MG.find(entry => entry.id === 'MG1')!
+  expect(row.sequence).toContain('registry minus `team-message-commands`')
+  initDatabase({ path: dbPath, migrations: MIGRATIONS.slice(0, AT) }).close()
+  initDatabase({ path: dbPath, migrations: MIGRATIONS.slice(0, AT + 1) }).close()
+  const before = contents(dbPath)
+  const bytes = fs.readFileSync(dbPath)
+  let error: unknown
+  try { initDatabase({ path: dbPath, migrations: MIGRATIONS.filter(migration => migration.name !== 'team-message-commands') }).close() } catch (caught) { error = caught }
+  expect(error).toBeInstanceOf(DatabaseStartupError)
+  const message = (error as Error).message
+  expect(message).toContain('is at schema version 38')
+  expect(message).toContain('knows only up to version 37')
+  expect(message).toMatch(/-pre-migration-38\.db/)
+  // Before any write: the file is byte-identical and every row is unchanged.
+  expect(fs.readFileSync(dbPath).equals(bytes)).toBe(true)
+  expect(contents(dbPath)).toEqual(before)
+})
