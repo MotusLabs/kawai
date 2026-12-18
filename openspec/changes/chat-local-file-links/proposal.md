@@ -42,10 +42,9 @@ as at a desk.
   of that session (the "mentioned" rule). It refuses protected locations:
   Kawai's credential store and data, SSH and cloud credentials, `.env`
   files, `/proc`, `/sys` and `/dev`, and Claude and Codex credential files.
-  Under the proposed F1 rule, which awaits the owner's recorded answer on
-  card-eb49d8ba, it also covers the configured credential and Kawai data
-  locations, and opens nothing when it cannot resolve them. These are
-  checked against the
+  By the owner's decision on card-eb49d8ba (F1, option 1), it also covers
+  the configured credential and Kawai data locations, and opens nothing
+  when it cannot resolve them. These are checked against the
   path the kernel reports for the opened file, so a symlink cannot route
   around it. It serves only regular UTF-8 text files, reading at most
   1 MiB plus one byte and serving at most 1 MiB.

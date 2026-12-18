@@ -231,11 +231,9 @@ can total the bytes acquired (F20).
 
 ### D5 — Protected locations: fixed defaults plus the configured ones
 
-Proposed rule (F1, option 1 on owner card card-eb49d8ba): protection
-follows the locations Kawai is configured to use, as well as the named
-defaults. The owner stated this preference in chat; the card stays the
-decision record, and this rule is proposed until the answer is recorded
-there.
+Owner decision (F1, option 1 on card card-eb49d8ba, recorded as
+decision-37857978 on 2026-12-18): protection follows the locations Kawai is
+configured to use, as well as the named defaults.
 
 `isDeniedPath(p, locations)` in the shared module is pure. It is true when
 the normalized absolute `p` equals or lies under an entry of
