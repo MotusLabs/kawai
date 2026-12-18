@@ -5,12 +5,19 @@
 // W1a–W1c end in "one decision row", so their server is the real
 // `StrategyConnections` over a fresh database (`strategyWithdrawSeam`): a
 // frame that never reached the server is swallowed before it, and a result
-// lost with the connection after it.
+// lost with the connection after it. The last test mounts the Team page
+// host itself, so the reopen and the resubscription after a reconnect are
+// the production effect's, not the test's.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
-import type { ClientMessage, ServerMessage } from '@shared/types'
+import type { ClientMessage, SendClientMessage, ServerMessage, Session } from '@shared/types'
 import ProductStrategyView from '../components/team/ProductStrategyView'
+import TeamWorkspaceView from '../components/team/TeamWorkspaceView'
 import { closedStrategyView, draftTarget, revisionTarget, useStrategyStore, type StrategyView } from '../stores/strategyStore'
+import { useSessionStore } from '../stores/sessionStore'
+import { useWorkspaceStore } from '../stores/workspaceStore'
+import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
+import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { SEAM_TEAM_PATH, openStrategyWithdrawSeam, type StrategyWithdrawSeam } from '../../server/__tests__/helpers/strategyWithdrawSeam'
 import { buttonState, createRouterHarness, findButton, textOf, type ButtonState } from './support/teamCommandHarness'
 
@@ -27,17 +34,25 @@ afterAll(() => seam.close())
 const renderers: TestRenderer.ReactTestRenderer[] = []
 let h: ReturnType<typeof createRouterHarness>
 let sent: ClientMessage[]
+/** The host's subscription frames that the seam is answering; awaited before their frames are read. */
+let forwarded: Promise<void>[] = []
 
 /** No view, no frames and no renderer: the state before the page opens Strategy. */
 const reset = () => {
   for (const renderer of renderers.splice(0)) act(() => renderer.unmount())
   useStrategyStore.setState({ views: {} })
   seam.messages.length = 0
+  forwarded = []
   sent = []
   h = createRouterHarness()
 }
 beforeEach(reset)
-afterEach(() => { for (const renderer of renderers.splice(0)) act(() => renderer.unmount()) })
+afterEach(() => {
+  for (const renderer of renderers.splice(0)) act(() => renderer.unmount())
+  // The host test's stores: nothing it opened leaks into the next test.
+  useTeamWorkspaceStore.setState({ views: {} })
+  useTeamWorkspaceDataStore.setState({ views: {}, seen: new Set() })
+})
 
 /** The Strategy area over its store view, as the Team page mounts it. */
 function StrategyHost({ sub }: { sub: 'history' | 'draft' }) {
@@ -325,4 +340,79 @@ test('P3: strategy Save, Submit, Withdraw and Withdraw draft read "Saving…", "
   })
   settle('strategy-withdraw')
   expect(state(`withdraw-${n}`)).toEqual(IDLE_WITHDRAW)
+})
+
+// The Team page host, as App mounts it: its own effect opens the strategy
+// view and sends `strategy-open` on every connection.
+const HOST_CHAT: Session = {
+  id: 'chat-repo', name: 'dev', projectPath: KEY, status: 'waiting', lastActivity: '', lastActivityAt: '', createdAt: '',
+  source: 'managed', kind: 'chat',
+} as Session
+/** The host's `sendMessage`: every frame is recorded; its strategy subscriptions reach the seam. */
+const hostSend: SendClientMessage = message => {
+  sent.push(message)
+  if (message.type === 'strategy-open' || message.type === 'strategy-close') forwarded.push(seam.send(message))
+}
+/** Unmount everything and let the frames their cleanups sent reach the seam. */
+const unmountAll = async () => {
+  for (const renderer of renderers.splice(0)) act(() => renderer.unmount())
+  await Promise.all(forwarded.splice(0))
+}
+/** The host at Strategy › History, connected: its effect's subscription is answered and those frames reach the router. */
+const mountHost = async () => {
+  // What the host reads to know the team and its chats: one live chat at the team's key, no workspace snapshot.
+  useSessionStore.setState({ sessions: [HOST_CHAT], hasLoaded: true, selectedSessionId: null, selectedHibernatingSessionId: null, selectionEpoch: 0 })
+  useWorkspaceStore.setState({ snapshot: null, lastError: null, operationResults: [], collapsedSectionIds: [] })
+  useTeamWorkspaceStore.setState({ views: {} })
+  useTeamWorkspaceDataStore.setState({ views: {}, seen: new Set() })
+  const element = (connected: boolean, connectionEpoch: number) => <TeamWorkspaceView teamKey={KEY}
+    location={{ teamKey: KEY, tab: 'strategy', sub: 'history' }} sendMessage={hostSend} connected={connected} connectionEpoch={connectionEpoch} />
+  const from = seam.messages.length
+  let renderer!: TestRenderer.ReactTestRenderer
+  act(() => { renderer = TestRenderer.create(element(true, 0)) })
+  renderers.push(renderer)
+  await Promise.all(forwarded.splice(0))
+  deliver(from)
+  return {
+    /** The host renders the connection's new state; its effect's frames are answered, and the ones they drew are held from the returned index. */
+    render: async (connected: boolean, connectionEpoch: number) => {
+      const at = seam.messages.length
+      act(() => { renderer.update(element(connected, connectionEpoch)) })
+      await Promise.all(forwarded.splice(0))
+      return at
+    },
+  }
+}
+
+test('through the Team page host: a reconnect reopens the view and resubscribes by the host\'s own effect, and the Withdraw sent again before the fresh detail keeps its id — one decision row', async () => {
+  const rows = ['the first frame never reached the server', 'the first frame committed and its result was lost']
+  for (const row of rows) {
+    reset()
+    const n = await seam.submitRevision()
+    const host = await mountHost()
+    expand(n)
+    click(`withdraw-revision-${n}`)
+    const [first] = withdraws()
+    if (row.startsWith('the first frame committed')) await round(first!, () => true)
+    // The socket drops and comes back on a new epoch. Only the host renders: its effect is what reopens the view.
+    h.reconnect()
+    await host.render(false, 0)
+    const fresh = await host.render(true, 1)
+    expect({ opens: sent.filter(next => next.type === 'strategy-open').length, control: state(`withdraw-revision-${n}`), armed: view().withdrawCommands })
+      .toEqual({ opens: 2, control: IDLE_WITHDRAW, armed: { [`revision:${n}`]: first!.commandId } })
+    click(`withdraw-revision-${n}`)
+    const [again] = withdraws().slice(1)
+    expect({ frames: withdraws().length, commandId: again?.commandId }).toEqual({ frames: 2, commandId: first!.commandId })
+    // In wire order: the held frames of the fresh subscription, then the resend's pushes and answer.
+    const from = seam.messages.length
+    await seam.send(again!)
+    h.push(...seam.messages.slice(fresh, from))
+    const answers = seam.messages.slice(from).filter(frame => frame.type === 'strategy-result')
+    expect(answers).toEqual([{ type: 'strategy-result', teamPath: KEY, requestId: again!.requestId }])
+    h.push(...seam.messages.slice(from))
+    expect({ row, alerts: alerts(), decided: seam.withdrawDecisions(n), armed: view().withdrawCommands, pending: view().pending })
+      .toEqual({ row, alerts: [], decided: 1, armed: {}, pending: {} })
+    expect(statusOf(n)).toContain(WITHDRAWN)
+    await unmountAll()
+  }
 })
