@@ -5,66 +5,67 @@
 // of the current round count through the rework store
 // (`team-workspace-rework-ack`). Refusals of either render inline; every
 // control is disabled while disconnected.
-import { useEffect, useRef, useState } from 'react'
+// Send is a `teamCommandStore` command under `rework:<teamPath>:<taskId>`
+// (team-pending-feedback D1, D5): the store mints the request id, and the
+// replay key `commandId` while the note is unchanged, and the protocol
+// router settles it, so a Send collapsed while pending still settles. It
+// reads "Sending…" and then "Note sent."; typing a new note retires the
+// sent entry.
+import { useEffect, useState } from 'react'
 import type { TeamTaskRow } from '@shared/teamWorkspace'
-import type { SendClientMessage, ServerMessage } from '@shared/types'
+import type { SendClientMessage } from '@shared/types'
 import { useTeamReworkStore } from '../../../stores/teamReworkStore'
+import { useTeamCommandStore } from '../../../stores/teamCommandStore'
+import { reworkTarget, type ReworkCommandEntry } from '../../../stores/reworkCommand'
 import { openParticipantChat } from '../../chat/openParticipant'
-import { Refusal } from './TodayInlineControls'
-import { newClientId } from '../../../utils/clientId'
+import PendingButton, { Refusal } from '../PendingButton'
 
-type Subscribe = (listener: (message: ServerMessage) => void) => () => void
-
-export default function ReworkControl({ teamPath, row, connected, sendMessage, subscribe }: {
+export default function ReworkControl({ teamPath, row, connected, sendMessage }: {
   teamPath: string
   /** The task's row from the snapshot; null when the snapshot no longer lists it. */
   row: TeamTaskRow | null
   connected: boolean
   sendMessage: SendClientMessage
-  subscribe?: Subscribe
 }) {
   const [note, setNote] = useState('')
-  const [sendError, setSendError] = useState<string | null>(null)
-  const [sent, setSent] = useState(false)
-  const request = useRef<string | null>(null)
   const ack = useTeamReworkStore(state => row ? state.acks[teamPath]?.[row.id] : undefined)
-  useEffect(() => subscribe?.(message => {
-    if (message.type !== 'team-message-send-result' || message.requestId !== request.current) return
-    request.current = null
-    if (message.error) setSendError(message.error)
-    else { setSent(true); setNote('') }
-  }), [subscribe])
+  const entry = useTeamCommandStore(state => row ? state.entries[reworkTarget(teamPath, row.id)] as ReworkCommandEntry | undefined : undefined)
+  const sendState = entry?.state ?? 'idle'
+  // A sent note clears; the entry keeps reading "Note sent." until a new note is typed.
+  useEffect(() => { if (sendState === 'done') setNote('') }, [sendState, entry?.requestId])
   if (!row) return <p className="text-sm text-team-text-2">This task is no longer listed.</p>
   const agentId = row.accountable?.kind === 'session' ? row.accountable.id : null
   // The note goes to the agent side that holds the task: a session or a group, never the human.
   const holder = row.accountable
   const recipient = holder && holder.kind !== 'human' && holder.id !== null ? { kind: holder.kind, id: holder.id } : null
   const send = () => {
-    if (!recipient) return
-    const requestId = newClientId()
-    request.current = requestId
-    setSendError(null)
-    setSent(false)
-    sendMessage({ type: 'team-message-send', teamPath, requestId, body: note.trim(), taskId: row.id,
-      to: recipient })
+    if (!recipient || note.trim() === '') return
+    const payload = { to: recipient, body: note.trim(), taskId: row.id }
+    const ids = useTeamCommandStore.getState().beginRework(teamPath, payload)
+    if (!ids) return
+    sendMessage({ type: 'team-message-send', teamPath, requestId: ids.requestId, commandId: ids.commandId,
+      body: payload.body, taskId: row.id, to: recipient })
+  }
+  const edit = (value: string) => {
+    setNote(value)
+    if (value.trim() !== '') useTeamCommandStore.getState().retireReworkDone(teamPath, row.id)
   }
   return <div data-testid="today-rework">
     <p className="text-sm">Sent back {row.reworkRounds ?? 0} times. Make the call: say what to change, take it over, or let it continue.</p>
     <label className="mt-2 flex flex-col gap-1 text-sm">
       <span>Decision note{recipient && holder ? ` to ${holder.label}` : ''}</span>
       <textarea className="input min-h-16 text-sm" aria-label="Decision note" data-testid="today-rework-note" value={note}
-        disabled={!connected} onChange={event => setNote(event.target.value)} />
+        disabled={!connected} onChange={event => edit(event.target.value)} />
     </label>
     {!recipient && <p className="text-xs text-team-text-2">No agent holds this task, so there is no one to send the note to.</p>}
     <div className="mt-2 flex flex-wrap gap-2">
-      <button type="button" className="btn btn-primary text-sm" data-testid="today-rework-send"
-        disabled={!connected || !recipient || note.trim() === ''} onClick={send}>Send</button>
+      <PendingButton state={sendState} label="Send" pendingLabel="Sending…" doneLabel="Note sent." className="btn btn-primary text-sm"
+        testId="today-rework-send" disabled={!connected || !recipient || note.trim() === ''} onClick={send} />
       <button type="button" className="btn text-sm" data-testid="today-rework-take-over" disabled={agentId === null}
         onClick={() => { if (agentId !== null) openParticipantChat(agentId) }}>Take over in chat</button>
       <button type="button" className="btn text-sm" data-testid="today-rework-continue" disabled={!connected || ack?.pending === true}
         onClick={() => useTeamReworkStore.getState().acknowledge(sendMessage, teamPath, row.id, row.reworkRounds ?? 0, note)}>Let it continue</button>
     </div>
-    {sent && <p role="status" className="mt-1 text-sm text-team-done">Note sent.</p>}
-    <Refusal text={sendError ?? ack?.error ?? null} />
+    <Refusal text={(entry?.state === 'refused' ? entry.error : null) ?? ack?.error ?? null} />
   </div>
 }

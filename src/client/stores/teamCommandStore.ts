@@ -25,7 +25,10 @@
 // one retires once the request has left every loaded list, the session's
 // transcript if present and every accepted Today snapshot (F6). A hold entry
 // retires when the transcript's held event removes the deadline (QC2).
-// A team key move takes the mailbox entries along (`mailboxRekey.ts`).
+// `rework:<teamPath>:<taskId>` (ReworkControl Send, D5): its `commandId`
+// and payload live with the entry (`reworkCommand.ts`), so a Send unmounted
+// while pending still settles on its result.
+// A team key move takes the mailbox and rework entries along (`mailboxRekey.ts`, `reworkCommand.ts`).
 import { create } from 'zustand'
 import type { ChatPendingRequest } from '@shared/chat'
 import { newClientId } from '../utils/clientId'
@@ -36,6 +39,7 @@ import {
   type MailboxAction, type MailboxEntry, type MailboxRecord, type MailboxRendering, type RenderingObservations,
 } from './mailboxRenderings'
 import { earlyOf, rekeyMailbox, type RekeySources } from './mailboxRekey'
+import { nextReworkEntry, rekeyRework, reworkTarget, type ReworkCommandEntry, type ReworkPayload } from './reworkCommand'
 
 export type CommandState = 'idle' | 'pending' | 'done' | 'refused'
 export type ChatCommandAction = 'allow' | 'deny' | 'answer' | 'hold'
@@ -48,7 +52,7 @@ export interface ChatCommandEntry {
   error: string | null
 }
 
-export type CommandEntry = MailboxEntry | ChatCommandEntry
+export type CommandEntry = MailboxEntry | ChatCommandEntry | ReworkCommandEntry
 
 export const mailboxTarget = (teamPath: string, messageId: string) => `mailbox:${teamPath}:${messageId}`
 export const chatTarget = (sessionId: string, requestId: string) => `chat:${sessionId}:${requestId}`
@@ -71,6 +75,10 @@ interface TeamCommandState {
   beginMailbox: (teamPath: string, messageId: string, action: MailboxAction, rendering: MailboxRendering) => string | null
   beginChat: (sessionId: string, requestId: string, action: Exclude<ChatCommandAction, 'hold'>, todayTeam?: string) => string | null
   beginHold: (sessionId: string, requestId: string) => string | null
+  /** ReworkControl's Send: the request and replay ids to send, or null while one is pending. */
+  beginRework: (teamPath: string, payload: ReworkPayload) => { requestId: string; commandId: string } | null
+  /** The human typed a new non-empty note: a `done` Send entry retires (D1 "Rework Send"). */
+  retireReworkDone: (teamPath: string, taskId: string) => void
   settle: (result: CommandResult) => void
   /** Called by the router after `rendering`'s store applied a frame for `teamPath`. */
   observe: (rendering: MailboxRendering, teamPath: string, observation: Observation) => void
@@ -164,6 +172,16 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   beginChat: (sessionId, requestId, action, todayTeam) =>
     beginChatEntry(set, get, chatTarget(sessionId, requestId), 'chat', action, todayTeam),
   beginHold: (sessionId, requestId) => beginChatEntry(set, get, holdTarget(sessionId, requestId), 'hold', 'hold'),
+  beginRework: (teamPath, payload) => {
+    const state = get()
+    const target = reworkTarget(teamPath, payload.taskId)
+    const next = nextReworkEntry(state.entries[target] as ReworkCommandEntry | undefined, payload, newClientId)
+    if (!next) return null
+    set({ entries: { ...state.entries, [target]: next } })
+    return { requestId: next.requestId, commandId: next.commandId }
+  },
+  retireReworkDone: (teamPath, taskId) => set(state =>
+    retire(state, (target, entry) => target === reworkTarget(teamPath, taskId) && entry.kind === 'rework' && entry.state === 'done')),
   settle: result => {
     const state = get()
     const found = Object.entries(state.entries).find(([, entry]) => entry.kind === 'mailbox'
@@ -225,7 +243,7 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
       else entries[target] = entry
     }
     const { moved, observed } = rekeyMailbox(mailbox, state.observed, from, to, sources)
-    return { entries: { ...entries, ...moved }, observed }
+    return { entries: rekeyRework({ ...entries, ...moved }, from, to), observed }
   }),
   retireToday: () => set(state => retireUnlisted(state)),
 }))

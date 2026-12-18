@@ -5,8 +5,8 @@
 // host-agnostic and drives the wire itself; this is the host that feeds its
 // store. A reply for a team key whose views moved (a rekey) is routed to
 // the new key, so an in-flight result still settles its action.
-// Correlated mailbox results settle `teamCommandStore` here, before any other
-// consumer, and every frame a mailbox rendering applies stamps that
+// Correlated mailbox results and team message send results settle
+// `teamCommandStore` here, before any other consumer, and every frame a mailbox rendering applies stamps that
 // rendering's observation (team-pending-feedback D1): Delivery's snapshot,
 // the Threads list's page and pushes (only the rows they actually changed),
 // the selected thread's replacement, and Today's accepted full workspace frame.
@@ -123,7 +123,13 @@ export function handleTeamMessage(message: TeamMessage, _deps: MessageRouterDeps
       }
       return
     }
-    case 'team-message-send-result': messages.applyResult(routed(message, messages.views)); return
+    // Two senders share this result: ReworkControl's `rework:` entry settles
+    // first, by request id, then the composer, which ignores ids it did not mint (D7a).
+    case 'team-message-send-result':
+      useTeamCommandStore.getState().settle(message.error === undefined
+        ? { requestId: message.requestId, ok: true } : { requestId: message.requestId, ok: false, error: message.error })
+      messages.applyResult(routed(message, messages.views))
+      return
     // Durable plans (durable-plans D12).
     case 'team-plans-snapshot': plans.applySnapshot(routed(message, plans.views)); return
     case 'team-plan-detail': plans.applyDetail(routed(message, plans.views)); return
