@@ -5,10 +5,16 @@
 // when the pin contract knows one. Relative links and images navigate within
 // the reader through the scoped resolvers; the server enforces every
 // boundary. External https references open separately and are never fetched.
-import { useState } from 'react'
+// The Add form arms one command id when it opens and reuses it while the
+// payload is unchanged, so a resend after a lost result replays on the
+// server (team-pending-feedback D6); it stays open until its result. Add and
+// Remove show their pending label from the workspace store's own pending
+// entry (D8 rows P9 and P10).
+import { useCallback, useEffect, useState } from 'react'
 import type { WorkspaceRefView } from '@shared/planWorkspace'
 import type { PlanWorkspaceView, WorkspaceDocumentSelection } from '../../stores/teamPlanWorkspaceStore'
-import { documentKey } from '../../stores/teamPlanWorkspaceStore'
+import { documentKey, useTeamPlanWorkspaceStore, workspacePending } from '../../stores/teamPlanWorkspaceStore'
+import PendingButton from './PendingButton'
 import {
   readerAssetUrl, resolveReaderImage, resolveReaderLink, type ReaderDocument,
 } from '../../utils/planWorkspaceMarkdown'
@@ -46,14 +52,15 @@ export default function PlanWorkspaceReader({ teamPath, refs, selectedChange, ex
   onRemoveRef: (refId: string) => void
 }) {
   const [adding, setAdding] = useState(false)
+  const cancelAdd = useCallback(() => setAdding(false), [])
   const visibleRefs = refs.filter(ref => ref.changeName === null || ref.changeName === selectedChange)
   return <section data-testid="plan-workspace-reader" aria-label="Documents" className="mt-3">
     <h4 className="font-medium">Documents</h4>
     <RefList refs={visibleRefs} view={view}
       connected={connected} onOpenDocument={onOpenDocument} onRemoveRef={onRemoveRef} />
     {adding
-      ? <AddRefForm worktrees={worktrees} selectedChange={selectedChange} connected={connected}
-        onAdd={payload => { onAddRef(payload); setAdding(false) }} onCancel={() => setAdding(false)} />
+      ? <AddRefForm teamPath={teamPath} worktrees={worktrees} selectedChange={selectedChange} connected={connected}
+        view={view} onAdd={onAddRef} onCancel={cancelAdd} />
       : <button type="button" className="btn mt-2 text-xs" data-testid="reader-add-ref" disabled={!connected}
         onClick={() => setAdding(true)}>Add reference</button>}
     <DocumentArea selection={view.selectedDocument} view={view} executionId={executionId} teamPath={teamPath}
@@ -93,6 +100,8 @@ function RefRow({ reference, view, connected, onOpenDocument, onRemoveRef }: {
     ? view.documents[documentKey({ worktreeId: reference.worktreeId, relativePath: reference.relativePath })] ?? null
     : null
   const broken = reference.kind === 'local' && document !== null && document.availability === 'missing' && !document.stale
+  // Only this row's own Remove waits (D8 row P10).
+  const removing = workspacePending(view, 'ref-remove', reference.id)
   return <li className="flex flex-wrap items-baseline gap-x-2 border border-border p-1.5" data-testid={`reader-ref-${reference.id}`}>
     <span className="font-medium">{reference.label}</span>
     <span className="text-chat-meta text-secondary">
@@ -111,15 +120,19 @@ function RefRow({ reference, view, connected, onOpenDocument, onRemoveRef }: {
       </button>
     )}
     {broken && <span className="text-chat-meta text-approval" data-testid={`reader-broken-${reference.id}`}>broken: {document!.reason ?? 'missing'}</span>}
-    <button type="button" className="btn px-1.5 py-0.5 text-xs text-chat-danger" data-testid={`reader-remove-${reference.id}`}
-      disabled={!connected} onClick={() => onRemoveRef(reference.id)}>Remove</button>
+    <PendingButton className="btn px-1.5 py-0.5 text-xs text-chat-danger" testId={`reader-remove-${reference.id}`}
+      state={removing ? 'pending' : 'idle'} label="Remove" pendingLabel="Removing…" disabled={!connected}
+      onClick={() => { if (!removing) onRemoveRef(reference.id) }} />
   </li>
 }
 
-function AddRefForm({ worktrees, selectedChange, connected, onAdd, onCancel }: {
+function AddRefForm({ teamPath, worktrees, selectedChange, connected, view, onAdd, onCancel }: {
+  teamPath: string
   worktrees: ReaderWorktree[]
   selectedChange: string | null
   connected: boolean
+  /** The workspace view: this form's pending Add and its own refusal. */
+  view: PlanWorkspaceView
   onAdd: (payload: ReaderRefAdd) => void
   onCancel: () => void
 }) {
@@ -128,10 +141,27 @@ function AddRefForm({ worktrees, selectedChange, connected, onAdd, onCancel }: {
   const [worktreeId, setWorktreeId] = useState(worktrees[0]?.path ?? '')
   const [relativePath, setRelativePath] = useState('')
   const [url, setUrl] = useState('')
+  // This form sent an Add: it stays open until the result (D6). A success
+  // retires the armed command, which closes the form; a refusal keeps it
+  // open with the refusal inline.
+  const [sent, setSent] = useState(false)
+  // The form opens armed with a command id and closes without one, so a
+  // reopened form is a new command.
+  useEffect(() => {
+    useTeamPlanWorkspaceStore.getState().armRefAdd(teamPath)
+    return () => useTeamPlanWorkspaceStore.getState().disarmRefAdd(teamPath)
+  }, [teamPath])
+  useEffect(() => {
+    if (sent && view.refAdd === null) onCancel()
+  }, [sent, view.refAdd, onCancel])
+  const adding = workspacePending(view, 'ref-add')
+  const refusal = view.errorCommand === 'ref-add' ? view.error : null
   const submit = () => {
+    if (!connected || adding) return
     if (label.trim() === '') return
     if (kind === 'local' && (worktreeId === '' || relativePath.trim() === '')) return
     if (kind === 'external' && url.trim() === '') return
+    setSent(true)
     onAdd({
       label: label.trim(),
       kind,
@@ -160,8 +190,10 @@ function AddRefForm({ worktrees, selectedChange, connected, onAdd, onCancel }: {
     <p className="mt-1 text-chat-meta text-secondary">
       Scope: {selectedChange !== null ? `change ${selectedChange}` : 'whole plan'}.
     </p>
+    {refusal !== null && <p role="alert" data-testid="reader-add-error" className="mt-1 text-chat-meta text-chat-danger">{refusal}</p>}
     <div className="mt-1 flex gap-1">
-      <button type="button" className="btn btn-primary text-xs" data-testid="reader-add-confirm" disabled={!connected} onClick={submit}>Add</button>
+      <PendingButton className="btn btn-primary text-xs" testId="reader-add-confirm" state={adding ? 'pending' : 'idle'}
+        label="Add" pendingLabel="Adding…" disabled={!connected} onClick={submit} />
       <button type="button" className="btn text-xs" onClick={onCancel}>Cancel</button>
     </div>
   </div>
