@@ -33,8 +33,9 @@ import { selectSessionFromRows } from '../../stores/sessionStore'
 // D1), outside any workspace view: while the bind is in flight the picker is
 // disabled and busy with a "Binding…" status, its result settles the entry
 // through the protocol router, and a refusal shows under the picker until
-// the next pick.
-import { useEffect, useMemo, useRef, useState } from 'react'
+// the next pick — both outside its label, so the select's accessible name
+// does not change.
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { SendClientMessage, ServerMessage, Session } from '@shared/types'
 import type { PlanDetail } from '@shared/plans'
 import type {
@@ -375,21 +376,29 @@ function RolePicker({ candidates, disabled, command, onPick, label = 'Bind exist
 }) {
   const pending = command?.kind === 'bind' && command.state === 'pending'
   const refusal = command?.kind === 'bind' ? commandRefusal(command) : null
-  return <label className="mt-1 block text-chat-meta text-secondary">
-    {label}
-    <select className="input ml-2 max-w-72 text-xs" data-testid="conversation-bind-picker" value=""
-      disabled={disabled || candidates.length === 0 || pending} aria-busy={pending ? 'true' : undefined}
-      onChange={event => { if (event.target.value !== '') onPick(event.target.value) }}>
-      <option value="">{candidates.length === 0 ? 'No same-team chats available' : 'Choose a chat…'}</option>
-      {candidates.map(entry => (
-        <option key={entry.id} value={entry.id}>
-          {entry.name}{entry.archivedAt != null ? ' (archived)' : ''} — {entry.id.slice(0, 8)}
-        </option>
-      ))}
-    </select>
-    {pending && <span role="status" data-testid="conversation-bind-status" className="ml-2">Binding…</span>}
-    {refusal !== null && <span role="alert" data-testid="conversation-bind-error" className="block text-chat-danger">{refusal}</span>}
-  </label>
+  // The status and the refusal sit outside the select's label and describe it
+  // by id, so the select keeps one accessible name while it waits or is refused.
+  const ids = useId()
+  const statusId = `${ids}-status`
+  const errorId = `${ids}-error`
+  const describedBy = [pending ? statusId : null, refusal !== null ? errorId : null].filter(Boolean).join(' ') || undefined
+  return <>
+    <label className="mt-1 block text-chat-meta text-secondary">
+      {label}
+      <select className="input ml-2 max-w-72 text-xs" data-testid="conversation-bind-picker" value=""
+        disabled={disabled || candidates.length === 0 || pending} aria-busy={pending ? 'true' : undefined} aria-describedby={describedBy}
+        onChange={event => { if (event.target.value !== '') onPick(event.target.value) }}>
+        <option value="">{candidates.length === 0 ? 'No same-team chats available' : 'Choose a chat…'}</option>
+        {candidates.map(entry => (
+          <option key={entry.id} value={entry.id}>
+            {entry.name}{entry.archivedAt != null ? ' (archived)' : ''} — {entry.id.slice(0, 8)}
+          </option>
+        ))}
+      </select>
+    </label>
+    {pending && <span role="status" data-testid="conversation-bind-status" id={statusId} className="block text-chat-meta text-secondary">Binding…</span>}
+    {refusal !== null && <p role="alert" data-testid="conversation-bind-error" id={errorId} className="mt-1 text-chat-meta text-chat-danger">{refusal}</p>}
+  </>
 }
 
 /** The captured identity's short label: version, execution, change, document. */

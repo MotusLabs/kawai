@@ -3,7 +3,8 @@
 // any plan workspace view, so it works in the Plans list's conversation with
 // no plan selected. `TeamPlansView` is mounted on its store view (the list,
 // no plan selected), every server frame goes through the real protocol
-// router, and the team-key move is slice 3's own rekey.
+// router, and the team-key move is slice 3's own rekey. The picker's status
+// and refusal sit outside the select's label: B1–B3 read the select's name.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage, ServerMessage, Session } from '@shared/types'
@@ -84,6 +85,18 @@ function mount({ teamPath = TEAM, projectPath = teamPath }: { teamPath?: string;
       status: has('conversation-bind-status') ? textOf(byId('conversation-bind-status')) : null,
       alert: has('conversation-bind-error') ? textOf(byId('conversation-bind-error')) : null,
     }),
+    /**
+     * The select's name as a label gives it: everything its wrapping label
+     * reads, the select's own options aside. The status and the alert stay
+     * outside it, so the name is the idle one's while it waits or is refused.
+     */
+    name: () => {
+      const label = byId('conversation-bind-picker').parent!
+      return label.children.map(child => typeof child === 'string' ? child : child.type === 'select' ? '' : textOf(child)).join('')
+    },
+    /** The ids the select names in `aria-describedby`: the status while pending, the alert while refused. */
+    describedBy: () => byId('conversation-bind-picker').props['aria-describedby'],
+    idOf: (testId: string) => byId(testId).props.id as string,
     pick: (id: string) => act(() => { byId('conversation-bind-picker').props.onChange({ target: { value: id } }) }),
     rerender: (next: Partial<typeof props>) => { props = { ...props, ...next }; act(() => { renderer.update(element()) }) },
   }
@@ -113,10 +126,14 @@ test('B1: pick a chat in the Bind picker (no plan selected): one team-plan-works
   const panel = mount()
   expect(panel.picker()).toEqual(OPEN)
   expect(panel.lines()).toEqual({ status: null, alert: null })
+  expect({ name: panel.name(), describedBy: panel.describedBy() }).toEqual({ name: 'Bind existing chat…', describedBy: undefined })
   const frame = pickAndSend(panel)
   expect(binds(panel.sent)).toHaveLength(1)
   expect(panel.picker()).toEqual(LOCKED)
   expect(panel.lines()).toEqual({ status: 'Binding…', alert: null })
+  // The status is outside the label and describes the select by id: the select keeps its idle name while it waits.
+  expect({ name: panel.name(), describesStatus: panel.describedBy() === panel.idOf('conversation-bind-status') })
+    .toEqual({ name: 'Bind existing chat…', describesStatus: true })
   // The wait is the command store's entry for the team and role — no plan workspace view carries it.
   expect(useTeamPlanWorkspaceStore.getState().views).toEqual({})
   expect(entry()).toEqual({ kind: 'bind', requestId: frame.requestId, state: 'pending', error: null })
@@ -144,6 +161,8 @@ test('B2: B1, then its result ok: true — the select is enabled; no alert', () 
   expect(textOf(panel.byId('conversation-binding-line-architect'))).toContain('Architect: s-a')
   expect(panel.picker()).toEqual(OPEN)
   expect(panel.lines()).toEqual({ status: null, alert: null })
+  // The picker now replaces the bound chat and is named for that.
+  expect({ name: panel.name(), describedBy: panel.describedBy() }).toEqual({ name: 'Replace architect with…', describedBy: undefined })
 })
 
 // @covers: team-command-feedback › Plan workspace and audit controls show their pending state › Bind shows its pending state with no plan selected
@@ -154,13 +173,17 @@ test('B3: B1, then its result ok: false E — the select is enabled; E is shown 
   expect(panel.picker()).toEqual(OPEN)
   expect(panel.lines()).toEqual({ status: null, alert: REFUSED })
   expect(entry()).toEqual({ kind: 'bind', requestId: frame.requestId, state: 'refused', error: REFUSED })
-  // Under the picker: the alert follows the select in document order, inside its label.
+  // Under the picker: the alert follows the select in document order, outside its label.
   const order = panel.byId('plan-workspace-conversation').findAll(() => true)
   expect(order.indexOf(panel.byId('conversation-bind-picker')) < order.indexOf(panel.byId('conversation-bind-error'))).toBe(true)
+  // The alert describes the select by id, so the refusal leaves the select's name the idle one's.
+  expect({ name: panel.name(), describesError: panel.describedBy() === panel.idOf('conversation-bind-error') })
+    .toEqual({ name: 'Bind existing chat…', describesError: true })
   // The refusal stays until the next pick, which replaces it with a new wait.
   panel.pick('s-a')
   expect(binds(panel.sent)).toHaveLength(2)
   expect(panel.lines()).toEqual({ status: 'Binding…', alert: null })
+  expect(panel.describedBy()).toBe(panel.idOf('conversation-bind-status'))
 })
 
 // @covers: team-command-feedback › Plan workspace and audit controls show their pending state › Bind shows its pending state with no plan selected
