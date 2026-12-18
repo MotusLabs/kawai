@@ -191,6 +191,7 @@ test('the link migration upgrades existing handoffs and prose cards with no infe
   const upgraded = initDatabase({ path: file })
   try {
     expect(new DecisionPublicationStore(upgraded.db).views(world.team.teamId, 'legacy').size).toBe(0)
-    expect(decisionWriteSnapshot(upgraded.db)).toEqual({ ...before, plan_decision_publications: [] })
+    // Later migrations add tables too: team-message-commands (38) arrives empty.
+    expect(decisionWriteSnapshot(upgraded.db)).toEqual({ ...before, plan_decision_publications: [], team_message_commands: [] })
   } finally { upgraded.close() }
 })

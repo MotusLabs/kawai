@@ -54,6 +54,7 @@ import { taskLookupIndexesMigration } from '../team/taskLookupIndexesMigration'
 import { preferredSessionMigration } from '../team/preferredSessionMigration'
 import { providerCooldownRecoveryMigration } from './providerCooldownRecoveryMigration'
 import { planLeadDelegationMigration } from './planLeadDelegationMigration'
+import { CREATE_TEAM_MESSAGE_COMMANDS_SQL } from '../team/messageCommands'
 import type { BackupFile } from './backupFiles'
 import type { BackupOutcome } from './backups'
 
@@ -171,6 +172,9 @@ export const MIGRATIONS: readonly Migration[] = [
   providerCooldownRecoveryMigration,
   // plan-lead-delegation: a revision's inherited base and a Lead decision's session. Additive, no backfill.
   planLeadDelegationMigration,
+  // team-pending-feedback D5: the keyed team message send's replay ledger.
+  // Additive, no backfill: an absent row means "not seen".
+  { version: 38, name: 'team-message-commands', up: db => db.exec(CREATE_TEAM_MESSAGE_COMMANDS_SQL) },
 ]
 
 export const RESTORE_DOC = 'docs/operations/database-backups.md'

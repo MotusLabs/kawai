@@ -550,13 +550,18 @@ export type ServerMessage =
     }
   // Result of a human send or reply; `message` is set on success (the row the
   // composer's thread will show), `error` on refusal. `requestId` is the
-  // client's own and never lands in a durable row.
+  // client's own and never lands in a durable row. A keyed send
+  // (team-pending-feedback D5) answers a replay of its recorded message with
+  // `replayed: true`, and a payload drift with `field`, the first differing
+  // field.
   | {
       type: 'team-message-send-result'
       teamPath: string
       requestId: string
       message?: TeamMessage
       error?: string
+      replayed?: true
+      field?: string
     }
   // Product strategy (product-strategy 3.1/5.1): authoritative snapshots for
   // the addressed team — the summary (null = no record; the view offers
@@ -974,6 +979,11 @@ export type ClientMessage =
       type: 'team-message-send'
       teamPath: string
       requestId: string
+      /**
+       * The replay key (team-pending-feedback D5): recorded per team with the
+       * message it wrote, so a resend replays instead of writing again.
+       */
+      commandId?: string
       body: string
       urgent?: boolean
       tags?: string[]

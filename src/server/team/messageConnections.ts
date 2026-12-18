@@ -7,9 +7,16 @@
 // same discipline — re-sent whole when its thread moves — so a reconnect
 // needs no deltas. Human sends and replies run through TeamMailbox as the
 // human caller and answer with `team-message-send-result`; the request id is
-// the client's and never touches a durable row.
+// the client's and never touches a durable row. A send with a `commandId` is
+// keyed (team-pending-feedback D5): the key is recorded per team in the
+// message's own transaction (`messageCommands.ts`), so a resend replays it.
 import type { ClientMessage } from '../../shared/types'
 import { unknownTeamError } from '../../shared/team'
+import type { TeamMessage } from '../../shared/team'
+import { logger } from '../logger'
+import type { PreparedMail } from './TeamMailbox'
+import type { TeamIdentity } from './teamIdentity'
+import { insertMessageCommand, lookupMessageCommand, messageCommandPayload } from './messageCommands'
 import type {
   MessageCursor,
   MessagePage,
@@ -207,6 +214,9 @@ export class MessageConnections {
       ...(message.tags ? { tags: message.tags } : {}),
       ...(message.taskId ? { task_id: message.taskId } : {}),
     }
+    if (typeof message.commandId === 'string' && message.commandId !== '') {
+      return this.keyedAct(connection, message, team, message.commandId, extras)
+    }
     try {
       const sent = message.inReplyTo !== undefined
         ? await this.manager.mailbox.reply(caller, {
@@ -219,5 +229,72 @@ export class MessageConnections {
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error))
     }
+  }
+
+  /**
+   * A keyed send (team-pending-feedback D5): (1) look the key up; (2) run
+   * the mailbox's checks, the only awaits; (3) in one synchronous block, look
+   * it up again — another send may have committed it meanwhile — and else
+   * write the message and its ledger row in one transaction whose
+   * observations are held until it commits; (4) announce after the commit.
+   * The committed message is the answer even when its announcement fails.
+   */
+  private async keyedAct(
+    connection: ChatConnection,
+    message: Extract<MessageClientMessage, { type: 'team-message-send' }>,
+    team: TeamIdentity,
+    commandId: string,
+    extras: { urgent?: boolean; tags?: string[]; task_id?: string },
+  ) {
+    const { teamPath, requestId } = message
+    const answer = (fields: { message?: TeamMessage; error?: string; replayed?: true; field?: string }) =>
+      connection.send({ type: 'team-message-send-result', teamPath, requestId, ...fields })
+    const mailbox = this.manager.mailbox
+    const store = mailbox.store
+    const payload = messageCommandPayload(message)
+    // Steps 1 and 3: a recorded key answers its message or refuses the drift.
+    const recorded = (): boolean => {
+      const found = lookupMessageCommand(store.database, team.teamId, commandId, payload)
+      if (found.kind === 'none') return false
+      if (found.kind === 'drift') answer({ error: found.error, field: found.field })
+      else {
+        const stored = store.get(found.messageId)
+        answer(stored ? { message: stored, replayed: true } : { error: `Message ${found.messageId} of command ${commandId} no longer exists` })
+      }
+      return true
+    }
+    if (recorded()) return
+    const caller = { kind: 'human' as const, team }
+    let prepared: PreparedMail
+    try {
+      prepared = message.inReplyTo !== undefined
+        ? await mailbox.prepareReply(caller, { message_id: message.inReplyTo, body: message.body, ...extras })
+        : await mailbox.prepareSend(caller, { to_kind: message.to!.kind, to_id: message.to!.id, body: message.body, ...extras })
+    } catch (error) {
+      return answer({ error: error instanceof Error ? error.message : String(error) })
+    }
+    // Step 3, with no await from here to the commit.
+    if (recorded()) return
+    let committed: TeamMessage
+    try {
+      committed = store.writeWithCommittedObservations(() => {
+        const written = prepared.commit()
+        insertMessageCommand(store.database, team.teamId, commandId, payload, written.id)
+        return written
+      })
+    } catch (error) {
+      return answer({ error: error instanceof Error ? error.message : String(error) })
+    }
+    // Step 4: the message and its key are durable; a failed announcement is
+    // logged, never a refusal, and answers the committed message as written.
+    let announced = committed
+    try {
+      announced = await prepared.after(committed)
+    } catch (error) {
+      logger.warn('team_message_send_announcement_failed', {
+        messageId: committed.id, error: error instanceof Error ? error.message : String(error),
+      })
+    }
+    answer({ message: announced })
   }
 }

@@ -72,6 +72,8 @@ export class MailboxStore {
   private readonly observers: MailboxCommitObservers
   writeWithCommittedObservations<T>(write: () => T): T { return this.observers.write(write) }
   get deferringCommitObservations(): boolean { return this.observers.deferring }
+  /** The store's connection, for a caller's rows written in its committed-observation writes (team-pending-feedback D5). */
+  get database(): Database { return this.db }
 
   private readonly statements: Record<keyof typeof mailboxSql, ReturnType<Database['prepare']>>
   private readonly dynamicStatements = new Map<string, ReturnType<Database['prepare']>>()

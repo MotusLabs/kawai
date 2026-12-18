@@ -681,9 +681,17 @@ const migration32: SchemaShape['tables'] = {
   },
 }
 
+// Migration 38 (`team-message-commands`, team-pending-feedback D5): the keyed team message send's replay ledger.
+const migration38: SchemaShape['tables'] = {
+  team_message_commands: {
+    columns: [keyPart('team_id', 1), keyPart('command_id', 2), column('payload'), column('message_id'), column('created_at')],
+    indexes: [],
+  },
+}
+
 test('a fresh database opened by this build has the same shape plus each migration\'s delta and schema_migrations', () => {
   const session = initDatabase({ path: ':memory:' })
-  const added = { ...migration2, ...migration3, ...migration4, ...migration5, ...migration6, ...migration7, ...migration8, ...migration9, ...migration10, ...migration11And21, ...migration13, ...migration16, ...migration17, ...migration19, ...migration20, ...migration22, ...migration24, ...migration25, ...migration26, ...migration29, ...migration30, ...migration31, ...migration32, ...(migrationWorkflow as SchemaShape['tables']) }
+  const added = { ...migration2, ...migration3, ...migration4, ...migration5, ...migration6, ...migration7, ...migration8, ...migration9, ...migration10, ...migration11And21, ...migration13, ...migration16, ...migration17, ...migration19, ...migration20, ...migration22, ...migration24, ...migration25, ...migration26, ...migration29, ...migration30, ...migration31, ...migration32, ...migration38, ...(migrationWorkflow as SchemaShape['tables']) }
   expect(Object.keys(added).filter(table => table in expected.tables)).toEqual([])
   // Migration 20's: the submitter's nullable coverage map (independent-
   // verification D4), appended after the baseline columns.
