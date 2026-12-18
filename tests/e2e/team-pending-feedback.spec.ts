@@ -3,7 +3,8 @@
 // - a Retry double click sends one frame and shows "Retrying…" while the
 //   server's result is held;
 // - a stale first attempt (the message was already retried by another path)
-//   shows the server's refusal inline;
+//   shows the server's refusal inline until the fresh snapshot (held for
+//   the assertion) shows the message queued and clears it;
 // - post-success repeat: the result arrives before Delivery's snapshot, so
 //   the held "Retried" control sends no frame and shows no alert, and the
 //   snapshot then shows Cancel.
@@ -123,12 +124,18 @@ test('Retry: a double click sends one frame, pending while held; a stale attempt
     expect(tap.retries().filter(frame => frame.messageId === first)).toHaveLength(1)
 
     // 2. Another path already retried the stale message; the page still shows it dead, so its Retry is refused inline.
+    // The server follows its refusal with a fresh snapshot, which clears the alert (row C14), so it is held
+    // until the refusal has shown.
+    tap.holdWhile(frame => frame.type === 'team-mailbox-snapshot')
     store('return store.retry(input.id);', { id: stale })
     await expect(row(stale).getByTestId('mailbox-retry')).toHaveText('Retry')
     await row(stale).getByTestId('mailbox-retry').click()
     await expect(alerts(stale)).toContainText('Refused:')
     await expect(row(stale).getByTestId('mailbox-retry')).toBeEnabled()
     await page.screenshot({ path: info.outputPath('retry-refused.png') })
+    tap.release()
+    await expect(row(stale).getByTestId('mailbox-cancel')).toHaveText('Cancel')
+    await expect(alerts(stale)).toHaveCount(0)
 
     // 3. The result before Delivery's snapshot: "Retried" holds; clicking it sends nothing and shows no alert.
     tap.holdWhile(frame => frame.type === 'team-mailbox-snapshot')
