@@ -7,10 +7,14 @@
 // mailbox observation sequence as each rendering applies data (D1
 // "Observations"), recording with each stamp the state the rendering showed
 // then. A dropped connection turns `pending` into `idle` (`dropPending`, from
-// `releaseStrandedWaits`) and keeps `done`, `refused` and held successes.
+// `releaseStrandedWaits`) and keeps `done` and `refused`.
 //
 // Targets: `mailbox:<teamPath>:<messageId>` (Cancel, Retry, Discard, Hand
-// off; the release rule lives in `mailboxRenderings.ts`),
+// off): one record per request (F2), each observation, result, drop and key
+// move applied to every live record through one path; the release rule and
+// the pure view live in `mailboxRenderings.ts`. A success record retires
+// once every rendering has released it (a rendering without data never
+// has), a refused or idle one when a newer click begins on the target.
 // `chat:<sessionId>:<requestId>` (Approve once / Allow, Deny, Submit
 // answers) and `hold:<sessionId>:<requestId>` (Wait for me). Each chat
 // control reads its own rendering's data: the chat pane the session's
@@ -28,10 +32,10 @@ import { newClientId } from '../utils/clientId'
 import { useChatStore } from './chatStore'
 import { useTeamWorkspaceDataStore } from './teamWorkspaceDataStore'
 import {
-  MAILBOX_RENDERINGS, mailboxRowState, offeredActions, heldSuccesses, observedAt, releasedIn, successOf,
-  type MailboxAction, type MailboxEntry, type MailboxRendering, type MailboxSuccess, type RenderingObservations,
+  MAILBOX_RENDERINGS, mailboxRowState, offeredActions, heldSuccesses, observedAt, releasedIn,
+  type MailboxAction, type MailboxEntry, type MailboxRecord, type MailboxRendering, type RenderingObservations,
 } from './mailboxRenderings'
-import { rekeyMailbox, settleMailbox, type RekeySources } from './mailboxRekey'
+import { earlyOf, rekeyMailbox, type RekeySources } from './mailboxRekey'
 
 export type CommandState = 'idle' | 'pending' | 'done' | 'refused'
 export type ChatCommandAction = 'allow' | 'deny' | 'answer' | 'hold'
@@ -60,6 +64,8 @@ interface TeamCommandState {
   entries: Record<string, CommandEntry>
   /** The global observation sequence (D1). */
   seq: number
+  /** The strict click counter, across every team key (F2): orders labels and refusals. */
+  clicks: number
   /** Per team key, per rendering: the last full replacement and per-id pushes. */
   observed: Record<string, Partial<Record<MailboxRendering, RenderingObservations>>>
   beginMailbox: (teamPath: string, messageId: string, action: MailboxAction, rendering: MailboxRendering) => string | null
@@ -90,42 +96,69 @@ const parseMailboxTarget = (target: string): { teamPath: string; messageId: stri
 
 const marksOf = (state: TeamCommandState, rendering: MailboxRendering, teamPath: string) => state.observed[teamPath]?.[rendering]
 
-/** Drop held successes every rendering with data for M has released. */
-function pruneHeld(state: TeamCommandState, teamPath: string, messageId: string, held: MailboxSuccess[]): MailboxSuccess[] {
-  return held.filter(success => MAILBOX_RENDERINGS.some(rendering => mailboxRowState(rendering, teamPath, messageId) !== null
-    && !releasedIn(success, rendering, observedAt(marksOf(state, rendering, teamPath), messageId))))
+/** A success every rendering has released retires; a rendering without observations never has. */
+const retiredSuccess = (observed: TeamCommandState['observed'], teamPath: string, messageId: string) => (record: MailboxRecord) =>
+  record.state === 'done' && MAILBOX_RENDERINGS.every(rendering =>
+    releasedIn(record, rendering, observedAt(observed[teamPath]?.[rendering], messageId)))
+
+/** Record one rendering's observation of M on a record: the value it showed, and a latched refusal clear. */
+function observeRecord(record: MailboxRecord, rendering: MailboxRendering, seq: number, shown: MailboxRecord['fromState']): MailboxRecord {
+  const seen = { ...record.seen, [rendering]: { seq, state: shown } }
+  const clears = record.state === 'refused' && record.resultSeq !== null && shown !== record.fromState && !record.cleared.includes(rendering)
+  return { ...record, seen, ...(clears ? { cleared: [...record.cleared, rendering] } : {}) }
 }
 
-/** Record one rendering's observation of M on its entry: the value it showed, and a latched refusal clear. */
-function observeEntry(entry: MailboxEntry, rendering: MailboxRendering, seq: number, shown: MailboxEntry['fromState']): MailboxEntry {
-  const seen = { ...entry.seen, [rendering]: { seq, state: shown } }
-  const clears = entry.state === 'refused' && entry.resultSeq !== null && shown !== entry.fromState && !entry.cleared.includes(rendering)
-  return { ...entry, seen, ...(clears ? { cleared: [...entry.cleared, rendering] } : {}) }
+/** Settle the record `result` names; a record that is not pending ignores it (a refusal never replaces `done`). */
+function settleRecord(record: MailboxRecord, result: CommandResult, seq: number): MailboxRecord {
+  if (record.requestId !== result.requestId || record.state !== 'pending') return record
+  return result.ok
+    ? { ...record, state: 'done', error: null, resultSeq: seq, early: earlyOf(record) }
+    : { ...record, state: 'refused', error: result.error, resultSeq: seq }
 }
+
+/** Apply `update` to every record of every mailbox entry (`only`: those targets), keeping untouched entries identical. */
+function mapRecords(entries: Record<string, CommandEntry>, update: (record: MailboxRecord, target: string) => MailboxRecord,
+  only?: (target: string) => boolean): Record<string, CommandEntry> {
+  let next = entries
+  for (const [target, entry] of Object.entries(entries)) {
+    if (entry.kind !== 'mailbox' || (only && !only(target))) continue
+    const records = entry.records.map(record => update(record, target))
+    if (records.every((record, index) => record === entry.records[index])) continue
+    if (next === entries) next = { ...entries }
+    next[target] = { ...entry, records }
+  }
+  return next
+}
+
+const isPending = (entry: CommandEntry): boolean =>
+  entry.kind === 'mailbox' ? entry.records.some(record => record.state === 'pending') : entry.state === 'pending'
 
 export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   entries: {},
   seq: 0,
+  clicks: 0,
   observed: {},
   beginMailbox: (teamPath, messageId, action, rendering) => {
     const state = get()
     const target = mailboxTarget(teamPath, messageId)
     const entry = state.entries[target] as MailboxEntry | undefined
-    if (entry?.state === 'pending') return null
+    if (entry?.records.some(record => record.state === 'pending')) return null
     const observed = observedAt(marksOf(state, rendering, teamPath), messageId)
     if (heldSuccesses(entry, rendering, observed).length > 0) return null
     // The send-time guard reads the rendering's data as it is now.
     const current = mailboxRowState(rendering, teamPath, messageId)
     if (!offeredActions(rendering, current).includes(action)) return null
-    const success = entry ? successOf(entry) : null
-    const held = pruneHeld(state, teamPath, messageId, [...(success ? [success] : []), ...(entry?.held ?? [])])
+    // A newer click retires refused and idle records and every success all four renderings released.
+    const retired = retiredSuccess(state.observed, teamPath, messageId)
+    const kept = (entry?.records ?? []).filter(record => record.state === 'done' && !retired(record))
     const requestId = newClientId()
     const atClick = Object.fromEntries(MAILBOX_RENDERINGS.map(each => [each, mailboxRowState(each, teamPath, messageId)]))
-    const next: MailboxEntry = {
-      kind: 'mailbox', requestId, action, state: 'pending', error: null, rendering,
-      fromState: current, atClick, clickSeq: state.seq, resultSeq: null, seen: {}, early: [], cleared: [], held,
+    const clicks = state.clicks + 1
+    const record: MailboxRecord = {
+      requestId, action, state: 'pending', error: null, rendering, fromState: current, atClick,
+      click: clicks, clickSeq: state.seq, resultSeq: null, seen: {}, early: [], cleared: [],
     }
-    set({ entries: { ...state.entries, [target]: next } })
+    set({ clicks, entries: { ...state.entries, [target]: { kind: 'mailbox', records: [...kept, record] } } })
     return requestId
   },
   beginChat: (sessionId, requestId, action, todayTeam) =>
@@ -133,12 +166,12 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   beginHold: (sessionId, requestId) => beginChatEntry(set, get, holdTarget(sessionId, requestId), 'hold', 'hold'),
   settle: result => {
     const state = get()
-    const found = Object.entries(state.entries).find(([, entry]) => entry.requestId === result.requestId
-      || (entry.kind === 'mailbox' && entry.companions?.some(each => each.requestId === result.requestId)))
+    const found = Object.entries(state.entries).find(([, entry]) => entry.kind === 'mailbox'
+      ? entry.records.some(record => record.requestId === result.requestId) : entry.requestId === result.requestId)
     if (!found) return
     const [target, entry] = found
     if (entry.kind === 'mailbox') {
-      set({ entries: { ...state.entries, [target]: settleMailbox(entry, result, state.seq) } })
+      set({ entries: mapRecords(state.entries, record => settleRecord(record, result, state.seq), each => each === target) })
       return
     }
     if (entry.state !== 'pending') return
@@ -153,22 +186,24 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
       ? { replacedAt: seq, pushedAt: {} }
       : { replacedAt: marks.replacedAt, pushedAt: { ...marks.pushedAt, ...Object.fromEntries(observation.ids.map(id => [id, seq])) } }
     const observed = { ...state.observed, [teamPath]: { ...state.observed[teamPath], [rendering]: updated } }
-    let entries = state.entries
-    for (const [target, entry] of Object.entries(state.entries)) {
-      if (entry.kind !== 'mailbox') continue
-      const parsed = parseMailboxTarget(target)!
-      if (parsed.teamPath !== teamPath) continue
-      if (!replaced && !observation.ids.includes(parsed.messageId)) continue
-      if (entries === state.entries) entries = { ...state.entries }
-      entries[target] = observeEntry(entry, rendering, seq, mailboxRowState(rendering, teamPath, parsed.messageId))
+    const covered = (target: string) => {
+      const parsed = parseMailboxTarget(target)
+      return parsed !== null && parsed.teamPath === teamPath && (replaced || observation.ids.includes(parsed.messageId))
     }
+    const shown = new Map<string, MailboxRecord['fromState']>()
+    const shownFor = (target: string) => {
+      if (!shown.has(target)) shown.set(target, mailboxRowState(rendering, teamPath, parseMailboxTarget(target)!.messageId))
+      return shown.get(target)!
+    }
+    const entries = mapRecords(state.entries, (record, target) => observeRecord(record, rendering, seq, shownFor(target)), covered)
     return { seq, observed, entries }
   }),
   dropPending: () => set(state => {
-    if (!Object.values(state.entries).some(entry => entry.state === 'pending')) return state
-    // Every in-flight request of an entry is stranded alike, companions included.
-    return retireUnlisted({ ...state, entries: Object.fromEntries(Object.entries(state.entries).map(([target, entry]) =>
-      [target, entry.state === 'pending' ? { ...entry, state: 'idle' as const, ...(entry.kind === 'mailbox' ? { companions: undefined } : {}) } : entry])) })
+    if (!Object.values(state.entries).some(isPending)) return state
+    // Every in-flight request is stranded alike: each mailbox record, and each chat entry.
+    const entries = mapRecords(state.entries, record => record.state === 'pending' ? { ...record, state: 'idle' } : record)
+    return retireUnlisted({ ...state, entries: Object.fromEntries(Object.entries(entries).map(([target, entry]) =>
+      [target, entry.kind !== 'mailbox' && entry.state === 'pending' ? { ...entry, state: 'idle' as const } : entry])) })
   }),
   retireChat: (sessionId, pending) => set(state => {
     const live = new Map(pending.map(request => [request.requestId, request]))
@@ -230,7 +265,7 @@ function beginChatEntry(
   todayTeam?: string,
 ): string | null {
   const state = get()
-  const entry = state.entries[target]
+  const entry = state.entries[target] as ChatCommandEntry | undefined
   if (entry?.state === 'pending' || entry?.state === 'done') return null
   const [, sessionId = '', request = ''] = target.split(':')
   if (!chatRequestOffered(sessionId, request, kind, todayTeam)) return null
@@ -261,10 +296,12 @@ function chatRequestOffered(sessionId: string, requestId: string, kind: 'chat' |
 
 /** A chat or hold control's button state: only the action that sent shows its label. */
 export const chatButtonState = (entry: CommandEntry | undefined, action: ChatCommandAction): 'idle' | 'pending' | 'done' =>
-  entry && entry.action === action && (entry.state === 'pending' || entry.state === 'done') ? entry.state : 'idle'
+  entry && entry.kind !== 'mailbox' && entry.action === action && (entry.state === 'pending' || entry.state === 'done') ? entry.state : 'idle'
 
 /** Every control sharing the target is disabled while it is pending or done. */
-export const commandLocked = (entry: CommandEntry | undefined): boolean => entry?.state === 'pending' || entry?.state === 'done'
+export const commandLocked = (entry: CommandEntry | undefined): boolean =>
+  entry !== undefined && entry.kind !== 'mailbox' && (entry.state === 'pending' || entry.state === 'done')
 
 /** The refusal to show inline, if the entry holds one. */
-export const commandRefusal = (entry: CommandEntry | undefined): string | null => entry?.state === 'refused' ? entry.error : null
+export const commandRefusal = (entry: CommandEntry | undefined): string | null =>
+  entry !== undefined && entry.kind !== 'mailbox' && entry.state === 'refused' ? entry.error : null

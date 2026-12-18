@@ -68,24 +68,19 @@ export function showsTransition(rendering: MailboxRendering, action: MailboxActi
   }
 }
 
-/** One success not yet released in every rendering. */
-export interface MailboxSuccess {
-  requestId: string
-  action: MailboxAction
-  clickSeq: number
-  resultSeq: number
-  /** Renderings that released it at the result (a pre-result observation showed the transition). */
-  early: MailboxRendering[]
-}
-
 /** A rendering's latest observation of M since the click: its sequence and the state it showed. */
 export interface SeenState {
   seq: number
   state: MessageState | null
 }
 
-export interface MailboxEntry {
-  kind: 'mailbox'
+/**
+ * One request sent for M, owned by that request from its click until it
+ * retires (review finding F2, the Lead's resolution note-3699a159): every
+ * observation, result, dropped connection and key move applies to every
+ * live record alike, and the view below is a pure function of them.
+ */
+export interface MailboxRecord {
   requestId: string
   action: MailboxAction
   state: 'idle' | 'pending' | 'done' | 'refused'
@@ -96,22 +91,24 @@ export interface MailboxEntry {
   fromState: MessageState | null
   /** Every rendering's state for M at the click (null: no data). */
   atClick: Partial<Record<MailboxRendering, MessageState | null>>
+  /** The strict click order across every key of the team (never ties). */
+  click: number
+  /** The observation sequence at the click. */
   clickSeq: number
   /** The observation sequence at the result; null until it arrives. */
   resultSeq: number | null
   /** Per rendering, the latest observation of M since the click, with the value it showed then. */
   seen: Partial<Record<MailboxRendering, SeenState>>
+  /** Renderings that released the success at its result, or latched a release across a key move. */
   early: MailboxRendering[]
   /** Renderings whose refusal alert an observation after the result has cleared (latched). */
   cleared: MailboxRendering[]
-  /** Earlier successes some rendering has not released. */
-  held: MailboxSuccess[]
-  /**
-   * Other requests still in flight for M, kept when a team key move merged
-   * two entries (`mailboxRekey.ts`): each leads in turn as the one before it
-   * settles, so the control stays locked until every one has.
-   */
-  companions?: MailboxEntry[]
+}
+
+export interface MailboxEntry {
+  kind: 'mailbox'
+  /** Every live request for M, in click order. */
+  records: MailboxRecord[]
 }
 
 /** One rendering's observation marks for a team: a full replacement, and pushes per message id. */
@@ -123,22 +120,17 @@ export interface RenderingObservations {
 export const observedAt = (marks: RenderingObservations | undefined, messageId: string): number =>
   Math.max(marks?.replacedAt ?? 0, marks?.pushedAt[messageId] ?? 0)
 
-/** The success as a held record, when the entry holds one. */
-export function successOf(entry: MailboxEntry): MailboxSuccess | null {
-  if (entry.state !== 'done' || entry.resultSeq === null) return null
-  return { requestId: entry.requestId, action: entry.action, clickSeq: entry.clickSeq, resultSeq: entry.resultSeq, early: entry.early }
+/** D1 release of a success: at the result (early) or by an observation of M after the result. */
+export const releasedIn = (record: MailboxRecord, rendering: MailboxRendering, observed: number): boolean =>
+  record.state === 'done' && record.resultSeq !== null && (record.early.includes(rendering) || observed > record.resultSeq)
+
+/** The success records `rendering` still holds, newest click first. */
+export function heldSuccesses(entry: MailboxEntry | undefined, rendering: MailboxRendering, observed: number): MailboxRecord[] {
+  return newestFirst(entry).filter(record => record.state === 'done' && !releasedIn(record, rendering, observed))
 }
 
-/** D1 release: at the result (early) or by an observation of M after the result. */
-export const releasedIn = (success: MailboxSuccess, rendering: MailboxRendering, observed: number): boolean =>
-  success.early.includes(rendering) || observed > success.resultSeq
-
-/** Every success, newest first, that rendering `rendering` still holds. */
-export function heldSuccesses(entry: MailboxEntry | undefined, rendering: MailboxRendering, observed: number): MailboxSuccess[] {
-  if (!entry) return []
-  const current = successOf(entry)
-  return [...(current ? [current] : []), ...entry.held].filter(success => !releasedIn(success, rendering, observed))
-}
+const newestFirst = (entry: MailboxEntry | undefined): MailboxRecord[] =>
+  [...(entry?.records ?? [])].sort((a, b) => b.click - a.click)
 
 export interface MailboxControlView {
   /** Every delivery command for M is disabled. */
@@ -156,17 +148,21 @@ export interface MailboxControlView {
 const IDLE: MailboxControlView = { locked: false, pendingAction: null, doneAction: null, alert: null, alertAction: null }
 
 /**
- * What `rendering` shows for M. Pending blocks everything everywhere; a
- * held success locks with the done label and suppresses any refusal; a
- * refusal shows until the next click, or until this rendering latched its
- * clear (an observation after the result showing M in another state than
- * `fromState`, or without M).
+ * What `rendering` shows for M, from the records alone. Any pending request
+ * locks everything, with the newest pending click's label; else a success
+ * this rendering has not released locks, with the newest such click's done
+ * label, and no refusal shows; else the newest click's refusal shows until
+ * this rendering latched its clear (an observation after the result showing
+ * M in another state than `fromState`, or without M). An older refusal never
+ * shows.
  */
 export function mailboxControlView(entry: MailboxEntry | undefined, rendering: MailboxRendering, observed: number): MailboxControlView {
-  if (!entry) return IDLE
-  if (entry.state === 'pending') return { ...IDLE, locked: true, pendingAction: entry.action }
-  const held = heldSuccesses(entry, rendering, observed)
-  if (held.length > 0) return { ...IDLE, locked: true, doneAction: held[0]!.action }
-  if (entry.state === 'refused' && !entry.cleared.includes(rendering)) return { ...IDLE, alert: entry.error, alertAction: entry.action }
+  const records = newestFirst(entry)
+  const pending = records.find(record => record.state === 'pending')
+  if (pending) return { ...IDLE, locked: true, pendingAction: pending.action }
+  const held = records.find(record => record.state === 'done' && !releasedIn(record, rendering, observed))
+  if (held) return { ...IDLE, locked: true, doneAction: held.action }
+  const newest = records[0]
+  if (newest?.state === 'refused' && !newest.cleared.includes(rendering)) return { ...IDLE, alert: newest.error, alertAction: newest.action }
   return IDLE
 }

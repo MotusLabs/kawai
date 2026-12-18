@@ -12,6 +12,7 @@ import type { MessageState } from '@shared/team'
 import ConversationsView from '../components/team/ConversationsView'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { mailboxTarget, useTeamCommandStore } from '../stores/teamCommandStore'
+import type { MailboxEntry } from '../stores/mailboxRenderings'
 import {
   TEAM, buttonState, click, createRouterHarness, deliveryFrame, deliveryItem, listPush, mailboxSends, message, mountRenderings,
   okResult, openRenderings, refusedResult, renderingAlert, renderingButtons, resetCommandStores, textOf, todayFrame,
@@ -50,7 +51,7 @@ describe('Delivery through the real router (production host)', () => {
     mountDelivery()
     act(() => { renderer!.root.findByProps({ 'data-testid': 'mailbox-retry', type: 'button' }).props.onClick() })
     expect(mailboxSends(sent)).toEqual([{ type: 'team-mailbox-retry', teamPath: TEAM, messageId: 'm', requestId: expect.any(String) }])
-    expect(useTeamCommandStore.getState().entries[mailboxTarget(TEAM, 'm')]?.requestId).toBe(requestIdOf())
+    expect((useTeamCommandStore.getState().entries[mailboxTarget(TEAM, 'm')] as MailboxEntry | undefined)?.records.at(-1)?.requestId).toBe(requestIdOf())
     expect(deliveryButton('mailbox-retry')).toEqual({ label: 'Retrying…', disabled: true, busy: true })
     expect(deliveryButton('mailbox-discard')).toEqual({ label: 'Discard', disabled: true, busy: false })
     // A second message's command gets its own fresh id.

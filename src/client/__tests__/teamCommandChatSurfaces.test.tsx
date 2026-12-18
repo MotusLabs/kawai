@@ -17,7 +17,7 @@ import ChatRequests from '../components/chat/ChatRequests'
 import { ApprovalControl } from '../components/team/today/TodayInlineControls'
 import { useChatStore } from '../stores/chatStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
-import { chatTarget, useTeamCommandStore } from '../stores/teamCommandStore'
+import { chatTarget, useTeamCommandStore, type ChatCommandEntry } from '../stores/teamCommandStore'
 import {
   TEAM, buttonState, createRouterHarness, deliveryItem, findButton, resetCommandStores, textOf, todayFrame, type ButtonState,
 } from './support/teamCommandHarness'
@@ -65,7 +65,7 @@ const approveButton = (surface: Surface): ButtonState | null => {
 const alertOf = (surface: Surface) => surfaceOf(surface).findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf)[0] ?? null
 const clickApprove = (surface: Surface) => act(() => { findButton(surfaceOf(surface), APPROVE[surface])!.props.onClick() })
 const approvals = () => sent.filter(next => next.type === 'chat-approval') as Array<ClientMessage & { clientRequestId: string }>
-const entry = () => useTeamCommandStore.getState().entries[chatTarget(SESSION, 'a1')]
+const entry = () => useTeamCommandStore.getState().entries[chatTarget(SESSION, 'a1')] as ChatCommandEntry | undefined
 
 /** What a surface still rendering the request shows while the entry is in `state`. */
 const SHOWN: Record<'pending' | 'done' | 'refused', ButtonState> = {

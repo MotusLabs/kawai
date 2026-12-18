@@ -204,8 +204,8 @@ test('F7: a refusal a rendering cleared stays cleared when the rekey keeps the c
 // dead M, the rekey merges them, Delivery shows M queued while both are in flight, then the worktree request
 // succeeds and the canonical one is refused, in either order: at the last result Cancel is enabled with no further
 // frame (C12, C20), and the newest click's refusal shows only when the refused request is the newest click.
-// Reproduction (fails on 55fc7a4e): `test.failing` until the F2 correction lands, then `test`.
-test.failing('F2: after a rekey every in-flight request records each observation; queued M before both results enables Cancel at the last result, in both orders', () => {
+// Reproduction of F2 (findings-21447c3e): fails on 55fc7a4e, where only the lead request observed.
+test('F2: after a rekey every in-flight request records each observation; queued M before both results enables Cancel at the last result, in both orders', () => {
   type Case = { first: 'canonical' | 'worktree'; order: 'success first' | 'refusal first'; kept: 'moved' | 'canonical' }
   const cases: Case[] = (['canonical', 'worktree'] as const).flatMap(first => (['success first', 'refusal first'] as const)
     .flatMap(order => (['moved', 'canonical'] as const).map(kept => ({ first, order, kept }))))
@@ -236,4 +236,98 @@ test.failing('F2: after a rekey every in-flight request records each observation
     act(() => renderer!.unmount()); renderer = null
   }
   expect(mismatches).toEqual([])
+})
+
+// The F2 plan challenge (note-d29e2a1a) and the Lead's resolution (note-3699a159): Retry on dead M under each key
+// (canonical first, so the worktree request is the newest click), then the rekey. Each row's sequence ends where
+// D1 puts the newest click's refusal: cleared by a queued frame after it, shown beside an enabled Cancel when the
+// queued frame came before it, and untouched by frames that leave M's data alone.
+function bothRetried(): Record<string, string> {
+  const ids: Record<string, string> = {}
+  for (const key of [TEAM, WT]) {
+    openRenderings('t-1', key)
+    h.push(deliveryFrame([message('m', 'dead')], key))
+    under(key, (root, sent) => { click(root, 'delivery', 'mailbox-retry'); ids[key] = mailboxSends(sent)[0]!.requestId! })
+  }
+  act(() => { rekeyTeamViewsForTests(WT, TEAM) })
+  renderer = mountRenderings('m', [], TEAM)
+  return ids
+}
+const CANCEL: ButtonState = { label: 'Cancel', disabled: false, busy: false }
+
+test('F2 challenge: queued M after the newest click\'s refusal and before the other result clears the refusal; Cancel enables at the last result', () => {
+  const ids = bothRetried()
+  h.push(refusedResult(ids[WT]!, 'newest refused'))
+  h.push(deliveryFrame([message('m', 'queued')]))
+  expect([renderingButtons(renderer!.root, 'delivery')['mailbox-cancel'], renderingAlert(renderer!.root, 'delivery')])
+    .toEqual([{ label: 'Cancel', disabled: true, busy: false }, null])
+  h.push(okResult(ids[TEAM]!))
+  expect([renderingButtons(renderer!.root, 'delivery')['mailbox-cancel'], renderingAlert(renderer!.root, 'delivery')]).toEqual([CANCEL, null])
+})
+
+test('F2 challenge: queued M before the newest click\'s refusal leaves that refusal beside an enabled Cancel, and frames without M\'s data change nothing', () => {
+  const ids = bothRetried()
+  h.push(okResult(ids[TEAM]!))
+  h.push(deliveryFrame([message('m', 'queued')]))
+  h.push(refusedResult(ids[WT]!, 'newest refused'))
+  const shown = () => RENDERINGS.map(rendering => [rendering, renderingButtons(renderer!.root, rendering), renderingAlert(renderer!.root, rendering)])
+  const before = shown()
+  expect(before[0]).toEqual(['delivery', { 'mailbox-cancel': CANCEL }, 'Refused: newest refused'])
+  // A push of another message, another team's snapshot, and another team's workspace frame.
+  h.push(listPush([message('o', 'queued')]), deliveryFrame([message('m', 'cancelled')], 'other'), todayFrame([deliveryItem('m')], 'other'))
+  expect(shown()).toEqual(before)
+})
+
+test('F2 challenge: tied clicks under both keys with differing actions: the pending label and the shown refusal follow click order, in both click and result orders', () => {
+  type Case = { first: 'canonical' | 'worktree'; results: 'newest last' | 'newest first' }
+  const cases: Case[] = (['canonical', 'worktree'] as const).flatMap(first => (['newest last', 'newest first'] as const).map(results => ({ first, results })))
+  const mismatches: unknown[] = []
+  const check = (name: string, step: string, actual: unknown, wanted: unknown) => {
+    if (!Bun.deepEquals(actual, wanted)) mismatches.push({ row: name, step, actual, wanted })
+  }
+  for (const row of cases) {
+    const name = JSON.stringify(row)
+    reset()
+    const keys = row.first === 'canonical' ? [TEAM, WT] : [WT, TEAM]
+    for (const key of keys) { openRenderings('t-1', key); h.push(deliveryFrame([message('m', 'dead')], key)) }
+    // No frame between the clicks: the older one Retries, the newest Discards.
+    const ids = keys.map((key, index) => {
+      let id = ''
+      under(key, (root, sent) => { click(root, 'delivery', index === 0 ? 'mailbox-retry' : 'mailbox-discard'); id = mailboxSends(sent)[0]!.requestId! })
+      return id
+    })
+    act(() => { rekeyTeamViewsForTests(WT, TEAM) })
+    renderer = mountRenderings('m', [], TEAM)
+    check(name, 'both pending', renderingButtons(renderer.root, 'delivery'),
+      { 'mailbox-retry': { label: 'Retry', disabled: true, busy: false }, 'mailbox-discard': { label: 'Discarding…', disabled: true, busy: true } })
+    const older = refusedResult(ids[0]!, 'older refused', 'retry'), newest = refusedResult(ids[1]!, 'newest refused', 'discard')
+    h.push(...(row.results === 'newest last' ? [older, newest] : [newest, older]))
+    check(name, 'both refused', renderingAlert(renderer.root, 'delivery'), 'Refused: newest refused')
+    act(() => renderer!.unmount()); renderer = null
+  }
+  expect(mismatches).toEqual([])
+})
+
+test('F2 challenge: a success held by a rendering without data on the command\'s key survives a newer click and the rekey; canonical Threads releases it only on its own observation', () => {
+  openRenderings('t-1', WT)
+  closeStore('today', WT)
+  h.push(deliveryFrame([message('m', 'dead')], WT), listFrame([message('m', 'dead')], WT), threadFrame([message('m', 'dead')], 't-1', WT))
+  // Canonical Threads shows M dead from before the result.
+  act(() => { useTeamMessageStore.getState().open(TEAM); useTeamMessageStore.getState().select(TEAM, 't-1') })
+  h.push(listFrame([message('m', 'dead')]), threadFrame([message('m', 'dead')]))
+  let retry = ''
+  under(WT, (root, sent) => { click(root, 'delivery', 'mailbox-retry'); retry = mailboxSends(sent)[0]!.requestId! })
+  closeStore('threads-list', WT)
+  h.push(okResult(retry))
+  h.push(deliveryFrame([message('m', 'queued')], WT))
+  let cancel = ''
+  under(WT, (root, sent) => { click(root, 'delivery', 'mailbox-cancel'); cancel = mailboxSends(sent)[0]?.requestId ?? '' })
+  expect(cancel).not.toBe('')
+  act(() => { rekeyTeamViewsForTests(WT, TEAM) })
+  renderer = mountRenderings('m', [], TEAM)
+  h.push(refusedResult(cancel, 'cancel refused', 'cancel'))
+  const threads = () => [renderingButtons(renderer!.root, 'threads-list'), renderingAlert(renderer!.root, 'threads-list')]
+  expect(threads()).toEqual([{ 'mailbox-retry': RETRIED, 'mailbox-discard': { label: 'Discard', disabled: true, busy: false } }, null])
+  h.push(listFrame([message('m', 'dead')]))
+  expect(threads()).toEqual([{ 'mailbox-retry': RETRY, 'mailbox-discard': { label: 'Discard', disabled: false, busy: false } }, null])
 })

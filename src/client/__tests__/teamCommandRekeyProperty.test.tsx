@@ -2,17 +2,22 @@
 // Lead's ownership invariant, note-66f15f00): seeded sequences over one
 // message M seen under an unresolved worktree key and the canonical key. Each
 // of the three stores opens or closes its view under either key, frames reach
-// each rendering under either key, Retry is clicked through the rendered
-// controls (at most one request in flight per key, so up to two in total),
+// each rendering under either key, Retry, Discard or Cancel is clicked
+// through the rendered controls (at most one request in flight per key, so up
+// to two in total),
 // results arrive in either order, the connection drops, and the views move to
 // the canonical key once, each store keeping its own view or the moved one.
 // Every frame goes through the real protocol router. After each event the
 // rendered controls under both keys are compared with a model written here,
 // one record per request: an observation reaches every request of its key; a
-// pending request locks every control; a success holds a rendering until a
-// pre-result observation there showed the transition or M's removal, or an
-// observation of M there after the result; the newest click's refusal shows
-// unless an observation after it showed M in another state. On the move a
+// pending request locks every control, the newest pending click's button
+// showing its pending label; a success holds a rendering until a pre-result
+// observation there showed its action's transition or M's removal, or an
+// observation of M there after the result, the newest held click's button
+// showing its done label; the newest click's refusal shows unless an
+// observation after it showed M in another state. The model reads the
+// stores' data directly and imports no production rule beyond the base
+// `mailboxCommandsFor` (the Lead's resolution, note-3699a159). On the move a
 // rendering keeps the observations of the view its store kept; a release or
 // clear earned before the move stays.
 import { afterEach, expect, test } from 'bun:test'
@@ -25,6 +30,7 @@ import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { useTeamCommandStore } from '../stores/teamCommandStore'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
+import { mailboxCommandsFor } from '../components/team/MailboxActions'
 import { propertyCases } from '../../server/__tests__/helpers/propertyCases'
 import {
   Renderings, TEAM, buttonKey, buttonState, createRouterHarness, deliveryFrame, deliveryItem, listFrame, mailboxSends, message,
@@ -44,11 +50,15 @@ const LABELS: Record<string, [string, string, string]> = {
   'mailbox-discard': ['Discard', 'Discarding…', 'Discarded'],
 }
 const TODAY_BUTTON: Record<string, string> = { 'today-retry': 'mailbox-retry', 'today-discard': 'mailbox-discard' }
+type Action = 'retry' | 'discard' | 'cancel'
+const ACTION_OF: Record<string, Action> = { 'mailbox-retry': 'retry', 'mailbox-discard': 'discard', 'mailbox-cancel': 'cancel' }
+const DONE_STATE: Record<Action, MessageState> = { retry: 'queued', discard: 'discarded', cancel: 'cancelled' }
 
 /** One request's record in the model: everything D1 needs, owned by that request alone. */
 interface Request {
   id: string
   key: Key
+  action: Action
   order: number
   from: State
   state: 'pending' | 'done' | 'refused' | 'idle'
@@ -73,21 +83,22 @@ const storeOpen = (store: Store, key: Key): boolean => store === 'mailbox' ? use
   : store === 'messages' ? useTeamMessageStore.getState().views[key]?.open === true : useTeamWorkspaceDataStore.getState().views[key] !== undefined
 const offers = (rendering: Rendering, state: State): string[] => state === null ? []
   : rendering === 'today' ? ['mailbox-retry', 'mailbox-discard']
-  : state === 'queued' ? ['mailbox-cancel'] : state === 'dead' || state === 'uncertain' ? ['mailbox-retry', 'mailbox-discard'] : []
-/** Retry's named transition, or M removed; Today only by removal. */
-const transition = (rendering: Rendering, state: State): boolean => state === null || (rendering !== 'today' && state === 'queued')
+  : mailboxCommandsFor(state).map(type => type.replace('team-', ''))
+/** The action's named transition, or M removed; Today only by removal. */
+const transition = (rendering: Rendering, action: Action, state: State): boolean =>
+  state === null || (rendering !== 'today' && state === DONE_STATE[action])
 
 function expected(requests: Request[], rendering: Rendering, key: Key) {
   const offered = offers(rendering, dataOf(rendering, key))
   const own = requests.filter(each => each.key === key).sort((a, b) => b.order - a.order)
-  const pending = own.some(each => each.state === 'pending')
+  const pending = own.find(each => each.state === 'pending')
   const held = own.filter(each => each.state === 'done' && !each.released.has(rendering))
   const buttons: Record<string, ButtonState> = {}
   for (const id of offered) {
     const [label, pendingLabel, doneLabel] = LABELS[id]!
-    const busy = pending && id === 'mailbox-retry'
-    const done = !pending && held.length > 0 && id === 'mailbox-retry'
-    buttons[id] = { label: busy ? pendingLabel : done ? doneLabel : label, disabled: pending || held.length > 0, busy }
+    const busy = pending !== undefined && ACTION_OF[id] === pending.action
+    const done = pending === undefined && held.length > 0 && ACTION_OF[id] === held[0]!.action
+    buttons[id] = { label: busy ? pendingLabel : done ? doneLabel : label, disabled: pending !== undefined || held.length > 0, busy }
   }
   const newest = own[0]
   const alert = offered.length > 0 && !pending && held.length === 0 && newest?.state === 'refused' && !newest.cleared.has(rendering)
@@ -138,8 +149,7 @@ function setOpen(store: Store, key: Key, open: boolean): void {
   })
 }
 
-// Fails on 55fc7a4e: `test.failing` until the F2 correction lands, then `test`.
-test.failing('F2 class: 200 seeded sequences (seed 0xf2c1) over the worktree and canonical keys, one rekey, up to one Retry in flight per key, results in either order and reconnects keep every request\'s observations, releases and refusals to D1', () => {
+test('F2 class: 200 seeded sequences (seed 0xf2c1) over the worktree and canonical keys, one rekey, up to one Retry, Discard or Cancel in flight per key, results in either order and reconnects keep every request\'s observations, releases and refusals to D1', () => {
   const next = mulberry32(SEED)
   const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!
   // Every case runs; the failing ones are listed together with their event traces.
@@ -189,7 +199,8 @@ test.failing('F2 class: 200 seeded sequences (seed 0xf2c1) over the worktree and
       const key = pick(keys)
       const rendering = pick(RENDERINGS)
       const store = pick(['mailbox', 'messages', 'today'] as const)
-      const state = rendering === 'today' ? pick(['uncertain', null] as const) : pick(['dead', 'queued', null] as const)
+      const state = rendering === 'today' ? pick(['uncertain', null] as const)
+        : pick(['dead', 'dead', 'queued', 'queued', null, 'cancelled', 'discarded'] as const)
       trace.push(`${kind} ${key} ${kind === 'open' || kind === 'close' ? store : rendering} ${state}`)
       if (kind === 'open') {
         if (!storeOpen(store, key)) setOpen(store, key, true)
@@ -199,17 +210,20 @@ test.failing('F2 class: 200 seeded sequences (seed 0xf2c1) over the worktree and
         if (storeOpen(STORE_OF[rendering], key)) { h.push(frameFor(rendering, key, state)); observe(rendering, key) }
       } else if (kind === 'click') {
         const host = roots[key]!.root.findByProps({ 'data-rendering': rendering })
-        const button = host.findAll(node => node.type === 'button' && (buttonKey(node) === 'mailbox-retry' || buttonKey(node) === 'today-retry'))[0]
-        if (button) {
+        const buttons = host.findAll(node => node.type === 'button' && (TODAY_BUTTON[buttonKey(node) ?? ''] ?? buttonKey(node) ?? '') in ACTION_OF)
+        if (buttons.length > 0) {
+          const button = pick(buttons)
+          const id = TODAY_BUTTON[buttonKey(button)!] ?? buttonKey(button)!
+          trace.push(`  ${id}`)
           const before = mailboxSends(sent[key]).length
           const data = dataOf(rendering, key)
           act(() => { button.props.onClick() })
           const own = requests.filter(each => each.key === key)
           const eligible = !own.some(each => each.state === 'pending') && !own.some(each => each.state === 'done' && !each.released.has(rendering))
-            && offers(rendering, data).includes('mailbox-retry')
+            && offers(rendering, data).includes(id)
           const frames = mailboxSends(sent[key]).slice(before)
           if (frames.length !== (eligible ? 1 : 0)) throw new Error(`${trace.join('\n')}\nsent ${frames.length}, eligible ${eligible}`)
-          if (eligible) requests.push({ id: frames[0]!.requestId!, key, order: ++order, from: data, state: 'pending', error: '', resultTick: 0, seen: {}, released: new Set(), cleared: new Set() })
+          if (eligible) requests.push({ id: frames[0]!.requestId!, key, action: ACTION_OF[id]!, order: ++order, from: data, state: 'pending', error: '', resultTick: 0, seen: {}, released: new Set(), cleared: new Set() })
         }
       } else if (kind === 'result') {
         const open = requests.filter(each => each.state === 'pending' || (each.state === 'idle' && next() < 0.3))
@@ -218,12 +232,12 @@ test.failing('F2 class: 200 seeded sequences (seed 0xf2c1) over the worktree and
           const ok = next() < 0.55
           const error = `E${++errors}`
           trace.push(`  ${request.id.slice(0, 6)} ${ok ? 'ok' : error}`)
-          h.push(ok ? okResult(request.id) : refusedResult(request.id, error))
+          h.push(ok ? okResult(request.id, request.action) : refusedResult(request.id, error, request.action))
           if (request.state === 'pending') {
             request.resultTick = ++tick
             if (ok) {
               request.state = 'done'
-              for (const each of RENDERINGS) if (each in request.seen && transition(each, request.seen[each]!)) request.released.add(each)
+              for (const each of RENDERINGS) if (each in request.seen && transition(each, request.action, request.seen[each]!)) request.released.add(each)
             } else { request.state = 'refused'; request.error = error }
           }
         }

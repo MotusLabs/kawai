@@ -13,7 +13,7 @@ import ChatRequests from '../components/chat/ChatRequests'
 import { ApprovalControl } from '../components/team/today/TodayInlineControls'
 import { useChatStore } from '../stores/chatStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
-import { chatTarget, holdTarget, useTeamCommandStore } from '../stores/teamCommandStore'
+import { chatTarget, holdTarget, useTeamCommandStore, type ChatCommandEntry } from '../stores/teamCommandStore'
 import { TEAM, buttonState, createRouterHarness, deliveryItem, findButton, resetCommandStores, textOf, todayFrame } from './support/teamCommandHarness'
 
 const SESSION = 'chat-1'
@@ -83,7 +83,7 @@ test('QC1: Wait for me pending or done; answers filled; Submit answers is enable
     const answers = sentOf('chat-answer')
     expect(answers).toEqual([{ type: 'chat-answer', sessionId: SESSION, requestId: 'q1', answers: { 'Deploy?': { options: ['Go'] } }, clientRequestId: expect.any(String) }])
     expect(answers[0]!.clientRequestId).not.toBe(holdId)
-    expect(useTeamCommandStore.getState().entries[holdTarget(SESSION, 'q1')]?.state).toBe(holdState)
+    expect((useTeamCommandStore.getState().entries[holdTarget(SESSION, 'q1')] as ChatCommandEntry | undefined)?.state).toBe(holdState)
     act(() => renderer!.unmount()); renderer = null
   }
 })
