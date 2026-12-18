@@ -69,7 +69,11 @@ export const useTeamMailboxStore = create<MailboxState>(set => ({
     const handOffResults = { ...state.handOffResults }
     if (results) {
       delete handOffResults[from]
-      handOffResults[to] = { ...results, ...handOffResults[to] }
+      // Per message, a success on either side wins (D3); else the destination's result stays.
+      const existing = handOffResults[to] ?? {}
+      const merged = { ...results, ...existing }
+      for (const [id, moved] of Object.entries(results)) if (moved.ok && !existing[id]?.ok) merged[id] = moved
+      handOffResults[to] = merged
     }
     return { views, handOffResults }
   }),

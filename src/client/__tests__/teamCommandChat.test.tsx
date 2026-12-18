@@ -60,6 +60,13 @@ const chooseGo = () => act(() => {
 })
 const submit = () => act(() => { renderer!.root.findByType('form').props.onSubmit({ preventDefault: () => {} }) })
 const waitForMe = () => act(() => { byTestId('wait-for-me')!.props.onClick() })
+const approvalDetail: Extract<AttentionDetail, { kind: 'approval' }> = { kind: 'approval', sessionId: SESSION, requestId: 'a1', tool: 'Bash', command: 'ls', truncated: false }
+/** An accepted full Today frame for the team, listing the approval when `listed`. */
+const todayApproval = (listed: boolean): ServerMessage =>
+  todayFrame(listed ? [{ ...deliveryItem('x'), id: `approval:${SESSION}:a1`, kind: 'approval', link: { kind: 'chat', id: SESSION }, detail: approvalDetail }] : [])
+const mountToday = () => act(() => {
+  renderer = TestRenderer.create(<ApprovalControl teamPath={TEAM} detail={approvalDetail} connected sendMessage={next => { sent.push(next) }} />)
+})
 
 // @covers: team-command-feedback › Chat request commands answer with a correlated result › A hold does not block the answer
 test('QC1: Wait for me pending or done; answers filled; Submit answers is enabled and sends one chat-answer with its own clientRequestId', () => {
@@ -110,19 +117,92 @@ test('QC3: Wait for me pending ("Holding…", busy); hold result ok: "Holding" u
 })
 
 test('QC4: Approve once done; the request leaves the pending list: the entry is retired; a refusal for that request arriving later shows nothing', () => {
-  mountPane([approval])
-  const detail: Extract<AttentionDetail, { kind: 'approval' }> = { kind: 'approval', sessionId: SESSION, requestId: 'a1', tool: 'Bash', command: 'ls', truncated: false }
-  let today!: TestRenderer.ReactTestRenderer
-  act(() => { today = TestRenderer.create(<ApprovalControl teamPath={TEAM} detail={detail} connected sendMessage={next => { sent.push(next) }} />) })
-  act(() => { today.root.findByProps({ 'data-testid': 'today-approve', type: 'button' }).props.onClick() })
+  // Today: its pending list is the accepted workspace frame; a frame omitting the request retires the entry.
+  act(() => { useTeamWorkspaceDataStore.getState().open(TEAM) })
+  h.push(todayApproval(true))
+  mountToday()
+  act(() => { byTestId('today-approve')!.props.onClick() })
   const id = sentOf('chat-approval')[0]!.clientRequestId!
   h.push(result(id, 'a1', 'approval'))
-  expect(buttonState(today.root.findByProps({ 'data-testid': 'today-approve', type: 'button' }))).toEqual({ label: 'Approved', disabled: true, busy: false })
+  expect(button('today-approve')).toEqual({ label: 'Approved', disabled: true, busy: false })
+  h.push(todayApproval(false))
+  expect(useTeamCommandStore.getState().entries[chatTarget(SESSION, 'a1')]).toBeUndefined()
+  expect(button('today-approve')).toEqual({ label: 'Approve once', disabled: false, busy: false })
+  h.push(result(id, 'a1', 'approval', 'No pending approval with id a1'))
+  expect(alerts()).toEqual([])
+  act(() => renderer!.unmount()); renderer = null
+  // The chat pane: the transcript's pending list; the request's resolution retires the entry.
+  mountPane([approval])
+  act(() => { byTestId('chat-allow')!.props.onClick() })
+  const paneId = sentOf('chat-approval')[1]!.clientRequestId!
+  h.push(result(paneId, 'a1', 'approval'))
+  expect(button('chat-allow')).toEqual({ label: 'Approved', disabled: true, busy: false })
   h.push(event({ type: 'request_resolved', requestId: 'a1', outcome: 'allowed' }))
   expect(useTeamCommandStore.getState().entries[chatTarget(SESSION, 'a1')]).toBeUndefined()
-  h.push(result(id, 'a1', 'approval', 'No pending approval with id a1'))
-  expect(today.root.findAll(node => node.type === 'p' && node.props.role === 'alert')).toHaveLength(0)
-  act(() => today.unmount())
+  h.push(result(paneId, 'a1', 'approval', 'No pending approval with id a1'))
+  expect(alerts()).toEqual([])
+})
+
+test('Today reads only its accepted workspace frame, never a cached transcript: (a) a stale transcript without the request and Today listing it: Approve once sends one keyed approval; (b) a transcript listing it and a full Today frame that drops it: the captured handler sends nothing', () => {
+  const cases = [
+    { name: 'a', transcript: [] as ChatPendingRequest[], todayAfterCapture: true, sends: 1 },
+    { name: 'b', transcript: [approval], todayAfterCapture: false, sends: 0 },
+  ]
+  for (const row of cases) {
+    resetCommandStores(); sent = []; sequence = 0
+    h.push(snapshot(row.transcript))
+    act(() => { useTeamWorkspaceDataStore.getState().open(TEAM) })
+    h.push(todayApproval(true))
+    mountToday()
+    expect([row.name, button('today-approve')]).toEqual([row.name, { label: 'Approve once', disabled: false, busy: false }])
+    const approve = byTestId('today-approve')!.props.onClick as () => void
+    h.push(todayApproval(row.todayAfterCapture))
+    act(() => approve())
+    expect([row.name, sentOf('chat-approval')]).toEqual([row.name, row.sends === 1
+      ? [{ type: 'chat-approval', sessionId: SESSION, requestId: 'a1', decision: 'allow', clientRequestId: expect.any(String) }] : []])
+    // A transcript change never retires Today's entry: only Today's own frame does.
+    if (row.sends === 1) {
+      h.push(snapshot([]))
+      expect([row.name, button('today-approve')]).toEqual([row.name, { label: 'Approving…', disabled: true, busy: true }])
+    }
+    act(() => renderer!.unmount()); renderer = null
+  }
+})
+
+test('plain labels: each chat request control reads its plain label, enabled, before a click and after its refusal (Approve once, Today Deny, Allow, Deny, Submit answers, Wait for me)', () => {
+  act(() => { useTeamWorkspaceDataStore.getState().open(TEAM) })
+  h.push(todayApproval(true))
+  mountToday()
+  const todayPlain = { 'today-approve': { label: 'Approve once', disabled: false, busy: false }, 'today-deny': { label: 'Deny', disabled: false, busy: false } }
+  expect({ 'today-approve': button('today-approve'), 'today-deny': button('today-deny') }).toEqual(todayPlain)
+  for (const [index, id] of (['today-approve', 'today-deny'] as const).entries()) {
+    act(() => { byTestId(id)!.props.onClick() })
+    h.push(result(sentOf('chat-approval')[index]!.clientRequestId!, 'a1', 'approval', `E${index}`))
+    expect({ 'today-approve': button('today-approve'), 'today-deny': button('today-deny') }).toEqual(todayPlain)
+    expect(alerts()).toEqual([`Refused: E${index}`])
+  }
+  act(() => renderer!.unmount()); renderer = null
+  resetCommandStores(); sent = []
+  mountPane([approval])
+  const panePlain = { 'chat-allow': { label: 'Allow', disabled: false, busy: false }, 'chat-deny': { label: 'Deny', disabled: false, busy: false } }
+  expect({ 'chat-allow': button('chat-allow'), 'chat-deny': button('chat-deny') }).toEqual(panePlain)
+  for (const [index, id] of (['chat-allow', 'chat-deny'] as const).entries()) {
+    act(() => { byTestId(id)!.props.onClick() })
+    h.push(result(sentOf('chat-approval')[index]!.clientRequestId!, 'a1', 'approval', `E${index}`))
+    expect({ 'chat-allow': button('chat-allow'), 'chat-deny': button('chat-deny') }).toEqual(panePlain)
+  }
+  act(() => renderer!.unmount()); renderer = null
+  resetCommandStores(); sent = []
+  mountPane([question])
+  expect(button('wait-for-me')).toEqual({ label: 'Wait for me', disabled: false, busy: false })
+  waitForMe()
+  h.push(result(sentOf('chat-question-hold')[0]!.clientRequestId!, 'q1', 'hold', 'E-hold'))
+  expect(button('wait-for-me')).toEqual({ label: 'Wait for me', disabled: false, busy: false })
+  chooseGo()
+  expect(button('submit-answers')).toEqual({ label: 'Submit answers', disabled: false, busy: false })
+  submit()
+  h.push(result(sentOf('chat-answer')[0]!.clientRequestId!, 'q1', 'answer', 'E-answer'))
+  expect(button('submit-answers')).toEqual({ label: 'Submit answers', disabled: false, busy: false })
 })
 
 // @covers: team-command-feedback › Chat request commands answer with a correlated result › An answer is refused

@@ -71,6 +71,8 @@ interface Model {
   hold: { id: string; phase: 'pending' | 'done' | 'refused' | 'idle'; error: string } | null
   inList: boolean
   deadline: boolean
+  /** A hand-off success for M is stored: no later hand-off refusal shows (D3, H3). */
+  handedOff: boolean
 }
 
 const heldIn = (model: Model, rendering: Rendering) => model.successes.filter(each => !each.early.has(rendering) && !each.after.has(rendering))
@@ -101,7 +103,7 @@ function expectedRendering(model: Model, rendering: Rendering) {
   }
   const refusal = model.refusal
   const shown = offered.length > 0 && !model.pending && held.length === 0 && refusal !== null && !refusal.cleared.has(rendering)
-    && (refusal.action !== 'hand-off' || offered.includes('hand-off'))
+    && (refusal.action !== 'hand-off' || (offered.includes('hand-off') && !model.handedOff))
   return { buttons, alerts: shown ? [refusal!.action === 'hand-off' ? refusal!.error : `Refused: ${refusal!.error}`] : [] }
 }
 
@@ -216,7 +218,7 @@ test('P-C: 500 seeded sequences (seed 0x7e4d) of clicks, results, errors, reconn
     sequence = 0
     h.push(deliveryFrame([message('m', start)]), listFrame([message('m', start)]), threadFrame([message('m', start)]),
       todayFrame(start === 'uncertain' ? [deliveryItem('m')] : []), chatSnapshot())
-    const model: Model = { pending: null, successes: [], refusal: null, lastId: null, lastAction: 'retry', chat: null, hold: null, inList: true, deadline: true }
+    const model: Model = { pending: null, successes: [], refusal: null, lastId: null, lastAction: 'retry', chat: null, hold: null, inList: true, deadline: true, handedOff: false }
     const mount = () => { act(() => { renderer = TestRenderer.create(<Host sent={sent} />) }); fill(renderer!.root) }
     mount()
     let captured: Handler[] = []
@@ -278,6 +280,7 @@ test('P-C: 500 seeded sequences (seed 0x7e4d) of clicks, results, errors, reconn
             : { type: 'team-mailbox-hand-off-result', teamPath: TEAM, messageId: 'm', ok: false, error, requestId }
           : ok ? { type: 'team-mailbox-result', teamPath: TEAM, requestId, messageId: 'm', action: model.lastAction, ok: true }
             : { type: 'team-mailbox-result', teamPath: TEAM, requestId, messageId: 'm', action: model.lastAction, ok: false, error })
+        if (model.lastAction === 'hand-off' && ok) model.handedOff = true
         const pending = model.pending
         if (pending && pending.id === requestId) {
           if (ok) {

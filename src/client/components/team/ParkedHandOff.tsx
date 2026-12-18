@@ -4,8 +4,8 @@
 // shares the message's `teamCommandStore` target with Cancel, Retry and
 // Discard (team-pending-feedback D3): it carries a request id, is pending
 // until its correlated result, and the message's sticky per-message result
-// shows "Handed off"; a correlated refusal shows by D1's rule, an
-// uncorrelated one from the sticky result.
+// shows "Handed off"; with no stored success, a correlated refusal shows by
+// D1's rule and an uncorrelated one from the sticky result.
 import { useState } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import { useTeamMailboxStore } from '../../stores/teamMailboxStore'
@@ -28,10 +28,11 @@ export default function ParkedHandOff({ teamPath, messageId, groups, sendMessage
   const [kind, setKind] = useState<'group' | 'session'>('group')
   const [target, setTarget] = useState('')
   const result = useTeamMailboxStore(state => state.handOffResults[teamPath]?.[messageId])
-  // A correlated refusal follows D1's visibility rule (the command view: cleared once
+  // A stored success for M wins over any later refusal (D3, row H3). Otherwise a
+  // correlated refusal follows D1's visibility rule (the command view: cleared once
   // this rendering observes M changed, hidden under a held success, gone at the next
   // click); an uncorrelated one (an older sender) shows from the sticky result as before.
-  const failure = view.alertAction === 'hand-off' ? view.alert
+  const failure = result?.ok ? null : view.alertAction === 'hand-off' ? view.alert
     : result && !result.ok && result.requestId === undefined ? result.error : null
   const listId = `handoff-groups-${messageId}`
   const send = () => {

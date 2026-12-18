@@ -35,6 +35,13 @@ describe('Delivery through the real router (production host)', () => {
     })
     h.push(deliveryFrame([message('m', 'dead')]))
   }
+  /** Delivery with M queued; a user expands its collapsed non-action sections. */
+  function mountQueued() {
+    mountDelivery()
+    h.push(deliveryFrame([message('m', 'queued')]))
+    for (const toggle of renderer!.root.findAll(node => node.type === 'button' && String(node.props['data-testid']).startsWith('mailbox-section-toggle-')
+      && node.props['aria-expanded'] === false)) act(() => { toggle.props.onClick() })
+  }
   const deliveryButton = (id: string) => buttonState(renderer!.root.findByProps({ 'data-testid': id, type: 'button' }))
   const alerts = () => renderer!.root.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf)
 
@@ -67,7 +74,6 @@ describe('Delivery through the real router (production host)', () => {
     expect(alerts()).toEqual([])
   })
 
-  // @covers: team-command-feedback › Refusals come from the correlated result and show inline › A refusal shows inline
   test('C4: pending Retry (id R), M still dead: result R ok:false E re-enables Retry and Discard and the alert reads E', () => {
     mountDelivery()
     act(() => { renderer!.root.findByProps({ 'data-testid': 'mailbox-retry', type: 'button' }).props.onClick() })
@@ -77,6 +83,27 @@ describe('Delivery through the real router (production host)', () => {
     expect(alerts()).toEqual(['Refused: Cannot retry: the recipient session no longer exists'])
     // The refusal came from the result alone, never the error banner.
     expect(h.transientErrors).toEqual([])
+  })
+
+  // @covers: team-command-feedback › Refusals come from the correlated result and show inline › A refusal shows inline
+  test('Cancel refused: pending Cancel on queued M, its own result ok:false E re-enables Cancel and the alert under it reads E', () => {
+    mountQueued()
+    act(() => { renderer!.root.findByProps({ 'data-testid': 'mailbox-cancel', type: 'button' }).props.onClick() })
+    expect(mailboxSends(sent)).toEqual([{ type: 'team-mailbox-cancel', teamPath: TEAM, messageId: 'm', requestId: expect.any(String) }])
+    expect(deliveryButton('mailbox-cancel')).toEqual({ label: 'Cancelling…', disabled: true, busy: true })
+    h.push(refusedResult(requestIdOf(), 'Message is already delivered', 'cancel'))
+    expect(deliveryButton('mailbox-cancel')).toEqual({ label: 'Cancel', disabled: false, busy: false })
+    expect(alerts()).toEqual(['Refused: Message is already delivered'])
+    expect(h.transientErrors).toEqual([])
+  })
+
+  // @covers: team-command-feedback › Refusals come from the correlated result and show inline › An untagged error is not a refusal
+  test('Cancel and an untagged error: pending Cancel on queued M stays "Cancelling…" and busy, with no refusal', () => {
+    mountQueued()
+    act(() => { renderer!.root.findByProps({ 'data-testid': 'mailbox-cancel', type: 'button' }).props.onClick() })
+    h.push({ type: 'error', message: 'Message state changed; this action is no longer available' })
+    expect(deliveryButton('mailbox-cancel')).toEqual({ label: 'Cancelling…', disabled: true, busy: true })
+    expect(alerts()).toEqual([])
   })
 })
 
@@ -128,7 +155,6 @@ describe('table C through the router, every rendering mounted', () => {
     expect(renderingAlert(renderer!.root, 'delivery')).toBeNull()
   })
 
-  // @covers: team-command-feedback › Refusals come from the correlated result and show inline › An untagged error is not a refusal
   test('C8: pending: an untagged error frame leaves it unchanged with no alert', () => {
     click(renderer!.root, 'delivery', 'mailbox-retry')
     h.push({ type: 'error', message: 'Message state changed; this action is no longer available' })

@@ -60,8 +60,6 @@ for (const host of HOSTS) describe(host.name, () => {
     }
   })
 
-  // @covers: team-command-feedback › A Team command control shows its request in flight › A row that changes before the result keeps the guard
-  // @covers: team-command-feedback › A settled success holds until its target changes › Data before the result releases at the result
   // @covers: team-command-feedback › Mailbox commands answer with a correlated result › A snapshot before the result keeps the control pending
   test('C12: pending Retry on dead M; before R Delivery applies (a) M queued, (b) M removed, (c) M uncertain; then result R ok', () => {
     const cases: { name: string; rows: TeamMessage[]; pending: Record<string, { label: string; disabled: boolean; busy: boolean }>; atResult: Record<string, { label: string; disabled: boolean; busy: boolean }> }[] = [
@@ -123,9 +121,19 @@ for (const host of HOSTS) describe(host.name, () => {
     expect(renderingAlert(renderer.root, 'threads-list')).toBe('Refused: E')
     h.push(deliveryFrame([message('m', 'dead')]))
     expect(renderingAlert(renderer.root, 'delivery')).toBeNull()
-    // The list observes the message gone (a fresh first page without it): cleared.
+    // The list observes the message gone (a fresh first page without it): cleared, and latched
+    // when M returns in the click's state.
     h.push(listFrame([message('other', 'dead')]))
     expect(renderingAlert(renderer.root, 'threads-list')).toBeNull()
+    h.push(listFrame([message('m', 'dead'), message('other', 'dead')]))
+    expect(renderingAlert(renderer.root, 'threads-list')).toBeNull()
+    // Delivery likewise: a snapshot without M clears its alert for good. A fresh refusal shows first.
+    click(renderer.root, 'delivery', 'mailbox-retry')
+    h.push(refusedResult(lastId(), 'E2'))
+    expect(renderingAlert(renderer.root, 'delivery')).toBe('Refused: E2')
+    h.push(deliveryFrame([]))
+    h.push(deliveryFrame([message('m', 'dead')]))
+    expect(renderingAlert(renderer.root, 'delivery')).toBeNull()
   })
 
   test('C16: pending; unmount; the result arrives; mount again with (a) stale data: held done label as C3; (b) data already showing the transition: current controls enabled', () => {
@@ -235,6 +243,8 @@ for (const host of HOSTS) describe(host.name, () => {
     expect(buttons('delivery')).toEqual(FRESH_DEAD)
   })
 
+  // @covers: team-command-feedback › A Team command control shows its request in flight › A row that changes before the result keeps the guard
+  // @covers: team-command-feedback › A settled success holds until its target changes › Data before the result releases at the result
   test('C20: Retry pending from Threads (id R); a push showing M queued arrives before R: plain disabled Cancel; at R Cancel enabled with no further frame; the old Retry handler sends nothing', () => {
     h.push(listFrame([message('m', 'dead')]))
     renderer = host.mount('m', sent)

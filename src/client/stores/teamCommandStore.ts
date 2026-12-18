@@ -12,11 +12,13 @@
 // Targets: `mailbox:<teamPath>:<messageId>` (Cancel, Retry, Discard, Hand
 // off; the release rule lives in `mailboxRenderings.ts`),
 // `chat:<sessionId>:<requestId>` (Approve once / Allow, Deny, Submit
-// answers) and `hold:<sessionId>:<requestId>` (Wait for me). Chat entries
-// are retired when the request leaves the session's pending list (a hold
-// entry also when the held event removes the deadline), and an entry begun
-// from Today for a session with no transcript when an accepted full
-// workspace frame of its own team omits the request.
+// answers) and `hold:<sessionId>:<requestId>` (Wait for me). Each chat
+// control reads its own rendering's data: the chat pane the session's
+// transcript, Today its accepted full workspace frame (a cached or detached
+// transcript never decides for Today). An entry begun in the chat pane is
+// retired when the request leaves the transcript's pending list (a hold entry
+// also when the held event removes the deadline); one begun from Today when
+// an accepted full workspace frame of its team omits the request.
 import { create } from 'zustand'
 import type { ChatPendingRequest } from '@shared/chat'
 import type { AttentionItem } from '@shared/teamWorkspace'
@@ -70,7 +72,12 @@ interface TeamCommandState {
   retireChat: (sessionId: string, pending: readonly ChatPendingRequest[]) => void
   /** An accepted full workspace frame for `teamPath`: retire its Today-begun entries whose request it omits. */
   retireToday: (teamPath: string, attention: readonly AttentionItem[]) => void
-  /** The team's views moved to a new key (teamViewMigration): entries and observations follow; existing ones under `to` win. */
+  /**
+   * The team's views moved to a new key (teamViewMigration): entries and
+   * observations follow. On a collision the mailbox entries merge: the
+   * in-flight (else the newer) entry leads, and every success either side
+   * still holds is kept.
+   */
   rekey: (from: string, to: string) => void
 }
 
@@ -172,7 +179,9 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   retireChat: (sessionId, pending) => set(state => {
     const live = new Map(pending.map(request => [request.requestId, request]))
     return retire(state, (target, entry) => {
-      if (entry.kind === 'chat') return target.startsWith(`chat:${sessionId}:`) && !live.has(target.slice(`chat:${sessionId}:`.length))
+      // A Today-begun entry follows Today's data (retireToday), never the transcript.
+      if (entry.kind === 'chat') return entry.teamPath === undefined && target.startsWith(`chat:${sessionId}:`)
+        && !live.has(target.slice(`chat:${sessionId}:`.length))
       if (entry.kind === 'hold') {
         if (!target.startsWith(`hold:${sessionId}:`)) return false
         const request = live.get(target.slice(`hold:${sessionId}:`.length))
@@ -186,9 +195,14 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
     const prefix = `mailbox:${from}:`
     const entries: Record<string, CommandEntry> = {}
     for (const [target, entry] of Object.entries(state.entries)) {
-      const moved = target.startsWith(prefix) ? mailboxTarget(to, target.slice(prefix.length)) : target
-      const next = entry.kind !== 'mailbox' && entry.teamPath === from ? { ...entry, teamPath: to } : entry
-      if (moved === target || !(moved in state.entries)) entries[moved] = next
+      if (target.startsWith(prefix)) continue
+      entries[target] = entry.kind !== 'mailbox' && entry.teamPath === from ? { ...entry, teamPath: to } : entry
+    }
+    for (const [target, entry] of Object.entries(state.entries)) {
+      if (!target.startsWith(prefix)) continue
+      const moved = mailboxTarget(to, target.slice(prefix.length))
+      const existing = entries[moved]
+      entries[moved] = existing?.kind === 'mailbox' && entry.kind === 'mailbox' ? mergeMailbox(existing, entry) : entry
     }
     const observed = { ...state.observed }
     if (observed[from]) {
@@ -200,11 +214,25 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   retireToday: (teamPath, attention) => set(state => {
     const listed = new Set(attention.flatMap(item => item.detail && 'requestId' in item.detail
       ? [chatTarget(item.detail.sessionId, item.detail.requestId)] : []))
-    const transcripts = useChatStore.getState().sessions
-    return retire(state, (target, entry) => entry.kind === 'chat' && entry.teamPath === teamPath && !listed.has(target)
-      && transcripts[target.split(':')[1] ?? ''] === undefined)
+    return retire(state, (target, entry) => entry.kind === 'chat' && entry.teamPath === teamPath && !listed.has(target))
   }),
 }))
+
+/**
+ * Two entries for one message after a rekey: the in-flight one leads (else
+ * the newer click), and the other's success and both held lists stay held,
+ * so the merge neither unlocks a pending request nor drops a success some
+ * rendering has not released.
+ */
+function mergeMailbox(a: MailboxEntry, b: MailboxEntry): MailboxEntry {
+  const lead = a.state === 'pending' ? a : b.state === 'pending' ? b : a.clickSeq >= b.clickSeq ? a : b
+  const other = lead === a ? b : a
+  const otherSuccess = successOf(other)
+  const held = [...lead.held, ...(otherSuccess ? [otherSuccess] : []), ...other.held]
+  const unique = held.filter((success, index) => success.requestId !== lead.requestId
+    && held.findIndex(each => each.requestId === success.requestId) === index)
+  return { ...lead, held: unique }
+}
 
 function retire(state: TeamCommandState, retired: (target: string, entry: CommandEntry) => boolean): Partial<TeamCommandState> | TeamCommandState {
   const gone = Object.entries(state.entries).filter(([target, entry]) => retired(target, entry))
@@ -234,19 +262,19 @@ function beginChatEntry(
 }
 
 /**
- * The send-time guard for chat requests (I1): the data the control renders
- * from must still offer the request now, not when a handler was captured. A
- * session with a transcript must list it as pending (a hold also needs its
- * auto-answer deadline); without one, a Today-begun request must be in its
- * team's accepted workspace attention. Anything else sends nothing.
+ * The send-time guard for chat requests (I1): the data the calling control
+ * renders from must still offer the request now, not when a handler was
+ * captured. Today's controls read only their team's accepted workspace
+ * attention; the chat pane reads the session's transcript, which must list
+ * the request as pending (a hold also needs its auto-answer deadline).
+ * Anything else sends nothing.
  */
 function chatRequestOffered(sessionId: string, requestId: string, kind: 'chat' | 'hold', todayTeam?: string): boolean {
-  const transcript = useChatStore.getState().sessions[sessionId]
-  if (transcript) {
-    const request = transcript.pendingRequests.find(each => each.requestId === requestId)
+  if (todayTeam === undefined) {
+    const request = useChatStore.getState().sessions[sessionId]?.pendingRequests.find(each => each.requestId === requestId)
     return request !== undefined && (kind === 'chat' || (request.kind === 'question' && request.autoAnswer !== undefined))
   }
-  if (!todayTeam || kind === 'hold') return false
+  if (kind === 'hold') return false
   const attention = useTeamWorkspaceDataStore.getState().views[todayTeam]?.snapshot?.attention ?? []
   return attention.some(item => item.detail !== undefined && 'requestId' in item.detail
     && item.detail.sessionId === sessionId && item.detail.requestId === requestId)

@@ -13,7 +13,8 @@ import { useTeamMailboxStore } from '../stores/teamMailboxStore'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import {
   TEAM, buttonState, click, createRouterHarness, deliveryFrame, deliveryItem, listFrame, listPush, mailboxSends, message,
-  mountRenderings, okResult, openRenderings, renderingAlert, renderingButtons, resetCommandStores, textOf, todayFrame,
+  mountRenderings, okResult, openRenderings, refusedResult, renderingAlert, renderingButtons, resetCommandStores, textOf, todayFrame,
+  type ButtonState,
 } from './support/teamCommandHarness'
 
 let h: ReturnType<typeof createRouterHarness>
@@ -50,13 +51,28 @@ function hRow(row: HRow): void {
   expect(handOffShown('delivery')).toEqual({ done: row.done, alert: row.alert })
 }
 
-// @covers: team-command-feedback › Hand off echoes its request and keeps an earlier success › A later refusal keeps the success
 test('H1: none stored, ok:true applied: "Handed off"', () => hRow({ stored: 'none', applied: 'ok', done: true, alert: null }))
 test('H2: none stored, ok:false E applied: E shown', () => hRow({ stored: 'none', applied: 'refused', done: false, alert: 'E for m' }))
 // @covers: team-command-feedback › Hand off echoes its request and keeps an earlier success › A later refusal keeps the success
 test('H3: ok:true stored, ok:false E applied: "Handed off" stays, E not shown', () => hRow({ stored: 'ok', applied: 'refused', done: true, alert: null }))
 test('H3 (keyed): ok:true stored, a correlated ok:false for another request id: "Handed off" stays, no alert', () =>
   hRow({ stored: 'ok', applied: 'refused', requestId: 'some-other-id', done: true, alert: null }))
+// @covers: team-command-feedback › Hand off echoes its request and keeps an earlier success › A later refusal keeps the success
+test('H3 (matched): ok:true stored, Hand off again after the release, and its own correlated ok:false E: "Handed off" stays, E not shown', () => {
+  h.push(deliveryFrame([message('m', 'parked')]))
+  renderer = mountRenderings('m', sent)
+  typeTarget('delivery')
+  click(renderer.root, 'delivery', 'hand-off')
+  h.push(handOffResult('m', true, mailboxSends(sent)[0]!.requestId))
+  // A full replacement still showing M parked releases the button; "Handed off" stays.
+  h.push(deliveryFrame([message('m', 'parked')]))
+  expect(handOffButton('delivery')).toEqual({ label: 'Hand off', disabled: false, busy: false })
+  click(renderer.root, 'delivery', 'hand-off')
+  expect(mailboxSends(sent)).toHaveLength(2)
+  h.push(handOffResult('m', false, mailboxSends(sent)[1]!.requestId))
+  expect(handOffShown('delivery')).toEqual({ done: true, alert: null })
+  expect(handOffButton('delivery')).toEqual({ label: 'Hand off', disabled: false, busy: false })
+})
 test('H4: ok:false stored, ok:true applied: "Handed off"', () => hRow({ stored: 'refused', applied: 'ok', done: true, alert: null }))
 
 // @covers: team-command-feedback › Hand off echoes its request and keeps an earlier success › Results for different messages are independent
@@ -129,6 +145,47 @@ test('advisory 2: a rekey while a Retry is in flight moves its entry, observatio
   h.push(okResult(mailboxSends(local)[0]!.requestId!, 'retry'))
   expect(renderingButtons(renderer.root, 'delivery')['mailbox-retry']).toEqual({ label: 'Retried', disabled: true, busy: false })
   expect(useTeamMailboxStore.getState().handOffResults[TEAM]?.m?.ok).toBe(true)
+})
+
+test('rekey collision: a Retry in flight under the old key keeps its pending entry over a stale refusal under the new key; a success held on either side stays held; a stored hand-off success wins', () => {
+  type Case = { name: string; canonical: 'refused' | 'held'; moved: 'pending' | 'refused'; expected: ButtonState }
+  const cases: Case[] = [
+    { name: 'stale refusal, Retry in flight', canonical: 'refused', moved: 'pending', expected: { label: 'Retrying…', disabled: true, busy: true } },
+    { name: 'held success, newer refusal', canonical: 'held', moved: 'refused', expected: { label: 'Retried', disabled: true, busy: false } },
+  ]
+  for (const row of cases) {
+    resetCommandStores(); openRenderings(); sent = []
+    // Under the canonical key: a Retry on dead M, refused or held (no data for M since its result).
+    h.push(deliveryFrame([message('m', 'dead')]))
+    renderer = mountRenderings('m', sent)
+    click(renderer.root, 'delivery', 'mailbox-retry')
+    h.push(row.canonical === 'refused' ? refusedResult(mailboxSends(sent)[0]!.requestId!, 'stale') : okResult(mailboxSends(sent)[0]!.requestId!))
+    h.push(handOffResult('m', false, 'old-hand-off'))
+    act(() => renderer!.unmount()); renderer = null
+    act(() => { useTeamMailboxStore.getState().close(TEAM) })
+    // Under the unresolved worktree key: M opened, a Retry sent, its hand-off success stored.
+    act(() => { useTeamMailboxStore.getState().open('wt') })
+    h.push(deliveryFrame([message('m', 'dead')], 'wt'), handOffResult('m', true, undefined, 'wt'))
+    const local: ClientMessage[] = []
+    let old!: TestRenderer.ReactTestRenderer
+    act(() => {
+      old = TestRenderer.create(<MailboxActions teamPath="wt" row={message('m', 'dead')} sendMessage={next => { local.push(next) }}
+        disabled={false} groups={[]} rendering="delivery" />)
+    })
+    act(() => { old.root.findByProps({ 'data-testid': 'mailbox-retry', type: 'button' }).props.onClick() })
+    if (row.moved === 'refused') h.push(refusedResult(mailboxSends(local)[0]!.requestId!, 'newer refusal'))
+    act(() => old.unmount())
+    // The worktree view moves to the canonical key, which keeps its own observations (none of M since its result).
+    act(() => { rekeyTeamViewsForTests('wt', TEAM) })
+    renderer = mountRenderings('m', sent)
+    expect([row.name, renderingButtons(renderer.root, 'delivery')['mailbox-retry']]).toEqual([row.name, row.expected])
+    expect([row.name, useTeamMailboxStore.getState().handOffResults[TEAM]?.m?.ok]).toEqual([row.name, true])
+    if (row.moved === 'pending') {
+      h.push(okResult(mailboxSends(local)[0]!.requestId!))
+      expect(renderingButtons(renderer.root, 'delivery')['mailbox-retry']).toEqual({ label: 'Retried', disabled: true, busy: false })
+    }
+    act(() => renderer!.unmount()); renderer = null
+  }
 })
 
 test('advisory 3: on Today a refused Hand off, then a successful Retry with no fresh Today data: "Retried" held and no stale alert', () => {
