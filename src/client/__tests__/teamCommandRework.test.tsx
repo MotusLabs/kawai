@@ -35,6 +35,9 @@ let h: ReturnType<typeof createRouterHarness>
 let sent: ClientMessage[]
 let renderer: TestRenderer.ReactTestRenderer | null
 const originalFetch = globalThis.fetch
+// The router's two consumers, restored after OW2 wraps them.
+const { settle } = useTeamCommandStore.getState()
+const { applyResult } = useTeamMessageStore.getState()
 
 beforeEach(() => {
   resetCommandStores(); clearTeamKeyAliases(); h = createRouterHarness(); sent = []; renderer = null
@@ -44,6 +47,8 @@ afterEach(() => {
   if (renderer) act(() => renderer!.unmount())
   globalThis.fetch = originalFetch
   clearTeamKeyAliases()
+  useTeamCommandStore.setState({ settle })
+  useTeamMessageStore.setState({ applyResult })
 })
 
 /** Today's stuck item and, when `composer`, the Threads composer for the same team key. */
@@ -212,6 +217,11 @@ test('CM1: composer send pending (id x); Rework Send pending (id y); result y ok
   expect(useTeamMessageStore.getState().views[TEAM]!.error).toBeNull()
   expect(Object.keys(useTeamMessageStore.getState().views[TEAM]!.pending)).toEqual([x.requestId])
   expect(reworkAlert()).toEqual(['Refused: Session dev-1 is gone'])
+  // A result no owner minted (even an id the pending map inherits) settles nothing.
+  for (const stray of ['not-minted', 'constructor', '__proto__', 'toString']) result(stray, 'Stray refusal')
+  expect(composerErrors()).toEqual([])
+  expect(Object.keys(useTeamMessageStore.getState().views[TEAM]!.pending)).toEqual([x.requestId])
+  expect(reworkAlert()).toEqual(['Refused: Session dev-1 is gone'])
   // The other way round: the composer's refusal never shows under ReworkControl.
   clickSend()
   result(x.requestId, 'Unknown group devs')
@@ -223,11 +233,15 @@ test('CM1: composer send pending (id x); Rework Send pending (id y); result y ok
 // @covers: team-command-feedback › A lost connection releases pending controls › Reconnect releases the composer
 test('CM2: a real composer send pending (id x; the composer cleared its body); connection drops and reconnects → pending is empty; the textarea and recipient fields are enabled; Send is disabled while the body is empty; after a new body is typed, Send is enabled; no error', () => {
   mount(true)
+  // Another team's view waits only for a Load more page, with no send.
+  act(() => { useTeamMessageStore.getState().open('other'); useTeamMessageStore.getState().beginMore('other') })
   composerSend('Status?')
   expect(composerField('Message body').props.value).toBe('')
   expect(composerField('Message body').props.disabled).toBe(true)
   h.reconnect()
   expect(useTeamMessageStore.getState().views[TEAM]!.pending).toEqual({})
+  expect(useTeamMessageStore.getState().views.other).toMatchObject({ open: true, pending: {}, loadingMore: false })
+  expect(useTeamMessageStore.getState().views[TEAM]!.loadingMore).toBe(false)
   expect(composerField('Message body').props.disabled).toBe(false)
   expect(composerField('Recipient').props.disabled).toBe(false)
   expect(composerButton().disabled).toBe(true)
@@ -251,6 +265,10 @@ test('CM3: a real composer send pending (id x); result x ok: false E → E is sh
 })
 
 test('OW2 Rework and composer: ReworkControl mounted, unmounted and mounted again beside the composer; the router settles each owner\'s result into its own control', () => {
+  // Record the router's two consumers in call order, forwarding to the real ones.
+  const calls: string[] = []
+  useTeamCommandStore.setState({ settle: next => { calls.push(`store:${next.requestId}`); settle(next) } })
+  useTeamMessageStore.setState({ applyResult: next => { calls.push(`composer:${next.requestId}`); applyResult(next) } })
   mount(true)
   const x = composerSend('Status?')
   type('Split the export')
@@ -269,4 +287,6 @@ test('OW2 Rework and composer: ReworkControl mounted, unmounted and mounted agai
   expect(composerErrors()).toEqual(['Unknown group devs'])
   expect(reworkAlert()).toEqual([])
   expect(buttonState(reworkSend())).toEqual({ label: 'Note sent.', disabled: true, busy: false })
+  // Each result reached the command store first, then the composer's store.
+  expect(calls).toEqual([`store:${y.requestId}`, `composer:${y.requestId}`, `store:${x.requestId}`, `composer:${x.requestId}`])
 })

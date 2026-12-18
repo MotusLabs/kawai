@@ -187,7 +187,7 @@ export const useTeamMessageStore = create<MessageState>(set => ({
   }),
   applyResult: message => set(state => {
     const view = state.views[message.teamPath]
-    if (!view?.open || !(message.requestId in view.pending)) return state
+    if (!view?.open || !Object.hasOwn(view.pending, message.requestId)) return state
     const pending = { ...view.pending }
     delete pending[message.requestId]
     return update(state, message.teamPath, { pending, error: message.error ?? null })
