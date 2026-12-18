@@ -73,8 +73,7 @@ const ROWS: Row[] = RENDERINGS.flatMap(rendering => (['closed', 'open'] as const
 /** After the move: an earned release stays; a hold stays unless the data the rendering kept was replaced after the result. */
 const expected = (row: Row): ButtonState => row.before === 'released' || row.destinationFresh ? RETRY : RETRIED
 
-// Reproduction (fails on be21d0e5): `test.failing` until the F6/F7 correction lands, then `test`.
-test.failing('F7: on a rekey each rendering keeps its release or hold with the data it keeps, never reversing an earned release; a held one releases only on its own next observation', () => {
+test('F7: on a rekey each rendering keeps its release or hold with the data it keeps, never reversing an earned release; a held one releases only on its own next observation', () => {
   // Every row runs; the table compares all of them at once so a failure names each failing row.
   const mismatches: unknown[] = []
   const check = (name: string, step: string, actual: unknown, wanted: unknown) => {
@@ -120,8 +119,7 @@ test.failing('F7: on a rekey each rendering keeps its release or hold with the d
   expect(mismatches).toEqual([])
 })
 
-// Reproduction (fails on be21d0e5): `test.failing` until the F6/F7 correction lands, then `test`.
-test.failing('F7: a mixed rekey: the moved Delivery keeps its released Retry, the retained Threads list keeps its hold, and neither changes without its own observation', () => {
+test('F7: a mixed rekey: the moved Delivery keeps its released Retry, the retained Threads list keeps its hold, and neither changes without its own observation', () => {
   openRenderings('t-1', TEAM)
   h.push(frameFor('threads-list', TEAM))
   closeStore('delivery', TEAM); closeStore('today', TEAM)
@@ -144,8 +142,7 @@ test.failing('F7: a mixed rekey: the moved Delivery keeps its released Retry, th
   expect(both()).toEqual([RETRY, RETRY])
 })
 
-// Reproduction (fails on be21d0e5): `test.failing` until the F6/F7 correction lands, then `test`.
-test.failing('F7: Retry in flight under both keys before the rekey: the control stays locked until every request settles or the connection drops', () => {
+test('F7: Retry in flight under both keys before the rekey: the control stays locked until every request settles or the connection drops', () => {
   type Case = { first: 'canonical' | 'worktree'; end: 'ok' | 'refused' | 'reconnect' }
   const cases: Case[] = (['canonical', 'worktree'] as const).flatMap(first => (['ok', 'refused', 'reconnect'] as const).map(end => ({ first, end })))
   for (const row of cases) {

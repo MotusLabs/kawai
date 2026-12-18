@@ -146,5 +146,5 @@ export function handleTeamMessage(message: TeamMessage, _deps: MessageRouterDeps
 function observeToday(teamPath: string): void {
   const commands = useTeamCommandStore.getState()
   commands.observe('today', teamPath, { replaced: true })
-  commands.retireToday(teamPath, useTeamWorkspaceDataStore.getState().views[teamPath]?.snapshot?.attention ?? [])
+  commands.retireToday()
 }

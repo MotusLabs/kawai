@@ -87,8 +87,7 @@ function load(surface: Surface, listed: boolean): void {
   else h.push(today(listed))
 }
 
-// Reproduction (fails on be21d0e5): `test.failing` until the F6/F7 correction lands, then `test`.
-test.failing('F6: one chat request on the chat pane and Today: no surface\'s data change unlocks or retires an entry the other still renders; a pending entry leaves only by its result; a settled one retires once no loaded list lists the request', () => {
+test('F6: one chat request on the chat pane and Today: no surface\'s data change unlocks or retires an entry the other still renders; a pending entry leaves only by its result; a settled one retires once no loaded list lists the request', () => {
   const mismatches: unknown[] = []
   const check = (name: string, step: string, actual: unknown, wanted: unknown) => {
     if (!Bun.deepEquals(actual, wanted)) mismatches.push({ row: name, step, actual, wanted })
@@ -132,8 +131,7 @@ test.failing('F6: one chat request on the chat pane and Today: no surface\'s dat
   expect(mismatches).toEqual([])
 })
 
-// Reproduction (fails on be21d0e5): `test.failing` until the F6/F7 correction lands, then `test`.
-test.failing('F6: a reconnect releases a pending chat entry on both surfaces; it retires once no loaded list lists the request', () => {
+test('F6: a reconnect releases a pending chat entry on both surfaces; it retires once no loaded list lists the request', () => {
   for (const begin of ['today', 'pane'] as const) {
     resetCommandStores(); sent = []
     act(() => { useTeamWorkspaceDataStore.getState().open(TEAM) })
@@ -151,8 +149,7 @@ test.failing('F6: a reconnect releases a pending chat entry on both surfaces; it
   }
 })
 
-// Reproduction (fails on be21d0e5): `test.failing` until the F6/F7 correction lands, then `test`.
-test.failing('F6: both lists drop the request before its result, then one lists it again: the pending lock survives the gap on either surface', () => {
+test('F6: both lists drop the request before its result, then one lists it again: the pending lock survives the gap on either surface', () => {
   const mismatches: unknown[] = []
   for (const begin of ['today', 'pane'] as const) for (const restored of ['today', 'pane'] as const) for (const end of ['ok', 'refused'] as const) {
     const name = JSON.stringify({ begin, restored, end })

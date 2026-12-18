@@ -106,6 +106,12 @@ export interface MailboxEntry {
   cleared: MailboxRendering[]
   /** Earlier successes some rendering has not released. */
   held: MailboxSuccess[]
+  /**
+   * Other requests still in flight for M, kept when a team key move merged
+   * two entries (`mailboxRekey.ts`): each leads in turn as the one before it
+   * settles, so the control stays locked until every one has.
+   */
+  companions?: MailboxEntry[]
 }
 
 /** One rendering's observation marks for a team: a full replacement, and pushes per message id. */

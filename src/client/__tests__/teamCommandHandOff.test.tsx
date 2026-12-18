@@ -147,25 +147,32 @@ test('advisory 2: a rekey while a Retry is in flight moves its entry, observatio
   expect(useTeamMailboxStore.getState().handOffResults[TEAM]?.m?.ok).toBe(true)
 })
 
-test('rekey collision: a Retry in flight under the old key keeps its pending entry over a stale refusal under the new key; a success held on either side stays held; a stored hand-off success wins', () => {
-  type Case = { name: string; canonical: 'refused' | 'held'; moved: 'pending' | 'refused'; expected: ButtonState }
+test('rekey collision: a Retry in flight under the old key keeps its pending entry over a stale refusal under the new key; a success held on either side stays held until the kept data shows M after its result; a stored hand-off success wins', () => {
+  type Case = { name: string; canonical: 'refused' | 'held'; moved: 'pending' | 'refused'; movedDataFirst?: boolean; expected: ButtonState }
   const cases: Case[] = [
     { name: 'stale refusal, Retry in flight', canonical: 'refused', moved: 'pending', expected: { label: 'Retrying…', disabled: true, busy: true } },
-    { name: 'held success, newer refusal', canonical: 'held', moved: 'refused', expected: { label: 'Retried', disabled: true, busy: false } },
+    // Delivery keeps the moved view, replaced after the canonical success: D1 releases it there.
+    { name: 'held success, moved data after its result, newer refusal', canonical: 'held', moved: 'refused', expected: { label: 'Retry', disabled: false, busy: false } },
+    { name: 'held success, moved data before its result, newer refusal', canonical: 'held', moved: 'refused', movedDataFirst: true, expected: { label: 'Retried', disabled: true, busy: false } },
   ]
   for (const row of cases) {
     resetCommandStores(); openRenderings(); sent = []
-    // Under the canonical key: a Retry on dead M, refused or held (no data for M since its result).
+    // Under the canonical key: a Retry on dead M, refused or held (no canonical data for M since its result).
     h.push(deliveryFrame([message('m', 'dead')]))
     renderer = mountRenderings('m', sent)
     click(renderer.root, 'delivery', 'mailbox-retry')
+    if (row.movedDataFirst) {
+      act(() => { useTeamMailboxStore.getState().open('wt') })
+      h.push(deliveryFrame([message('m', 'dead')], 'wt'))
+    }
     h.push(row.canonical === 'refused' ? refusedResult(mailboxSends(sent)[0]!.requestId!, 'stale') : okResult(mailboxSends(sent)[0]!.requestId!))
     h.push(handOffResult('m', false, 'old-hand-off'))
     act(() => renderer!.unmount()); renderer = null
     act(() => { useTeamMailboxStore.getState().close(TEAM) })
     // Under the unresolved worktree key: M opened, a Retry sent, its hand-off success stored.
     act(() => { useTeamMailboxStore.getState().open('wt') })
-    h.push(deliveryFrame([message('m', 'dead')], 'wt'), handOffResult('m', true, undefined, 'wt'))
+    if (!row.movedDataFirst) h.push(deliveryFrame([message('m', 'dead')], 'wt'))
+    h.push(handOffResult('m', true, undefined, 'wt'))
     const local: ClientMessage[] = []
     let old!: TestRenderer.ReactTestRenderer
     act(() => {
@@ -175,7 +182,7 @@ test('rekey collision: a Retry in flight under the old key keeps its pending ent
     act(() => { old.root.findByProps({ 'data-testid': 'mailbox-retry', type: 'button' }).props.onClick() })
     if (row.moved === 'refused') h.push(refusedResult(mailboxSends(local)[0]!.requestId!, 'newer refusal'))
     act(() => old.unmount())
-    // The worktree view moves to the canonical key, which keeps its own observations (none of M since its result).
+    // The worktree view moves to the canonical key (none is open there): Delivery's observations move with it.
     act(() => { rekeyTeamViewsForTests('wt', TEAM) })
     renderer = mountRenderings('m', sent)
     expect([row.name, renderingButtons(renderer.root, 'delivery')['mailbox-retry']]).toEqual([row.name, row.expected])

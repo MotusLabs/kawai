@@ -15,20 +15,23 @@
 // answers) and `hold:<sessionId>:<requestId>` (Wait for me). Each chat
 // control reads its own rendering's data: the chat pane the session's
 // transcript, Today its accepted full workspace frame (a cached or detached
-// transcript never decides for Today). An entry begun in the chat pane is
-// retired when the request leaves the transcript's pending list (a hold entry
-// also when the held event removes the deadline); one begun from Today when
-// an accepted full workspace frame of its team omits the request.
+// transcript never decides for Today). The chat pane and Today share one
+// `chat:` entry, so no surface's data unlocks the other: a pending entry
+// leaves only by its result or `dropPending`, and a settled (or released)
+// one retires once the request has left every loaded list, the session's
+// transcript if present and every accepted Today snapshot (F6). A hold entry
+// retires when the transcript's held event removes the deadline (QC2).
+// A team key move takes the mailbox entries along (`mailboxRekey.ts`).
 import { create } from 'zustand'
 import type { ChatPendingRequest } from '@shared/chat'
-import type { AttentionItem } from '@shared/teamWorkspace'
 import { newClientId } from '../utils/clientId'
 import { useChatStore } from './chatStore'
 import { useTeamWorkspaceDataStore } from './teamWorkspaceDataStore'
 import {
-  MAILBOX_RENDERINGS, mailboxRowState, offeredActions, heldSuccesses, observedAt, releasedIn, showsTransition, successOf,
+  MAILBOX_RENDERINGS, mailboxRowState, offeredActions, heldSuccesses, observedAt, releasedIn, successOf,
   type MailboxAction, type MailboxEntry, type MailboxRendering, type MailboxSuccess, type RenderingObservations,
 } from './mailboxRenderings'
+import { rekeyMailbox, settleMailbox, type RekeySources } from './mailboxRekey'
 
 export type CommandState = 'idle' | 'pending' | 'done' | 'refused'
 export type ChatCommandAction = 'allow' | 'deny' | 'answer' | 'hold'
@@ -39,8 +42,6 @@ export interface ChatCommandEntry {
   action: ChatCommandAction
   state: CommandState
   error: string | null
-  /** Set when Today began it: the team whose workspace frame may retire it. */
-  teamPath?: string
 }
 
 export type CommandEntry = MailboxEntry | ChatCommandEntry
@@ -70,15 +71,14 @@ interface TeamCommandState {
   dropPending: () => void
   /** The session's pending list (an applied transcript) changed: retire entries whose request left it. */
   retireChat: (sessionId: string, pending: readonly ChatPendingRequest[]) => void
-  /** An accepted full workspace frame for `teamPath`: retire its Today-begun entries whose request it omits. */
-  retireToday: (teamPath: string, attention: readonly AttentionItem[]) => void
+  /** An accepted full workspace frame: retire settled chat entries whose request no loaded list lists. */
+  retireToday: () => void
   /**
-   * The team's views moved to a new key (teamViewMigration): entries and
-   * observations follow. On a collision the mailbox entries merge: the
-   * in-flight (else the newer) entry leads, and every success either side
-   * still holds is kept.
+   * The team's views moved to a new key (teamViewMigration), each
+   * rendering's store keeping the view `sources` names: entries and
+   * observations follow (`rekeyMailbox`).
    */
-  rekey: (from: string, to: string) => void
+  rekey: (from: string, to: string, sources: RekeySources) => void
 }
 
 const parseMailboxTarget = (target: string): { teamPath: string; messageId: string } | null => {
@@ -133,24 +133,17 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   beginHold: (sessionId, requestId) => beginChatEntry(set, get, holdTarget(sessionId, requestId), 'hold', 'hold'),
   settle: result => {
     const state = get()
-    const found = Object.entries(state.entries).find(([, entry]) => entry.requestId === result.requestId)
+    const found = Object.entries(state.entries).find(([, entry]) => entry.requestId === result.requestId
+      || (entry.kind === 'mailbox' && entry.companions?.some(each => each.requestId === result.requestId)))
     if (!found) return
     const [target, entry] = found
-    if (entry.state !== 'pending') return
-    let next: CommandEntry
-    if (entry.kind !== 'mailbox') {
-      next = result.ok ? { ...entry, state: 'done', error: null } : { ...entry, state: 'refused', error: result.error }
-    } else if (result.ok) {
-      // Early release: the rendering's latest observation since the click showed the transition or no M.
-      const early = MAILBOX_RENDERINGS.filter(rendering => {
-        const seen = entry.seen[rendering]
-        return seen !== undefined && showsTransition(rendering, entry.action, seen.state, entry.atClick[rendering] ?? null)
-      })
-      next = { ...entry, state: 'done', error: null, resultSeq: state.seq, early }
-    } else {
-      next = { ...entry, state: 'refused', error: result.error, resultSeq: state.seq }
+    if (entry.kind === 'mailbox') {
+      set({ entries: { ...state.entries, [target]: settleMailbox(entry, result, state.seq) } })
+      return
     }
-    set({ entries: { ...state.entries, [target]: next } })
+    if (entry.state !== 'pending') return
+    const next: CommandEntry = result.ok ? { ...entry, state: 'done', error: null } : { ...entry, state: 'refused', error: result.error }
+    set(retireUnlisted({ ...state, entries: { ...state.entries, [target]: next } }))
   },
   observe: (rendering, teamPath, observation) => set(state => {
     const seq = state.seq + 1
@@ -173,73 +166,59 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   }),
   dropPending: () => set(state => {
     if (!Object.values(state.entries).some(entry => entry.state === 'pending')) return state
-    return { entries: Object.fromEntries(Object.entries(state.entries).map(([target, entry]) =>
-      [target, entry.state === 'pending' ? { ...entry, state: 'idle' as const } : entry])) }
+    // Every in-flight request of an entry is stranded alike, companions included.
+    return retireUnlisted({ ...state, entries: Object.fromEntries(Object.entries(state.entries).map(([target, entry]) =>
+      [target, entry.state === 'pending' ? { ...entry, state: 'idle' as const, ...(entry.kind === 'mailbox' ? { companions: undefined } : {}) } : entry])) })
   }),
   retireChat: (sessionId, pending) => set(state => {
     const live = new Map(pending.map(request => [request.requestId, request]))
-    return retire(state, (target, entry) => {
-      // A Today-begun entry follows Today's data (retireToday), never the transcript.
-      if (entry.kind === 'chat') return entry.teamPath === undefined && target.startsWith(`chat:${sessionId}:`)
-        && !live.has(target.slice(`chat:${sessionId}:`.length))
+    return retireUnlisted(retire(state, (target, entry) => {
       if (entry.kind === 'hold') {
         if (!target.startsWith(`hold:${sessionId}:`)) return false
         const request = live.get(target.slice(`hold:${sessionId}:`.length))
         return !request || request.kind !== 'question' || request.autoAnswer === undefined
       }
       return false
-    })
+    }))
   }),
-  rekey: (from, to) => set(state => {
+  rekey: (from, to, sources) => set(state => {
     if (from === to) return state
-    const prefix = `mailbox:${from}:`
     const entries: Record<string, CommandEntry> = {}
+    const mailbox: Record<string, MailboxEntry> = {}
     for (const [target, entry] of Object.entries(state.entries)) {
-      if (target.startsWith(prefix)) continue
-      entries[target] = entry.kind !== 'mailbox' && entry.teamPath === from ? { ...entry, teamPath: to } : entry
+      if (entry.kind === 'mailbox' && (target.startsWith(`mailbox:${from}:`) || target.startsWith(`mailbox:${to}:`))) mailbox[target] = entry
+      else entries[target] = entry
     }
-    for (const [target, entry] of Object.entries(state.entries)) {
-      if (!target.startsWith(prefix)) continue
-      const moved = mailboxTarget(to, target.slice(prefix.length))
-      const existing = entries[moved]
-      entries[moved] = existing?.kind === 'mailbox' && entry.kind === 'mailbox' ? mergeMailbox(existing, entry) : entry
-    }
-    const observed = { ...state.observed }
-    if (observed[from]) {
-      if (!observed[to]) observed[to] = observed[from]
-      delete observed[from]
-    }
-    return { entries, observed }
+    const { moved, observed } = rekeyMailbox(mailbox, state.observed, from, to, sources)
+    return { entries: { ...entries, ...moved }, observed }
   }),
-  retireToday: (teamPath, attention) => set(state => {
-    const listed = new Set(attention.flatMap(item => item.detail && 'requestId' in item.detail
-      ? [chatTarget(item.detail.sessionId, item.detail.requestId)] : []))
-    return retire(state, (target, entry) => entry.kind === 'chat' && entry.teamPath === teamPath && !listed.has(target))
-  }),
+  retireToday: () => set(state => retireUnlisted(state)),
 }))
 
-/**
- * Two entries for one message after a rekey: the in-flight one leads (else
- * the newer click), and the other's success and both held lists stay held,
- * so the merge neither unlocks a pending request nor drops a success some
- * rendering has not released.
- */
-function mergeMailbox(a: MailboxEntry, b: MailboxEntry): MailboxEntry {
-  const lead = a.state === 'pending' ? a : b.state === 'pending' ? b : a.clickSeq >= b.clickSeq ? a : b
-  const other = lead === a ? b : a
-  const otherSuccess = successOf(other)
-  const held = [...lead.held, ...(otherSuccess ? [otherSuccess] : []), ...other.held]
-  const unique = held.filter((success, index) => success.requestId !== lead.requestId
-    && held.findIndex(each => each.requestId === success.requestId) === index)
-  return { ...lead, held: unique }
-}
-
-function retire(state: TeamCommandState, retired: (target: string, entry: CommandEntry) => boolean): Partial<TeamCommandState> | TeamCommandState {
+function retire(state: TeamCommandState, retired: (target: string, entry: CommandEntry) => boolean): TeamCommandState {
   const gone = Object.entries(state.entries).filter(([target, entry]) => retired(target, entry))
   if (gone.length === 0) return state
   const entries = { ...state.entries }
   for (const [target] of gone) delete entries[target]
-  return { entries }
+  return { ...state, entries }
+}
+
+/**
+ * F6: a chat entry that is not pending retires once no loaded list lists its
+ * request: the session's transcript when present, and every Today view with
+ * an accepted snapshot. A list that is not loaded renders nothing and keeps
+ * nothing.
+ */
+function retireUnlisted(state: TeamCommandState): TeamCommandState {
+  const sessions = useChatStore.getState().sessions
+  const views = Object.values(useTeamWorkspaceDataStore.getState().views)
+  return retire(state, (target, entry) => {
+    if (entry.kind !== 'chat' || entry.state === 'pending') return false
+    const [, sessionId = '', requestId = ''] = target.split(':')
+    if (sessions[sessionId]?.pendingRequests.some(each => each.requestId === requestId)) return false
+    return !views.some(view => view.snapshot?.attention.some(item => item.detail !== undefined && 'requestId' in item.detail
+      && item.detail.sessionId === sessionId && item.detail.requestId === requestId))
+  })
 }
 
 function beginChatEntry(
@@ -256,7 +235,7 @@ function beginChatEntry(
   const [, sessionId = '', request = ''] = target.split(':')
   if (!chatRequestOffered(sessionId, request, kind, todayTeam)) return null
   const requestId = newClientId()
-  const next: ChatCommandEntry = { kind, requestId, action, state: 'pending', error: null, ...(todayTeam ? { teamPath: todayTeam } : {}) }
+  const next: ChatCommandEntry = { kind, requestId, action, state: 'pending', error: null }
   set({ entries: { ...state.entries, [target]: next } })
   return requestId
 }
