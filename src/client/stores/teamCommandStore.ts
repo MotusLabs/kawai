@@ -25,9 +25,14 @@
 // one retires once the request has left every loaded list, the session's
 // transcript if present and every accepted Today snapshot (F6). A hold entry
 // retires when the transcript's held event removes the deadline (QC2).
-// A team key move takes the mailbox entries along (`mailboxRekey.ts`).
+// `bind:<teamPath>:<role>` (the role Bind picker) needs no plan view, so it
+// works in the Plans list's conversation. A committed bind retires its entry
+// (the bindings snapshot shows the new binding); a refusal stays on it, under
+// the picker, until the next pick; a dropped connection deletes a pending
+// one.
 import { create } from 'zustand'
 import type { ChatPendingRequest } from '@shared/chat'
+import type { PlanWorkspaceRole } from '@shared/planWorkspace'
 import { newClientId } from '../utils/clientId'
 import { useChatStore } from './chatStore'
 import { useTeamWorkspaceDataStore } from './teamWorkspaceDataStore'
@@ -48,9 +53,18 @@ export interface ChatCommandEntry {
   error: string | null
 }
 
-export type CommandEntry = MailboxEntry | ChatCommandEntry
+/** The role Bind picker's wait (D1): one entry per team and role. */
+export interface BindCommandEntry {
+  kind: 'bind'
+  requestId: string
+  state: CommandState
+  error: string | null
+}
+
+export type CommandEntry = MailboxEntry | ChatCommandEntry | BindCommandEntry
 
 export const mailboxTarget = (teamPath: string, messageId: string) => `mailbox:${teamPath}:${messageId}`
+export const bindTarget = (teamPath: string, role: PlanWorkspaceRole) => `bind:${teamPath}:${role}`
 export const chatTarget = (sessionId: string, requestId: string) => `chat:${sessionId}:${requestId}`
 export const holdTarget = (sessionId: string, requestId: string) => `hold:${sessionId}:${requestId}`
 
@@ -71,6 +85,8 @@ interface TeamCommandState {
   beginMailbox: (teamPath: string, messageId: string, action: MailboxAction, rendering: MailboxRendering) => string | null
   beginChat: (sessionId: string, requestId: string, action: Exclude<ChatCommandAction, 'hold'>, todayTeam?: string) => string | null
   beginHold: (sessionId: string, requestId: string) => string | null
+  /** Begin a bind of `role`: mints the correlation id, or refuses (null) while one for the role is in flight. */
+  beginBind: (teamPath: string, role: PlanWorkspaceRole) => string | null
   settle: (result: CommandResult) => void
   /** Called by the router after `rendering`'s store applied a frame for `teamPath`. */
   observe: (rendering: MailboxRendering, teamPath: string, observation: Observation) => void
@@ -82,7 +98,7 @@ interface TeamCommandState {
   /**
    * The team's views moved to a new key (teamViewMigration), each
    * rendering's store keeping the view `sources` names: entries and
-   * observations follow (`rekeyMailbox`).
+   * observations follow (`rekeyMailbox`), and so does each `bind:` entry.
    */
   rekey: (from: string, to: string, sources: RekeySources) => void
 }
@@ -164,6 +180,16 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   beginChat: (sessionId, requestId, action, todayTeam) =>
     beginChatEntry(set, get, chatTarget(sessionId, requestId), 'chat', action, todayTeam),
   beginHold: (sessionId, requestId) => beginChatEntry(set, get, holdTarget(sessionId, requestId), 'hold', 'hold'),
+  beginBind: (teamPath, role) => {
+    const state = get()
+    const target = bindTarget(teamPath, role)
+    const entry = state.entries[target]
+    // The pick in flight owns the target: a second one, or a stale captured handler, sends nothing.
+    if (entry?.kind === 'bind' && entry.state === 'pending') return null
+    const requestId = newClientId()
+    set({ entries: { ...state.entries, [target]: { kind: 'bind', requestId, state: 'pending', error: null } } })
+    return requestId
+  },
   settle: result => {
     const state = get()
     const found = Object.entries(state.entries).find(([, entry]) => entry.kind === 'mailbox'
@@ -175,6 +201,13 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
       return
     }
     if (entry.state !== 'pending') return
+    // A committed bind retires its entry: the bindings snapshot shows the new binding (D1 "Bind").
+    if (entry.kind === 'bind' && result.ok) {
+      const entries = { ...state.entries }
+      delete entries[target]
+      set({ entries })
+      return
+    }
     const next: CommandEntry = result.ok ? { ...entry, state: 'done', error: null } : { ...entry, state: 'refused', error: result.error }
     set(retireUnlisted({ ...state, entries: { ...state.entries, [target]: next } }))
   },
@@ -200,10 +233,15 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   }),
   dropPending: () => set(state => {
     if (!Object.values(state.entries).some(isPending)) return state
-    // Every in-flight request is stranded alike: each mailbox record, and each chat entry.
+    // Every in-flight request is stranded alike: each mailbox record, and
+    // each chat entry. A pending bind keeps nothing a retry could use (a
+    // fresh id per click), so its entry goes.
     const entries = mapRecords(state.entries, record => record.state === 'pending' ? { ...record, state: 'idle' } : record)
-    return retireUnlisted({ ...state, entries: Object.fromEntries(Object.entries(entries).map(([target, entry]) =>
-      [target, entry.kind !== 'mailbox' && entry.state === 'pending' ? { ...entry, state: 'idle' as const } : entry])) })
+    const kept: Array<[string, CommandEntry]> = Object.entries(entries).flatMap(([target, entry]): Array<[string, CommandEntry]> => {
+      if (entry.kind === 'bind') return entry.state === 'pending' ? [] : [[target, entry]]
+      return [[target, entry.kind !== 'mailbox' && entry.state === 'pending' ? { ...entry, state: 'idle' as const } : entry]]
+    })
+    return retireUnlisted({ ...state, entries: Object.fromEntries(kept) })
   }),
   retireChat: (sessionId, pending) => set(state => {
     const live = new Map(pending.map(request => [request.requestId, request]))
@@ -220,15 +258,40 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
     if (from === to) return state
     const entries: Record<string, CommandEntry> = {}
     const mailbox: Record<string, MailboxEntry> = {}
+    const bind: Record<string, BindCommandEntry> = {}
     for (const [target, entry] of Object.entries(state.entries)) {
       if (entry.kind === 'mailbox' && (target.startsWith(`mailbox:${from}:`) || target.startsWith(`mailbox:${to}:`))) mailbox[target] = entry
+      else if (entry.kind === 'bind' && (target.startsWith(`bind:${from}:`) || target.startsWith(`bind:${to}:`))) bind[target] = entry
       else entries[target] = entry
     }
     const { moved, observed } = rekeyMailbox(mailbox, state.observed, from, to, sources)
-    return { entries: { ...entries, ...moved }, observed }
+    return { entries: { ...entries, ...moved, ...rekeyBind(bind, from, to) }, observed }
   }),
   retireToday: () => set(state => retireUnlisted(state)),
 }))
+
+/**
+ * Move every `bind:<from>:<role>` entry to `to`. A role with an entry under
+ * both keys keeps one: a pick in flight (the key already under `to` first),
+ * else the entry already under `to`, else the moved one. Both keys name one
+ * team, so the kept entry is what its picker reads after the move.
+ */
+function rekeyBind(entries: Record<string, BindCommandEntry>, from: string, to: string): Record<string, BindCommandEntry> {
+  const prefixOf = (key: string) => `bind:${key}:`
+  const moved: Record<string, BindCommandEntry> = {}
+  const roles = new Set<string>()
+  for (const target of Object.keys(entries)) {
+    for (const key of [from, to]) if (target.startsWith(prefixOf(key))) roles.add(target.slice(prefixOf(key).length))
+  }
+  for (const role of roles) {
+    const canonical = entries[`${prefixOf(to)}${role}`]
+    const incoming = entries[`${prefixOf(from)}${role}`]
+    const pending = (entry: BindCommandEntry | undefined): boolean => entry?.state === 'pending'
+    const kept = pending(canonical) ? canonical : pending(incoming) ? incoming : canonical ?? incoming
+    if (kept) moved[`${prefixOf(to)}${role}`] = kept
+  }
+  return moved
+}
 
 function retire(state: TeamCommandState, retired: (target: string, entry: CommandEntry) => boolean): TeamCommandState {
   const gone = Object.entries(state.entries).filter(([target, entry]) => retired(target, entry))
@@ -296,7 +359,8 @@ function chatRequestOffered(sessionId: string, requestId: string, kind: 'chat' |
 
 /** A chat or hold control's button state: only the action that sent shows its label. */
 export const chatButtonState = (entry: CommandEntry | undefined, action: ChatCommandAction): 'idle' | 'pending' | 'done' =>
-  entry && entry.kind !== 'mailbox' && entry.action === action && (entry.state === 'pending' || entry.state === 'done') ? entry.state : 'idle'
+  entry && entry.kind !== 'mailbox' && entry.kind !== 'bind' && entry.action === action
+    && (entry.state === 'pending' || entry.state === 'done') ? entry.state : 'idle'
 
 /** Every control sharing the target is disabled while it is pending or done. */
 export const commandLocked = (entry: CommandEntry | undefined): boolean =>

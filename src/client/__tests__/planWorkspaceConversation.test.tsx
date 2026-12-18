@@ -27,6 +27,7 @@ import { useSessionStore } from '../stores/sessionStore'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { DEFAULT_PRESETS } from '../stores/settingsStore'
 import { useTeamPlanWorkspaceStore } from '../stores/teamPlanWorkspaceStore'
+import { useTeamCommandStore } from '../stores/teamCommandStore'
 import { pendingContextSends, usePlanWorkspaceScopeStore } from '../stores/planWorkspaceScopeStore'
 
 const renderers: TestRenderer.ReactTestRenderer[] = []
@@ -72,6 +73,8 @@ afterEach(() => {
   useSessionStore.setState({ connectionStatus: 'connected', connectionEpoch: 1 })
   useWorkspaceStore.setState({ snapshot: null })
   useTeamPlanWorkspaceStore.setState({ views: {}, teamBindings: {} })
+  // The Bind picker's wait outlives the panel (team-pending-feedback D1).
+  useTeamCommandStore.setState({ entries: {}, seq: 0, observed: {} })
   usePlanWorkspaceScopeStore.setState({ scopes: {}, attempts: {} })
   pendingContextSends.clear()
   for (const id of Object.keys(useChatImageDrafts.getState().drafts)) useChatImageDrafts.getState().removeSession(id)
@@ -244,7 +247,9 @@ describe('PlanWorkspaceConversation binding (§6.2)', () => {
     })
     panel.byId('conversation-bind-picker').props.onChange({ target: { value: 's-a' } })
     const bind = panel.sent.find(message => message.type === 'team-plan-workspace-bind')!
-    panel.deliver({ type: 'team-plan-workspace-result', teamPath: '/repo', requestId: bind.requestId,
+    // The picker's wait lives in teamCommandStore, which only the router's
+    // result settles (team-pending-feedback D1) — not the panel's own listener.
+    route({ type: 'team-plan-workspace-result', teamPath: '/repo', requestId: bind.requestId,
       error: 'Session is bound to another role.' })
     expect(panel.textOf(panel.byId('conversation-bind-error'))).toContain('another role')
     // Archived/unavailable bindings name their state on the binding line
