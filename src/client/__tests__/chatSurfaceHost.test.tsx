@@ -342,7 +342,7 @@ describe('ChatSurface embedded hosts', () => {
     expect(text()).toContain('Approve Bash?')
     const allow = renderer!.root.findAll(node => node.type === 'button' && node.props.children === 'Allow')[0]!
     act(() => { allow.props.onClick() })
-    expect(sent).toContainEqual({ type: 'chat-approval', sessionId: 'chat-a', requestId: 'r1', decision: 'allow' })
+    expect(sent).toContainEqual({ type: 'chat-approval', sessionId: 'chat-a', requestId: 'r1', decision: 'allow', clientRequestId: expect.any(String) })
   })
 
   // Reveal transfer between hosts (advisory 396ee67b R1): the designated

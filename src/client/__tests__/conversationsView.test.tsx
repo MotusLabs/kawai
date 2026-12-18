@@ -2,7 +2,8 @@
 // shows its delivery state in words; a held or dead-lettered message in a
 // thread offers the Mailbox's own actions — the one `MailboxActions`
 // component the Delivery rows render — which send the Mailbox's existing
-// command and show a refusal inline; **Delivery issues** keeps only the
+// command (with its request id) and show its correlated refusal inline
+// (team-pending-feedback D1, through the real router); **Delivery issues** keeps only the
 // threads holding a held, dead-lettered, or uncertain message.
 import { afterEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
@@ -13,12 +14,13 @@ import MailboxActions, { mailboxCommandsFor } from '../components/team/MailboxAc
 import { deliveryLabel, hasDeliveryIssue } from '../components/team/deliveryState'
 import { useTeamMessageStore } from '../stores/teamMessageStore'
 import { useTeamMailboxStore } from '../stores/teamMailboxStore'
+import { useTeamCommandStore } from '../stores/teamCommandStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
+import { createRouterHarness, resetCommandStores } from './support/teamCommandHarness'
 import type { ConversationSubView, TeamLocation } from '../utils/teamLocation'
 
 afterEach(() => {
-  useTeamMessageStore.setState({ views: {} })
-  useTeamMailboxStore.setState({ views: {} })
+  resetCommandStores()
   useTeamWorkspaceStore.setState({ views: {} })
 })
 
@@ -38,16 +40,12 @@ const snapshot = (messages: TeamMessage[]): Extract<ServerMessage, { type: 'team
 const textOf = (node: TestRenderer.ReactTestInstance | string): string =>
   typeof node === 'string' ? node : node.children.map(textOf).join('')
 
-function mount(sub: ConversationSubView, sent: ClientMessage[], listeners: ((message: ServerMessage) => void)[] = [], navigated: TeamLocation[] = []) {
+function mount(sub: ConversationSubView, sent: ClientMessage[], navigated: TeamLocation[] = []) {
   let renderer!: TestRenderer.ReactTestRenderer
-  const subscribe = (listener: (message: ServerMessage) => void) => {
-    listeners.push(listener)
-    return () => { listeners.splice(listeners.indexOf(listener), 1) }
-  }
   act(() => {
     useTeamWorkspaceStore.getState().open('dev')
     renderer = TestRenderer.create(<ConversationsView teamKey="dev" sub={sub} selectedId={undefined}
-      sendMessage={next => sent.push(next)} subscribe={subscribe} connected connectionEpoch={0}
+      sendMessage={next => sent.push(next)} connected connectionEpoch={0}
       sessions={[]} groups={[{ id: 'devs', label: 'Devs' }]} navigate={location => navigated.push(location)} />)
   })
   return renderer
@@ -83,15 +81,17 @@ test('CV1: each thread message shows its delivery state as text', () => {
 // @covers: team-workspace › Conversations holds threads and delivery operations › Retry from the thread
 test('CV2: Retry and Discard on a held message in a thread send the Mailbox’s existing command, and a refusal renders inline', () => {
   const sent: ClientMessage[] = []
-  const listeners: ((message: ServerMessage) => void)[] = []
-  const renderer = mount('threads', sent, listeners)
+  const router = createRouterHarness()
+  const renderer = mount('threads', sent)
   act(() => { useTeamMessageStore.getState().applySnapshot(snapshot([message('held', 'uncertain'), message('fine', 'delivered')])) })
   // The thread renders the Delivery rows' own component, not a copy.
   expect(withButtons(renderer)).toEqual(['held'])
-  act(() => { renderer.root.findByProps({ 'data-testid': 'mailbox-retry' }).props.onClick() })
-  expect(sent.filter(next => next.type.startsWith('team-mailbox-'))).toEqual([{ type: 'team-mailbox-retry', teamPath: 'dev', messageId: 'held' }])
-  // A refusal (a plain error frame to the sender) shows under the buttons.
-  act(() => { for (const listener of [...listeners]) listener({ type: 'error', message: 'Message held is no longer uncertain' }) })
+  act(() => { renderer.root.findByProps({ 'data-testid': 'mailbox-retry', type: 'button' }).props.onClick() })
+  const commands = sent.filter(next => next.type.startsWith('team-mailbox-'))
+  expect(commands).toEqual([{ type: 'team-mailbox-retry', teamPath: 'dev', messageId: 'held', requestId: expect.any(String) }])
+  // Its correlated refusal shows under the buttons.
+  const requestId = (commands[0] as { requestId: string }).requestId
+  router.push({ type: 'team-mailbox-result', teamPath: 'dev', requestId, messageId: 'held', action: 'retry', ok: false, error: 'Message held is no longer uncertain' })
   expect(textOf(renderer.root.findByProps({ 'data-testid': 'today-refusal' }))).toContain('no longer uncertain')
   // The retried delivery comes back marked as a possible duplicate.
   act(() => { useTeamMessageStore.getState().applySnapshot(snapshot([message('held', 'delivered', { possibleDuplicate: true }), message('fine', 'delivered')])) })
@@ -104,8 +104,8 @@ test('CV2: Retry and Discard on a held message in a thread send the Mailbox’s 
   const discarded: ClientMessage[] = []
   const again = mount('threads', discarded)
   act(() => { useTeamMessageStore.getState().applySnapshot(snapshot([message('dead', 'dead')])) })
-  act(() => { again.root.findByProps({ 'data-testid': 'mailbox-discard' }).props.onClick() })
-  expect(discarded.filter(next => next.type.startsWith('team-mailbox-'))).toEqual([{ type: 'team-mailbox-discard', teamPath: 'dev', messageId: 'dead' }])
+  act(() => { again.root.findByProps({ 'data-testid': 'mailbox-discard', type: 'button' }).props.onClick() })
+  expect(discarded.filter(next => next.type.startsWith('team-mailbox-'))).toEqual([{ type: 'team-mailbox-discard', teamPath: 'dev', messageId: 'dead', requestId: expect.any(String) }])
   act(() => again.unmount())
 })
 
@@ -119,8 +119,8 @@ test('CV2: Delivery renders the same MailboxActions on its rows, through the rea
       messages: [message('d1', 'dead'), message('p1', 'parked')] })
   })
   expect(withButtons(renderer).sort()).toEqual(['d1', 'p1'])
-  act(() => { renderer.root.findAllByProps({ 'data-testid': 'mailbox-retry' })[0]!.props.onClick() })
-  expect(sent.at(-1)).toEqual({ type: 'team-mailbox-retry', teamPath: 'dev', messageId: 'd1' })
+  act(() => { renderer.root.findAllByProps({ 'data-testid': 'mailbox-retry', type: 'button' })[0]!.props.onClick() })
+  expect(sent.at(-1)).toEqual({ type: 'team-mailbox-retry', teamPath: 'dev', messageId: 'd1', requestId: expect.any(String) })
   act(() => renderer.unmount())
   expect(sent.at(-1)).toEqual({ type: 'team-mailbox-close', teamPath: 'dev' })
 })
@@ -132,9 +132,11 @@ test('a parked message in a thread offers the Mailbox’s Hand off and Cancel', 
   const handOff = renderer.root.findByProps({ 'data-testid': 'parked-hand-off' })
   act(() => { handOff.findByProps({ 'aria-label': 'Hand off target' }).props.onChange({ target: { value: 'devs' } }) })
   act(() => { handOff.findByType('button').props.onClick() })
-  expect(sent.at(-1)).toEqual({ type: 'team-mailbox-hand-off', teamPath: 'dev', messageId: 'p', target: { kind: 'group', id: 'devs' } })
-  act(() => { renderer.root.findByProps({ 'data-testid': 'mailbox-cancel' }).props.onClick() })
-  expect(sent.at(-1)).toEqual({ type: 'team-mailbox-cancel', teamPath: 'dev', messageId: 'p' })
+  expect(sent.at(-1)).toEqual({ type: 'team-mailbox-hand-off', teamPath: 'dev', messageId: 'p', requestId: expect.any(String), target: { kind: 'group', id: 'devs' } })
+  // Hand off is pending on the message's target; the connection drop releases it, then Cancel sends.
+  act(() => { useTeamCommandStore.getState().dropPending() })
+  act(() => { renderer.root.findByProps({ 'data-testid': 'mailbox-cancel', type: 'button' }).props.onClick() })
+  expect(sent.at(-1)).toEqual({ type: 'team-mailbox-cancel', teamPath: 'dev', messageId: 'p', requestId: expect.any(String) })
   act(() => renderer.unmount())
 })
 
@@ -179,7 +181,7 @@ test('CV3: the issue states are held, dead-lettered, and uncertain only', () => 
 
 test('the sub-view switch navigates to the other sub-view', () => {
   const navigated: TeamLocation[] = []
-  const renderer = mount('threads', [], [], navigated)
+  const renderer = mount('threads', [], navigated)
   act(() => { renderer.root.findByProps({ 'data-testid': 'conversations-sub-delivery' }).props.onClick() })
   expect(navigated).toEqual([{ teamKey: 'dev', tab: 'conversations', sub: 'delivery' }])
   act(() => renderer.unmount())

@@ -243,7 +243,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
         sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected && !unknown} connectionEpoch={connectionEpoch}
         sessions={liveRows} groups={groups.groups.map(group => group.id)} narrow={narrow} />}
       {area === 'conversations' && !unknown && <ConversationsView teamKey={teamKey} sub={conversationSub} selectedId={currentLocation.id}
-        sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected} connectionEpoch={connectionEpoch}
+        sendMessage={sendMessage} connected={connected} connectionEpoch={connectionEpoch}
         sessions={liveSessions} groups={groups.groups.map(group => ({ id: group.id, label: group.label }))} navigate={navigate} />}
       {area === 'strategy' && !unknown && strategy && <ProductStrategyView
         teamPath={teamKey} view={strategy} sendMessage={sendMessage} connected={connected}

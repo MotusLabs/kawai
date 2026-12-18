@@ -20,6 +20,7 @@ import { emptyTranscript, useChatStore } from '../stores/chatStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { closedMessageView, useTeamMessageStore } from '../stores/teamMessageStore'
 import { useTeamMailboxStore, type MailboxView } from '../stores/teamMailboxStore'
+import { useTeamCommandStore } from '../stores/teamCommandStore'
 import { emptyDraft, useTeamTaskStore, type TaskView } from '../stores/teamTaskStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 
@@ -27,6 +28,7 @@ afterEach(() => {
   act(() => {
     useChatDebugStore.setState({ views: {} })
     useTeamMailboxStore.setState({ views: {} })
+    useTeamCommandStore.setState({ entries: {}, seq: 0, observed: {} })
     useTeamTaskStore.setState({ views: {} })
     useTeamMessageStore.setState({ views: {} })
     useTeamWorkspaceStore.setState({ views: {} })
@@ -142,6 +144,8 @@ test('the Messages view composes and reads; delivery operations stay with the Ma
   // The Mailbox view still runs those operations on the same rows.
   const mailboxView: MailboxView = { open: true, loading: false, messages: [uncertain, dead] }
   act(() => {
+    // The rendered view is the store's, as in Conversations: the commands' send-time guard reads it.
+    useTeamMailboxStore.setState({ views: { 'chat-1': mailboxView } })
     useTeamWorkspaceStore.setState({ views: { 'chat-1': {
       open: true, tab: 'conversations',
       tabs: {
@@ -168,7 +172,8 @@ test('the Messages view composes and reads; delivery operations stay with the Ma
       if (textOf(button) === 'Retry' || textOf(button) === 'Discard') button.props.onClick()
     }
   })
-  expect(sent.map(message => message.type)).toEqual(['team-mailbox-retry', 'team-mailbox-discard', 'team-mailbox-retry', 'team-mailbox-discard'])
+  // Retry and Discard share a message's target: once Retry is pending, its Discard sends nothing (team-pending-feedback D1).
+  expect(sent.map(message => message.type)).toEqual(['team-mailbox-retry', 'team-mailbox-retry'])
   act(() => { mailbox.unmount() })
 })
 

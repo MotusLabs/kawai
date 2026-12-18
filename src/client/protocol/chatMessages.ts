@@ -3,6 +3,7 @@
 import { useChatStore } from '../stores/chatStore'
 import { useChatDebugStore } from '../stores/chatDebugStore'
 import { consumeSendAnswer } from '../stores/pendingSendRecovery'
+import { useTeamCommandStore } from '../stores/teamCommandStore'
 import type { ServerMessage } from '@shared/types'
 import type { MessageRouterDeps } from './types'
 
@@ -11,8 +12,10 @@ type ChatMessage = Extract<ServerMessage, { type: `chat-${string}` }>
 export function handleChatMessage(message: ChatMessage, _deps: MessageRouterDeps): void {
   const chat = useChatStore.getState()
   switch (message.type) {
-    case 'chat-events': chat.apply(message.sessionId, message.events); return
-    case 'chat-snapshot': chat.snapshot(message); return
+    // An applied transcript is the session's pending list: chat request
+    // entries whose request left it retire (team-pending-feedback D1).
+    case 'chat-events': chat.apply(message.sessionId, message.events); retireChatEntries(message.sessionId); return
+    case 'chat-snapshot': chat.snapshot(message); retireChatEntries(message.sessionId); return
     // One history page (chat-history-window D3): the store folds, dedupes,
     // and prepends it; on `stale` it re-attaches plain through the sender.
     case 'chat-history-page': chat.applyHistoryPage(message, _deps.sendClient); return
@@ -37,8 +40,15 @@ export function handleChatMessage(message: ChatMessage, _deps: MessageRouterDeps
     // mounted surface.
     case 'chat-send-result': consumeSendAnswer(message); return
     // The correlated answer of a keyed chat request command
-    // (team-pending-feedback D4). Accepted and ignored here until the client
-    // settles its controls from it; it never reaches the error banner.
-    case 'chat-request-result': return
+    // (team-pending-feedback D4): settles its control's entry, nothing else.
+    case 'chat-request-result':
+      useTeamCommandStore.getState().settle(message.ok
+        ? { requestId: message.clientRequestId, ok: true } : { requestId: message.clientRequestId, ok: false, error: message.error })
+      return
   }
+}
+
+function retireChatEntries(sessionId: string): void {
+  const transcript = useChatStore.getState().sessions[sessionId]
+  if (transcript) useTeamCommandStore.getState().retireChat(sessionId, transcript.pendingRequests)
 }

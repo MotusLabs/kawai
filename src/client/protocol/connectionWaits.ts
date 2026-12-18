@@ -4,15 +4,19 @@
 // attach reloads the window) and in-flight team default approval saves
 // (team-approval-default D7; their result never arrives, and a Members tab
 // opened after the reconnect must not find its control still waiting), and
-// in-flight Set up team previews and runs (starter-team-setup D3).
+// in-flight Set up team previews and runs (starter-team-setup D3), and
+// pending Team commands (team-pending-feedback D1: `pending` turns `idle`;
+// a held success stays until the reconnect's data).
 import type { ConnectionStatus } from '../stores/sessionStore'
 import { useChatStore } from '../stores/chatStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { useTeamSetupStore } from '../stores/teamSetupStore'
+import { useTeamCommandStore } from '../stores/teamCommandStore'
 
 export function releaseStrandedWaits(status: ConnectionStatus): void {
   if (status === 'connected') return
   useChatStore.getState().clearHistoryLoading()
   useTeamWorkspaceDataStore.getState().dropPendingApprovalSaves()
   useTeamSetupStore.getState().dropPending()
+  useTeamCommandStore.getState().dropPending()
 }

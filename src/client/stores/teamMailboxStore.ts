@@ -4,7 +4,10 @@
 // per-message waiting reasons and the worktree occupancy roster
 // (team-waiting-reasons D3/D4) — a reason-only re-publish updates the view
 // with no row change; a rules reload and a hand off answer with results the
-// panel shows inline (profile routing).
+// panel shows inline (profile routing). Hand-off results are kept per team
+// and message outside the views, so Today shows them with Delivery closed, and
+// a refusal never replaces a stored success for the same message
+// (team-pending-feedback D3).
 import { create } from 'zustand'
 import type { TeamRoutingState } from '@shared/routing'
 import type { TeamMessage, TeamWorktreeOccupancy, WaitingReason } from '@shared/team'
@@ -25,11 +28,12 @@ export interface MailboxView {
   /** Set while a reload is in flight. */
   reloading?: boolean
   rulesResult?: RulesResult
-  handOffResult?: HandOffResult
 }
 export const closedMailbox = (): MailboxView => ({ open: false, loading: false, messages: [] })
 interface MailboxState {
   views: Record<string, MailboxView>
+  /** Per team key, per message id: the newest hand-off result, sticky on success (D3). */
+  handOffResults: Record<string, Record<string, HandOffResult>>
   open: (teamKey: string) => void
   close: (teamKey: string) => void
   /**
@@ -50,6 +54,7 @@ const patch = (state: MailboxState, teamKey: string, update: Partial<MailboxView
 
 export const useTeamMailboxStore = create<MailboxState>(set => ({
   views: {},
+  handOffResults: {},
   open: id => set(state => ({ views: { ...state.views, [id]: { ...(state.views[id] ?? closedMailbox()), open: true, loading: true } } })),
   rekey: (from, to) => set(state => {
     const view = state.views[from]
@@ -68,5 +73,9 @@ export const useTeamMailboxStore = create<MailboxState>(set => ({
   })),
   beginReload: id => set(state => patch(state, id, { reloading: true })),
   applyRulesResult: message => set(state => patch(state, message.teamPath, { reloading: false, rulesResult: message })),
-  applyHandOffResult: message => set(state => patch(state, message.teamPath, { handOffResult: message })),
+  applyHandOffResult: message => set(state => {
+    const team = state.handOffResults[message.teamPath] ?? {}
+    if (team[message.messageId]?.ok && !message.ok) return state
+    return { handOffResults: { ...state.handOffResults, [message.teamPath]: { ...team, [message.messageId]: message } } }
+  }),
 }))

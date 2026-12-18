@@ -1,9 +1,11 @@
 // team-pending-feedback design D9: the client router accepts the correlated
 // result frames of a keyed mailbox command (D2), a keyed chat request (D4)
-// and a keyed Metrics Refresh (D10), and ignores each until the slice that
-// settles its control from it. Whatever `ok` they carry, they run no store
-// action, send nothing and never reach the error banner: a refusal shows
-// where its own control shows it, not as an untagged error.
+// and a keyed Metrics Refresh (D10). The mailbox and chat results settle
+// only `teamCommandStore` (slice 3, teamCommand*.test.tsx), and the refresh
+// result is ignored until its slice. Whatever `ok` they carry, they run no
+// action of the view stores below, send nothing and never reach the error
+// banner: a refusal shows where its own control shows it, not as an untagged
+// error.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import type { MutableRefObject } from 'react'
 import type { ServerMessage } from '@shared/types'
