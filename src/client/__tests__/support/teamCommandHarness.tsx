@@ -147,11 +147,31 @@ export const buttonState = (node: ReactTestInstance): ButtonState =>
 
 const TODAY_ID: Record<string, string> = { 'mailbox-retry': 'today-retry', 'mailbox-discard': 'today-discard' }
 
-/** The buttons a rendering shows for M, by test id (Today's ids are mapped to the mailbox ones). */
-export function renderingButtons(root: ReactTestInstance, rendering: Rendering): Record<string, ButtonState> {
+/**
+ * The part of a rendering slot that shows M's controls: the row actions for M
+ * (`data-for-message`), or Today's attention item for M, expanded first when
+ * collapsed (real hosts), else the slot's own `DeliveryControl` (this
+ * harness). Null when the slot shows no controls for M.
+ */
+export function scopeToMessage(root: ReactTestInstance, rendering: Rendering, messageId = 'm'): ReactTestInstance | null {
   const host = root.findByProps({ 'data-rendering': rendering })
+  if (rendering !== 'today') return host.findAll(node => typeof node.type === 'string' && node.props['data-for-message'] === messageId)[0] ?? null
+  const itemOf = () => host.findAll(node => typeof node.type === 'string' && node.props['data-item-id'] === `uncertain-delivery:${messageId}`)[0]
+  const item = itemOf()
+  if (!item) return host.findAll(node => typeof node.type === 'string' && node.props['data-testid'] === 'today-delivery')[0] ?? null
+  if (item.findAll(node => node.props['data-testid'] === 'today-delivery').length === 0) {
+    const expand = item.findAll(node => node.type === 'button' && node.props['data-testid'] === 'attention-expand')[0]
+    if (expand) act(() => { expand.props.onClick() })
+  }
+  return itemOf() ?? null
+}
+
+/** The buttons a rendering shows for M, by test id (Today's ids are mapped to the mailbox ones; the attention item's own expand and open buttons are not M's controls). */
+export function renderingButtons(root: ReactTestInstance, rendering: Rendering): Record<string, ButtonState> {
+  const scope = scopeToMessage(root, rendering)
   const out: Record<string, ButtonState> = {}
-  for (const node of host.findAll(node => node.type === 'button' && typeof node.props['data-testid'] === 'string')) {
+  if (!scope) return out
+  for (const node of scope.findAll(node => node.type === 'button' && typeof node.props['data-testid'] === 'string' && !['attention-expand', 'attention-action'].includes(node.props['data-testid']))) {
     const id = node.props['data-testid'] as string
     const name = Object.entries(TODAY_ID).find(([, today]) => today === id)?.[0] ?? id
     out[name] = buttonState(node)
@@ -161,15 +181,15 @@ export function renderingButtons(root: ReactTestInstance, rendering: Rendering):
 
 /** The refusal alert a rendering shows for M, if any. */
 export function renderingAlert(root: ReactTestInstance, rendering: Rendering): string | null {
-  const alerts = root.findByProps({ 'data-rendering': rendering }).findAll(node => node.type === 'p' && node.props.role === 'alert')
+  const alerts = scopeToMessage(root, rendering)?.findAll(node => node.type === 'p' && node.props.role === 'alert') ?? []
   return alerts.length === 0 ? null : alerts.map(textOf).join(' | ')
 }
 
-/** Click a rendering's button the way a user would (the handler runs whatever its disabled state). */
+/** Click a rendering's button for M the way a user would (the handler runs whatever its disabled state). */
 export function click(root: ReactTestInstance, rendering: Rendering, testId: string): void {
-  const host = root.findByProps({ 'data-rendering': rendering })
   const id = rendering === 'today' ? TODAY_ID[testId] ?? testId : testId
-  act(() => { host.findByProps({ 'data-testid': id, type: 'button' }).props.onClick() })
+  const scope = scopeToMessage(root, rendering)!
+  act(() => { scope.findByProps({ 'data-testid': id, type: 'button' }).props.onClick() })
 }
 
 /** The mailbox command frames sent, with their request ids. */
