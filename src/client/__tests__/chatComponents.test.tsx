@@ -4,6 +4,7 @@ import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ChatActivity, ChatBackgroundTask, ChatCommandState, ChatContextUsage, ChatEvent, ChatNotification, ChatPendingRequest, ChatRuntime, ChatUsageReport, ChatWireFrame, ChatWorker } from '@shared/chat'
 import type { ClientMessage, ServerMessage, Session } from '@shared/types'
 import ChatRequests from '../components/chat/ChatRequests'
+import { clearPending, seedPending } from './support/chatPending'
 import ChatMessages from '../components/chat/ChatMessages'
 import ChatDebugPanel from '../components/chat/ChatDebugPanel'
 import ChatView from '../components/chat/ChatView'
@@ -19,8 +20,10 @@ import { useTeamTaskStore } from '../stores/teamTaskStore'
 import { resetTeamLocationForTests, useTeamLocationStore } from '../hooks/useTeamLocation'
 import { Switch } from '../components/Switch'
 import { chooseSessionMenuEntry, sessionMenuEntry } from './support/sessionMenu'
+import { useTeamCommandStore } from '../stores/teamCommandStore'
 
 describe('chat components', () => {
+  afterEach(clearPending)
   // @covers: chat-sessions › Attaching delivers the recent history window › Short conversation has no older history
   // @covers: chat-sessions › Users load earlier history on request › Disconnected
   test('the load-earlier control renders its states (chat-history-window 4.1)', () => {
@@ -77,12 +80,16 @@ describe('chat components', () => {
     const sent: ClientMessage[] = []
     const renderer = TestRenderer.create(<ChatRequests sessionId="chat-1" disabled={false} sendMessage={message => sent.push(message)}
       requests={[{ kind: 'approval', requestId: 'r', tool: 'Bash', input: { command: 'ls' }, at: 'now' }]} />)
-    const buttons = renderer.root.findAllByType('button')
-    act(() => { buttons[0]!.props.onClick(); buttons[1]!.props.onClick() })
-    expect(sent).toEqual([
-      { type: 'chat-approval', sessionId: 'chat-1', requestId: 'r', decision: 'allow' },
-      { type: 'chat-approval', sessionId: 'chat-1', requestId: 'r', decision: 'deny' },
-    ])
+    useTeamCommandStore.setState({ entries: {} })
+    seedPending('chat-1', renderer.root.findByType(ChatRequests).props.requests)
+    const buttons = () => renderer.root.findAllByType('button')
+    // Allow and Deny share the request's target (team-pending-feedback D1): the second click while pending sends nothing.
+    act(() => { buttons()[0]!.props.onClick(); buttons()[1]!.props.onClick() })
+    expect(sent).toEqual([{ type: 'chat-approval', sessionId: 'chat-1', requestId: 'r', decision: 'allow', clientRequestId: expect.any(String) }])
+    // Refused: Deny sends with its own id.
+    act(() => { useTeamCommandStore.getState().settle({ requestId: (sent[0] as { clientRequestId: string }).clientRequestId, ok: false, error: 'E' }) })
+    act(() => { buttons()[1]!.props.onClick() })
+    expect(sent.at(-1)).toEqual({ type: 'chat-approval', sessionId: 'chat-1', requestId: 'r', decision: 'deny', clientRequestId: expect.any(String) })
     expect(renderer.root.findAllByType('section')).toHaveLength(1)
     renderer.unmount()
   })
@@ -92,6 +99,8 @@ describe('chat components', () => {
     const renderer = TestRenderer.create(<ChatRequests sessionId="chat-1" disabled={false} sendMessage={message => sent.push(message)}
       requests={[{ kind: 'question', requestId: 'q', at: 'now', questions: [{ question: 'Choose colors', header: 'Colors', multiSelect: true,
         options: [{ label: 'Blue' }, { label: 'Green' }] }] }]} />)
+    useTeamCommandStore.setState({ entries: {} })
+    seedPending('chat-1', renderer.root.findByType(ChatRequests).props.requests)
     expect(renderer.root.findByType('button').props.disabled).toBe(true)
     act(() => renderer.root.findAllByType('input')[0]!.props.onChange({ target: { checked: true } }))
     act(() => renderer.root.findAllByType('input')[1]!.props.onChange({ target: { checked: true } }))
@@ -99,7 +108,7 @@ describe('chat components', () => {
     act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault: () => {} }))
     expect(sent).toEqual([{ type: 'chat-answer', sessionId: 'chat-1', requestId: 'q', answers: {
       'Choose colors': { options: ['Blue', 'Green'], text: 'and purple' },
-    } }])
+    }, clientRequestId: expect.any(String) }])
     renderer.unmount()
   })
 
@@ -109,17 +118,22 @@ describe('chat components', () => {
       requests={[{ kind: 'question', requestId: 'q', at: 'now', questions: [{ question: 'Pick', header: 'Pick', multiSelect: false,
         options: [{ label: 'A' }, { label: 'B' }] }] }]} />)
     const inputs = () => renderer.root.findAllByType('input')
+    useTeamCommandStore.setState({ entries: {} })
+    seedPending('chat-1', renderer.root.findByType(ChatRequests).props.requests)
     const submit = () => act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault: () => {} }))
+    // Each submit is answered with a refusal, so the next one sends (a pending answer would block it).
+    const refuse = () => act(() => { useTeamCommandStore.getState().settle({ requestId: (sent.at(-1) as { clientRequestId: string }).clientRequestId, ok: false, error: 'E' }) })
     act(() => inputs()[0]!.props.onChange({ target: { checked: true } }))
     act(() => inputs()[2]!.props.onChange({ target: { value: 'my own' } }))
     expect(inputs()[0]!.props.checked).toBe(false)
     submit()
+    refuse()
     act(() => inputs()[1]!.props.onChange({ target: { checked: true } }))
     expect(inputs()[2]!.props.value).toBe('')
     submit()
     expect(sent).toEqual([
-      { type: 'chat-answer', sessionId: 'chat-1', requestId: 'q', answers: { Pick: { text: 'my own' } } },
-      { type: 'chat-answer', sessionId: 'chat-1', requestId: 'q', answers: { Pick: { options: ['B'] } } },
+      { type: 'chat-answer', sessionId: 'chat-1', requestId: 'q', answers: { Pick: { text: 'my own' } }, clientRequestId: expect.any(String) },
+      { type: 'chat-answer', sessionId: 'chat-1', requestId: 'q', answers: { Pick: { options: ['B'] } }, clientRequestId: expect.any(String) },
     ])
     renderer.unmount()
   })

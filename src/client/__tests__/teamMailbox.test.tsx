@@ -11,7 +11,8 @@ import type { TeamMessage, TeamWorktreeOccupancy, WaitingReason } from '@shared/
 import type { ClientMessage } from '@shared/types'
 import ChatMessages from '../components/chat/ChatMessages'
 import TeamMailboxView from '../components/team/TeamMailboxView'
-import { useTeamMailboxStore } from '../stores/teamMailboxStore'
+import { closedMailbox, useTeamMailboxStore } from '../stores/teamMailboxStore'
+import { useTeamCommandStore } from '../stores/teamCommandStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { useChatStore } from '../stores/chatStore'
 import { toastManager } from '../components/Toast'
@@ -24,7 +25,8 @@ afterEach(() => {
   for (const renderer of mounted.splice(0)) {
     act(() => { renderer.unmount() })
   }
-  useTeamMailboxStore.setState({ views: {} })
+  useTeamMailboxStore.setState({ views: {}, handOffResults: {} })
+  useTeamCommandStore.setState({ entries: {}, seq: 0, observed: {} })
   useTeamWorkspaceStore.setState({ views: {} })
   useChatStore.setState({ sessions: {}, closedAccountNotices: {} })
 })
@@ -58,6 +60,8 @@ function allText(node: unknown): string {
 function mountView(view: Record<string, unknown>, props: { sent?: ClientMessage[]; collapsedSections?: string[]; expanded?: string[]; sessions?: unknown[]; onOpenSession?: (id: string) => void; groups?: string[] } = {}) {
   const sent = props.sent ?? []
   act(() => {
+    // The rendered view is the store's, as in Conversations: the commands' send-time guard reads it.
+    useTeamMailboxStore.setState({ views: { dev: { ...closedMailbox(), ...view } as never } })
     useTeamWorkspaceStore.setState({
       views: { dev: {
         open: true, tab: 'conversations',
@@ -119,12 +123,15 @@ test('sections render in the fixed order with counts, and Cancel, Retry, and Dis
   const actions = renderer.root.findAllByType('button')
     .filter(button => ['Cancel', 'Retry', 'Discard'].includes(textOf(button)))
   act(() => { for (const button of actions) button.props.onClick() })
+  // Retry and Discard share their message's target: once Retry is pending, Discard sends nothing
+  // (team-pending-feedback D1).
   expect(sent.map(message => message.type)).toEqual([
-    'team-mailbox-retry', 'team-mailbox-discard', // held (Held for review, first)
-    'team-mailbox-retry', 'team-mailbox-discard', // dead (Dead letters, second)
+    'team-mailbox-retry', // held (Held for review, first)
+    'team-mailbox-retry', // dead (Dead letters, second)
     'team-mailbox-cancel', // queued (Queued)
     'team-mailbox-cancel', // future (Scheduled)
   ])
+  expect(sent.every(message => typeof (message as { requestId?: unknown }).requestId === 'string')).toBe(true)
   update(false)
   expect(renderer.root.findAllByType('button')
     .filter(button => ['Cancel', 'Retry', 'Discard'].includes(textOf(button)))
@@ -217,9 +224,10 @@ test('parked rows offer Cancel beside Hand off and send team-mailbox-cancel', ()
   expect(labels).toContain('Cancel')
   expect(labels).toContain('Hand off')
   act(() => { row.findAllByType('button').find(button => textOf(button) === 'Cancel')!.props.onClick() })
-  expect(sent).toEqual([{ type: 'team-mailbox-cancel', teamPath: 'dev', messageId: 'parked-1' }])
+  expect(sent).toEqual([{ type: 'team-mailbox-cancel', teamPath: 'dev', messageId: 'parked-1', requestId: expect.any(String) }])
   update(false)
-  expect(renderer.root.findByProps({ 'data-message-id': 'parked-1' }).findAllByType('button').find(button => textOf(button) === 'Cancel')!.props.disabled).toBe(true)
+  // Pending ("Cancelling…") and disconnected: disabled either way.
+  expect(renderer.root.findByProps({ 'data-message-id': 'parked-1' }).findByProps({ 'data-testid': 'mailbox-cancel', type: 'button' }).props.disabled).toBe(true)
   act(() => { renderer.unmount() })
 })
 
@@ -452,12 +460,14 @@ test('parked work shows its resume time and hands off to a chosen group or sessi
   expect(handOff().props.disabled).toBe(true)
   act(() => control.findByProps({ 'aria-label': 'Hand off target' }).props.onChange({ target: { value: 'architects' } }) )
   act(() => handOff().props.onClick())
+  // The first hand-off is refused; the message's target is free for the next.
+  act(() => useTeamCommandStore.getState().settle({ requestId: (sent[0] as { requestId: string }).requestId, ok: false, error: 'Unknown group' }))
   act(() => control.findByProps({ 'aria-label': 'Hand off to' }).props.onChange({ target: { value: 'session' } }))
   act(() => control.findByProps({ 'aria-label': 'Hand off target' }).props.onChange({ target: { value: ' dev2 ' } }))
   act(() => handOff().props.onClick())
   expect(sent).toEqual([
-    { type: 'team-mailbox-hand-off', teamPath: 'dev', messageId: 'parked', target: { kind: 'group', id: 'architects' } },
-    { type: 'team-mailbox-hand-off', teamPath: 'dev', messageId: 'parked', target: { kind: 'session', id: 'dev2' } },
+    { type: 'team-mailbox-hand-off', teamPath: 'dev', messageId: 'parked', requestId: expect.any(String), target: { kind: 'group', id: 'architects' } },
+    { type: 'team-mailbox-hand-off', teamPath: 'dev', messageId: 'parked', requestId: expect.any(String), target: { kind: 'session', id: 'dev2' } },
   ])
   act(() => { renderer.unmount() })
 })

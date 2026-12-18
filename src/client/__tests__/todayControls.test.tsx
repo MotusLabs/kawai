@@ -19,6 +19,7 @@ import { todayControlOf } from '../components/team/today/todayControlKind'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
 import { useTeamTaskStore } from '../stores/teamTaskStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
+import { createRouterHarness, resetCommandStores } from './support/teamCommandHarness'
 import type { TeamLocation } from '../utils/teamLocation'
 import { planSummary } from './planViewFixtures'
 
@@ -43,7 +44,6 @@ let sent: ClientMessage[] = []
 let navigated: TeamLocation[] = []
 const listeners = new Set<(message: ServerMessage) => void>()
 const subscribe = (listener: (message: ServerMessage) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
-const push = (message: ServerMessage) => act(() => { for (const listener of Array.from(listeners)) listener(message) })
 let renderer: TestRenderer.ReactTestRenderer | null = null
 let focused: string[] = []
 const originalFetch = globalThis.fetch
@@ -59,13 +59,19 @@ afterEach(() => {
   useTeamPlanStore.setState({ views: {}, reveal: null })
   useTeamTaskStore.setState({ views: {} })
   useTeamWorkspaceDataStore.setState({ views: {}, seen: new Set() })
+  resetCommandStores()
 })
 
 const element = (attention: AttentionItem[], connected = true) => <TodayView teamKey={TEAM} snapshot={snapshotOf(attention)}
   navigate={location => { navigated.push(location) }} sendMessage={message => { sent.push(message) }} subscribe={subscribe}
   connected={connected} connectionEpoch={0} sessions={[]} groups={['devs']} />
+// TodayView renders the team's accepted workspace snapshot; the store holds the same one, which Today's
+// chat request controls read at send time (teamCommandStore's guard).
+const seedToday = (attention: AttentionItem[]) =>
+  useTeamWorkspaceDataStore.setState(state => ({ views: { ...state.views, [TEAM]: { ...state.views[TEAM], teamId: 't', snapshot: snapshotOf(attention) } } }))
 const mount = (attention: AttentionItem[], connected = true) => {
   act(() => {
+    seedToday(attention)
     renderer = TestRenderer.create(element(attention, connected), {
       // The queue hands focus by selector (`[data-item-id="…"] button`); the mock records which item it reached.
       createNodeMock: node => ({
@@ -74,7 +80,7 @@ const mount = (attention: AttentionItem[], connected = true) => {
       }),
     })
   })
-  return { update: (next: AttentionItem[], isConnected = connected) => act(() => renderer!.update(element(next, isConnected))) }
+  return { update: (next: AttentionItem[], isConnected = connected) => act(() => { seedToday(next); renderer!.update(element(next, isConnected)) }) }
 }
 const all = (testId: string) => renderer!.root.findAll(node => node.props['data-testid'] === testId && typeof node.type === 'string')
 const one = (testId: string) => all(testId)[0]!
@@ -87,19 +93,22 @@ const commands = () => sent.filter(message => !message.type.endsWith('-open') &&
 
 describe('TD — Today inline controls', () => {
   // @covers: team-workspace › Today lists what needs the human and acts in place › Approve from Today
-  test('TD1: Approve once sends chat-approval for the item\'s request; Deny sends deny; a refusal naming it renders inline', () => {
+  test('TD1: Approve once sends chat-approval for the item\'s request with a clientRequestId; its correlated refusal renders inline; Deny sends deny', () => {
+    const router = createRouterHarness()
     mount([approval])
     expand(approval.id)
     expect(textOf(one('today-approval-command'))).toBe('bun run check')
     act(() => { one('today-approve').props.onClick() })
-    expect(commands()).toEqual([{ type: 'chat-approval', sessionId: 'dev-1', requestId: 'req-1', decision: 'allow' }])
-    // An unrelated error is not this control's refusal; the one naming the request is.
-    push({ type: 'error', message: 'Unknown chat session other' })
+    expect(commands()).toEqual([{ type: 'chat-approval', sessionId: 'dev-1', requestId: 'req-1', decision: 'allow', clientRequestId: expect.any(String) }])
+    const clientRequestId = (commands()[0] as { clientRequestId: string }).clientRequestId
+    // An untagged error is never this control's refusal; its own correlated result is.
+    router.push({ type: 'error', message: 'No pending approval with id req-1; it may already be answered or cancelled' })
     expect(all('today-refusal')).toHaveLength(0)
-    push({ type: 'error', message: 'No pending approval with id req-1; it may already be answered or cancelled' })
+    router.push({ type: 'chat-request-result', sessionId: 'dev-1', requestId: 'req-1', clientRequestId, action: 'approval', ok: false,
+      error: 'No pending approval with id req-1; it may already be answered or cancelled' })
     expect(textOf(one('today-refusal'))).toContain('No pending approval with id req-1')
     act(() => { one('today-deny').props.onClick() })
-    expect(commands().at(-1)).toEqual({ type: 'chat-approval', sessionId: 'dev-1', requestId: 'req-1', decision: 'deny' })
+    expect(commands().at(-1)).toEqual({ type: 'chat-approval', sessionId: 'dev-1', requestId: 'req-1', decision: 'deny', clientRequestId: expect.any(String) })
     expect(all('today-refusal')).toHaveLength(0)
   })
 
@@ -109,8 +118,10 @@ describe('TD — Today inline controls', () => {
     const radio = renderer!.root.findAll(node => node.type === 'input' && node.props.name === 'req-2-Library')[0]!
     act(() => { radio.props.onChange({ target: { checked: true } }) })
     act(() => { renderer!.root.findByType('form').props.onSubmit({ preventDefault: () => {} }) })
-    expect(commands()).toEqual([{ type: 'chat-answer', sessionId: 'dev-1', requestId: 'req-2', answers: { 'Which library?': { options: ['A'] } } }])
-    push({ type: 'error', message: 'No pending question with id req-2; the session has no in-flight turn' })
+    expect(commands()).toEqual([{ type: 'chat-answer', sessionId: 'dev-1', requestId: 'req-2', answers: { 'Which library?': { options: ['A'] } }, clientRequestId: expect.any(String) }])
+    const clientRequestId = (commands()[0] as { clientRequestId: string }).clientRequestId
+    createRouterHarness().push({ type: 'chat-request-result', sessionId: 'dev-1', requestId: 'req-2', clientRequestId, action: 'answer', ok: false,
+      error: 'No pending question with id req-2; the session has no in-flight turn' })
     expect(textOf(one('today-refusal'))).toContain('req-2')
   })
 
@@ -181,22 +192,28 @@ describe('TD — Today inline controls', () => {
     expect(all('task-handoff-fix')).toHaveLength(1)
   })
 
-  test('TD5: an uncertain delivery sends the Mailbox\'s retry, discard, and hand-off; a refusal renders inline', () => {
+  test('TD5: an uncertain delivery sends the Mailbox\'s retry, discard, and hand-off with request ids; refusals render inline', () => {
+    const router = createRouterHarness()
     const delivery = item('uncertain-delivery:m1', { link: { kind: 'message', id: 'm1' } })
+    // Today's accepted workspace data holds the item, as the live page's store does.
+    act(() => { useTeamWorkspaceDataStore.setState({ views: { [TEAM]: { teamId: 't', snapshot: snapshotOf([delivery]) } } }) })
     mount([delivery])
     expand(delivery.id)
+    const requestOf = (index: number) => (commands()[index] as { requestId: string }).requestId
     act(() => { one('today-retry').props.onClick() })
+    router.push({ type: 'team-mailbox-result', teamPath: TEAM, requestId: requestOf(0), messageId: 'm1', action: 'retry', ok: false,
+      error: 'Message state changed; this action is no longer available' })
+    expect(textOf(one('today-refusal'))).toContain('no longer available')
     act(() => { one('today-discard').props.onClick() })
+    router.push({ type: 'team-mailbox-result', teamPath: TEAM, requestId: requestOf(1), messageId: 'm1', action: 'discard', ok: false, error: 'stale' })
     act(() => { renderer!.root.find(node => node.props['aria-label'] === 'Hand off target').props.onChange({ target: { value: 'devs' } }) })
     act(() => { renderer!.root.find(node => node.type === 'button' && textOf(node) === 'Hand off').props.onClick() })
     expect(commands()).toEqual([
-      { type: 'team-mailbox-retry', teamPath: TEAM, messageId: 'm1' },
-      { type: 'team-mailbox-discard', teamPath: TEAM, messageId: 'm1' },
-      { type: 'team-mailbox-hand-off', teamPath: TEAM, messageId: 'm1', target: { kind: 'group', id: 'devs' } },
+      { type: 'team-mailbox-retry', teamPath: TEAM, messageId: 'm1', requestId: expect.any(String) },
+      { type: 'team-mailbox-discard', teamPath: TEAM, messageId: 'm1', requestId: expect.any(String) },
+      { type: 'team-mailbox-hand-off', teamPath: TEAM, messageId: 'm1', requestId: expect.any(String), target: { kind: 'group', id: 'devs' } },
     ])
-    push({ type: 'error', message: 'Message state changed; this action is no longer available' })
-    expect(textOf(one('today-refusal'))).toContain('no longer available')
-    push({ type: 'team-mailbox-hand-off-result', teamPath: TEAM, messageId: 'm1', ok: false, error: 'Unknown group nope' })
+    router.push({ type: 'team-mailbox-hand-off-result', teamPath: TEAM, messageId: 'm1', requestId: requestOf(2), ok: false, error: 'Unknown group nope' })
     expect(textOf(one('parked-hand-off'))).toContain('Unknown group nope')
   })
 
@@ -288,7 +305,7 @@ describe('AD3 and TY — Today composition', () => {
     expect(all('attention-control')).toHaveLength(1)
     expect(one('attention-control').findAll(node => node.props['data-testid'] === 'today-approval')).toHaveLength(1)
     act(() => { one('today-approve').props.onClick() })
-    expect(commands().at(-1)).toEqual({ type: 'chat-approval', sessionId: 'dev-1', requestId: 'req-3', decision: 'allow' })
+    expect(commands().at(-1)).toEqual({ type: 'chat-approval', sessionId: 'dev-1', requestId: 'req-3', decision: 'allow', clientRequestId: expect.any(String) })
   })
 
   test('TY3: a reconnect replaying unchanged items raises no toast; a new item does', () => {
@@ -338,7 +355,9 @@ describe('AD3 and TY — Today composition', () => {
     const { update } = mount([approval])
     expand(approval.id)
     act(() => { one('today-approve').props.onClick() })
-    push({ type: 'error', message: 'No pending approval with id req-1; it may already be answered or cancelled' })
+    const clientRequestId = (commands()[0] as { clientRequestId: string }).clientRequestId
+    createRouterHarness().push({ type: 'chat-request-result', sessionId: 'dev-1', requestId: 'req-1', clientRequestId, action: 'approval', ok: false,
+      error: 'No pending approval with id req-1; it may already be answered or cancelled' })
     expect(textOf(one('today-refusal'))).toContain('No pending approval with id req-1')
     update([])
     expect(renderer!.root.findAll(node => node.props['data-item-id'] === approval.id)).toHaveLength(0)

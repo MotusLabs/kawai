@@ -108,9 +108,9 @@ export default function TodayView({ teamKey, snapshot, navigate, sendMessage, su
     const planId = planIdOf(item)
     switch (todayControlOf(item)) {
       case 'approval':
-        return item.detail?.kind === 'approval' && <ApprovalControl detail={item.detail} connected={connected} sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} />
+        return item.detail?.kind === 'approval' && <ApprovalControl teamPath={teamKey} detail={item.detail} connected={connected} sendMessage={sendMessage} />
       case 'question':
-        return item.detail?.kind === 'question' && <QuestionControl detail={item.detail} connected={connected} sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} />
+        return item.detail?.kind === 'question' && <QuestionControl teamPath={teamKey} detail={item.detail} connected={connected} sendMessage={sendMessage} />
       case 'decision':
         return <DecisionControl {...shared} planId={planId!} cardId={item.link.id} />
       case 'acceptance':
@@ -118,7 +118,7 @@ export default function TodayView({ teamKey, snapshot, navigate, sendMessage, su
           connectionEpoch={connectionEpoch} sendMessage={sendMessage} />
       case 'delivery':
         return <DeliveryControl teamPath={teamKey} messageId={item.link.id} groups={groups} connected={connected}
-          sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} />
+          sendMessage={sendMessage} />
       case 'plan-execution':
         return <PlanExecutionControl {...shared} planId={planId!} {...(item.link.change ? { change: item.link.change } : {})} />
       case 'rework':

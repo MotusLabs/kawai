@@ -10,9 +10,8 @@
 // state. Both stores stay as they are; the URL names the sub-view and the
 // selected thread.
 import { useCallback, useEffect, useMemo } from 'react'
-import type { TeamMessage } from '@shared/team'
 import type { LiveParticipant } from '@shared/participants'
-import type { SendClientMessage, ServerMessage } from '@shared/types'
+import type { SendClientMessage } from '@shared/types'
 import { useTeamMessageStore } from '../../stores/teamMessageStore'
 import { useTeamMailboxStore } from '../../stores/teamMailboxStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
@@ -20,16 +19,15 @@ import type { ConversationSubView, TeamLocation } from '../../utils/teamLocation
 import { openParticipantChat } from '../chat/openParticipant'
 import MailboxActions from './MailboxActions'
 import TeamMailboxView from './TeamMailboxView'
-import TeamMessagesView from './TeamMessagesView'
+import TeamMessagesView, { type RenderActions } from './TeamMessagesView'
 import { hasDeliveryIssue } from './deliveryState'
 
-export default function ConversationsView({ teamKey, sub, selectedId, sendMessage, subscribe, connected, connectionEpoch, sessions, groups, navigate }: {
+export default function ConversationsView({ teamKey, sub, selectedId, sendMessage, connected, connectionEpoch, sessions, groups, navigate }: {
   teamKey: string
   sub: ConversationSubView
   /** The thread the URL names (Threads only). */
   selectedId: string | undefined
   sendMessage: SendClientMessage
-  subscribe?: (listener: (message: ServerMessage) => void) => () => void
   connected: boolean
   connectionEpoch: number
   sessions: ReadonlyArray<LiveParticipant>
@@ -59,11 +57,10 @@ export default function ConversationsView({ teamKey, sub, selectedId, sendMessag
   }, [teamKey, connected, connectionEpoch, deliveryOpen, sendMessage])
 
   const issuesOnly = useTeamWorkspaceStore(state => state.views[teamKey]?.tabs.messages.filters.deliveryIssues === true)
-  const handOffResult = useTeamMailboxStore(state => state.views[teamKey]?.handOffResult)
   const groupIds = useMemo(() => groups.map(group => group.id), [groups])
-  const renderActions = useCallback((row: TeamMessage) => <MailboxActions teamPath={teamKey} row={row} sendMessage={sendMessage}
-    disabled={!connected} {...(subscribe ? { subscribe } : {})} groups={groupIds} handOffResult={handOffResult} />,
-  [teamKey, sendMessage, connected, subscribe, groupIds, handOffResult])
+  const renderActions = useCallback<RenderActions>((row, rendering) => <MailboxActions teamPath={teamKey} row={row} sendMessage={sendMessage}
+    disabled={!connected} groups={groupIds} rendering={rendering} />,
+  [teamKey, sendMessage, connected, groupIds])
 
   return <div className="flex min-h-0 flex-1 flex-col" data-testid="conversations">
     <nav aria-label="Conversations views" className="flex gap-1 px-3 pt-2" data-testid="conversations-subviews">
@@ -87,7 +84,6 @@ export default function ConversationsView({ teamKey, sub, selectedId, sendMessag
     {deliveryOpen && mailbox && <TeamMailboxView
       teamPath={teamKey} view={mailbox} sendMessage={sendMessage} connected={connected}
       groups={groups.map(group => group.id)} sessions={sessions} onOpenSession={openParticipantChat}
-      {...(subscribe ? { subscribe } : {})}
     />}
   </div>
 }

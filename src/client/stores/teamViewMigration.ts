@@ -18,6 +18,7 @@ import { aliasTeamKey } from '../utils/teamKeyAliases'
 import { useTeamLocationStore } from '../hooks/useTeamLocation'
 import { useStrategyStore } from './strategyStore'
 import { useTeamMailboxStore } from './teamMailboxStore'
+import { useTeamCommandStore } from './teamCommandStore'
 import { useTeamMessageStore } from './teamMessageStore'
 import { useTeamTaskStore } from './teamTaskStore'
 import { useTeamWorkspaceDataStore } from './teamWorkspaceDataStore'
@@ -44,12 +45,28 @@ function rekeyTeamViews(from: string, to: string) {
   if (from === to) return
   // Replies still in flight for the old key follow the views (teamKeyAliases).
   aliasTeamKey(from, to)
+  // The views each mailbox rendering reads before the move: its store keeps either this one or the one under `to`.
+  const before = {
+    mailbox: useTeamMailboxStore.getState().views[from],
+    messages: useTeamMessageStore.getState().views[from],
+    today: useTeamWorkspaceDataStore.getState().views[from],
+  }
   useTeamMailboxStore.getState().rekey(from, to)
   useTeamTaskStore.getState().rekey(from, to)
   useTeamMessageStore.getState().rekey(from, to)
   useStrategyStore.getState().rekey(from, to)
   useTeamWorkspaceStore.getState().rekey(from, to)
   useTeamWorkspaceDataStore.getState().rekey(from, to)
+  // Command entries, observations and hand-off results follow, each rendering
+  // by its own store's choice, read here by view identity (team-pending-feedback D1, D3).
+  const kept = (view: unknown, now: unknown): 'from' | 'to' => view !== undefined && view === now ? 'from' : 'to'
+  const threads = kept(before.messages, useTeamMessageStore.getState().views[to])
+  useTeamCommandStore.getState().rekey(from, to, {
+    delivery: kept(before.mailbox, useTeamMailboxStore.getState().views[to]),
+    'threads-list': threads,
+    'threads-detail': threads,
+    today: kept(before.today, useTeamWorkspaceDataStore.getState().views[to]),
+  })
   // An open Team page on the old key follows (D3): same tab, selection, and
   // sub-view, replaced in place so no history entry appears for the move.
   const location = useTeamLocationStore.getState().location

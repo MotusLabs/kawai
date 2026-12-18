@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { LiveParticipant } from '@shared/participants'
 import { resolveParticipant } from '@shared/participants'
 import type { TeamMessage, WaitingConstraint, WaitingReason } from '@shared/team'
-import type { SendClientMessage, ServerMessage } from '@shared/types'
+import type { SendClientMessage } from '@shared/types'
 import type { MailboxView } from '../../stores/teamMailboxStore'
 import { constraintLabel, deadLetterLabel, elapsedLabel } from '../../utils/waitingLabels'
 import { copyText } from '../../utils/copyText'
@@ -86,7 +86,7 @@ function searchableText(row: TeamMessage, reason: WaitingReason | undefined, ses
   ].join(' ').toLowerCase()
 }
 
-export default function TeamMailboxView({ teamPath, view, sendMessage, connected, groups = [], sessions = [], onOpenSession, subscribe }: {
+export default function TeamMailboxView({ teamPath, view, sendMessage, connected, groups = [], sessions = [], onOpenSession }: {
   teamPath: string
   view: MailboxView
   sendMessage: SendClientMessage
@@ -97,8 +97,6 @@ export default function TeamMailboxView({ teamPath, view, sendMessage, connected
   sessions?: ReadonlyArray<LiveParticipant>
   /** Open a named session's chat. */
   onOpenSession?: (sessionId: string) => void
-  /** The chat subscription: an action's refusal shows inline under its message (D6). */
-  subscribe?: (listener: (message: ServerMessage) => void) => () => void
 }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer) }, [])
@@ -157,8 +155,7 @@ export default function TeamMailboxView({ teamPath, view, sendMessage, connected
             ? <p className="text-sm text-secondary">No messages</p>
             : rows.map(row => <MailboxRow key={row.id} row={row} now={now} view={view} teamPath={teamPath}
                 sendMessage={sendMessage} connected={connected} groups={groups} sessions={sessions} onOpenSession={onOpenSession}
-                expanded={expanded.has(row.id)} onToggle={() => workspace.toggleExpanded(teamPath, 'mailbox', row.id)}
-                {...(subscribe ? { subscribe } : {})} />))}
+                expanded={expanded.has(row.id)} onToggle={() => workspace.toggleExpanded(teamPath, 'mailbox', row.id)} />))}
         </section>
       })}
       <section aria-label="Routing" data-mailbox-section="Routing" className="mb-4">
@@ -176,7 +173,7 @@ export default function TeamMailboxView({ teamPath, view, sendMessage, connected
 }
 
 /** One unsettled message: a one-line summary until expanded (5.3). */
-function MailboxRow({ row, now, view, teamPath, sendMessage, connected, groups, sessions, onOpenSession, expanded, onToggle, subscribe }: {
+function MailboxRow({ row, now, view, teamPath, sendMessage, connected, groups, sessions, onOpenSession, expanded, onToggle }: {
   row: TeamMessage
   now: number
   view: MailboxView
@@ -188,7 +185,6 @@ function MailboxRow({ row, now, view, teamPath, sendMessage, connected, groups, 
   onOpenSession?: (sessionId: string) => void
   expanded: boolean
   onToggle: () => void
-  subscribe?: (listener: (message: ServerMessage) => void) => () => void
 }) {
   const reason = view.waiting?.[row.id]
   const from = `${row.fromSession ?? (row.fromKind === 'system' ? 'Kawai' : 'Human')}${row.fromGroup ? ` (${row.fromGroup})` : ''}`
@@ -235,7 +231,7 @@ function MailboxRow({ row, now, view, teamPath, sendMessage, connected, groups, 
       </p>}
     </>}
     <MailboxActions teamPath={teamPath} row={row} sendMessage={sendMessage} disabled={!connected || view.loading}
-      {...(subscribe ? { subscribe } : {})} groups={groups} handOffResult={view.handOffResult} />
+      groups={groups} rendering="delivery" />
   </article>
 }
 

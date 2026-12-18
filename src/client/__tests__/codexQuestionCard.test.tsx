@@ -9,12 +9,14 @@ import TestRenderer, { act } from 'react-test-renderer'
 import type { ChatPendingRequest } from '@shared/chat'
 import type { ClientMessage } from '@shared/types'
 import ChatRequests from '../components/chat/ChatRequests'
+import { seedPending } from './support/chatPending'
 
 test('a secret Codex question masks its input, on the pending and the answered card', () => {
   const sent: ClientMessage[] = []
   const renderer = TestRenderer.create(<ChatRequests sessionId="chat-1" disabled={false} sendMessage={message => sent.push(message)}
     requests={[{ kind: 'question', requestId: 'q', at: 'now', questions: [{ question: 'Paste the token?', header: 'Token', multiSelect: false,
       options: [], isSecret: true, isOther: true }] }]} />)
+  seedPending('chat-1', renderer.root.findByType(ChatRequests).props.requests)
   const input = () => renderer.root.findByProps({ 'aria-label': 'Free-text answer: Paste the token?' })
   expect(input().props.type).toBe('password')
   act(() => input().props.onChange({ target: { value: 'sk-test' } }))
@@ -23,7 +25,7 @@ test('a secret Codex question masks its input, on the pending and the answered c
   // The answer returns keyed by question, and stays masked on the card
   // until the resolved event removes it.
   expect(sent).toEqual([{ type: 'chat-answer', sessionId: 'chat-1', requestId: 'q',
-    answers: { 'Paste the token?': { text: 'sk-test' } } }])
+    answers: { 'Paste the token?': { text: 'sk-test' } }, clientRequestId: expect.any(String) }])
   expect(input().props.type).toBe('password')
   renderer.unmount()
 })

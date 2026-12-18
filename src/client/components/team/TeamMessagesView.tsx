@@ -33,6 +33,9 @@ const SEARCH_DEBOUNCE_MS = 300
 /** Stable empty list so absent view state never re-renders (getSnapshot caching). */
 const NONE_EXPANDED: string[] = []
 
+/** Actions under one message, told which Threads rendering shows it (team-pending-feedback D1). */
+export type RenderActions = (row: TeamMessage, rendering: 'threads-list' | 'threads-detail') => ReactNode
+
 export default function TeamMessagesView({ teamPath, view, sendMessage, connected, connectionEpoch = 0, sessions = [], directory = [], groups = [], onOpenSession, onThreadSelected, renderActions, threadFilter, toolbar }: {
   teamPath: string
   view: MessageView
@@ -49,7 +52,7 @@ export default function TeamMessagesView({ teamPath, view, sendMessage, connecte
   /** Reports thread selection to the host (the Team page's URL, D3). */
   onThreadSelected?: (threadId: string | null) => void
   /** Actions under one message (Conversations: the Mailbox's, on unsettled ones). */
-  renderActions?: (row: TeamMessage) => ReactNode
+  renderActions?: RenderActions
   /** Keeps a loaded thread when true (Conversations: Delivery issues). */
   threadFilter?: (rows: readonly TeamMessage[]) => boolean
   /** Extra controls in the filter bar. */
@@ -205,7 +208,7 @@ export default function TeamMessagesView({ teamPath, view, sendMessage, connecte
 /** One thread's collapsed row: newest message, count, and inline expansion. */
 function ThreadRow({ thread, expanded, sessions, names, onOpenSession, onToggle, onOpenThread, renderActions }: {
   thread: { threadId: string; newest: TeamMessage; rows: TeamMessage[]; size: number }
-  renderActions?: (row: TeamMessage) => ReactNode
+  renderActions?: RenderActions
   expanded: boolean
   sessions: ReadonlyArray<LiveParticipant>
   names: ReadonlyArray<SessionDirectoryEntry>
@@ -227,11 +230,11 @@ function ThreadRow({ thread, expanded, sessions, names, onOpenSession, onToggle,
       ? // Oldest first, the order the messages happened in.
         [...thread.rows].reverse().map(row => <div key={row.id} data-testid="message-row" data-message-id={row.id} className="mt-2 border-t border-border pt-2">
           <MessageRow row={row} sessions={sessions} names={names} onOpenSession={onOpenSession} clamp />
-          {renderActions?.(row)}
+          {renderActions?.(row, 'threads-list')}
         </div>)
       : <div data-testid="message-row" data-message-id={thread.newest.id} className="mt-2">
         <MessageRow row={thread.newest} sessions={sessions} names={names} onOpenSession={onOpenSession} clamp />
-        {renderActions?.(thread.newest)}
+        {renderActions?.(thread.newest, 'threads-list')}
       </div>}
     <button className="btn mt-2 text-sm" data-testid="message-open-thread" onClick={onOpenThread}>Open thread</button>
   </article>
@@ -244,7 +247,7 @@ function ThreadRow({ thread, expanded, sessions, names, onOpenSession, onToggle,
  */
 function ThreadDetail({ teamPath, view, sessions, names, onOpenSession, onReply, reply, sendMessage, connected, onBack, renderActions }: {
   teamPath: string
-  renderActions?: (row: TeamMessage) => ReactNode
+  renderActions?: RenderActions
   view: MessageView
   sessions: ReadonlyArray<LiveParticipant>
   names: ReadonlyArray<SessionDirectoryEntry>
@@ -270,7 +273,7 @@ function ThreadDetail({ teamPath, view, sessions, names, onOpenSession, onReply,
 
 function ThreadRowDetail({ entry, parentBody, sessions, names, onOpenSession, onReply, renderActions }: {
   entry: ThreadEntry
-  renderActions?: (row: TeamMessage) => ReactNode
+  renderActions?: RenderActions
   parentBody?: string
   sessions: ReadonlyArray<LiveParticipant>
   names: ReadonlyArray<SessionDirectoryEntry>
@@ -280,7 +283,7 @@ function ThreadRowDetail({ entry, parentBody, sessions, names, onOpenSession, on
   const row = entry.message
   return <article data-message-id={row.id} data-testid="thread-entry" data-hop={row.hop} className="mb-3 border-l-2 border-border pl-2">
     <MessageRow row={row} sessions={sessions} names={names} onOpenSession={onOpenSession} />
-    {renderActions?.(row)}
+    {renderActions?.(row, 'threads-detail')}
     {row.inReplyTo && <p className="text-sm text-secondary" data-testid="message-reply-to">
       In reply to {parentBody ?? row.inReplyTo}
     </p>}

@@ -8,6 +8,8 @@ import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ChatEvent, ChatPendingRequest } from '@shared/chat'
 import type { ClientMessage } from '@shared/types'
 import ChatRequests from '../components/chat/ChatRequests'
+import { useTeamCommandStore } from '../stores/teamCommandStore'
+import { seedPending } from './support/chatPending'
 import ChatMessages from '../components/chat/ChatMessages'
 import { autoAnswerChoiceLabels, formatCountdown, timeoutAnswerLabels } from '../components/chat/autoAnswerLabels'
 
@@ -24,9 +26,13 @@ const questionRequest = (autoAnswer?: Extract<ChatPendingRequest, { kind: 'quest
 
 const deadline = { at: new Date(Date.now() + 95_000).toISOString(), answers: { 'Deploy?': { options: ['Go (Recommended)'] } } }
 
-const renderRequests = (request: ChatPendingRequest, sent: ClientMessage[], disabled = false) =>
-  TestRenderer.create(<ChatRequests sessionId="chat-1" disabled={disabled} sendMessage={message => sent.push(message)}
+// Each form starts with no command entry: an earlier test's keyed hold or answer would block it.
+function renderRequests(request: ChatPendingRequest, sent: ClientMessage[], disabled = false) {
+  useTeamCommandStore.setState({ entries: {} })
+  seedPending('chat-1', [request])
+  return TestRenderer.create(<ChatRequests sessionId="chat-1" disabled={disabled} sendMessage={message => sent.push(message)}
     requests={[request]} />)
+}
 
 describe('question auto-answer countdown', () => {
   test('a standing deadline shows what will be chosen and m:ss left (QA-1)', () => {
@@ -71,7 +77,7 @@ describe('question auto-answer hold', () => {
     const renderer = renderRequests(questionRequest(deadline), sent)
     const button = renderer.root.findAllByType('button').find(node => textOf(node) === 'Wait for me')!
     act(() => button.props.onClick())
-    expect(sent).toEqual([{ type: 'chat-question-hold', sessionId: 'chat-1', requestId: 'r1' }])
+    expect(sent).toEqual([{ type: 'chat-question-hold', sessionId: 'chat-1', requestId: 'r1', clientRequestId: expect.any(String) }])
     renderer.unmount()
     const offline: ClientMessage[] = []
     const offlineRenderer = renderRequests(questionRequest(deadline), offline, true)
@@ -101,7 +107,7 @@ describe('question auto-answer hold', () => {
     // The ordinary answer still submits (single-select: the typed text
     // replaced the option).
     act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault: () => {} }))
-    expect(sent).toEqual([{ type: 'chat-answer', sessionId: 'chat-1', requestId: 'r1', answers: { 'Deploy?': { text: 'my own' } } }])
+    expect(sent).toEqual([{ type: 'chat-answer', sessionId: 'chat-1', requestId: 'r1', answers: { 'Deploy?': { text: 'my own' } }, clientRequestId: expect.any(String) }])
     renderer.unmount()
   })
 
