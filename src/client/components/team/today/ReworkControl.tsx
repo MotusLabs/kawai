@@ -9,14 +9,15 @@
 // (team-pending-feedback D1, D5): the store mints the request id, and the
 // replay key `commandId` while the note is unchanged, and the protocol
 // router settles it, so a Send collapsed while pending still settles. It
-// reads "Sending…" and then "Note sent."; typing a new note retires the
-// sent entry.
+// reads "Sending…" while any of its requests is pending (two only after a
+// team key move merged two keys' Sends), then the shown outcome: a refusal,
+// else "Note sent."; typing a new note retires the sent requests.
 import { useEffect, useState } from 'react'
 import type { TeamTaskRow } from '@shared/teamWorkspace'
 import type { SendClientMessage } from '@shared/types'
 import { useTeamReworkStore } from '../../../stores/teamReworkStore'
 import { useTeamCommandStore } from '../../../stores/teamCommandStore'
-import { reworkTarget, type ReworkCommandEntry } from '../../../stores/reworkCommand'
+import { reworkTarget, reworkView, type ReworkCommandEntry } from '../../../stores/reworkCommand'
 import { openParticipantChat } from '../../chat/openParticipant'
 import PendingButton, { Refusal } from '../PendingButton'
 
@@ -30,9 +31,10 @@ export default function ReworkControl({ teamPath, row, connected, sendMessage }:
   const [note, setNote] = useState('')
   const ack = useTeamReworkStore(state => row ? state.acks[teamPath]?.[row.id] : undefined)
   const entry = useTeamCommandStore(state => row ? state.entries[reworkTarget(teamPath, row.id)] as ReworkCommandEntry | undefined : undefined)
-  const sendState = entry?.state ?? 'idle'
+  const view = reworkView(entry)
+  const sendState = view?.state ?? 'idle'
   // A sent note clears; the entry keeps reading "Note sent." until a new note is typed.
-  useEffect(() => { if (sendState === 'done') setNote('') }, [sendState, entry?.requestId])
+  useEffect(() => { if (sendState === 'done') setNote('') }, [sendState, view?.requestId])
   if (!row) return <p className="text-sm text-team-text-2">This task is no longer listed.</p>
   const agentId = row.accountable?.kind === 'session' ? row.accountable.id : null
   // The note goes to the agent side that holds the task: a session or a group, never the human.
@@ -66,6 +68,6 @@ export default function ReworkControl({ teamPath, row, connected, sendMessage }:
       <button type="button" className="btn text-sm" data-testid="today-rework-continue" disabled={!connected || ack?.pending === true}
         onClick={() => useTeamReworkStore.getState().acknowledge(sendMessage, teamPath, row.id, row.reworkRounds ?? 0, note)}>Let it continue</button>
     </div>
-    <Refusal text={(entry?.state === 'refused' ? entry.error : null) ?? ack?.error ?? null} />
+    <Refusal text={(view?.state === 'refused' ? view.error : null) ?? ack?.error ?? null} />
   </div>
 }

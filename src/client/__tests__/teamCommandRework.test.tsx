@@ -13,7 +13,7 @@ import TodayView from '../components/team/today/TodayView'
 import TeamMessageComposer from '../components/team/TeamMessageComposer'
 import { useTeamMessageStore } from '../stores/teamMessageStore'
 import { useTeamCommandStore } from '../stores/teamCommandStore'
-import { reworkTarget } from '../stores/reworkCommand'
+import { reworkTarget, reworkView, type ReworkCommandEntry } from '../stores/reworkCommand'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
 import { TEAM, buttonState, createRouterHarness, resetCommandStores, textOf, workspaceSnapshot } from './support/teamCommandHarness'
@@ -194,7 +194,7 @@ test('RW rekey: Send pending; the team key moves → Send stays locked under the
   const first = lastSend()
   act(() => { rekeyTeamViewsForTests(TEAM, moved) })
   act(() => { renderer!.update(<Host teamKey={moved} composer={false} />) })
-  expect(useTeamCommandStore.getState().entries[reworkTarget(moved, 't-1')]).toMatchObject({ state: 'pending', commandId: first.commandId })
+  expect(reworkView(useTeamCommandStore.getState().entries[reworkTarget(moved, 't-1')] as ReworkCommandEntry)).toMatchObject({ state: 'pending', commandId: first.commandId })
   expect(buttonState(reworkSend())).toEqual({ label: 'Sending…', disabled: true, busy: true })
   clickSend()
   expect(sends()).toHaveLength(1)

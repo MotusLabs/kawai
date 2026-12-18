@@ -25,8 +25,8 @@
 // one retires once the request has left every loaded list, the session's
 // transcript if present and every accepted Today snapshot (F6). A hold entry
 // retires when the transcript's held event removes the deadline (QC2).
-// `rework:<teamPath>:<taskId>` (ReworkControl Send, D5): its `commandId`
-// and payload live with the entry (`reworkCommand.ts`), so a Send unmounted
+// `rework:<teamPath>:<taskId>` (ReworkControl Send, D5): one record per
+// request with its `commandId` and payload (`reworkCommand.ts`), so a Send unmounted
 // while pending still settles on its result.
 // A team key move takes the mailbox and rework entries along (`mailboxRekey.ts`, `reworkCommand.ts`).
 import { create } from 'zustand'
@@ -39,7 +39,10 @@ import {
   type MailboxAction, type MailboxEntry, type MailboxRecord, type MailboxRendering, type RenderingObservations,
 } from './mailboxRenderings'
 import { earlyOf, rekeyMailbox, type RekeySources } from './mailboxRekey'
-import { nextReworkEntry, rekeyRework, reworkTarget, type ReworkCommandEntry, type ReworkPayload } from './reworkCommand'
+import {
+  dropRework, nextReworkEntry, rekeyRework, retireReworkDoneRecords, reworkPending, reworkTarget, settleRework,
+  type ReworkCommandEntry, type ReworkPayload,
+} from './reworkCommand'
 
 export type CommandState = 'idle' | 'pending' | 'done' | 'refused'
 export type ChatCommandAction = 'allow' | 'deny' | 'answer' | 'hold'
@@ -75,9 +78,9 @@ interface TeamCommandState {
   beginMailbox: (teamPath: string, messageId: string, action: MailboxAction, rendering: MailboxRendering) => string | null
   beginChat: (sessionId: string, requestId: string, action: Exclude<ChatCommandAction, 'hold'>, todayTeam?: string) => string | null
   beginHold: (sessionId: string, requestId: string) => string | null
-  /** ReworkControl's Send: the request and replay ids to send, or null while one is pending. */
+  /** ReworkControl's Send: the request and replay ids to send, or null while any of its requests is pending. */
   beginRework: (teamPath: string, payload: ReworkPayload) => { requestId: string; commandId: string } | null
-  /** The human typed a new non-empty note: a `done` Send entry retires (D1 "Rework Send"). */
+  /** The human typed a new non-empty note: the Send entry's `done` records retire (D1 "Rework Send"). */
   retireReworkDone: (teamPath: string, taskId: string) => void
   settle: (result: CommandResult) => void
   /** Called by the router after `rendering`'s store applied a frame for `teamPath`. */
@@ -139,7 +142,8 @@ function mapRecords(entries: Record<string, CommandEntry>, update: (record: Mail
 }
 
 const isPending = (entry: CommandEntry): boolean =>
-  entry.kind === 'mailbox' ? entry.records.some(record => record.state === 'pending') : entry.state === 'pending'
+  entry.kind === 'mailbox' ? entry.records.some(record => record.state === 'pending')
+    : entry.kind === 'rework' ? reworkPending(entry) : entry.state === 'pending'
 
 export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   entries: {},
@@ -178,18 +182,33 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
     const next = nextReworkEntry(state.entries[target] as ReworkCommandEntry | undefined, payload, newClientId)
     if (!next) return null
     set({ entries: { ...state.entries, [target]: next } })
-    return { requestId: next.requestId, commandId: next.commandId }
+    const { requestId, commandId } = next.records[0]!
+    return { requestId, commandId }
   },
-  retireReworkDone: (teamPath, taskId) => set(state =>
-    retire(state, (target, entry) => target === reworkTarget(teamPath, taskId) && entry.kind === 'rework' && entry.state === 'done')),
+  retireReworkDone: (teamPath, taskId) => set(state => {
+    const target = reworkTarget(teamPath, taskId)
+    const entry = state.entries[target]
+    if (entry?.kind !== 'rework') return state
+    const next = retireReworkDoneRecords(entry)
+    if (next === entry) return state
+    const entries = { ...state.entries }
+    if (next) entries[target] = next
+    else delete entries[target]
+    return { entries }
+  }),
   settle: result => {
     const state = get()
-    const found = Object.entries(state.entries).find(([, entry]) => entry.kind === 'mailbox'
+    const found = Object.entries(state.entries).find(([, entry]) => entry.kind === 'mailbox' || entry.kind === 'rework'
       ? entry.records.some(record => record.requestId === result.requestId) : entry.requestId === result.requestId)
     if (!found) return
     const [target, entry] = found
     if (entry.kind === 'mailbox') {
       set({ entries: mapRecords(state.entries, record => settleRecord(record, result, state.seq), each => each === target) })
+      return
+    }
+    if (entry.kind === 'rework') {
+      const next = settleRework(entry, result.requestId, result.ok ? null : result.error)
+      if (next && next !== entry) set({ entries: { ...state.entries, [target]: next } })
       return
     }
     if (entry.state !== 'pending') return
@@ -221,7 +240,8 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
     // Every in-flight request is stranded alike: each mailbox record, and each chat entry.
     const entries = mapRecords(state.entries, record => record.state === 'pending' ? { ...record, state: 'idle' } : record)
     return retireUnlisted({ ...state, entries: Object.fromEntries(Object.entries(entries).map(([target, entry]) =>
-      [target, entry.kind !== 'mailbox' && entry.state === 'pending' ? { ...entry, state: 'idle' as const } : entry])) })
+      [target, entry.kind === 'rework' ? dropRework(entry)
+        : entry.kind !== 'mailbox' && entry.state === 'pending' ? { ...entry, state: 'idle' as const } : entry])) })
   }),
   retireChat: (sessionId, pending) => set(state => {
     const live = new Map(pending.map(request => [request.requestId, request]))
@@ -314,12 +334,12 @@ function chatRequestOffered(sessionId: string, requestId: string, kind: 'chat' |
 
 /** A chat or hold control's button state: only the action that sent shows its label. */
 export const chatButtonState = (entry: CommandEntry | undefined, action: ChatCommandAction): 'idle' | 'pending' | 'done' =>
-  entry && entry.kind !== 'mailbox' && entry.action === action && (entry.state === 'pending' || entry.state === 'done') ? entry.state : 'idle'
+  entry && (entry.kind === 'chat' || entry.kind === 'hold') && entry.action === action && (entry.state === 'pending' || entry.state === 'done') ? entry.state : 'idle'
 
 /** Every control sharing the target is disabled while it is pending or done. */
 export const commandLocked = (entry: CommandEntry | undefined): boolean =>
-  entry !== undefined && entry.kind !== 'mailbox' && (entry.state === 'pending' || entry.state === 'done')
+  entry !== undefined && (entry.kind === 'chat' || entry.kind === 'hold') && (entry.state === 'pending' || entry.state === 'done')
 
 /** The refusal to show inline, if the entry holds one. */
 export const commandRefusal = (entry: CommandEntry | undefined): string | null =>
-  entry !== undefined && entry.kind !== 'mailbox' && entry.state === 'refused' ? entry.error : null
+  entry !== undefined && (entry.kind === 'chat' || entry.kind === 'hold') && entry.state === 'refused' ? entry.error : null
