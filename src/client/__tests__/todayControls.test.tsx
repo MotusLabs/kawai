@@ -65,8 +65,13 @@ afterEach(() => {
 const element = (attention: AttentionItem[], connected = true) => <TodayView teamKey={TEAM} snapshot={snapshotOf(attention)}
   navigate={location => { navigated.push(location) }} sendMessage={message => { sent.push(message) }} subscribe={subscribe}
   connected={connected} connectionEpoch={0} sessions={[]} groups={['devs']} />
+// TodayView renders the team's accepted workspace snapshot; the store holds the same one, which Today's
+// chat request controls read at send time (teamCommandStore's guard).
+const seedToday = (attention: AttentionItem[]) =>
+  useTeamWorkspaceDataStore.setState(state => ({ views: { ...state.views, [TEAM]: { ...state.views[TEAM], teamId: 't', snapshot: snapshotOf(attention) } } }))
 const mount = (attention: AttentionItem[], connected = true) => {
   act(() => {
+    seedToday(attention)
     renderer = TestRenderer.create(element(attention, connected), {
       // The queue hands focus by selector (`[data-item-id="…"] button`); the mock records which item it reached.
       createNodeMock: node => ({
@@ -75,7 +80,7 @@ const mount = (attention: AttentionItem[], connected = true) => {
       }),
     })
   })
-  return { update: (next: AttentionItem[], isConnected = connected) => act(() => renderer!.update(element(next, isConnected))) }
+  return { update: (next: AttentionItem[], isConnected = connected) => act(() => { seedToday(next); renderer!.update(element(next, isConnected)) }) }
 }
 const all = (testId: string) => renderer!.root.findAll(node => node.props['data-testid'] === testId && typeof node.type === 'string')
 const one = (testId: string) => all(testId)[0]!

@@ -12,8 +12,9 @@ import type { ClientMessage, ServerMessage } from '@shared/types'
 import ChatRequests from '../components/chat/ChatRequests'
 import { ApprovalControl } from '../components/team/today/TodayInlineControls'
 import { useChatStore } from '../stores/chatStore'
+import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { chatTarget, holdTarget, useTeamCommandStore } from '../stores/teamCommandStore'
-import { TEAM, buttonState, createRouterHarness, resetCommandStores, textOf } from './support/teamCommandHarness'
+import { TEAM, buttonState, createRouterHarness, deliveryItem, resetCommandStores, textOf, todayFrame } from './support/teamCommandHarness'
 
 const SESSION = 'chat-1'
 let h: ReturnType<typeof createRouterHarness>
@@ -156,6 +157,9 @@ test('chat form: Allow pending "Approving…" (Deny disabled, plain), done "Appr
 // @covers: team-command-feedback › Chat request commands answer with a correlated result › An approval succeeds
 test('Today: Approve once pending "Approving…" busy, Deny disabled; its own ok result holds both disabled reading "Approved", no refusal; Deny reads "Denying…"/"Denied"', () => {
   const detail: Extract<AttentionDetail, { kind: 'approval' }> = { kind: 'approval', sessionId: SESSION, requestId: 'a1', tool: 'Bash', command: 'ls', truncated: false }
+  // No transcript for the session: Today's accepted workspace frame is the data that offers the request.
+  act(() => { useTeamWorkspaceDataStore.getState().open(TEAM) })
+  h.push(todayFrame([{ ...deliveryItem('x'), id: `approval:${SESSION}:a1`, kind: 'approval', link: { kind: 'chat', id: SESSION }, detail }]))
   act(() => { renderer = TestRenderer.create(<ApprovalControl teamPath={TEAM} detail={detail} connected sendMessage={next => { sent.push(next) }} />) })
   act(() => { byTestId('today-approve')!.props.onClick() })
   expect(sentOf('chat-approval')).toEqual([{ type: 'chat-approval', sessionId: SESSION, requestId: 'a1', decision: 'allow', clientRequestId: expect.any(String) }])
@@ -181,4 +185,28 @@ test('a reconnect releases a pending chat request control with no alert', () => 
   h.reconnect()
   expect(button('chat-allow')).toEqual({ label: 'Allow', disabled: false, busy: false })
   expect(alerts()).toEqual([])
+})
+
+test('a captured Submit answers or Wait for me handler sends nothing once the request left the pending list or lost its deadline (I1)', () => {
+  mountPane([question])
+  chooseGo()
+  const submitHandler = renderer!.root.findByType('form').props.onSubmit as (event: { preventDefault: () => void }) => void
+  const waitHandler = byTestId('wait-for-me')!.props.onClick as () => void
+  h.push(event({ type: 'question_auto_answer_held', requestId: 'q1' }))
+  act(() => waitHandler())
+  expect(sentOf('chat-question-hold').filter(next => next.clientRequestId !== undefined)).toEqual([])
+  h.push(event({ type: 'request_resolved', requestId: 'q1', outcome: 'answered' }))
+  act(() => submitHandler({ preventDefault: () => {} }))
+  expect(sentOf('chat-answer')).toEqual([])
+})
+
+test('Today with no transcript: a captured Approve once handler sends nothing once the accepted workspace frame omits the request (I1)', () => {
+  const detail: Extract<AttentionDetail, { kind: 'approval' }> = { kind: 'approval', sessionId: SESSION, requestId: 'a1', tool: 'Bash', command: 'ls', truncated: false }
+  act(() => { useTeamWorkspaceDataStore.getState().open(TEAM) })
+  h.push(todayFrame([{ ...deliveryItem('x'), id: `approval:${SESSION}:a1`, kind: 'approval', link: { kind: 'chat', id: SESSION }, detail }]))
+  act(() => { renderer = TestRenderer.create(<ApprovalControl teamPath={TEAM} detail={detail} connected sendMessage={next => { sent.push(next) }} />) })
+  const approve = byTestId('today-approve')!.props.onClick as () => void
+  h.push(todayFrame([]))
+  act(() => approve())
+  expect(sentOf('chat-approval')).toEqual([])
 })

@@ -9,6 +9,7 @@ import type { ChatEvent, ChatPendingRequest } from '@shared/chat'
 import type { ClientMessage } from '@shared/types'
 import ChatRequests from '../components/chat/ChatRequests'
 import { useTeamCommandStore } from '../stores/teamCommandStore'
+import { seedPending } from './support/chatPending'
 import ChatMessages from '../components/chat/ChatMessages'
 import { autoAnswerChoiceLabels, formatCountdown, timeoutAnswerLabels } from '../components/chat/autoAnswerLabels'
 
@@ -28,6 +29,7 @@ const deadline = { at: new Date(Date.now() + 95_000).toISOString(), answers: { '
 // Each form starts with no command entry: an earlier test's keyed hold or answer would block it.
 function renderRequests(request: ChatPendingRequest, sent: ClientMessage[], disabled = false) {
   useTeamCommandStore.setState({ entries: {} })
+  seedPending('chat-1', [request])
   return TestRenderer.create(<ChatRequests sessionId="chat-1" disabled={disabled} sendMessage={message => sent.push(message)}
     requests={[request]} />)
 }

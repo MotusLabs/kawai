@@ -4,6 +4,7 @@ import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ChatActivity, ChatBackgroundTask, ChatCommandState, ChatContextUsage, ChatEvent, ChatNotification, ChatPendingRequest, ChatRuntime, ChatUsageReport, ChatWireFrame, ChatWorker } from '@shared/chat'
 import type { ClientMessage, ServerMessage, Session } from '@shared/types'
 import ChatRequests from '../components/chat/ChatRequests'
+import { clearPending, seedPending } from './support/chatPending'
 import ChatMessages from '../components/chat/ChatMessages'
 import ChatDebugPanel from '../components/chat/ChatDebugPanel'
 import ChatView from '../components/chat/ChatView'
@@ -22,6 +23,7 @@ import { chooseSessionMenuEntry, sessionMenuEntry } from './support/sessionMenu'
 import { useTeamCommandStore } from '../stores/teamCommandStore'
 
 describe('chat components', () => {
+  afterEach(clearPending)
   // @covers: chat-sessions › Attaching delivers the recent history window › Short conversation has no older history
   // @covers: chat-sessions › Users load earlier history on request › Disconnected
   test('the load-earlier control renders its states (chat-history-window 4.1)', () => {
@@ -79,6 +81,7 @@ describe('chat components', () => {
     const renderer = TestRenderer.create(<ChatRequests sessionId="chat-1" disabled={false} sendMessage={message => sent.push(message)}
       requests={[{ kind: 'approval', requestId: 'r', tool: 'Bash', input: { command: 'ls' }, at: 'now' }]} />)
     useTeamCommandStore.setState({ entries: {} })
+    seedPending('chat-1', renderer.root.findByType(ChatRequests).props.requests)
     const buttons = () => renderer.root.findAllByType('button')
     // Allow and Deny share the request's target (team-pending-feedback D1): the second click while pending sends nothing.
     act(() => { buttons()[0]!.props.onClick(); buttons()[1]!.props.onClick() })
@@ -97,6 +100,7 @@ describe('chat components', () => {
       requests={[{ kind: 'question', requestId: 'q', at: 'now', questions: [{ question: 'Choose colors', header: 'Colors', multiSelect: true,
         options: [{ label: 'Blue' }, { label: 'Green' }] }] }]} />)
     useTeamCommandStore.setState({ entries: {} })
+    seedPending('chat-1', renderer.root.findByType(ChatRequests).props.requests)
     expect(renderer.root.findByType('button').props.disabled).toBe(true)
     act(() => renderer.root.findAllByType('input')[0]!.props.onChange({ target: { checked: true } }))
     act(() => renderer.root.findAllByType('input')[1]!.props.onChange({ target: { checked: true } }))
@@ -115,6 +119,7 @@ describe('chat components', () => {
         options: [{ label: 'A' }, { label: 'B' }] }] }]} />)
     const inputs = () => renderer.root.findAllByType('input')
     useTeamCommandStore.setState({ entries: {} })
+    seedPending('chat-1', renderer.root.findByType(ChatRequests).props.requests)
     const submit = () => act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault: () => {} }))
     // Each submit is answered with a refusal, so the next one sends (a pending answer would block it).
     const refuse = () => act(() => { useTeamCommandStore.getState().settle({ requestId: (sent.at(-1) as { clientRequestId: string }).clientRequestId, ok: false, error: 'E' }) })

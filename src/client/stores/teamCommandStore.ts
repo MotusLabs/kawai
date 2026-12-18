@@ -22,6 +22,7 @@ import type { ChatPendingRequest } from '@shared/chat'
 import type { AttentionItem } from '@shared/teamWorkspace'
 import { newClientId } from '../utils/clientId'
 import { useChatStore } from './chatStore'
+import { useTeamWorkspaceDataStore } from './teamWorkspaceDataStore'
 import {
   MAILBOX_RENDERINGS, mailboxRowState, offeredActions, heldSuccesses, observedAt, releasedIn, showsTransition, successOf,
   type MailboxAction, type MailboxEntry, type MailboxRendering, type MailboxSuccess, type RenderingObservations,
@@ -224,10 +225,31 @@ function beginChatEntry(
   const state = get()
   const entry = state.entries[target]
   if (entry?.state === 'pending' || entry?.state === 'done') return null
+  const [, sessionId = '', request = ''] = target.split(':')
+  if (!chatRequestOffered(sessionId, request, kind, todayTeam)) return null
   const requestId = newClientId()
   const next: ChatCommandEntry = { kind, requestId, action, state: 'pending', error: null, ...(todayTeam ? { teamPath: todayTeam } : {}) }
   set({ entries: { ...state.entries, [target]: next } })
   return requestId
+}
+
+/**
+ * The send-time guard for chat requests (I1): the data the control renders
+ * from must still offer the request now, not when a handler was captured. A
+ * session with a transcript must list it as pending (a hold also needs its
+ * auto-answer deadline); without one, a Today-begun request must be in its
+ * team's accepted workspace attention. Anything else sends nothing.
+ */
+function chatRequestOffered(sessionId: string, requestId: string, kind: 'chat' | 'hold', todayTeam?: string): boolean {
+  const transcript = useChatStore.getState().sessions[sessionId]
+  if (transcript) {
+    const request = transcript.pendingRequests.find(each => each.requestId === requestId)
+    return request !== undefined && (kind === 'chat' || (request.kind === 'question' && request.autoAnswer !== undefined))
+  }
+  if (!todayTeam || kind === 'hold') return false
+  const attention = useTeamWorkspaceDataStore.getState().views[todayTeam]?.snapshot?.attention ?? []
+  return attention.some(item => item.detail !== undefined && 'requestId' in item.detail
+    && item.detail.sessionId === sessionId && item.detail.requestId === requestId)
 }
 
 /** A chat or hold control's button state: only the action that sent shows its label. */
