@@ -56,7 +56,8 @@ closes the gap before they do.
   - Messages Load more gets an optional `requestId` on `team-messages-open`,
     routed by message type and echoed on its snapshot. The view holds the id
     it expects in its store, so a page for abandoned filters is dropped even
-    before the new open is sent.
+    before the new open is sent. Leaving Threads ends its page wait, so a
+    reopen starts from a fresh first page.
 
 No change is **BREAKING**: every new field is optional and every old message
 shape keeps its old answer.

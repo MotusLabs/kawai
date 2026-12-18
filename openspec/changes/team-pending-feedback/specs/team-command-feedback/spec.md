@@ -300,7 +300,7 @@ A `process-metrics-refresh` that carries a `requestId` SHALL be answered with ex
 - **THEN** it is answered with `superseded: true`, and Refresh is enabled with no refusal
 
 ### Requirement: A stale messages page is dropped
-A `team-messages-open` that carries a `requestId` SHALL be answered by a `team-messages-snapshot` echoing it, or by an `error` echoing it when refused, and never by a send result; a later open of the same view MAY replace it unanswered. The Threads view SHALL apply only the snapshot of the newest open it sent, so a reply to an earlier filter or page SHALL change neither the list nor the chosen filters, including one that arrives after a filter change and before the new open is sent.
+A `team-messages-open` with a `requestId` SHALL be answered by a `team-messages-snapshot` echoing it, or by an `error` echoing it when refused, never by a send result; a later open or close of the same view MAY replace it unanswered. The Threads view SHALL apply only the snapshot of the newest open it sent, so no reply to an earlier filter or page, even one arriving before the new open is sent, SHALL change the list or the filters. Leaving Threads SHALL end its open and page waits.
 
 #### Scenario: An old page after a filter change
 - **WHEN** Load more is pending, the human changes the filters, and the Load more page arrives
@@ -321,6 +321,10 @@ A `team-messages-open` that carries a `requestId` SHALL be answered by a `team-m
 #### Scenario: A refused keyed open ends its wait
 - **WHEN** a keyed open with `requestId` R names a team the server cannot resolve
 - **THEN** the server answers an `error` carrying `requestId` R and no snapshot, and the view stops loading, enables Load more and shows the error
+
+#### Scenario: Leaving Threads ends its paging wait
+- **WHEN** Load more is pending and the human switches to Delivery and back to Threads on the same connection
+- **THEN** the reopened list shows only the newly loaded first page, with no row appended from before, and Load more is enabled
 
 ### Requirement: Senders without the new ids keep today's answers
 A mailbox, hand-off or chat request command without its correlation id, a metrics refresh or messages open without a `requestId`, and a `team-message-send` without a `commandId`, SHALL be answered exactly as before this change.

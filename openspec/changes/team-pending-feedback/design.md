@@ -539,7 +539,7 @@ filters. It therefore gets a request id. Decisions:
 | Approval default | `TeamApprovalDefaultControl.tsx:38-42`, `:55`; `types.ts:586-587` | Present (`connectionWaits.ts:16`) | No request id. An absolute set, so a repeat writes the same value (row K2). |
 | Team setup | `TeamSetupControl.tsx:38-47`, `:59-60`, `:77-78`; `types.ts:595-597` | Present (`connectionWaits.ts:17`) | No request id. Preview and run share one `pending` slot that disables both (row K2). |
 | Rework threshold | `flow/ReworkThresholdControl.tsx:25-28`; `teamReworkStore.ts:34-37` | Present: the reconnect's fresh workspace snapshot drops it (`protocol/teamMessages.ts:53`) | No request id. Its two mounts (flow strip, Agents) share the store slot; an absolute set (row K2). |
-| Messages Load more (and every Threads open) | `TeamMessagesView.tsx:86-90`, `:196-197`; `teamMessageStore.ts:140-143`, `:155-166` | `loadingMore` is reset only by a snapshot or a filter change | **Revised: request id** (D7b). `team-messages-open` (`types.ts:938-942`) gains `requestId?: string`, echoed on `team-messages-snapshot`. The store owns the expected id and drops every other snapshot, including one that lands between a filter change and the new open. `releaseStrandedWaits` clears `loadingMore` (rows K3–K5, K7–K9). |
+| Messages Load more (and every Threads open) | `TeamMessagesView.tsx:86-90`, `:196-197`; `teamMessageStore.ts:140-143`, `:155-166` | `loadingMore` is reset only by a snapshot or a filter change | **Revised: request id** (D7b). `team-messages-open` (`types.ts:938-942`) gains `requestId?: string`, echoed on `team-messages-snapshot`. The store owns the expected id and drops every other snapshot, including one that lands between a filter change and the new open. `releaseStrandedWaits` clears `loadingMore`, and leaving Threads ends the open and page waits through `endOpen` (rows K3–K5, K7–K9, K12–K15). |
 | ToolDrill | `metrics/ToolDrill.tsx:32-35`, `:45-47`; `metricsStore.ts:141-156` | Present: the reconnect re-runs the Metrics open (`metrics/MetricsView.tsx:113`), and `request` resets `toolDrill` (`metricsStore.ts:125`) | No request id. `applyToolPage` already drops a page whose window, slice, page size or cursor differ from the in-flight one (row K6). |
 
 ### D7a — The composer settles only its own sends (F11)
@@ -577,14 +577,14 @@ Two defects make an old page land on new filters, and D7 fixes both:
   open's `requestId` to `sendSnapshot` (`:86-100`, `:173-185`), which echoes
   it. The open's superseding token (`:57-60`) is unchanged.
 
-  Two outcomes of a keyed open get no snapshot (F13); each states how the
+  Three outcomes of a keyed open get no snapshot (F13); each states how the
   client's wait ends:
-  - **Superseded.** A later open or close of the same view on the same
-    connection replaces the token while the team resolves, and the older
-    open is dropped with no answer (`:57-63`). The client minted the newer
-    id before sending the newer frame (`beginOpen`, `beginMore`), so it no
+  - **Superseded.** A later open of the same view on the same connection
+    replaces the token while the team resolves, and the older open is
+    dropped with no answer (`:57-63`). The client minted the newer id
+    before sending the newer frame (`beginOpen`, `beginMore`), so it no
     longer waits for the older one. The newer open's snapshot or refusal
-    ends the wait, and a close removes the view (rows K10, K12).
+    ends the wait (rows K10, K12).
   - **Refused.** The unknown-team branch (`:65-70`) keeps the `error`
     frame and adds the open's `requestId` to it. That field already exists
     on `error` (`types.ts:654`) and is how a send's refusal is correlated
@@ -595,6 +595,28 @@ Two defects make an old page land on new filters, and D7 fixes both:
     `loadingMore: false`, `openRequestId: null` and `error` set to the
     message; any other id changes nothing. The transient banner shows the
     error as today (rows K11, K13).
+  - **Closed.** A `team-messages-close` of the same view replaces the token
+    too (`:56-62`), so an open or page still resolving its team fails the
+    check at `:66` and is never answered; one already past that check may
+    still send its snapshot. The close does not remove the client's view.
+    Leaving Threads for Delivery unmounts `TeamMessagesView`, whose effect
+    cleanup only sends the close (`TeamMessagesView.tsx:69-74`), and
+    `ConversationsView` calls the store's `open` when Threads shows, never
+    `close` (`ConversationsView.tsx:39-44`, `:74`). The view keeps its
+    rows, `loadingMore` and `openRequestId`. Back on Threads, `open` leaves
+    `loadingMore` as it was (`teamMessageStore.ts:118-125`) and `beginOpen`
+    does not change it, so without a release the reopen's first page would
+    be appended to the old rows (`:155-166`). The store therefore gains
+    `endOpen(teamKey)`, which sets `loading: false`, `loadingMore: false`
+    and `openRequestId: null` in one update and changes nothing else: the
+    filters, rows, the composer's `pending` and the selected thread stay.
+    `TeamMessagesView` calls it from the cleanup of an effect keyed on
+    `teamPath` alone. That cleanup runs when Threads unmounts or the team
+    changes, never on a disconnect, so a dropped socket's waits stay with
+    `dropPending` (D7) and K5 still kills its mutant. A reply the server
+    sent before it read the close then fails the `openRequestId` check and
+    is dropped, and the reopen's first page replaces the rows (rows K14,
+    K15).
 
   Without a `requestId`, the unknown-team answer is unchanged.
 - **The gap before the new open.** `setFilters` changes the view's filters
@@ -603,11 +625,13 @@ Two defects make an old page land on new filters, and D7 fixes both:
   previous open landing in that gap would be applied to the new filters.
   So the expected id lives in the store, not the effect. `MessageView`
   gains `openRequestId: string | null`. `setFilters`, `open` with filters,
-  and `dropPending` set it to null in the same update that changes the
-  view. `beginOpen(teamKey)` and `beginMore(teamKey)` mint it, and the view
-  sends the frame with the id they return. `beginOpen` changes only
-  `openRequestId` and `loading`, never `loadingMore` or `pending`, so only
-  a snapshot, a filter change or `dropPending` ends those waits (F12). `applySnapshot` applies a
+  `endOpen` and `dropPending` set it to null in the same update that
+  changes the view. `beginOpen(teamKey)` and `beginMore(teamKey)` mint it,
+  and the view sends the frame with the id they return. `beginOpen`
+  changes only `openRequestId` and `loading`, never `loadingMore` or
+  `pending`. So `loadingMore` ends only through a snapshot, a refusal
+  (`applyOpenRefusal`), a filter change, `endOpen` or `dropPending`, and a
+  send's `pending` entry only through its result or `dropPending` (F12). `applySnapshot` applies a
   snapshot only when its `requestId` equals `openRequestId`. Every other
   snapshot is dropped: an older id, one that arrives while the id is null,
   and one with no `requestId`. That is safe because this client sends an id
@@ -720,7 +744,7 @@ releases it. An unsolicited snapshot never settles it (rows R1–R5).
 | 4 Approval default | `TeamApprovalDefaultControl.tsx:55` | D7: no request id, released today; row K2 |
 | 4 Team setup | `TeamSetupControl.tsx:59`, `:77` | D7: no request id, released today; row K2 |
 | 4 Rework threshold | `flow/ReworkThresholdControl.tsx:27` | D7: no request id, released today; row K2 |
-| 4 Messages Load more | `TeamMessagesView.tsx:196` | D7, D7b: request id on `team-messages-open`, routed by type, expected id owned by the store; "A stale messages page is dropped"; rows K3–K5, K7–K9; D8 P13; OW5 |
+| 4 Messages Load more | `TeamMessagesView.tsx:196` | D7, D7b: request id on `team-messages-open`, routed by type, expected id owned by the store; "A stale messages page is dropped"; rows K3–K5, K7–K9, K12–K15; D8 P13; OW5 |
 | 4 ToolDrill | `metrics/ToolDrill.tsx:45` | D7: no request id; row K6 |
 | 5 ReworkControl double send | `today/ReworkControl.tsx:42-50` | D5; "A keyed team message send replays", "ReworkControl Send is keyed…"; tables S, RW; property P-S |
 | 5 Hand off refusal over success | `today/TodayInlineControls.tsx:80-82`; `teamMailboxStore.ts:71` | D3; "Hand off echoes…"; table H |
@@ -897,6 +921,8 @@ The host is the Plans list's conversation panel, with no plan selected
 | K11 (F13) | server, refused | `team-messages-open` with `requestId` R for an unknown team / the same without `requestId` | one `error` with the unknown-team text and `requestId` R, and no snapshot / the `error` without `requestId`, as at e6ee19f3 |
 | K12 (F13) | client, superseded | Load more (id c) pending, then a filter change and the open for B (id d); no answer to c ever arrives; d's snapshot arrives | the view applies d's snapshot; `loading` and `loadingMore` are false; Load more is enabled |
 | K13 (F13) | client, refused | Load more (id c) pending; `error` with `requestId` c arrives through the real router / `error` with another id | `loadingMore` false, Load more enabled, the error shown in the view, `openRequestId` null / nothing in the view changes |
+| K14 (F13) | client, closed and reopened | `ConversationsView` on Threads; Load more (id c) pending; the human switches to Delivery (Threads unmounts and sends `team-messages-close`) and back to Threads on the same socket, which sends the open (id e); no answer to c ever arrives; e's first page arrives | the rows are e's first page alone, with no row kept from before the close; `loading` and `loadingMore` are false; Load more is enabled |
+| K15 (F13) | client, reply after the close | Load more (id c) pending; the human switches to Delivery; c's page arrives, sent before the server read the close | dropped: the view's rows are unchanged and `openRequestId` is null; back on Threads only the reopen's snapshot is applied |
 
 ### CM — the composer (F11)
 
@@ -1130,7 +1156,7 @@ loaded before the deploy keeps the old behaviour until it reloads.
 - A5: `teamCommandStore` and `PendingButton` implement D1, including the mailbox rule's per-rendering observations, release in both orders, send-time guard and held earlier successes, and tables C (C1–C20), QC (QC1–QC4), RW (RW1–RW5), B (B1–B4) and CM (CM1–CM3, D7a). Mailbox Cancel/Retry/Discard (Delivery, Threads, Today), Hand off, Approve once/Deny, the chat form's Allow/Deny, Submit answers and Wait for me, ReworkControl's Send and the Bind picker render through them with D8's labels.
 - A6: Strategy Withdraw and reference Add follow D6 (table W rows W1a–W8).
 - A7: Every control in table P (P1–P13) shows its label, `disabled` and `aria-busy="true"` while its store signal is set, and its plain label after.
-- A8: The D7 controls behave as table K (K1–K13): routing reload and Load more are released on reconnect; `team-messages-open` carries an optional `requestId`, is routed by type and answered by a snapshot echoing it (D7b); and the store applies only the snapshot of its current `openRequestId`.
+- A8: The D7 controls behave as table K (K1–K15): routing reload and Load more are released on reconnect; `team-messages-open` carries an optional `requestId` and is routed by type; a keyed open is answered by a snapshot echoing it, by an `error` echoing it when refused, or not at all when a later open or close of the same view replaces it (D7b); the store applies only the snapshot of its current `openRequestId`; and leaving Threads ends the view's open and page waits through `endOpen`, never on a disconnect.
 - A9: `process-metrics-refresh` with a `requestId` gets exactly one `process-metrics-refresh-result` (D10), and Refresh settles only on it (table R rows R1–R7).
 - A10: Every scenario of the `team-command-feedback` delta has a test annotated `// @covers: team-command-feedback › <requirement> › <scenario>`.
 - A11: `docs/architecture/mailbox.md`, `chat.md`, `team-page.md` and `metrics.md`, and where their bullets describe per-click ids `strategy.md` and `plan-workspace.md`, describe the result frames, the send replay key and the pending behaviour. `docs/recovery-matrix.md` has a row for the send replay key citing S2, S6, S9 and OW3.
