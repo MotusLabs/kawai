@@ -12,7 +12,7 @@ import MailboxActions from '../components/team/MailboxActions'
 import { useTeamMailboxStore } from '../stores/teamMailboxStore'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import {
-  TEAM, buttonState, click, createRouterHarness, deliveryFrame, deliveryItem, listFrame, listPush, mailboxSends, message,
+  TEAM, buttonState, click, findButton, createRouterHarness, deliveryFrame, deliveryItem, listFrame, listPush, mailboxSends, message,
   mountRenderings, okResult, openRenderings, refusedResult, renderingAlert, renderingButtons, resetCommandStores, textOf, todayFrame,
   type ButtonState,
 } from './support/teamCommandHarness'
@@ -39,7 +39,7 @@ const typeTarget = (rendering: 'delivery' | 'today', value = 'devs') => act(() =
   renderer!.root.findByProps({ 'data-rendering': rendering }).findByProps({ 'aria-label': 'Hand off target' }).props.onChange({ target: { value } })
 })
 const handOffButton = (rendering: 'delivery' | 'today') =>
-  buttonState(renderer!.root.findByProps({ 'data-rendering': rendering }).findByProps({ 'data-testid': 'hand-off', type: 'button' }))
+  buttonState(findButton(renderer!.root.findByProps({ 'data-rendering': rendering }).findByProps({ 'data-testid': 'parked-hand-off' }), 'hand-off')!)
 
 type HRow = { stored: 'none' | 'ok' | 'refused'; applied: 'ok' | 'refused'; requestId?: string; done: boolean; alert: string | null }
 /** One table H row: the stored result for M, then the applied one, then what Delivery's hand-off form shows. */

@@ -25,7 +25,7 @@ import { useTeamMessageStore } from '../stores/teamMessageStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { propertyCases } from '../../server/__tests__/helpers/propertyCases'
 import {
-  Renderings, TEAM, attentionFrame, buttonState, createRouterHarness, deliveryFrame, deliveryItem, listFrame, listPush,
+  Renderings, TEAM, attentionFrame, buttonKey, buttonState, createRouterHarness, deliveryFrame, deliveryItem, listFrame, listPush,
   message, openRenderings, resetCommandStores, textOf, threadFrame, todayFrame, type ButtonState, type Rendering,
 } from './support/teamCommandHarness'
 
@@ -110,8 +110,8 @@ function expectedRendering(model: Model, rendering: Rendering) {
 function actualRendering(root: ReactTestInstance, rendering: Rendering) {
   const host = root.findByProps({ 'data-rendering': rendering })
   const buttons: Record<string, ButtonState> = {}
-  for (const node of host.findAll(node => node.type === 'button' && typeof node.props['data-testid'] === 'string')) {
-    const id = node.props['data-testid'] as string
+  for (const node of host.findAll(node => node.type === 'button' && buttonKey(node) !== undefined)) {
+    const id = buttonKey(node)!
     buttons[TODAY_BUTTON[id] ? BUTTON[TODAY_BUTTON[id] as Action] : id] = buttonState(node)
   }
   return { buttons, alerts: host.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf) }
@@ -130,7 +130,7 @@ function expectedChat(model: Model) {
 function actualChat(root: ReactTestInstance) {
   const host = root.findByProps({ 'data-pane': 'chat' })
   const buttons: Record<string, ButtonState> = {}
-  for (const node of host.findAll(node => node.type === 'button' && typeof node.props['data-testid'] === 'string')) buttons[node.props['data-testid'] as string] = buttonState(node)
+  for (const node of host.findAll(node => node.type === 'button' && buttonKey(node) !== undefined)) buttons[buttonKey(node)!] = buttonState(node)
   return { buttons, alerts: host.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf) }
 }
 

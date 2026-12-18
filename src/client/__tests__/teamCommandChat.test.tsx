@@ -14,7 +14,7 @@ import { ApprovalControl } from '../components/team/today/TodayInlineControls'
 import { useChatStore } from '../stores/chatStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { chatTarget, holdTarget, useTeamCommandStore } from '../stores/teamCommandStore'
-import { TEAM, buttonState, createRouterHarness, deliveryItem, resetCommandStores, textOf, todayFrame } from './support/teamCommandHarness'
+import { TEAM, buttonState, createRouterHarness, deliveryItem, findButton, resetCommandStores, textOf, todayFrame } from './support/teamCommandHarness'
 
 const SESSION = 'chat-1'
 let h: ReturnType<typeof createRouterHarness>
@@ -51,7 +51,8 @@ const mountPane = (pending: ChatPendingRequest[]) => {
   h.push(snapshot(pending))
   act(() => { renderer = TestRenderer.create(<ChatPane />) })
 }
-const byTestId = (id: string): ReactTestInstance | undefined => renderer!.root.findAll(node => node.type === 'button' && node.props['data-testid'] === id)[0]
+/** A button by test id, or by name where the base DOM has no test id (`findButton`). */
+const byTestId = (id: string): ReactTestInstance | undefined => findButton(renderer!.root, id)
 const button = (id: string) => buttonState(byTestId(id)!)
 const alerts = () => renderer!.root.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf)
 const sentOf = (type: string) => sent.filter(next => next.type === type) as Array<ClientMessage & { clientRequestId?: string }>

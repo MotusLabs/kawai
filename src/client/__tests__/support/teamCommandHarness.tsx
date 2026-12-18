@@ -148,6 +148,27 @@ export const buttonState = (node: ReactTestInstance): ButtonState =>
 const TODAY_ID: Record<string, string> = { 'mailbox-retry': 'today-retry', 'mailbox-discard': 'today-discard' }
 
 /**
+ * Buttons that carry no test id (the base DOM has none: Hand off and the chat
+ * form's Allow, Deny, Submit answers and Wait for me) are found by name, keyed
+ * by every label they can read.
+ */
+const NAMED: Record<string, string> = Object.fromEntries(Object.entries({
+  'hand-off': ['Hand off', 'Handing off…', 'Handed off'],
+  'submit-answers': ['Submit answers', 'Sending…', 'Answer sent'],
+  'wait-for-me': ['Wait for me', 'Holding…', 'Holding'],
+  'chat-allow': ['Allow', 'Approving…', 'Approved'],
+  'chat-deny': ['Deny', 'Denying…', 'Denied'],
+}).flatMap(([key, labels]) => labels.map(label => [label, key])))
+
+/** A button's key: its test id, else its name's key. */
+export const buttonKey = (node: ReactTestInstance): string | undefined =>
+  typeof node.props['data-testid'] === 'string' ? node.props['data-testid'] as string : NAMED[textOf(node)]
+
+/** The first button under `scope` with this key (test id or name key). */
+export const findButton = (scope: ReactTestInstance, key: string): ReactTestInstance | undefined =>
+  scope.findAll(node => node.type === 'button' && buttonKey(node) === key)[0]
+
+/**
  * The part of a rendering slot that shows M's controls: the row actions for M
  * (`data-for-message`), or Today's attention item for M, expanded first when
  * collapsed (real hosts), else the slot's own `DeliveryControl` (this
@@ -171,8 +192,8 @@ export function renderingButtons(root: ReactTestInstance, rendering: Rendering):
   const scope = scopeToMessage(root, rendering)
   const out: Record<string, ButtonState> = {}
   if (!scope) return out
-  for (const node of scope.findAll(node => node.type === 'button' && typeof node.props['data-testid'] === 'string' && !['attention-expand', 'attention-action'].includes(node.props['data-testid']))) {
-    const id = node.props['data-testid'] as string
+  for (const node of scope.findAll(node => node.type === 'button' && buttonKey(node) !== undefined && !['attention-expand', 'attention-action'].includes(buttonKey(node)!))) {
+    const id = buttonKey(node)!
     const name = Object.entries(TODAY_ID).find(([, today]) => today === id)?.[0] ?? id
     out[name] = buttonState(node)
   }
@@ -189,7 +210,7 @@ export function renderingAlert(root: ReactTestInstance, rendering: Rendering): s
 export function click(root: ReactTestInstance, rendering: Rendering, testId: string): void {
   const id = rendering === 'today' ? TODAY_ID[testId] ?? testId : testId
   const scope = scopeToMessage(root, rendering)!
-  act(() => { scope.findByProps({ 'data-testid': id, type: 'button' }).props.onClick() })
+  act(() => { findButton(scope, id)!.props.onClick() })
 }
 
 /** The mailbox command frames sent, with their request ids. */

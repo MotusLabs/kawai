@@ -81,7 +81,7 @@ function QuestionForm({ request, sessionId, sendMessage, disabled, todayTeam }: 
       <p className="text-chat-meta text-secondary" data-testid="auto-answer-countdown">
         Will choose {autoAnswerChoiceLabels(request.autoAnswer.answers)} in {formatCountdown(request.autoAnswer.at, now)}
       </p>
-      <PendingButton className="btn text-chat-meta" testId="wait-for-me" state={chatButtonState(hold, 'hold')}
+      <PendingButton className="btn text-chat-meta" state={chatButtonState(hold, 'hold')}
         label="Wait for me" pendingLabel="Holding…" doneLabel="Holding" disabled={disabled}
         onClick={() => {
           const clientRequestId = useTeamCommandStore.getState().beginHold(sessionId, request.requestId)
@@ -89,7 +89,7 @@ function QuestionForm({ request, sessionId, sendMessage, disabled, todayTeam }: 
         }} />
     </div>}
     <Refusal text={commandRefusal(hold)} />
-    <PendingButton type="submit" className="btn btn-primary text-chat-meta" testId="submit-answers" state={chatButtonState(answerEntry, 'answer')}
+    <PendingButton type="submit" className="btn btn-primary text-chat-meta" state={chatButtonState(answerEntry, 'answer')}
       label="Submit answers" pendingLabel="Sending…" doneLabel="Answer sent"
       disabled={disabled || commandLocked(answerEntry) || request.questions.some(question => {
         const given = answers[question.question]
@@ -117,7 +117,7 @@ function ApprovalRequest({ request, sessionId, sendMessage, disabled }: {
       <pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(request.input, null, 2)}</pre>
     </details>
     <div className="flex gap-2">{(['allow', 'deny'] as const).map(decision =>
-      <PendingButton key={decision} testId={`chat-${decision}`} state={chatButtonState(entry, decision)}
+      <PendingButton key={decision} state={chatButtonState(entry, decision)}
         className={`btn text-chat-meta ${decision === 'allow' ? 'btn-primary' : ''}`}
         label={decision === 'allow' ? 'Allow' : 'Deny'} pendingLabel={decision === 'allow' ? 'Approving…' : 'Denying…'}
         doneLabel={decision === 'allow' ? 'Approved' : 'Denied'}

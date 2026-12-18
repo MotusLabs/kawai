@@ -52,11 +52,11 @@ export default function ParkedHandOff({ teamPath, messageId, groups, sendMessage
         placeholder={kind === 'group' ? 'group id' : 'session id'} list={kind === 'group' ? listId : undefined}
         onChange={event => setTarget(event.target.value)} />
       <datalist id={listId}>{groups.map(id => <option key={id} value={id} />)}</datalist>
-      <PendingButton className="btn shrink-0" testId="hand-off" state={mailboxButtonState(view, 'hand-off')}
+      <PendingButton className="btn shrink-0" state={mailboxButtonState(view, 'hand-off')}
         label={MAILBOX_LABELS['hand-off'].label} pendingLabel={MAILBOX_LABELS['hand-off'].pending} doneLabel={MAILBOX_LABELS['hand-off'].done}
         disabled={disabled || view.locked || target.trim() === ''} onClick={send} />
     </div>
-    {result?.ok && <p role="status" className="text-chat-meta text-secondary" data-testid="hand-off-done">Handed off</p>}
+    {result?.ok && <p role="status" className="text-chat-meta text-secondary">Handed off</p>}
     {failure && <p role="alert" className="text-chat-meta text-red-400">{failure}</p>}
   </div>
 }

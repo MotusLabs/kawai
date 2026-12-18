@@ -19,7 +19,7 @@ export default function PendingButton({ state, label, pendingLabel, doneLabel, d
   testId?: string
 }) {
   const text = state === 'pending' ? pendingLabel : state === 'done' && doneLabel !== undefined ? doneLabel : label
-  return <button type={type} className={className} data-testid={testId} data-state={state}
+  return <button type={type} className={className} data-testid={testId}
     disabled={disabled || state === 'pending' || state === 'done'}
     aria-busy={state === 'pending' ? 'true' : undefined}
     onClick={onClick}>{text}</button>
