@@ -118,7 +118,8 @@ test('create sends every field with a request id; disconnected disables it; erro
   expect(Object.values(useTeamTaskStore.getState().views.dev!.pending)).toEqual(['create'])
   act(() => renderer.update(render(false)))
   expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toContain('/nowhere is not a worktree')
-  expect(renderer.root.find(node => node.type === 'button' && node.children.includes('Create task')).props.disabled).toBe(true)
+  // By its test id: the sent create request is still pending, so the button reads its pending label (team-pending-feedback D8).
+  expect(renderer.root.findByProps({ 'data-testid': 'task-create-button' }).props.disabled).toBe(true)
   expect(text(renderer)).toContain('Disconnected')
   act(() => renderer.unmount())
 })

@@ -17,10 +17,12 @@
 // Messages view draws — named participants, killed ones marked `(gone)` —
 // with a link into that message's thread. Task *participants* below keep the
 // older label, per the design's directory scope note.
+// While its own request awaits the result, an action control reads "Working…"
+// (team-pending-feedback D8); the detail's other controls only disable.
 import { useEffect, useState } from 'react'
 import type { Session, SendClientMessage } from '@shared/types'
 import { TASK_STATUSES, type TaskStatus } from '@shared/teamTasks'
-import { useTeamTaskStore, type TaskAction, type TaskView } from '../../stores/teamTaskStore'
+import { taskActionPending, useTeamTaskStore, type TaskAction, type TaskView } from '../../stores/teamTaskStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import MessageRow from './MessageRow'
 import { TaskPreviewView, TaskTargetSelect, type AssignTargetKind } from './taskAssignFields'
@@ -37,6 +39,7 @@ import TaskReleaseDialog from './TaskReleaseDialog'
 import { TaskWorkerPicker } from './TaskWorkerPicker'
 import { copyTextExact } from '../../utils/copyText'
 import { newClientId } from '../../utils/clientId'
+import PendingButton from './PendingButton'
 
 interface DetailAssignForm {
   kind: AssignTargetKind
@@ -112,6 +115,8 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
     return <div><button className="btn mb-3" onClick={back}>All tasks</button><p role="status">Loading task…</p></div>
   }
   const disabled = !connected || Object.keys(view.pending).length > 0
+  // The control that sent a request reads the pending label; the rest only disable (team-pending-feedback D8).
+  const working = (action: TaskAction) => taskActionPending(view, action)
   const act: TaskActFn = (action: TaskAction, message, command) => {
     const requestId = newClientId()
     const store = useTeamTaskStore.getState()
@@ -188,10 +193,12 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
           <div className="flex gap-2">
             <button type="button" className="btn text-chat-meta" disabled={assignDisabled || Object.keys(view.previewPending).length > 0}
               onClick={previewAssign} data-testid="task-detail-preview-button">Preview</button>
-            <button type="button" className="btn btn-primary" disabled={assignDisabled}
-              onClick={() => (outstanding ? setChoosing(true) : sendAssign())} data-testid="task-assign-send">Assign / send task</button>
-            {form.requestKey && view.error && !outstanding && <button type="button" className="btn text-chat-meta" disabled={assignDisabled}
-              onClick={() => sendAssign()} data-testid="task-retry-assign">Retry assignment</button>}
+            <PendingButton className="btn btn-primary" disabled={assignDisabled} state={working('assign') ? 'pending' : 'idle'}
+              onClick={() => (outstanding ? setChoosing(true) : sendAssign())} label="Assign / send task" pendingLabel="Working…"
+              testId="task-assign-send" />
+            {form.requestKey && view.error && !outstanding && <PendingButton className="btn text-chat-meta" disabled={assignDisabled}
+              state={working('assign') ? 'pending' : 'idle'} onClick={() => sendAssign()} label="Retry assignment" pendingLabel="Working…"
+              testId="task-retry-assign" />}
           </div>
         </div>
         {form.preview && view.preview && <TaskPreviewView preview={view.preview} />}
@@ -203,8 +210,8 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
         <label className="block text-chat-meta"><input type="radio" checked={choice === 'stop'} onChange={() => setChoice('stop')} />
           Stop — also cancel the instruction while it is still queued</label>
         <div className="mt-2 flex gap-2">
-          <button type="button" className="btn btn-primary" disabled={disabled} onClick={() => { setChoosing(false); sendAssign(choice) }}
-            data-testid="task-reassign-confirm">Reassign ({choice})</button>
+          <PendingButton className="btn btn-primary" disabled={disabled} onClick={() => { setChoosing(false); sendAssign(choice) }}
+            state={working('assign') ? 'pending' : 'idle'} label={`Reassign (${choice})`} pendingLabel="Working…" testId="task-reassign-confirm" />
           <button type="button" className="btn" onClick={() => setChoosing(false)}>Cancel</button>
         </div>
       </div>}
@@ -265,7 +272,9 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
     <Section teamPath={teamPath} name="Status">
       <div className="mt-1 flex flex-wrap gap-2">
         {TASK_STATUSES.filter(status => status !== task.status && !(status === 'done' && detail.executionOwned === true)).map(status =>
-          <button key={status} className="btn text-chat-meta" disabled={disabled} onClick={() => act('status', { type: 'team-task-status', status })}>{statusLabel(status)}</button>)}
+          <PendingButton key={status} className="btn text-chat-meta" disabled={disabled}
+            onClick={() => act(`status:${status}`, { type: 'team-task-status', status })}
+            state={working(`status:${status}`) ? 'pending' : 'idle'} label={statusLabel(status)} pendingLabel="Working…" />)}
       </div>
     </Section>
 
@@ -281,7 +290,8 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
         setNote('')
       }}>
         <input className="input flex-1 text-chat-body" aria-label="Journal note" placeholder="Add a note" value={note} disabled={!connected} onChange={event => setNote(event.target.value)} />
-        <button className="btn" disabled={disabled || !note.trim()}>Add note</button>
+        <PendingButton type="submit" className="btn" disabled={disabled || !note.trim()}
+          state={working('note') ? 'pending' : 'idle'} label="Add note" pendingLabel="Working…" />
       </form>
     </Section>
 

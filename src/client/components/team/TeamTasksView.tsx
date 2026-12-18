@@ -9,6 +9,8 @@
 // creator, participants, the assignment target and state, and the result
 // badge (task-results-handoffs). Rows come from authoritative server
 // snapshots; actions disable while disconnected and refusals show inline.
+// A create button whose request is in flight reads "Working…" while the other
+// only disables (team-pending-feedback D8).
 // The task flow strip (team-workspace-redesign D4) sits under the filters:
 // each stage toggles the stage filter, and a plan picker narrows to a plan.
 // Layouts (D7), kept with the team's filters: Board (stage columns), List
@@ -23,7 +25,7 @@ import type { SendClientMessage } from '@shared/types'
 import { filterTeamTaskRows, isClosedTaskStatus, type TeamTaskRow } from '@shared/teamWorkspace'
 import type { TaskStatus } from '@shared/teamTasks'
 import { useReferencedSessions } from '../../hooks/useReferencedSessions'
-import { useTeamTaskStore, type TaskCreatePayload, type TaskView } from '../../stores/teamTaskStore'
+import { taskActionPending, useTeamTaskStore, type TaskAction, type TaskCreatePayload, type TaskView } from '../../stores/teamTaskStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import TeamTaskDetail from './TeamTaskDetail'
 import SearchablePicker from './SearchablePicker'
@@ -40,6 +42,7 @@ import TaskBoard, { TASKS_LAYOUTS, TASKS_LAYOUT_LABELS, tasksLayoutOf } from './
 import { usePlanTargetsRefresh } from './usePlanTargetsRefresh'
 import { parseContract } from '@shared/implementationContract'
 import { newClientId } from '../../utils/clientId'
+import PendingButton from './PendingButton'
 
 export default function TeamTasksView({ teamPath, projectPath, view, rows, waitingForWorkspace = false, sendMessage, connected, connectionEpoch = 0, onSelectedTask, onOpenThread, onCreateWorktree, onOpenMailbox, onOpenSession }: {
   teamPath: string
@@ -69,6 +72,8 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
   const draft = view.draft
   const flow = view.flow
   const busy = Object.keys(view.pending).length > 0
+  // The create button that sent a request reads the pending label; the other only disables (team-pending-feedback D8).
+  const working = (action: TaskAction) => taskActionPending(view, action)
   const reportedSelection = useRef<string | null>(view.selectedTaskId)
   const setDraft = (patch: Partial<typeof draft>) => useTeamTaskStore.getState().setDraft(teamPath, patch)
   const select = (taskId: string | null) => {
@@ -334,10 +339,12 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
               ? <button type="button" className="btn btn-primary self-start" disabled={!connected || busy || !flow.assignFailed || !draft.instruction.trim()}
                 onClick={retryAssign} data-testid="task-retry-assign">Retry assignment</button>
               : <>
-                <button type="submit" className="btn self-start" disabled={!connected || busy || !draft.title.trim() || !draft.direction.trim() || planIncomplete || contractProblems.length > 0}
-                  data-testid="task-create-button">Create task</button>
-                <button type="button" className="btn btn-primary self-start" disabled={!connected || busy || !draft.title.trim() || !draft.direction.trim() || planIncomplete || contractProblems.length > 0 || !targetReady || !draft.instruction.trim()}
-                  onClick={() => create(true)} data-testid="task-create-assign-button">Create and assign</button>
+                <PendingButton type="submit" className="btn self-start" label="Create task" pendingLabel="Working…" testId="task-create-button"
+                  state={working('create') ? 'pending' : 'idle'}
+                  disabled={!connected || busy || !draft.title.trim() || !draft.direction.trim() || planIncomplete || contractProblems.length > 0} />
+                <PendingButton className="btn btn-primary self-start" label="Create and assign" pendingLabel="Working…" testId="task-create-assign-button"
+                  state={working('create-assign') ? 'pending' : 'idle'} onClick={() => create(true)}
+                  disabled={!connected || busy || !draft.title.trim() || !draft.direction.trim() || planIncomplete || contractProblems.length > 0 || !targetReady || !draft.instruction.trim()} />
               </>}
           </form>
         </details>

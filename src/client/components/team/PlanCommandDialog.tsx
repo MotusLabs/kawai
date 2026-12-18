@@ -7,10 +7,13 @@
 // reason but turns Confirm off for that command — retrying it would meet the
 // same state — until the human closes and reopens the dialog, which arms a
 // new command against the current state. Optional reason field; every control disables while disconnected.
+// While the request Confirm sent is pending, Confirm alone reads "Working…"
+// (team-pending-feedback D8 P1); the view's other controls stay disabled without the label.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ClientMessage, SendClientMessage } from '@shared/types'
-import { useTeamPlanStore, type PlanAction } from '../../stores/teamPlanStore'
+import { useTeamPlanStore, type PlanAction, type PlanView } from '../../stores/teamPlanStore'
 import { newClientId } from '../../utils/clientId'
+import PendingButton from './PendingButton'
 
 /** Send a plan command from a dialog slot: the slot's command id, a fresh request id, and the pending entry. */
 export function sendPlanCommand(teamPath: string, sendMessage: SendClientMessage, action: PlanAction, slot: string,
@@ -22,9 +25,18 @@ export function sendPlanCommand(teamPath: string, sendMessage: SendClientMessage
   sendMessage(build({ requestId, commandId }))
 }
 
-export default function PlanCommandDialog({ teamPath, slot, openLabel, confirmLabel, testId, connected, busy, disabled = false, reason, primary = false, children, onOpen, onConfirm }: {
+/** Whether a request sent from this dialog's slot with its action is still pending: the one control that reads the label. */
+export function dialogWorking(view: PlanView | undefined, slot: string, action: PlanAction): boolean {
+  if (!view) return false
+  return Object.keys(view.pending).some(requestId => view.pending[requestId] === action && view.commandRequests[requestId] === slot)
+}
+
+export default function PlanCommandDialog({ teamPath, slot, action, openLabel, confirmLabel, testId, connected, busy, disabled = false, reason, primary = false, children, onOpen, onConfirm }: {
   teamPath: string
+  /** The dialog's command slot: the store keeps its armed command there. */
   slot: string
+  /** The plan action Confirm sends; its pending request is the one Confirm waits for. */
+  action: PlanAction
   openLabel: string
   confirmLabel: string
   testId: string
@@ -43,6 +55,7 @@ export default function PlanCommandDialog({ teamPath, slot, openLabel, confirmLa
   const [sent, setSent] = useState(false)
   const [text, setText] = useState('')
   const armed = useTeamPlanStore(state => state.views[teamPath]?.commands[slot])
+  const working = useTeamPlanStore(state => dialogWorking(state.views[teamPath], slot, action))
   const firstField = useRef<HTMLTextAreaElement | HTMLButtonElement | null>(null)
   const opener = useRef<HTMLButtonElement | null>(null)
 
@@ -86,11 +99,13 @@ export default function PlanCommandDialog({ teamPath, slot, openLabel, confirmLa
       Refused. Close and reopen this dialog to try again against the current state.
     </p>}
     <div className="mt-2 flex gap-2">
-      <button ref={node => { if (!reason) firstField.current = node }} type="button" className={`btn text-chat-meta ${primary ? 'btn-primary' : ''}`}
-        data-testid={`${testId}-confirm`} disabled={blocked} onClick={() => {
+      <PendingButton ref={node => { if (!reason) firstField.current = node }} state={working ? 'pending' : 'idle'}
+        label={confirmLabel} pendingLabel="Working…" disabled={blocked}
+        className={`btn text-chat-meta ${primary ? 'btn-primary' : ''}`} testId={`${testId}-confirm`}
+        onClick={() => {
           setSent(true)
           onConfirm(text.trim())
-        }}>{confirmLabel}</button>
+        }} />
       <button type="button" className="btn text-chat-meta" onClick={dismiss}>Cancel</button>
     </div>
   </div>

@@ -10,14 +10,19 @@
 // here too, per armed slot: reused while the payload is unchanged — a resend
 // after a reconnect replays — and cleared when the server answers success, so
 // a later Retry notification is a new command.
+// A control reads its own pending entry by its action: the value is the action
+// it sent (team-pending-feedback D8), so the one control that sent the request
+// shows the pending label while the view's other controls only disable.
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { SessionDirectoryEntry } from '@shared/team'
-import type { HumanTaskDetail, TaskDispatchPreview, TaskTargetOptions, TeamTaskSummary } from '@shared/teamTasks'
+import type { HumanTaskDetail, TaskDispatchPreview, TaskStatus, TaskTargetOptions, TeamTaskSummary } from '@shared/teamTasks'
 import type { TeamCapacityAnswer } from '@shared/teamCapacity'
 import { newClientId } from '../utils/clientId'
 
-export type TaskAction = 'create' | 'create-assign' | 'assign' | 'draft' | 'publish' | 'notify' | 'note' | 'status' | 'handoff' | 'accept' | 'release' | 'recheck' | 'decide-dispute'
+/** A status change names its status (`status:<status>`), so only the pressed status button reads the pending label (team-pending-feedback D8). */
+export type TaskAction = 'create' | 'create-assign' | 'assign' | 'draft' | 'publish' | 'notify' | 'note' | 'status' | `status:${TaskStatus}`
+  | 'handoff' | 'accept' | 'release' | 'recheck' | 'decide-dispute'
 
 /** An armed publish or notify command: its key and the payload it names. */
 export interface ArmedCommand {
@@ -114,6 +119,13 @@ export interface TaskView {
   commands: Record<string, ArmedCommand>
   /** Which slot each pending publish/notify request was sent under, by request id. */
   commandRequests: Record<string, string>
+}
+
+/** Whether a request sent with this action awaits its result: the control that sent it reads the pending label (team-pending-feedback D8). */
+export function taskActionPending(view: Pick<TaskView, 'pending'> | undefined, action: TaskAction): boolean {
+  if (!view) return false
+  for (const value of Object.values(view.pending)) if (value === action) return true
+  return false
 }
 
 export const closedTaskView = (): TaskView => ({
