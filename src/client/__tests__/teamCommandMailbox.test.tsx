@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
+import type { MessageState } from '@shared/team'
 import ConversationsView from '../components/team/ConversationsView'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { mailboxTarget, useTeamCommandStore } from '../stores/teamCommandStore'
@@ -197,27 +198,29 @@ describe('table C through the router, every rendering mounted', () => {
 })
 
 describe('V2: each mailbox control\'s labels, disabled and aria-busy (D8)', () => {
-  const ROWS = [
-    { rendering: 'delivery', state: 'queued', button: 'mailbox-cancel', labels: ['Cancel', 'Cancelling…', 'Cancelled'] },
-    { rendering: 'delivery', state: 'dead', button: 'mailbox-retry', labels: ['Retry', 'Retrying…', 'Retried'] },
-    { rendering: 'delivery', state: 'dead', button: 'mailbox-discard', labels: ['Discard', 'Discarding…', 'Discarded'] },
-    { rendering: 'today', state: 'uncertain', button: 'mailbox-retry', labels: ['Retry', 'Retrying…', 'Retried'] },
-    { rendering: 'today', state: 'uncertain', button: 'mailbox-discard', labels: ['Discard', 'Discarding…', 'Discarded'] },
-  ] as const
-  for (const row of ROWS) {
-    test(`${row.rendering} ${row.labels[0]}: "${row.labels[1]}" disabled and busy while pending, "${row.labels[2]}" while done, "${row.labels[0]}" after`, () => {
-      openRenderings()
-      const frame = () => row.rendering === 'today' ? todayFrame([deliveryItem('m')]) : deliveryFrame([message('m', row.state)])
-      h.push(frame())
-      renderer = mountRenderings('m', sent)
-      const shown = () => renderingButtons(renderer!.root, row.rendering)[row.button]
-      expect(shown()).toEqual({ label: row.labels[0], disabled: false, busy: false })
-      click(renderer.root, row.rendering, row.button)
-      expect(shown()).toEqual({ label: row.labels[1], disabled: true, busy: true })
-      h.push(okResult(requestIdOf()))
-      expect(shown()).toEqual({ label: row.labels[2], disabled: true, busy: false })
-      h.push(frame())
-      expect(shown()).toEqual({ label: row.labels[0], disabled: false, busy: false })
-    })
+  /** One control's plain, pending (disabled, busy) and done labels, then plain again after fresh data. */
+  function labels(rendering: 'delivery' | 'today', state: MessageState, button: string, [plain, pending, done]: [string, string, string]): void {
+    openRenderings()
+    const frame = () => rendering === 'today' ? todayFrame([deliveryItem('m')]) : deliveryFrame([message('m', state)])
+    h.push(frame())
+    renderer = mountRenderings('m', sent)
+    const shown = () => renderingButtons(renderer!.root, rendering)[button]
+    expect(shown()).toEqual({ label: plain, disabled: false, busy: false })
+    click(renderer.root, rendering, button)
+    expect(shown()).toEqual({ label: pending, disabled: true, busy: true })
+    h.push(okResult(requestIdOf()))
+    expect(shown()).toEqual({ label: done, disabled: true, busy: false })
+    h.push(frame())
+    expect(shown()).toEqual({ label: plain, disabled: false, busy: false })
   }
+  test('delivery Cancel: "Cancelling…" disabled and busy while pending, "Cancelled" while done, "Cancel" after', () =>
+    labels('delivery', 'queued', 'mailbox-cancel', ['Cancel', 'Cancelling…', 'Cancelled']))
+  test('delivery Retry: "Retrying…" disabled and busy while pending, "Retried" while done, "Retry" after', () =>
+    labels('delivery', 'dead', 'mailbox-retry', ['Retry', 'Retrying…', 'Retried']))
+  test('delivery Discard: "Discarding…" disabled and busy while pending, "Discarded" while done, "Discard" after', () =>
+    labels('delivery', 'dead', 'mailbox-discard', ['Discard', 'Discarding…', 'Discarded']))
+  test('today Retry: "Retrying…" disabled and busy while pending, "Retried" while done, "Retry" after', () =>
+    labels('today', 'uncertain', 'mailbox-retry', ['Retry', 'Retrying…', 'Retried']))
+  test('today Discard: "Discarding…" disabled and busy while pending, "Discarded" while done, "Discard" after', () =>
+    labels('today', 'uncertain', 'mailbox-discard', ['Discard', 'Discarding…', 'Discarded']))
 })

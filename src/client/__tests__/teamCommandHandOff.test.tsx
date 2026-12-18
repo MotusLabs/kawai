@@ -40,23 +40,24 @@ const typeTarget = (rendering: 'delivery' | 'today', value = 'devs') => act(() =
 const handOffButton = (rendering: 'delivery' | 'today') =>
   buttonState(renderer!.root.findByProps({ 'data-rendering': rendering }).findByProps({ 'data-testid': 'hand-off', type: 'button' }))
 
-const H_ROWS: { id: string; stored: 'none' | 'ok' | 'refused'; applied: 'ok' | 'refused'; requestId?: string; done: boolean; alert: string | null }[] = [
-  { id: 'H1', stored: 'none', applied: 'ok', done: true, alert: null },
-  { id: 'H2', stored: 'none', applied: 'refused', done: false, alert: 'E for m' },
-  { id: 'H3', stored: 'ok', applied: 'refused', done: true, alert: null },
-  { id: 'H3', stored: 'ok', applied: 'refused', requestId: 'some-other-id', done: true, alert: null },
-  { id: 'H4', stored: 'refused', applied: 'ok', done: true, alert: null },
-]
-for (const row of H_ROWS) {
-  // @covers: team-command-feedback › Hand off echoes its request and keeps an earlier success › A later refusal keeps the success
-  test(`${row.id}: stored ${row.stored}, applied ${row.applied}${row.requestId ? ' (keyed)' : ''}: shown ${row.done ? '"Handed off"' : row.alert}`, () => {
-    h.push(deliveryFrame([message('m', 'parked')]))
-    renderer = mountRenderings('m', sent)
-    if (row.stored !== 'none') h.push(handOffResult('m', row.stored === 'ok'))
-    h.push(handOffResult('m', row.applied === 'ok', row.requestId))
-    expect(handOffShown('delivery')).toEqual({ done: row.done, alert: row.alert })
-  })
+type HRow = { stored: 'none' | 'ok' | 'refused'; applied: 'ok' | 'refused'; requestId?: string; done: boolean; alert: string | null }
+/** One table H row: the stored result for M, then the applied one, then what Delivery's hand-off form shows. */
+function hRow(row: HRow): void {
+  h.push(deliveryFrame([message('m', 'parked')]))
+  renderer = mountRenderings('m', sent)
+  if (row.stored !== 'none') h.push(handOffResult('m', row.stored === 'ok'))
+  h.push(handOffResult('m', row.applied === 'ok', row.requestId))
+  expect(handOffShown('delivery')).toEqual({ done: row.done, alert: row.alert })
 }
+
+// @covers: team-command-feedback › Hand off echoes its request and keeps an earlier success › A later refusal keeps the success
+test('H1: none stored, ok:true applied: "Handed off"', () => hRow({ stored: 'none', applied: 'ok', done: true, alert: null }))
+test('H2: none stored, ok:false E applied: E shown', () => hRow({ stored: 'none', applied: 'refused', done: false, alert: 'E for m' }))
+// @covers: team-command-feedback › Hand off echoes its request and keeps an earlier success › A later refusal keeps the success
+test('H3: ok:true stored, ok:false E applied: "Handed off" stays, E not shown', () => hRow({ stored: 'ok', applied: 'refused', done: true, alert: null }))
+test('H3 (keyed): ok:true stored, a correlated ok:false for another request id: "Handed off" stays, no alert', () =>
+  hRow({ stored: 'ok', applied: 'refused', requestId: 'some-other-id', done: true, alert: null }))
+test('H4: ok:false stored, ok:true applied: "Handed off"', () => hRow({ stored: 'refused', applied: 'ok', done: true, alert: null }))
 
 // @covers: team-command-feedback › Hand off echoes its request and keeps an earlier success › Results for different messages are independent
 test('H5: ok:true for M, then ok:false E for N ≠ M: M reads "Handed off", N shows E', () => {
