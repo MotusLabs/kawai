@@ -1,0 +1,199 @@
+// A rekey and D1's per-rendering release (team-pending-feedback D1, invariant
+// I1; review finding F7 and its plan challenge): when a team's views move
+// from an unresolved worktree key to the canonical key, each rendering keeps
+// either its own moved data or the canonical view its store already had, and
+// its observations follow that same choice. A release a rendering earned is
+// never reversed by the move (a rekey is local and brings no server data), a
+// hold stays until that rendering's own next observation, a refusal it
+// cleared stays cleared, and every request in flight under either key keeps
+// the control locked until it settles or the connection drops. Frames go
+// through the real protocol router.
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import TestRenderer, { act } from 'react-test-renderer'
+import type { ClientMessage, ServerMessage } from '@shared/types'
+import { useTeamMailboxStore } from '../stores/teamMailboxStore'
+import { useTeamMessageStore } from '../stores/teamMessageStore'
+import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
+import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
+import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
+import {
+  TEAM, click, createRouterHarness, deliveryFrame, deliveryItem, listFrame, listPush, mailboxSends, message, mountRenderings,
+  okResult, openRenderings, refusedResult, renderingAlert, renderingButtons, resetCommandStores, threadFrame, todayFrame,
+  type ButtonState, type Rendering,
+} from './support/teamCommandHarness'
+
+const WT = 'wt'
+let h: ReturnType<typeof createRouterHarness>
+let renderer: TestRenderer.ReactTestRenderer | null
+
+const reset = () => { resetCommandStores(); clearTeamKeyAliases(); h = createRouterHarness() }
+beforeEach(() => { reset(); renderer = null })
+afterEach(() => { if (renderer) act(() => renderer!.unmount()) })
+
+const RENDERINGS: Rendering[] = ['delivery', 'threads-list', 'threads-detail', 'today']
+const RETRY: ButtonState = { label: 'Retry', disabled: false, busy: false }
+const RETRIED: ButtonState = { label: 'Retried', disabled: true, busy: false }
+const RETRYING: ButtonState = { label: 'Retrying…', disabled: true, busy: true }
+
+/** A full replacement of one rendering's data under `teamPath`, listing uncertain M or not. */
+function frameFor(rendering: Rendering, teamPath: string, listsM = true, others: string[] = []): ServerMessage {
+  const rows = [...(listsM ? [message('m', 'uncertain')] : []), ...others.map(id => message(id, 'uncertain'))]
+  switch (rendering) {
+    case 'delivery': return deliveryFrame(rows, teamPath)
+    case 'threads-list': return listFrame(rows, teamPath)
+    case 'threads-detail': return threadFrame(rows, 't-1', teamPath)
+    case 'today': return todayFrame(rows.map(row => deliveryItem(row.id)), teamPath)
+  }
+}
+/** The store that holds `rendering`'s view under `teamPath` closes; Threads list and detail share one. */
+function closeStore(rendering: Rendering, teamPath: string): void {
+  act(() => {
+    if (rendering === 'delivery') useTeamMailboxStore.getState().close(teamPath)
+    else if (rendering === 'today') useTeamWorkspaceDataStore.setState(state => {
+      const views = { ...state.views }; delete views[teamPath]; return { views }
+    })
+    else useTeamMessageStore.getState().close(teamPath)
+  })
+}
+const storeOf = (rendering: Rendering) => rendering === 'threads-detail' ? 'threads-list' : rendering
+/** Mount `teamPath`'s renderings, run `body` with a send list, unmount. */
+function under(teamPath: string, body: (root: TestRenderer.ReactTestInstance, sent: ClientMessage[]) => void): ClientMessage[] {
+  const sent: ClientMessage[] = []
+  const mounted = mountRenderings('m', sent, teamPath)
+  body(mounted.root, sent)
+  act(() => mounted.unmount())
+  return sent
+}
+
+type Row = { rendering: Rendering; destination: 'open' | 'closed'; collision: boolean; before: 'released' | 'held'; destinationFresh?: boolean }
+const ROWS: Row[] = RENDERINGS.flatMap(rendering => (['closed', 'open'] as const).flatMap(destination => [true, false].flatMap(collision => [
+  ...(['released', 'held'] as const).map(before => ({ rendering, destination, collision, before })),
+  ...(destination === 'open' ? [{ rendering, destination, collision, before: 'held' as const, destinationFresh: true }] : []),
+])))
+/** After the move: an earned release stays; a hold stays unless the data the rendering kept was replaced after the result. */
+const expected = (row: Row): ButtonState => row.before === 'released' || row.destinationFresh ? RETRY : RETRIED
+
+// Reproduction (fails on be21d0e5): `test.failing` until the F6/F7 correction lands, then `test`.
+test.failing('F7: on a rekey each rendering keeps its release or hold with the data it keeps, never reversing an earned release; a held one releases only on its own next observation', () => {
+  // Every row runs; the table compares all of them at once so a failure names each failing row.
+  const mismatches: unknown[] = []
+  const check = (name: string, step: string, actual: unknown, wanted: unknown) => {
+    if (!Bun.deepEquals(actual, wanted)) mismatches.push({ row: name, step, actual, wanted })
+  }
+  for (const row of ROWS) {
+    const name = JSON.stringify(row)
+    reset()
+    // The canonical key: Delivery shows M (with a refused Retry on a collision) or another message only.
+    openRenderings('t-1', TEAM)
+    h.push(frameFor('delivery', TEAM, row.collision, ['z']))
+    if (row.collision) under(TEAM, (root, sent) => {
+      click(root, 'delivery', 'mailbox-retry')
+      h.push(refusedResult(mailboxSends(sent)[0]!.requestId!, 'stale'))
+    })
+    if (row.destination === 'open' && !row.destinationFresh) h.push(frameFor(row.rendering, TEAM))
+    for (const each of RENDERINGS) {
+      const keep = row.destination === 'open' && storeOf(each) === storeOf(row.rendering)
+      if (!keep) closeStore(each, TEAM)
+    }
+    // The worktree key: the rendering shows M, Retry succeeds, and (released) a later frame shows M again.
+    openRenderings('t-1', WT)
+    h.push(frameFor(row.rendering, WT))
+    under(WT, (root, sent) => {
+      click(root, row.rendering, 'mailbox-retry')
+      h.push(okResult(mailboxSends(sent)[0]!.requestId!))
+      if (row.before === 'released') h.push(frameFor(row.rendering, WT))
+      check(name, 'worktree', renderingButtons(root, row.rendering)['mailbox-retry'], row.before === 'released' ? RETRY : RETRIED)
+    })
+    // The canonical view was replaced after the result (its own subscription) while the worktree view is still held.
+    if (row.destinationFresh) h.push(frameFor(row.rendering, TEAM))
+    act(() => { rekeyTeamViewsForTests(WT, TEAM) })
+    renderer = mountRenderings('m', [], TEAM)
+    check(name, 'moved', renderingButtons(renderer.root, row.rendering)['mailbox-retry'], expected(row))
+    check(name, 'alert', renderingAlert(renderer.root, row.rendering), null)
+    // Another message's change observes nothing of M; the rendering's own next frame releases a hold.
+    h.push(listPush([message('z', 'queued')]))
+    check(name, 'unrelated frame', renderingButtons(renderer.root, row.rendering)['mailbox-retry'], expected(row))
+    h.push(frameFor(row.rendering, TEAM))
+    check(name, 'own frame', renderingButtons(renderer.root, row.rendering)['mailbox-retry'], RETRY)
+    act(() => renderer!.unmount()); renderer = null
+  }
+  expect(mismatches).toEqual([])
+})
+
+// Reproduction (fails on be21d0e5): `test.failing` until the F6/F7 correction lands, then `test`.
+test.failing('F7: a mixed rekey: the moved Delivery keeps its released Retry, the retained Threads list keeps its hold, and neither changes without its own observation', () => {
+  openRenderings('t-1', TEAM)
+  h.push(frameFor('threads-list', TEAM))
+  closeStore('delivery', TEAM); closeStore('today', TEAM)
+  openRenderings('t-1', WT)
+  h.push(frameFor('delivery', WT), frameFor('threads-list', WT))
+  under(WT, (root, sent) => {
+    click(root, 'delivery', 'mailbox-retry')
+    h.push(okResult(mailboxSends(sent)[0]!.requestId!))
+    h.push(frameFor('delivery', WT))
+    expect(renderingButtons(root, 'delivery')['mailbox-retry']).toEqual(RETRY)
+    expect(renderingButtons(root, 'threads-list')['mailbox-retry']).toEqual(RETRIED)
+  })
+  act(() => { rekeyTeamViewsForTests(WT, TEAM) })
+  renderer = mountRenderings('m', [], TEAM)
+  const both = () => [renderingButtons(renderer!.root, 'delivery')['mailbox-retry'], renderingButtons(renderer!.root, 'threads-list')['mailbox-retry']]
+  expect(both()).toEqual([RETRY, RETRIED])
+  h.push(listPush([message('z', 'queued')]))
+  expect(both()).toEqual([RETRY, RETRIED])
+  h.push(frameFor('threads-list', TEAM))
+  expect(both()).toEqual([RETRY, RETRY])
+})
+
+// Reproduction (fails on be21d0e5): `test.failing` until the F6/F7 correction lands, then `test`.
+test.failing('F7: Retry in flight under both keys before the rekey: the control stays locked until every request settles or the connection drops', () => {
+  type Case = { first: 'canonical' | 'worktree'; end: 'ok' | 'refused' | 'reconnect' }
+  const cases: Case[] = (['canonical', 'worktree'] as const).flatMap(first => (['ok', 'refused', 'reconnect'] as const).map(end => ({ first, end })))
+  for (const row of cases) {
+    const name = JSON.stringify(row)
+    reset()
+    const keys = row.first === 'canonical' ? [TEAM, WT] : [WT, TEAM]
+    const ids: string[] = []
+    for (const key of keys) {
+      openRenderings('t-1', key)
+      h.push(frameFor('delivery', key))
+      under(key, (root, sent) => { click(root, 'delivery', 'mailbox-retry'); ids.push(mailboxSends(sent)[0]!.requestId!) })
+    }
+    closeStore('delivery', TEAM)
+    act(() => { rekeyTeamViewsForTests(WT, TEAM) })
+    renderer = mountRenderings('m', [], TEAM)
+    // Only the first request is refused: the second still holds the control.
+    h.push(refusedResult(ids[0]!, 'first refused'))
+    expect([name, renderingButtons(renderer.root, 'delivery')['mailbox-retry']]).toEqual([name, RETRYING])
+    expect([name, renderingAlert(renderer.root, 'delivery')]).toEqual([name, null])
+    if (row.end === 'ok') h.push(okResult(ids[1]!))
+    if (row.end === 'refused') h.push(refusedResult(ids[1]!, 'second refused'))
+    if (row.end === 'reconnect') h.reconnect()
+    expect([name, renderingButtons(renderer.root, 'delivery')['mailbox-retry']]).toEqual([name, row.end === 'ok' ? RETRIED : RETRY])
+    expect([name, renderingAlert(renderer.root, 'delivery')?.includes('second refused') ?? false]).toEqual([name, row.end === 'refused'])
+    act(() => renderer!.unmount()); renderer = null
+  }
+})
+
+test('F7: a refusal a rendering cleared stays cleared when the rekey keeps the canonical view\'s older data; a new refusal shows', () => {
+  openRenderings('t-1', TEAM)
+  h.push(frameFor('delivery', TEAM))
+  openRenderings('t-1', WT)
+  h.push(frameFor('delivery', WT))
+  under(WT, (root, sent) => {
+    click(root, 'delivery', 'mailbox-retry')
+    h.push(refusedResult(mailboxSends(sent)[0]!.requestId!, 'first refusal'))
+    expect(renderingAlert(root, 'delivery')).toContain('first refusal')
+  })
+  // The worktree Delivery observes M gone, which clears the refusal there.
+  h.push(frameFor('delivery', WT, false))
+  act(() => { rekeyTeamViewsForTests(WT, TEAM) })
+  const sent: ClientMessage[] = []
+  renderer = mountRenderings('m', sent, TEAM)
+  expect(renderingButtons(renderer.root, 'delivery')['mailbox-retry']).toEqual(RETRY)
+  expect(renderingAlert(renderer.root, 'delivery')).toBeNull()
+  h.push(listPush([message('z', 'queued')]))
+  expect(renderingAlert(renderer.root, 'delivery')).toBeNull()
+  click(renderer.root, 'delivery', 'mailbox-retry')
+  h.push(refusedResult(mailboxSends(sent)[0]!.requestId!, 'second refusal'))
+  expect(renderingAlert(renderer.root, 'delivery')).toContain('second refusal')
+})

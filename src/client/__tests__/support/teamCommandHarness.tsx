@@ -72,15 +72,15 @@ export const message = (id: string, state: MessageState, extra: Partial<TeamMess
 export const deliveryFrame = (rows: TeamMessage[], teamPath = TEAM): ServerMessage =>
   ({ type: 'team-mailbox-snapshot', teamPath, teamId: 'team', messages: rows })
 /** A Threads first page: a full replacement of the list. */
-export const listFrame = (rows: TeamMessage[]): ServerMessage => ({
-  type: 'team-messages-snapshot', teamPath: TEAM, teamId: 'team', filters: {},
+export const listFrame = (rows: TeamMessage[], teamPath = TEAM): ServerMessage => ({
+  type: 'team-messages-snapshot', teamPath, teamId: 'team', filters: {},
   messages: rows, nextCursor: null, directory: [], tasks: [], threadSizes: {},
 })
 /** A Threads change push, naming only these rows. */
 export const listPush = (rows: TeamMessage[]): ServerMessage => ({ type: 'team-messages', teamPath: TEAM, teamId: 'team', messages: rows, directory: [] })
 /** The selected thread's replacement. */
-export const threadFrame = (rows: TeamMessage[], threadId = 't-1'): ServerMessage =>
-  ({ type: 'team-thread', teamPath: TEAM, teamId: 'team', threadId, entries: rows.map(row => ({ message: row, events: [] })), directory: [] })
+export const threadFrame = (rows: TeamMessage[], threadId = 't-1', teamPath = TEAM): ServerMessage =>
+  ({ type: 'team-thread', teamPath, teamId: 'team', threadId, entries: rows.map(row => ({ message: row, events: [] })), directory: [] })
 
 const summary = (): MorningSummary => ({
   since: '2026-10-14T00:00:00.000Z',
@@ -107,17 +107,18 @@ export const attentionFrame = (attention: AttentionItem[]): ServerMessage =>
 export type Rendering = 'delivery' | 'threads-list' | 'threads-detail' | 'today'
 
 /** Open every rendering's store slot, as the mounted views do. */
-export function openRenderings(threadId = 't-1'): void {
+export function openRenderings(threadId = 't-1', teamPath = TEAM): void {
   act(() => {
-    useTeamMailboxStore.getState().open(TEAM)
-    useTeamMessageStore.getState().open(TEAM)
-    useTeamMessageStore.getState().select(TEAM, threadId)
-    useTeamWorkspaceDataStore.getState().open(TEAM)
+    useTeamMailboxStore.getState().open(teamPath)
+    useTeamMessageStore.getState().open(teamPath)
+    useTeamMessageStore.getState().select(teamPath, threadId)
+    useTeamWorkspaceDataStore.getState().open(teamPath)
   })
 }
 
 /** M's controls in all four renderings, each from its own store's current data. */
-export function Renderings({ messageId, sent, connected = true }: { messageId: string; sent: ClientMessage[]; connected?: boolean }) {
+export function Renderings({ messageId, sent, connected = true, teamPath = TEAM }: { messageId: string; sent: ClientMessage[]; connected?: boolean; teamPath?: string }) {
+  const TEAM = teamPath
   const delivery = useTeamMailboxStore(state => state.views[TEAM]?.messages.find(row => row.id === messageId))
   const list = useTeamMessageStore(state => state.views[TEAM]?.messages.find(row => row.id === messageId))
   const detail = useTeamMessageStore(state => state.views[TEAM]?.thread?.find(entry => entry.message.id === messageId)?.message)
@@ -131,9 +132,9 @@ export function Renderings({ messageId, sent, connected = true }: { messageId: s
   </div>
 }
 
-export function mountRenderings(messageId: string, sent: ClientMessage[]): TestRenderer.ReactTestRenderer {
+export function mountRenderings(messageId: string, sent: ClientMessage[], teamPath = TEAM): TestRenderer.ReactTestRenderer {
   let renderer!: TestRenderer.ReactTestRenderer
-  act(() => { renderer = TestRenderer.create(<Renderings messageId={messageId} sent={sent} />) })
+  act(() => { renderer = TestRenderer.create(<Renderings messageId={messageId} sent={sent} teamPath={teamPath} />) })
   return renderer
 }
 
