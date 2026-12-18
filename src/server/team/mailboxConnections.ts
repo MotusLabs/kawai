@@ -157,7 +157,16 @@ export class MailboxConnections {
     }
     if (message.type === 'team-mailbox-reload-rules') return this.reloadRules(connection, teamPath)
     if (!('messageId' in message)) return
-    const row = this.manager.mailbox.store.get(message.messageId)
+    // The lookup can fail as the action can: a keyed command is answered
+    // then too, and the throw still reaches the router's log. A sender
+    // without the id is answered by nothing, as at the base.
+    let row: TeamMessage | null
+    try {
+      row = this.manager.mailbox.store.get(message.messageId)
+    } catch (error) {
+      if (command) refuse(errorText(error))
+      throw error
+    }
     if (!row || row.teamId !== team.teamId) {
       refuse('Message does not belong to this team')
       return

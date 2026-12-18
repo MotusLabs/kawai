@@ -398,6 +398,43 @@ test('a command without a request id still throws from its action unanswered', a
   } finally { action.mockRestore() }
 })
 
+// Checkpoint 1 advice: the row lookup runs before the action and can fail as it can.
+test('a throwing row lookup refuses a keyed command once and leaves an unkeyed one unanswered, and the throw still reaches the caller', async () => {
+  await open()
+  const mail = queued()
+  const shown = snapshots().length
+  const lookup = spyOn(store, 'get').mockImplementation(() => { throw new Error('database is locked') })
+  const LOCKED = 'database is locked'
+  const commands = [
+    command('cancel', mail.id, R), command('retry', mail.id, R), command('discard', mail.id, R),
+    handOff(mail.id, { kind: 'group', id: 'devs' }, R),
+  ]
+  const answers: ServerMessage[] = [
+    answer(mail.id, 'cancel', { ok: false, error: LOCKED }),
+    answer(mail.id, 'retry', { ok: false, error: LOCKED }),
+    answer(mail.id, 'discard', { ok: false, error: LOCKED }),
+    { type: 'team-mailbox-hand-off-result', teamPath: KNOWN, messageId: mail.id, requestId: R, ok: false, error: LOCKED },
+  ]
+  const from = messages.length
+  try {
+    // Keyed: each of the four commands is answered with the thrown message, and nothing follows the answer.
+    for (const [at, message] of commands.entries()) {
+      await expect(run(message)).rejects.toThrow(LOCKED)
+      expect(messages.slice(from)).toEqual(answers.slice(0, at + 1))
+    }
+    // Unkeyed: answered by nothing, as at the base.
+    for (const message of [command('cancel', mail.id), handOff(mail.id, { kind: 'group', id: 'devs' })]) {
+      await expect(run(message)).rejects.toThrow(LOCKED)
+    }
+    expect(messages.slice(from)).toStrictEqual(answers)
+    // No dispatch pass and no snapshot of this handler followed any of them.
+    expect(notifiedAt).toBe(-1)
+    expect(snapshots()).toHaveLength(shown)
+  } finally { lookup.mockRestore() }
+  // Nothing ran: the message is as it was.
+  expect(store.get(mail.id)?.state).toBe('queued')
+})
+
 test('a request id that is an empty string or not a string keeps the untagged answers', async () => {
   await open()
   const mail = queued()
