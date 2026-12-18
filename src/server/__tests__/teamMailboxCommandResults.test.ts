@@ -448,51 +448,52 @@ test('a request id that is an empty string or not a string keeps the untagged an
     type: 'team-mailbox-hand-off-result', teamPath: KNOWN, messageId: mail.id, ok: false, error: 'Unknown group in this team: nope',
   })
 })
-
-/**
- * I1 with Delivery views open (review finding F1): a command without a request
- * id answers frame for frame and in order as at the base. A refusal by the
- * action sends the untagged `error`, then the snapshot this handler publishes
- * to every open view; a refusal before the action sends the `error` alone. A
- * snapshot the store's own publication sent while the action ran comes first.
- */
-const legacyRefusal = async (message: ClientMessage, error: string, snapshot: boolean) => {
+/** I1 with Delivery views open (review finding F1): a command or a hand-off
+ * without a request id answers frame for frame and in order as at the base:
+ * before the answer only snapshots the store's own publication sent, then the
+ * answer, then the snapshot this handler publishes to every open view, when it
+ * does not return before that. */
+const snapshotFrame = () => expect.objectContaining({ type: 'team-mailbox-snapshot', teamPath: KNOWN, teamId: 'team' })
+const error = (message: string): ServerMessage => ({ type: 'error', message })
+const handOffFrame = (messageId: string, outcome: { ok: true; forwardedId: string } | { ok: false; error: string }): ServerMessage =>
+  ({ type: 'team-mailbox-hand-off-result', teamPath: KNOWN, messageId, ...outcome })
+const deadLetter = () => { const mail = queued(); store.deadLetter(mail.id, 'undelivered'); return mail.id }
+const legacyAnswer = async (label: string, message: ClientMessage, frame: ServerMessage | null, snapshot: boolean) => {
   const from = messages.length, otherFrom = others.length
   await run(message)
-  const sent = messages.slice(from), tail = snapshot ? 2 : 1
-  expect(sent.slice(0, -tail).every(frame => frame.type === 'team-mailbox-snapshot')).toBe(true)
-  expect(sent.slice(-tail)).toStrictEqual(snapshot
-    ? [{ type: 'error', message: error }, expect.objectContaining({ type: 'team-mailbox-snapshot', teamPath: KNOWN, teamId: 'team' })]
-    : [{ type: 'error', message: error }])
-  expect(others.slice(otherFrom).map(frame => frame.type)).toEqual(sent.map(frame => frame.type).filter(type => type !== 'error'))
+  const sent = messages.slice(from), tail = snapshot ? (frame === null ? 1 : 2) : 1
+  expect(sent.slice(0, -tail).every(item => item.type === 'team-mailbox-snapshot'), label).toBe(true)
+  expect(sent.slice(-tail), label).toStrictEqual(frame === null ? [snapshotFrame()] : snapshot ? [frame, snapshotFrame()] : [frame])
+  // The other view gets the same frames without the answer; a command asks for its dispatch right before the snapshot, a hand-off publishes without asking.
+  expect(others.slice(otherFrom).map(item => item.type), label).toEqual(sent.map(item => item.type).filter(type => type !== frame?.type))
+  if (snapshot && message.type !== 'team-mailbox-hand-off') expect(messages.slice(notifiedAt), label).toEqual([snapshotFrame()])
 }
 
 // @covers: team-command-feedback › Senders without the new ids keep today's answers › A legacy mailbox refusal
-test('a refusal without a request id answers the error and then a snapshot to every open Delivery view, as at the base', async () => {
+test('a command or hand-off without a request id answers with the frames of the base, in order, to every open Delivery view', async () => {
+  // Every message exists before the views open, so the frames after the open are the command's alone.
+  const mail = queued(), unparked = parkedWork().work.id, parked = parkedWork().work.id, gone = toGone(), foreign = queued('other').id, dead = [deadLetter(), deadLetter()]
+  store.unpark(unparked)
   await open()
-  // A discard of a queued message is refused while the store publishes nothing: exactly two frames, then one to the second view.
-  const mail = queued(), from = messages.length, otherFrom = others.length
-  await legacyRefusal(command('discard', mail.id), STALE, true)
-  expect(messages.slice(from)).toHaveLength(2); expect(others.slice(otherFrom)).toHaveLength(1)
-  const unparked = parkedWork(); store.unpark(unparked.work.id)
-  await legacyRefusal(command('cancel', unparked.work.id), STALE, true)
-  await legacyRefusal(command('retry', toGone().id), 'Cannot retry: the recipient session no longer exists', true)
-  // A refusal before the action sends the error alone, as at the base.
-  await legacyRefusal(command('cancel', queued('other').id), NOT_OURS, false)
-  await legacyRefusal(command('cancel', queued().id, undefined, UNKNOWN), 'unknown-team: /elsewhere', false)
+  // A discard of a queued message is refused while the store publishes nothing: exactly these frames, then the snapshot alone to the second view.
+  const from = messages.length, otherFrom = others.length
+  await run(command('discard', mail.id))
+  expect(messages.slice(from)).toStrictEqual([error(STALE), snapshotFrame()]); expect(others.slice(otherFrom)).toStrictEqual([snapshotFrame()])
+  // Each row: what was sent, the frame that answers it, and whether this handler's snapshot follows.
+  const rows: Array<[string, ClientMessage, ServerMessage | null, boolean]> = [
+    ['a cancel of unparked work', command('cancel', unparked), error(STALE), true],
+    ['a retry of a dead letter for a gone session', command('retry', gone.id), error('Cannot retry: the recipient session no longer exists'), true],
+    ['a hand-off of work that is not parked', handOff(mail.id, { kind: 'group', id: 'devs' }), handOffFrame(mail.id, { ok: false, error: 'Only parked work can be handed off' }), true],
+    ['a cancel of a message of another team', command('cancel', foreign), error(NOT_OURS), false],
+    ['a cancel for an unknown team', command('cancel', mail.id, undefined, UNKNOWN), error('unknown-team: /elsewhere'), false],
+    ['a hand-off to an unknown group', handOff(mail.id, { kind: 'group', id: 'nope' }), handOffFrame(mail.id, { ok: false, error: 'Unknown group in this team: nope' }), false],
+    ['a hand-off to an unknown session', handOff(mail.id, { kind: 'session', id: 'stranger' }), handOffFrame(mail.id, { ok: false, error: 'Unknown session in this team: stranger' }), false],
+    ['a hand-off for an unknown team', handOff(mail.id, { kind: 'group', id: 'devs' }, undefined, UNKNOWN), error('unknown-team: /elsewhere'), false],
+    ['a cancel of a queued message', command('cancel', mail.id), null, true],
+    ['a retry of a dead letter', command('retry', dead[0]), null, true],
+    ['a discard of a dead letter', command('discard', dead[1]), null, true],
+    ['a hand-off of parked work', handOff(parked, { kind: 'group', id: 'devs' }), handOffFrame(parked, { ok: true, forwardedId: 'forwarded-2' }), true],
+  ]
+  for (const [label, message, frame, snapshot] of rows) await legacyAnswer(label, message, frame, snapshot)
   expect(results()).toEqual([])
-})
-
-test('a success without a request id publishes the handler\'s snapshot to every open Delivery view, as at the base', async () => {
-  await open()
-  const deadLetter = () => { const mail = queued(); store.deadLetter(mail.id, 'undelivered'); return mail }
-  for (const message of [command('cancel', queued().id), command('retry', deadLetter().id), command('discard', deadLetter().id)]) {
-    const from = messages.length, otherFrom = others.length
-    await run(message)
-    // No frame answers it: the store's own snapshots, then the handler's, alike on both views.
-    expect(messages.slice(from).every(frame => frame.type === 'team-mailbox-snapshot')).toBe(true)
-    expect(notifiedAt >= from).toBe(true)
-    expect(messages.slice(notifiedAt)).toEqual([expect.objectContaining({ type: 'team-mailbox-snapshot', teamPath: KNOWN, teamId: 'team' })])
-    expect(others.slice(otherFrom).map(frame => frame.type)).toEqual(messages.slice(from).map(frame => frame.type))
-  }
 })
