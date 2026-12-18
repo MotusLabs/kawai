@@ -78,46 +78,54 @@ function twoPendingMerged(): { a: Send; b: Send } {
 }
 
 type Outcome = null | string
-const ROWS: Array<{ name: string; first: 'a' | 'b'; a: Outcome; b: Outcome; label: string; disabled: boolean; alert: string[] }> = [
-  { name: 'A ok, then B ok', first: 'a', a: null, b: null, label: 'Note sent.', disabled: true, alert: [] },
-  { name: 'B ok, then A ok', first: 'b', a: null, b: null, label: 'Note sent.', disabled: true, alert: [] },
-  { name: 'A refused, then B ok', first: 'a', a: 'A refused', b: null, label: 'Send', disabled: false, alert: ['Refused: A refused'] },
-  { name: 'B ok, then A refused', first: 'b', a: 'A refused', b: null, label: 'Send', disabled: false, alert: ['Refused: A refused'] },
-  { name: 'A refused, then B refused', first: 'a', a: 'A refused', b: 'B refused', label: 'Send', disabled: false, alert: ['Refused: B refused'] },
-  { name: 'B refused, then A refused', first: 'b', a: 'A refused', b: 'B refused', label: 'Send', disabled: false, alert: ['Refused: A refused'] },
-]
-
-for (const each of ROWS) {
-  test(`F1 rekey collision: two pending Sends merge; ${each.name} → locked until both settle, then "${each.label}"${each.alert.length ? ` with ${each.alert[0]}` : ''}`, () => {
-    const { a, b } = twoPendingMerged()
-    const [first, second] = each.first === 'a' ? [[a, each.a], [b, each.b]] as const : [[b, each.b], [a, each.a]] as const
-    result(first[0], first[1])
-    // One request is still outstanding: Send stays locked, and a third note sends nothing.
-    expect(buttonState(reworkSend())).toEqual({ label: 'Sending…', disabled: true, busy: true })
-    type('Note C')
-    clickSend()
-    expect(sends()).toHaveLength(2)
-    result(second[0], second[1])
-    expect(buttonState(reworkSend())).toEqual({ label: each.label, disabled: each.disabled, busy: false })
-    expect(reworkAlert()).toEqual(each.alert)
-  })
+type Row = { name: string; first: 'a' | 'b'; a: Outcome; b: Outcome; label: string; disabled: boolean; alert: string[] }
+const ROWS: Record<string, Row> = {
+  okOk: { name: 'A ok, then B ok', first: 'a', a: null, b: null, label: 'Note sent.', disabled: true, alert: [] },
+  okOkReversed: { name: 'B ok, then A ok', first: 'b', a: null, b: null, label: 'Note sent.', disabled: true, alert: [] },
+  refusedOk: { name: 'A refused, then B ok', first: 'a', a: 'A refused', b: null, label: 'Send', disabled: false, alert: ['Refused: A refused'] },
+  okRefused: { name: 'B ok, then A refused', first: 'b', a: 'A refused', b: null, label: 'Send', disabled: false, alert: ['Refused: A refused'] },
+  refusedRefused: { name: 'A refused, then B refused', first: 'a', a: 'A refused', b: 'B refused', label: 'Send', disabled: false, alert: ['Refused: B refused'] },
+  refusedRefusedReversed: { name: 'B refused, then A refused', first: 'b', a: 'A refused', b: 'B refused', label: 'Send', disabled: false, alert: ['Refused: A refused'] },
 }
 
-for (const resend of ['Note A', 'Note B'] as const) {
-  test(`F1 rekey collision: two pending Sends merge; the connection drops → Send is enabled, and resending ${resend} reuses its own commandId`, () => {
-    const { a, b } = twoPendingMerged()
-    h.reconnect()
-    type(resend)
-    expect(buttonState(reworkSend())).toEqual({ label: 'Send', disabled: false, busy: false })
-    expect(reworkAlert()).toEqual([])
-    clickSend()
-    const again = sends()[2]!
-    expect(again.commandId).toBe((resend === 'Note A' ? a : b).commandId!)
-    // The stranded requests' late answers match nothing: the resend stays pending.
-    result(a, null)
-    result(b, 'late')
-    expect(buttonState(reworkSend())).toEqual({ label: 'Sending…', disabled: true, busy: true })
-    result(again, null)
-    expect(buttonState(reworkSend())).toEqual({ label: 'Note sent.', disabled: true, busy: false })
-  })
+/** One row: the first result leaves Send locked (a third note sends nothing); the second shows the decided outcome. */
+function settleInOrder(each: Row) {
+  const { a, b } = twoPendingMerged()
+  const [first, second] = each.first === 'a' ? [[a, each.a], [b, each.b]] as const : [[b, each.b], [a, each.a]] as const
+  result(first[0], first[1])
+  expect(buttonState(reworkSend())).toEqual({ label: 'Sending…', disabled: true, busy: true })
+  type('Note C')
+  clickSend()
+  expect(sends()).toHaveLength(2)
+  result(second[0], second[1])
+  expect(buttonState(reworkSend())).toEqual({ label: each.label, disabled: each.disabled, busy: false })
+  expect(reworkAlert()).toEqual(each.alert)
 }
+
+test('F1 rekey collision: two pending Sends merge; A ok, then B ok → locked until both settle, then "Note sent."', () => settleInOrder(ROWS.okOk!))
+test('F1 rekey collision: two pending Sends merge; B ok, then A ok → locked until both settle, then "Note sent."', () => settleInOrder(ROWS.okOkReversed!))
+test('F1 rekey collision: two pending Sends merge; A refused, then B ok → locked until both settle, then "Send" with Refused: A refused', () => settleInOrder(ROWS.refusedOk!))
+test('F1 rekey collision: two pending Sends merge; B ok, then A refused → locked until both settle, then "Send" with Refused: A refused', () => settleInOrder(ROWS.okRefused!))
+test('F1 rekey collision: two pending Sends merge; A refused, then B refused → locked until both settle, then "Send" with Refused: B refused', () => settleInOrder(ROWS.refusedRefused!))
+test('F1 rekey collision: two pending Sends merge; B refused, then A refused → locked until both settle, then "Send" with Refused: A refused', () => settleInOrder(ROWS.refusedRefusedReversed!))
+
+/** After the merge the connection drops; resending one of the two notes reuses that note's own commandId. */
+function resendAfterReconnect(resend: 'Note A' | 'Note B') {
+  const { a, b } = twoPendingMerged()
+  h.reconnect()
+  type(resend)
+  expect(buttonState(reworkSend())).toEqual({ label: 'Send', disabled: false, busy: false })
+  expect(reworkAlert()).toEqual([])
+  clickSend()
+  const again = sends()[2]!
+  expect(again.commandId).toBe((resend === 'Note A' ? a : b).commandId!)
+  // The stranded requests' late answers match nothing: the resend stays pending.
+  result(a, null)
+  result(b, 'late')
+  expect(buttonState(reworkSend())).toEqual({ label: 'Sending…', disabled: true, busy: true })
+  result(again, null)
+  expect(buttonState(reworkSend())).toEqual({ label: 'Note sent.', disabled: true, busy: false })
+}
+
+test('F1 rekey collision: two pending Sends merge; the connection drops → Send is enabled, and resending Note A reuses its own commandId', () => resendAfterReconnect('Note A'))
+test('F1 rekey collision: two pending Sends merge; the connection drops → Send is enabled, and resending Note B reuses its own commandId', () => resendAfterReconnect('Note B'))
