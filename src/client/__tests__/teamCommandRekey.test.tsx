@@ -145,6 +145,10 @@ test('F7: a mixed rekey: the moved Delivery keeps its released Retry, the retain
 test('F7: Retry in flight under both keys before the rekey: the control stays locked until every request settles or the connection drops', () => {
   type Case = { first: 'canonical' | 'worktree'; end: 'ok' | 'refused' | 'reconnect' }
   const cases: Case[] = (['canonical', 'worktree'] as const).flatMap(first => (['ok', 'refused', 'reconnect'] as const).map(end => ({ first, end })))
+  const mismatches: unknown[] = []
+  const check = (name: string, step: string, actual: unknown, wanted: unknown) => {
+    if (!Bun.deepEquals(actual, wanted)) mismatches.push({ row: name, step, actual, wanted })
+  }
   for (const row of cases) {
     const name = JSON.stringify(row)
     reset()
@@ -160,15 +164,16 @@ test('F7: Retry in flight under both keys before the rekey: the control stays lo
     renderer = mountRenderings('m', [], TEAM)
     // Only the first request is refused: the second still holds the control.
     h.push(refusedResult(ids[0]!, 'first refused'))
-    expect([name, renderingButtons(renderer.root, 'delivery')['mailbox-retry']]).toEqual([name, RETRYING])
-    expect([name, renderingAlert(renderer.root, 'delivery')]).toEqual([name, null])
+    check(name, 'first refused', renderingButtons(renderer.root, 'delivery')['mailbox-retry'], RETRYING)
+    check(name, 'first refusal hidden', renderingAlert(renderer.root, 'delivery'), null)
     if (row.end === 'ok') h.push(okResult(ids[1]!))
     if (row.end === 'refused') h.push(refusedResult(ids[1]!, 'second refused'))
     if (row.end === 'reconnect') h.reconnect()
-    expect([name, renderingButtons(renderer.root, 'delivery')['mailbox-retry']]).toEqual([name, row.end === 'ok' ? RETRIED : RETRY])
-    expect([name, renderingAlert(renderer.root, 'delivery')?.includes('second refused') ?? false]).toEqual([name, row.end === 'refused'])
+    check(name, 'second settled', renderingButtons(renderer.root, 'delivery')['mailbox-retry'], row.end === 'ok' ? RETRIED : RETRY)
+    check(name, 'second refusal shown', renderingAlert(renderer.root, 'delivery')?.includes('second refused') ?? false, row.end === 'refused')
     act(() => renderer!.unmount()); renderer = null
   }
+  expect(mismatches).toEqual([])
 })
 
 test('F7: a refusal a rendering cleared stays cleared when the rekey keeps the canonical view\'s older data; a new refusal shows', () => {
