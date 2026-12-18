@@ -176,11 +176,14 @@ test('Withdraw: the control reads "Withdrawing…" while the server is held, the
   try {
     const tap = await tapSocket(page)
     await page.goto('/')
-    await createChat(page, root, 'Strategy author', 'devs')
+    // Its own chat name and product id: spec files run in name order, so
+    // strategy.spec.ts has created its "Strategy author" and captured
+    // browser-product in this server (a product id is unique database-wide).
+    await createChat(page, root, 'Feedback author', 'devs')
     const panel = await openStrategy(page, root)
     // Capture a strategy and bring its first revision into review.
-    await panel.getByLabel('Product id').fill('browser-product')
-    await panel.getByLabel('Product title').fill('Browser Product')
+    await panel.getByLabel('Product id').fill('feedback-product')
+    await panel.getByLabel('Product title').fill('Feedback Product')
     await panel.getByLabel('Initial purpose').fill('Serve the walkthrough')
     await panel.getByTestId('capture-create').click()
     await expect(panel.getByTestId('strategy-status')).toContainText('No approved revision yet')
