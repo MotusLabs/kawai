@@ -7,8 +7,10 @@
 // any record is pending, then a refusal (the latest one settled), else
 // "Note sent.". `begin` refuses while any record is pending, and reuses the
 // `commandId` of a record that is not `done` and carries an equal payload,
-// else mints one; the new record replaces the settled ones. Typing a new
-// non-empty note retires the `done` records.
+// else mints one; the new record replaces the settled ones and the one it
+// reuses. A record a reconnect released (`idle`) keeps its key until a Send
+// of its payload reuses it (F3); it never locks Send or shows a label. Typing
+// a new non-empty note retires the `done` records.
 import type { CommandState } from './teamCommandStore'
 
 /** What one note sends; equal payloads replay under one `commandId` (D5). */
@@ -58,12 +60,21 @@ export function reworkView(entry: ReworkCommandEntry | undefined): ReworkView | 
 
 export const reworkPending = (entry: ReworkCommandEntry): boolean => entry.records.some(record => record.state === 'pending')
 
-/** The entry a new Send starts, or null while any request is pending (nothing is sent). */
+/**
+ * The entry a new Send starts, or null while any request is pending (nothing
+ * is sent). The Send reuses the `commandId` of a record that is not `done`
+ * and carries its payload (a released one first), else mints one. It
+ * replaces the settled records and the record it reuses; every other
+ * released (`idle`) record keeps its key until a Send of its payload (F3).
+ */
 export function nextReworkEntry(entry: ReworkCommandEntry | undefined, payload: ReworkPayload,
   mint: () => string): ReworkCommandEntry | null {
   if (entry && reworkPending(entry)) return null
-  const reused = entry?.records.find(record => record.state !== 'done' && samePayload(record.payload, payload))
-  return { kind: 'rework', records: [{ requestId: mint(), commandId: reused?.commandId ?? mint(), payload,
+  const records = entry?.records ?? []
+  const matches = (state: CommandState) => records.find(record => record.state === state && samePayload(record.payload, payload))
+  const reused = matches('idle') ?? matches('refused')
+  const released = records.filter(record => record.state === 'idle' && record !== reused)
+  return { kind: 'rework', records: [...released, { requestId: mint(), commandId: reused?.commandId ?? mint(), payload,
     state: 'pending', error: null, settled: null }] }
 }
 

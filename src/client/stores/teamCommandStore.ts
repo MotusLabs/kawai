@@ -182,7 +182,7 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
     const next = nextReworkEntry(state.entries[target] as ReworkCommandEntry | undefined, payload, newClientId)
     if (!next) return null
     set({ entries: { ...state.entries, [target]: next } })
-    const { requestId, commandId } = next.records[0]!
+    const { requestId, commandId } = next.records.at(-1)!
     return { requestId, commandId }
   },
   retireReworkDone: (teamPath, taskId) => set(state => {

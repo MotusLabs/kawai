@@ -6,7 +6,8 @@
 // settle, then shows a refusal if any (the later one), else "Note sent.". A
 // reconnect releases both, and a resend reuses the commandId of the record
 // whose payload it repeats (D5). The real Today control renders each key in
-// turn, and every result goes through the real protocol router.
+// turn, and every result goes through the real protocol router. The F3 table
+// below holds the replay rule for every released note, with one key or two.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
@@ -129,3 +130,73 @@ function resendAfterReconnect(resend: 'Note A' | 'Note B') {
 
 test('F1 rekey collision: two pending Sends merge; the connection drops → Send is enabled, and resending Note A reuses its own commandId', () => resendAfterReconnect('Note A'))
 test('F1 rekey collision: two pending Sends merge; the connection drops → Send is enabled, and resending Note B reuses its own commandId', () => resendAfterReconnect('Note B'))
+
+// F3 (findings-7b00f079; Lead rule note-bff00bb8): a request a dropped
+// connection released keeps its replay key until a Send of its payload
+// reuses it. A new Send replaces only done and refused records plus the
+// released record it reuses; idle records never lock Send or show a label.
+// Each row runs its steps through the real Today control and router, then
+// sends `last` and checks its commandId: the original key of that note, or
+// a fresh one.
+type Step = { note: string; outcome: 'ok' | 'refused' | 'drop' }
+type ReplayRow = { collision: boolean; steps: Step[]; last: string; key: string | 'fresh' }
+const REPLAY: Record<string, ReplayRow> = {
+  collisionAThenB: { collision: true, steps: [{ note: 'Note A', outcome: 'ok' }], last: 'Note B', key: 'Note B' },
+  collisionBThenA: { collision: true, steps: [{ note: 'Note B', outcome: 'ok' }], last: 'Note A', key: 'Note A' },
+  collisionARefusedThenB: { collision: true, steps: [{ note: 'Note A', outcome: 'refused' }], last: 'Note B', key: 'Note B' },
+  oneKeyOk: { collision: false, steps: [{ note: 'Note X', outcome: 'drop' }, { note: 'Note Y', outcome: 'ok' }], last: 'Note X', key: 'Note X' },
+  oneKeyRefused: { collision: false, steps: [{ note: 'Note X', outcome: 'drop' }, { note: 'Note Y', outcome: 'refused' }], last: 'Note X', key: 'Note X' },
+  oneKeyTwoReleased: { collision: false, steps: [{ note: 'Note X', outcome: 'drop' }, { note: 'Note Y', outcome: 'drop' }, { note: 'Note X', outcome: 'ok' }], last: 'Note Y', key: 'Note Y' },
+  doneRetyped: { collision: false, steps: [{ note: 'Note X', outcome: 'ok' }], last: 'Note X', key: 'fresh' },
+  refusedAfterAnother: { collision: false, steps: [{ note: 'Note X', outcome: 'refused' }, { note: 'Note Y', outcome: 'ok' }], last: 'Note X', key: 'fresh' },
+  reusedReplaced: { collision: false, steps: [{ note: 'Note X', outcome: 'drop' }, { note: 'Note X', outcome: 'ok' }], last: 'Note X', key: 'fresh' },
+}
+
+function mountMain() {
+  act(() => { renderer = TestRenderer.create(element(MAIN)) })
+  act(() => {
+    renderer!.root.find(node => node.props['data-item-id'] === stuck.id && typeof node.type === 'string')
+      .findAll(node => node.props['data-testid'] === 'attention-expand')[0]!.props.onClick()
+  })
+}
+
+function replay(each: ReplayRow) {
+  const original = new Map<string, Send>()
+  if (each.collision) {
+    const { a, b } = twoPendingMerged()
+    original.set('Note A', a).set('Note B', b)
+    h.reconnect()
+  } else mountMain()
+  for (const step of each.steps) {
+    type(step.note)
+    expect(buttonState(reworkSend())).toEqual({ label: 'Send', disabled: false, busy: false })
+    clickSend()
+    const send = sends().at(-1)!
+    if (!original.has(step.note)) original.set(step.note, send)
+    if (step.outcome === 'drop') h.reconnect()
+    else result(send, step.outcome === 'ok' ? null : `${step.note} refused`)
+    // Released records never lock Send or show a label or refusal of their own.
+    expect(buttonState(reworkSend())).toEqual(step.outcome === 'ok' ? { label: 'Note sent.', disabled: true, busy: false }
+      : { label: 'Send', disabled: false, busy: false })
+    expect(reworkAlert()).toEqual(step.outcome === 'refused' ? [`Refused: ${step.note} refused`] : [])
+  }
+  const earlier = new Set(sends().map(send => send.commandId))
+  type(each.last)
+  clickSend()
+  const last = sends().at(-1)!
+  if (each.key === 'fresh') expect(earlier.has(last.commandId)).toBe(false)
+  else expect(last.commandId).toBe(original.get(each.key)!.commandId!)
+  expect(buttonState(reworkSend())).toEqual({ label: 'Sending…', disabled: true, busy: true })
+  result(last, null)
+  expect(buttonState(reworkSend())).toEqual({ label: 'Note sent.', disabled: true, busy: false })
+}
+
+test('F3 replay: two pending Sends merge and the connection drops; Note A resent and ok, then Note B → Note B carries its original commandId', () => replay(REPLAY.collisionAThenB!))
+test('F3 replay: two pending Sends merge and the connection drops; Note B resent and ok, then Note A → Note A carries its original commandId', () => replay(REPLAY.collisionBThenA!))
+test('F3 replay: two pending Sends merge and the connection drops; Note A resent and refused, then Note B → Note B carries its original commandId', () => replay(REPLAY.collisionARefusedThenB!))
+test('F3 replay: one key; Note X released, Note Y sent and ok, then Note X → Note X carries its original commandId', () => replay(REPLAY.oneKeyOk!))
+test('F3 replay: one key; Note X released, Note Y sent and refused, then Note X → Note X carries its original commandId', () => replay(REPLAY.oneKeyRefused!))
+test('F3 replay: one key; Note X and Note Y released, Note X resent and ok, then Note Y → Note Y carries its original commandId', () => replay(REPLAY.oneKeyTwoReleased!))
+test('F3 replay: one key; Note X sent and ok, then Note X retyped → a fresh commandId (RW5)', () => replay(REPLAY.doneRetyped!))
+test('F3 replay: one key; Note X refused, Note Y sent and ok, then Note X → a fresh commandId', () => replay(REPLAY.refusedAfterAnother!))
+test('F3 replay: one key; Note X released, resent and ok, then Note X again → a fresh commandId', () => replay(REPLAY.reusedReplaced!))
