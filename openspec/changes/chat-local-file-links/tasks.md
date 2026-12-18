@@ -12,21 +12,28 @@
   export `resolveDbPath` from `db.ts`; declare `remark-rehype` as a
   direct dependency pinned to the locked 11.1.2. Verify:
   `bun run test src/shared/__tests__/localLinks.test.ts` passes, and
-  `bun install --frozen-lockfile` adds no package.
-- [ ] 1.2 Commit tables C (C1–C19), L (L1–L13) and D (D1–D50) verbatim as
-  table-driven tests, one test per row titled with its oracle id, D21–D50
+  `bun install --frozen-lockfile` adds no package. Also export the
+  read-only `logFileTarget()` from `logger.ts` (D5): the absolute
+  load-time sink target, or `null` when console-only.
+- [ ] 1.2 Commit tables C (C1–C19), L (L1–L13) and D (D1–D54) verbatim as
+  table-driven tests, one test per row titled with its oracle id, D21–D54
   on the stated fixtures through `protectedLocations()`, with the
   environment, `KAWAI_CHAT_ENV` text and catalog file passed through
   `parseChatProviderEnv`, `effectiveChatEnv` and `parseCatalogValue`; D23
   also asserts the catalog parser's refusal of `CLAUDE_CONFIG_DIR` in a
-  profile `env`. Verify (V1): each row passes and these mutants
+  profile `env`. D34, D42 and D47–D54 run in a child `bun` process with
+  an explicit `env` that loads the real `logger.ts`, and assert the
+  selected destination as well as the verdict. Verify (V1): each row
+  passes and these mutants
   each fail at least one named row: `file:` dropped from the local forms
   (C8), the line grammar accepting `:0` (L7), a prefix match instead of a
   segment match (D4, D6, D13), the `groups/` exception dropped (D3), the
   `groups/` exception applied to every rule (D47, D49, D50), the Claude
   directory from the process env only (D22), Codex homes
   limited to the default and `CODEX_HOME` (D26, D27), and the explicit
-  data directory protected whole (D33, D40). Record each mutant's failing
+  data directory protected whole (D33, D40), the log entry from
+  `config.logFile` (D47), and an accessor that rereads `LOG_FILE` (D52).
+  Record each mutant's failing
   titles.
 
 ## 2. Bounded reader
@@ -128,5 +135,5 @@
   tests/e2e/chat-local-file-links.spec.ts` passes with an empty HOME.
 - [ ] 5.4 Run `bun run check` on the clean committed tree. Verify: it
   records a pass. The result maps every oracle id (C1–C19, L1–L13,
-  D1–D50, R1–R17, F1–F22, U1–U8, S1–S10, N1–N11, P1–P3, W1–W2) to a test
+  D1–D54, R1–R17, F1–F22, U1–U8, S1–S10, N1–N11, P1–P3, W1–W2) to a test
   title and the mutant it kills.

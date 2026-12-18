@@ -285,14 +285,30 @@ has:
   and `-journal` siblings; in the data directory (`resolveDataDir()`), the
   named entries `chat-wire`, `chat-workers`, `chat-tasks`, `chat-images`
   and `backups` (as trees) and exactly `tmux-server.pid`, `tls-cert.pem`
-  and `tls-key.pem` (as files); and the effective log and tmux PID files
-  (`config.logFile`, `config.tmuxServerPidFile`). In `:memory:` mode there
-  is no disk database file: `resolveDataDir()` already falls back to the
-  served home, and its named entries are added as above.
+  and `tls-key.pem` (as files); the logger's file sink (below); and the
+  tmux PID file, `path.resolve(config.tmuxServerPidFile)` (the value
+  `SessionManager` uses verbatim, so a relative one resolves against the
+  working directory). In `:memory:` mode there is no disk database file:
+  `resolveDataDir()` already falls back to the served home, and its named
+  entries are added as above.
+
+The log entry is the logger's own file sink, never `config.logFile`.
+`config.logFile` keeps the input spelling, while `logger.ts` picks the
+sink once, at load: `fileTarget()` returns no file in development mode
+(pino-pretty loads, `NODE_ENV` is not `production`) unless `LOG_FILE` is
+set, and otherwise `getLogFile()`, which expands a leading `~/` against
+`HOME` (else `USERPROFILE`). `deferredFile` then fixes that target for the
+process. `logger.ts` gains one read-only export, `logFileTarget()`: the
+absolute form, `path.resolve`d against the working directory at load, of
+the target the sink was built with, or `null` for a console-only logger.
+It never rereads the environment, so a later change to `LOG_FILE` cannot
+move the entry (D52), and a console-only logger adds no log entry (D51).
+The fixed defaults still cover the default log under `<home>/.kawai`.
 
 An unset optional setting (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, a profile's
 `codexHome`, `KAWAI_DB_PATH`, `LOG_FILE`, `TMUX_PID_FILE`) takes its
-resolver's normal default, so nothing is skipped for being unset. Only
+resolver's normal default, so nothing is skipped for being unset; for the
+log that default is the logger's own selection above. Only
 named entries are added. An explicit database or data directory is never
 protected whole, so a database configured under `/tmp` leaves the review
 documents beside it readable (D33, D39, D40).
@@ -477,8 +493,25 @@ D21–D38 snapshot does not deny it. D39–D40 use home `/h` with
 `KAWAI_DB_PATH=/tmp/kawai.db`. D41–D44 use home `/h` in default mode with
 nothing else set (every optional setting at its resolver default).
 D45–D46 use home `/h` with `KAWAI_DB_PATH=:memory:`. D47–D50 use home `/h`
-with `LOG_FILE=/h/.kawai/groups/kawai.log` and
-`CODEX_HOME=/h/.kawai/groups/cx`.
+with `LOG_FILE=~/.kawai/groups/kawai.log` (the spec scenario's
+home-relative spelling) and `CODEX_HOME=/h/.kawai/groups/cx`. D51 uses
+home `/h` in development mode with pino-pretty present and `LOG_FILE`
+unset (a console-only logger). D52 loads with `LOG_FILE=/srv/a.log`, then
+sets `process.env.LOG_FILE=/srv/b.log` before taking the snapshot. D53
+uses `LOG_FILE=~/logs/kawai.log`, and D54 uses `LOG_FILE=logs/kawai.log`
+with working directory `/w`.
+
+The log rows depend on the logger's load-time selection, so D34, D42 and
+D47–D54 run each fixture in a child `bun` process. It is started with an
+explicit `env` (a private temporary directory stands for `/h`, and for
+`/w` in D54; `NODE_ENV=production` except in D51) and imports the real
+`logger.ts` and `protectedLocations.ts`. It prints `logFileTarget()`, the
+snapshot's log entry and each row's verdict as JSON. Each of these rows
+also asserts the selected destination: D47 `/h/.kawai/groups/kawai.log`,
+D51 `null`, D52 `/srv/a.log`, D53 `/h/logs/kawai.log`, D54
+`/w/logs/kawai.log`. The failing control builds the log entry from
+`config.logFile` instead (the raw spelling `~/.kawai/groups/kawai.log`),
+and D47 fails under it.
 
 | id | path | denied |
 |---|---|---|
@@ -532,6 +565,10 @@ with `LOG_FILE=/h/.kawai/groups/kawai.log` and
 | D48 | `/h/.kawai/groups/lead.md` | no |
 | D49 | `/h/.kawai/groups/cx/auth.json` (the configured Codex home) | yes |
 | D50 | `/h/.kawai/groups/.env` | yes |
+| D51 | `/h/.kawai/kawai.log` (no log entry in the snapshot; denied by the home rule) | yes |
+| D52 | `/srv/b.log` (set after load) | no |
+| D53 | `/h/logs/kawai.log` | yes |
+| D54 | `/w/logs/kawai.log` | yes |
 
 ### U — URL transform scope (`Markdown`, rendered)
 
@@ -676,10 +713,11 @@ chips revert to anchors and the route disappears.
   `linkTargets` returns exactly the hast `a` hrefs of react-markdown's
   pipeline (D1), with `remark-rehype` pinned to the locked 11.1.2.
 - A2: `isDeniedPath` over `protectedLocations()` implements table D
-  (D1–D50) exactly: the fixed defaults are defined once, in
+  (D1–D54) exactly: the fixed defaults are defined once, in
   `src/shared/localLinks.ts`; the `groups/` exception relaxes only the
   fixed home-tree rule; the configured locations come from the existing
-  parsers and resolvers named in D5, as one snapshot per request taken after
+  parsers and resolvers named in D5, the log entry from the logger's
+  load-time file sink (`logFileTarget()`), as one snapshot per request taken after
   the gate; and a resolver failure yields `unavailable` before any open
   (F21, F22).
 - A3: In chat assistant and command-output rows and in the session log
@@ -741,6 +779,7 @@ chips revert to anchors and the route disappears.
 - `src/server/chat/linkedFileReader.ts`
 - `src/server/chat/protectedLocations.ts`
 - `src/server/db.ts`
+- `src/server/logger.ts`
 - `src/server/chat/ChatSessionManager.ts`
 - `src/server/routes/chatLinkedFile.ts`
 - `src/server/bootstrap.ts`
@@ -760,7 +799,11 @@ chips revert to anchors and the route disappears.
   exception applied to every rule (D47, D49, D50), the Claude directory
   taken from the process env only (D22), Codex homes limited
   to the default and `CODEX_HOME` (D26, D27), and the explicit data
-  directory protected whole (D33, D40).
+  directory protected whole (D33, D40), the log entry taken from
+  `config.logFile` instead of `logFileTarget()` (D47), and an accessor
+  that rereads `LOG_FILE` (D52). D34, D42 and D47–D54 run in a child
+  process that loads the real `logger.ts` and asserts its selected
+  destination.
 - V2: Route tests for R1–R17 through the bootstrap app with a reader spy
   and a recording `protectedLocations`. Mutants: the type check removed
   (R6, R7), `includes` on the raw text instead of `linkTargets` (R8), the
