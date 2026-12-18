@@ -14,6 +14,8 @@
 // with `report: null` when the team has no such report. The
 // human's proposal commands (team-process-metrics D6) carry a command key and
 // answer `process-proposal-result`; a committed one re-sends the snapshots.
+// A refresh that carries a `requestId` (team-pending-feedback D10) is also
+// answered by `process-metrics-refresh-result`, to the sender only.
 // The snapshot also carries the team's newest incident recommendations
 // (read-only: the human reads advice here; nothing approves or applies it).
 import type { MetricSlice, MetricWindow, ProcessMetrics, ToolStreakEntry } from './processMetrics'
@@ -81,6 +83,19 @@ export type MetricsServerMessage = ({ type:'process-tool-drill-page'; teamPath:s
   decision?: ProposalDecision
   link?: ProposalLinkEvent
   error?: string
+} | {
+  type: 'process-metrics-refresh-result'
+  teamPath: string
+  requestId: string
+  ok: true
+} | {
+  type: 'process-metrics-refresh-result'
+  teamPath: string
+  requestId: string
+  ok: false
+  error: string
+  /** The refresh was dropped because a newer open or refresh for the same team path superseded it. */
+  superseded?: true
 }
 
 export const WORKFLOW_COMMAND_KINDS = ['advice-decide', 'intervention-link', 'workflow-settings', 'experiment'] as const
@@ -95,7 +110,14 @@ export type MetricsClientMessage =
    * `advice`: a recommendation an attention item's advice link opened; the
    * snapshot carries it (team-bound) even when it is not among the newest.
    */
-  | { type: 'process-metrics-open' | 'process-metrics-refresh'; teamPath: string; window: MetricWindow; slice: MetricSlice | null; advice?: string | null }
+  | { type: 'process-metrics-open'; teamPath: string; window: MetricWindow; slice: MetricSlice | null; advice?: string | null }
+  /**
+   * A refresh that carries a non-empty `requestId` (team-pending-feedback D10)
+   * is answered once by `process-metrics-refresh-result`: right after its
+   * snapshot when it sent one, with the refusal's text otherwise. An open or
+   * a refresh without the id is answered as before.
+   */
+  | { type: 'process-metrics-refresh'; teamPath: string; window: MetricWindow; slice: MetricSlice | null; advice?: string | null; requestId?: string }
   | { type: 'process-metrics-close'; teamPath: string }
   /** Read one report by id and keep receiving it after commits, until closed. */
   | { type: 'process-report-open' | 'process-report-close'; teamPath: string; reportId: string }
