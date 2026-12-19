@@ -527,8 +527,10 @@ export class ChatSessionManager {
   readonly quota: ManagerQuota
   /** Incident advice (process-quota-history-and-incident-advice D4–D6). */
   readonly advice: ManagerAdvice
-  /** Advice decisions, digests and experiments (process-workflow-observability, I4). */
+  /** Advice decisions, digests and experiments (process-workflow-observability, I4); `startProcessWorkflow()` starts it. */
   readonly workflow: ProcessWorkflow
+  /** Set by `startProcessWorkflow()`, so the scheduler starts once. */
+  private workflowStarted = false
   /**
    * The launch environment each session's running agent process was
    * spawned with (provider-credential-store F7): live paths — usage pulls,
@@ -1570,6 +1572,19 @@ export class ChatSessionManager {
   /** Resolves once persisted chat rows are restored (design D2). */
   whenRestored(): Promise<void> {
     return this.restorePromise
+  }
+
+  /**
+   * Start the process workflow: its digest scheduler runs the startup
+   * catch-up at once, then ticks each minute. Bootstrap calls it once
+   * `chatConnections` exists, because the catch-up's republish reaches it; a
+   * second call does nothing. A shutdown before this call stops the
+   * workflow and leaves the scheduler's heartbeat as it found it.
+   */
+  startProcessWorkflow(): void {
+    if (this.workflowStarted) return
+    this.workflowStarted = true
+    this.workflow.start()
   }
 
   /** Recorded per-profile limit events (profile routing). */
@@ -3855,18 +3870,19 @@ export class ChatSessionManager {
    * The process workflow (process-workflow-observability I4): human advice
    * decisions, intervention links, settings, experiments and the daily
    * digest scheduler over the shared metrics reader and the advice store.
-   * It starts with the manager and stops at shutdown; its commits republish
-   * the Metrics snapshot like a report commit, and it holds no chat handle.
+   * Its commits republish the Metrics snapshot like a report commit, and it
+   * holds no chat handle. Building it starts nothing: `start()` runs the
+   * startup catch-up at once, and its republish reaches the caller's
+   * callback, which bootstrap wires to a `chatConnections` it declares after
+   * this constructor returns.
    */
   private composeWorkflow(): ProcessWorkflow {
-    const workflow = new ProcessWorkflow({
+    return new ProcessWorkflow({
       db: this.options.db.db,
       metrics: this.metrics,
       advice: () => this.advice.store,
       onChange: teamId => this.options.onProcessReportChange?.(teamId),
     })
-    workflow.start()
-    return workflow
   }
 
   /** The task and hard restrictions of the group mail a session holds (incident snapshot, E4). */
