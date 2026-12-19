@@ -15,13 +15,18 @@
 // | P12 | Metrics Refresh | the view's `refresh` entry pending (D10), never the shared `loading` | "Refreshing…" |
 // Each row is one test named for its condition and expectation (a title holds
 // no backtick, so a coverage map can cite it); R3 turns over its four reasons.
+// R4 is driven through the rendered window radio, which must stay enabled
+// while Refresh waits. Its variant, and the three split R5 rows (the drop
+// alone, a connected status alone, a second waiting team), pin what R5's one
+// collapsed drop-and-return step cannot tell apart.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ClientMessage, SendClientMessage, ServerMessage } from '@shared/types'
 import { unknownTeamError } from '@shared/team'
-import type { MetricWindow } from '@shared/processMetrics'
+import { METRIC_WINDOWS, type MetricWindow } from '@shared/processMetrics'
 import MetricsView from '../components/team/metrics/MetricsView'
-import { useMetricsStore } from '../stores/metricsStore'
+import { releaseStrandedWaits } from '../protocol/connectionWaits'
+import { type RefreshEntry, useMetricsStore } from '../stores/metricsStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
@@ -42,11 +47,13 @@ let renderer: TestRenderer.ReactTestRenderer | null
 const snapshot = (computedAt: string, window: MetricWindow = '7d'): ServerMessage => snapshotFrame(TEAM, computedAt, { window })
 
 interface Props { window: MetricWindow; connected: boolean; connectionEpoch: number }
+/** The windows the rendered radios asked the host for, oldest first. */
+const asked: MetricWindow[] = []
 /** The Metrics tab's view as its host mounts it, reading its store; the frames it sends are collected. */
 function Host({ window: chosen, connected, connectionEpoch }: Props) {
   const view = useMetricsStore(state => state.views[TEAM])
   return <MetricsView teamPath={TEAM} view={view} locationWindow={chosen} reportId={undefined} sendMessage={send} connected={connected}
-    connectionEpoch={connectionEpoch} nameOf={sessionId => sessionId} onWindow={() => {}} onOpenReport={() => {}}
+    connectionEpoch={connectionEpoch} nameOf={sessionId => sessionId} onWindow={next => { asked.push(next) }} onOpenReport={() => {}}
     onOpenTask={() => {}} onOpenThread={() => {}} />
 }
 const mount = (props: Partial<Props> = {}) => act(() => {
@@ -68,11 +75,15 @@ const refreshes = () => sent.filter(next => next.type === 'process-metrics-refre
 /** The newest refresh frame, read as keyed: a frame without its `requestId` fails the row that reads it (R1 asserts it). */
 type Keyed = Refresh & { requestId: string }
 const lastRefresh = (): Keyed => refreshes().at(-1) as Keyed
-/** The window switch the host performs when a window button is clicked. */
-const switchWindow = (next: MetricWindow) => {
-  act(() => { renderer!.root.findByType(MetricsView).props.onWindow(next) })
-  rerender({ window: next })
+/** The window radio the view renders for `option`. */
+const radio = (option: MetricWindow): ReactTestInstance => byTestId(`metrics-window-${option}`)
+/** A click on the rendered window radio, and the host following it as the location does. */
+const clickRadio = (next: MetricWindow) => {
+  act(() => { radio(next).props.onClick() })
+  rerender({ window: asked.at(-1)! })
 }
+/** Whether each window radio and the slice select is disabled. */
+const windowControls = () => ({ radios: METRIC_WINDOWS.map(option => radio(option).props.disabled === true), slice: byTestId('metrics-slice').props.disabled === true })
 /** The server's answer to the keyed refresh `requestId`, through the real router. */
 const result = (requestId: string, outcome: Result) =>
   h.push({ type: 'process-metrics-refresh-result', teamPath: TEAM, requestId, ...outcome })
@@ -83,7 +94,7 @@ beforeEach(() => {
   useMetricsStore.setState({ views: {}, revealedAdvice: {}, pinnedAdvice: {} })
   useTeamWorkspaceStore.setState({ views: {} })
   clearTeamKeyAliases()
-  sent.length = 0; h = createRouterHarness(); renderer = null
+  sent.length = 0; asked.length = 0; h = createRouterHarness(); renderer = null
   mount()
   expect(refreshes()).toHaveLength(0)
 })
@@ -167,13 +178,19 @@ test('R3: Refresh pending; result r ok: false E (bad window, bad slice, unknown 
 test('R4: Refresh pending; result r ok: false, superseded: true → enabled; no alert', () => {
   clickRefresh()
   const { requestId } = lastRefresh()
-  // The newer open that supersedes it: a window switch closes and re-opens the view.
-  switchWindow('1d')
+  // While Refresh waits, the window radios and the slice select stay enabled: they share no
+  // signal with it, and a newer open is what supersedes it.
+  const enabled = { radios: [false, false, false], slice: false }
+  expect(windowControls()).toEqual(enabled)
+  // The newer open that supersedes it: a click on the rendered window radio closes and re-opens the view.
+  clickRadio('1d')
+  expect(radio('1d').props['aria-checked']).toBe(true)
   expect(refreshes()).toHaveLength(1)
-  // The request is still unsettled: the re-open's snapshot does not release it.
+  // The request is still unsettled: the re-open's snapshot does not release it, and the controls stay enabled.
   h.push(snapshot('2026-12-19T10:00:06.000Z', '1d'))
   expect(computedAt()).not.toBe('Loading…')
   expect(state()).toEqual(PENDING)
+  expect(windowControls()).toEqual(enabled)
   result(requestId, { ok: false, error: 'Superseded by a newer metrics request', superseded: true })
   expect(state()).toEqual(IDLE)
   expect(entry()).toEqual({ requestId: null, state: 'idle', error: null })
@@ -196,6 +213,69 @@ test('R5: Refresh pending; connection drops and reconnects → enabled; no alert
   clickRefresh()
   expect(lastRefresh().requestId).not.toBe(requestId)
   expect(state()).toEqual(PENDING)
+})
+
+// A reconnect is two statuses, the drop and the return (`releaseStrandedWaits('disconnected')`, then
+// `('connected')`). R5 above runs both in one step; the rows below take them apart.
+
+test('R4 variant: Refresh pending; the view closes, its superseded result arrives while it is closed, and the view mounts again idle', () => {
+  clickRefresh()
+  const { requestId } = lastRefresh()
+  // Leaving the tab closes the view; the wait keeps its id until its own result.
+  act(() => { renderer!.unmount() }); renderer = null
+  expect(sent.at(-1)).toEqual({ type: 'process-metrics-close', teamPath: TEAM })
+  expect(useMetricsStore.getState().views[TEAM]!.open).toBe(false)
+  expect(entry()).toEqual({ requestId, state: 'pending', error: null })
+  // The server answers a closed view's refresh as superseded, with no view mounted to see it.
+  result(requestId, { ok: false, error: 'Superseded by a newer metrics request', superseded: true })
+  expect(entry()).toEqual({ requestId: null, state: 'idle', error: null })
+  // Back on the tab: idle, no alert, and a click is a new request.
+  mount()
+  expect(state()).toEqual(IDLE)
+  expect(alerts()).toEqual([])
+  clickRefresh()
+  expect(lastRefresh().requestId).not.toBe(requestId)
+  expect(state()).toEqual(PENDING)
+})
+
+test('R5 split: Refresh pending; the connection drops → idle at once, before any reconnect; no alert', () => {
+  clickRefresh()
+  const { requestId } = lastRefresh()
+  // Only the drop has happened: the status change away from connected, and no reconnect yet.
+  act(() => { releaseStrandedWaits('disconnected') })
+  expect(entry()).toEqual({ requestId: null, state: 'idle', error: null })
+  expect(state()).toEqual(IDLE)
+  expect(alerts()).toEqual([])
+  // The view learns that it is disconnected: Refresh is idle, held only by the connection.
+  rerender({ connected: false })
+  expect(buttonState(refreshButton())).toEqual({ label: 'Refresh', disabled: true, busy: false })
+  // The lost request's answer, should it still come, settles nothing and shows nothing.
+  result(requestId, { ok: false, error: 'database is locked' })
+  expect(entry()).toEqual({ requestId: null, state: 'idle', error: null })
+  expect(alerts()).toEqual([])
+})
+
+test('R5 split: Refresh pending; a "connected" status with no drop before it → still "Refreshing…"', () => {
+  clickRefresh()
+  // A connected status strands nothing: only a change away from connected releases.
+  act(() => { releaseStrandedWaits('connected') })
+  expect(state()).toEqual(PENDING)
+  expect(entry().state).toBe('pending')
+  // Its own result still settles it.
+  result(lastRefresh().requestId!, { ok: true })
+  expect(state()).toEqual(IDLE)
+  expect(alerts()).toEqual([])
+})
+
+test('R5 split: two teams wait on a Refresh; the connection drops → both idle', () => {
+  // Another team's view exists for its wait alone; no control of it is mounted here.
+  const other = useMetricsStore.getState().beginRefresh('dev-other')!
+  clickRefresh()
+  expect(lastRefresh().requestId).not.toBe(other)
+  act(() => { releaseStrandedWaits('disconnected') })
+  const idle: RefreshEntry = { requestId: null, state: 'idle', error: null }
+  expect(entry()).toEqual(idle)
+  expect(useMetricsStore.getState().views['dev-other']!.refresh).toEqual(idle)
 })
 
 test('P12: Metrics Refresh; a pending refresh entry (D10), never the shared loading → "Refreshing…", disabled, busy; "Refresh" once it clears', () => {
