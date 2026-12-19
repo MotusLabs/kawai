@@ -10,6 +10,8 @@
 // the client's and never touches a durable row. A send with a `commandId` is
 // keyed (team-pending-feedback D5): the key is recorded per team in the
 // message's own transaction (`messageCommands.ts`), so a resend replays it.
+// Only `team-message-send` reaches the send handler; a list open may carry a
+// `requestId` too (D7b), echoed on its snapshot or its unknown-team `error`.
 import type { ClientMessage } from '../../shared/types'
 import { unknownTeamError } from '../../shared/team'
 import type { TeamMessage } from '../../shared/team'
@@ -58,7 +60,7 @@ export class MessageConnections {
   }
 
   async handle(connection: ChatConnection, message: MessageClientMessage) {
-    if ('requestId' in message) return this.act(connection, message)
+    if (message.type === 'team-message-send') return this.act(connection, message)
     const { teamPath } = message
     const target = `${teamPath}\0${'threadId' in message ? message.threadId : ''}`
     const token = {}
@@ -72,12 +74,14 @@ export class MessageConnections {
     const team = await this.manager.teamScopes.resolve(teamPath)
     if (this.pending.get(connection)?.get(target) !== token) return
     this.pending.get(connection)?.delete(target)
+    // A keyed open's refusal carries its id (D7b); an unkeyed one is as before.
+    const requestId = message.type === 'team-messages-open' ? message.requestId : undefined
     if (!team) {
-      connection.send({ type: 'error', message: unknownTeamError(teamPath) })
+      connection.send({ type: 'error', message: unknownTeamError(teamPath), ...(requestId !== undefined ? { requestId } : {}) })
       return
     }
     if (message.type === 'team-messages-open') {
-      this.open(connection, teamPath, team.teamId, message.filters ?? {}, message.cursor ?? null)
+      this.open(connection, teamPath, team.teamId, message.filters ?? {}, message.cursor ?? null, requestId)
       return
     }
     const threadId = message.threadId
@@ -96,6 +100,7 @@ export class MessageConnections {
     teamId: string,
     filters: MessageQueryFilters,
     cursor: MessageCursor | null,
+    requestId: string | undefined,
   ) {
     const subscription = this.subscriptionOf(connection, teamPath, teamId)
     subscription.filters = filters
@@ -103,7 +108,7 @@ export class MessageConnections {
     subscription.list = true
     this.bind(connection, teamPath, subscription)
     const page = this.manager.messages.snapshot(teamId, filters, cursor)
-    this.sendSnapshot(connection, teamPath, subscription, page)
+    this.sendSnapshot(connection, teamPath, subscription, page, requestId)
   }
 
   private openThread(connection: ChatConnection, teamPath: string, teamId: string, threadId: string) {
@@ -182,12 +187,14 @@ export class MessageConnections {
     teamPath: string,
     subscription: Subscription,
     page: MessagePage,
+    requestId: string | undefined,
   ) {
     connection.send({
       type: 'team-messages-snapshot', teamPath, teamId: subscription.teamId,
       filters: subscription.filters, messages: page.messages, nextCursor: page.nextCursor, threadSizes: page.threadSizes,
       directory: this.manager.directory.list(subscription.teamId),
       tasks: this.manager.tasks.store.list(subscription.teamId).map(task => ({ id: task.id, title: task.title })),
+      ...(requestId !== undefined ? { requestId } : {}),
     })
   }
 
@@ -200,7 +207,7 @@ export class MessageConnections {
   }
 
   /** A human send or reply, as the human caller for the addressed team. */
-  private async act(connection: ChatConnection, message: Extract<MessageClientMessage, { requestId: string }>) {
+  private async act(connection: ChatConnection, message: Extract<MessageClientMessage, { type: 'team-message-send' }>) {
     const { teamPath, requestId } = message
     const fail = (error: string) =>
       connection.send({ type: 'team-message-send-result', teamPath, requestId, error })
