@@ -103,11 +103,8 @@ const holdResolves = () => {
   }
 }
 
-test.each([
-  ['R1 resumes first', [0, 1]],
-  ['R2 resumes first', [1, 0]],
-] as const)('K10: two keyed opens of one view with resolution held answer exactly one snapshot, carrying R2, and nothing for R1 (%s)', async (_label, order) => {
-  if (!ran.has('K10')) exercise('K10')
+/** K10's body: two keyed opens of one view, resolution held, resumed in `order`. */
+async function supersededOpens(order: readonly [number, number]) {
   await seed(1)
   const client = f.connect()
   const gate = holdResolves()
@@ -122,6 +119,15 @@ test.each([
   expect(snapshots(client.frames)[0]).toMatchObject({ requestId: 'R2', filters: { state: 'queued' } })
   expect(client.frames.some(frame => frame.type === 'error')).toBe(false)
   expect(client.results()).toEqual([])
+}
+
+test('K10: two keyed opens of one view with resolution held answer exactly one snapshot, carrying R2, and nothing for R1 (R1 resumes first)', async () => {
+  exercise('K10')
+  await supersededOpens([0, 1])
+})
+
+test('K10: two keyed opens of one view with resolution held answer exactly one snapshot, carrying R2, and nothing for R1 (R2 resumes first)', async () => {
+  await supersededOpens([1, 0])
 })
 
 // @covers: team-command-feedback › A stale messages page is dropped › A refused keyed open ends its wait
