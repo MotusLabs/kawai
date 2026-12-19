@@ -194,7 +194,8 @@ function AddRefForm({ teamPath, worktrees, selectedChange, connected, view, onAd
     <div className="mt-1 flex gap-1">
       <PendingButton className="btn btn-primary text-xs" testId="reader-add-confirm" state={adding ? 'pending' : 'idle'}
         label="Add" pendingLabel="Adding…" disabled={!connected} onClick={submit} />
-      <button type="button" className="btn text-xs" onClick={onCancel}>Cancel</button>
+      {/* A pending Add cannot be cancelled: its form stays until the result, so the result finds it (A4). */}
+      <button type="button" className="btn text-xs" disabled={adding} onClick={() => { if (!adding) onCancel() }}>Cancel</button>
     </div>
   </div>
 }

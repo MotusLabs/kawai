@@ -177,6 +177,30 @@ test('a successful Add closes the form and retires its armed command; the new re
   expect(view().refAdd?.commandId).not.toBe(frame.commandId)
 })
 
+// @covers: team-command-feedback › Plan workspace and audit controls show their pending state › A refused Add keeps the form open
+test('a pending Add cannot be cancelled: Cancel is disabled and inert until the result, the form keeps its payload and armed id, and the refusal shows inline', () => {
+  const panel = mount()
+  const frame = openAndSubmit(panel, 'Spec', 'https://example.internal/spec')
+  const FIELDS = { label: 'Spec', url: 'https://example.internal/spec' }
+  const cancel = () => buttonState(panel.byId('reader-add-form').findAll(node => node.type === 'button' && textOf(node) === 'Cancel')[0]!)
+  // Cancel's handler runs as for a pressed button: the form, its fields and its armed command stay, and the Add still waits.
+  panel.cancel()
+  expect({ form: panel.has('reader-add-form'), fields: panel.fields(), armed: view().refAdd?.commandId, pending: view().pending, confirm: panel.state('reader-add-confirm'), cancel: cancel() })
+    .toEqual({ form: true, fields: FIELDS, armed: frame.commandId, pending: { [frame.requestId]: { command: 'ref-add', target: null } }, confirm: PENDING_ADD,
+      cancel: { label: 'Cancel', disabled: true, busy: false } })
+  // The refusal finds the form: it shows inline, the section's alert stays empty, and Cancel is idle again.
+  h.push(result(frame.requestId, REFUSED))
+  expect({ form: panel.has('reader-add-form'), fields: panel.fields(), alerts: panel.alerts(), confirm: panel.state('reader-add-confirm'), cancel: cancel(), armed: view().refAdd?.commandId })
+    .toEqual({ form: true, fields: FIELDS, alerts: { section: null, form: REFUSED }, confirm: IDLE_ADD, cancel: { label: 'Cancel', disabled: false, busy: false }, armed: frame.commandId })
+  // The Add again keeps its id, and a success still closes the form.
+  panel.confirm()
+  const again = adds(panel.sent).at(-1)!
+  expect(again.commandId).toBe(frame.commandId)
+  h.push({ type: 'team-plan-workspace-result', teamPath: TEAM, requestId: again.requestId, ref: { ...ref('new'), label: 'Spec' }, replayed: false })
+  expect({ form: panel.has('reader-add-form'), opener: panel.state('reader-add-ref'), alerts: panel.alerts() })
+    .toEqual({ form: false, opener: { label: 'Add reference', disabled: false, busy: false }, alerts: { section: null, form: null } })
+})
+
 test('an Add whose result was lost with the connection is offered again and resends its armed id', () => {
   const panel = mount()
   const first = openAndSubmit(panel, 'Spec', 'https://example.internal/spec')
