@@ -182,8 +182,29 @@ test('B3: B1, then its result ok: false E — the select is enabled; E is shown 
   // The refusal stays until the next pick, which replaces it with a new wait.
   panel.pick('s-a')
   expect(binds(panel.sent)).toHaveLength(2)
+  // The next pick is a fresh command: its request id and its command id both differ from the refused pick's, and the entry carries the new request.
+  const second = binds(panel.sent)[1]!
+  expect({ request: second.requestId !== frame.requestId, command: second.commandId !== frame.commandId }).toEqual({ request: true, command: true })
+  expect(entry()).toEqual({ kind: 'bind', requestId: second.requestId, state: 'pending', error: null })
   expect(panel.lines()).toEqual({ status: 'Binding…', alert: null })
   expect(panel.describedBy()).toBe(panel.idOf('conversation-bind-status'))
+})
+
+// @covers: team-command-feedback › Plan workspace and audit controls show their pending state › Bind shows its pending state with no plan selected
+test('a pick after a successful Bind, to another candidate, is a new command: a fresh request id and command id, the session picked and the binding’s version as expectedVersion', () => {
+  const panel = mount()
+  const first = pickAndSend(panel)
+  h.push(result(first.requestId))
+  const binding: WorkspaceBindingView = { role: 'architect', sessionId: 's-a', version: 1, availability: 'live', name: 's-a' }
+  h.push({ type: 'team-plan-workspace-bindings', teamPath: TEAM, teamId: 't', bindings: [binding] })
+  expect(panel.picker()).toEqual(OPEN)
+  // Replace architect with the other same-team chat.
+  panel.pick('s-b')
+  const [second] = binds(panel.sent).slice(1)
+  expect(second).toMatchObject({ type: 'team-plan-workspace-bind', teamPath: TEAM, role: 'architect', sessionId: 's-b', expectedVersion: 1 })
+  expect({ request: second!.requestId !== first.requestId, command: second!.commandId !== first.commandId }).toEqual({ request: true, command: true })
+  expect({ picker: panel.picker(), lines: panel.lines(), entry: entry() ?? null })
+    .toEqual({ picker: LOCKED, lines: { status: 'Binding…', alert: null }, entry: { kind: 'bind', requestId: second!.requestId, state: 'pending', error: null } })
 })
 
 // @covers: team-command-feedback › Plan workspace and audit controls show their pending state › Bind shows its pending state with no plan selected
