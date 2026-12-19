@@ -162,7 +162,10 @@ test('a report\'s detail decides with a reason under one key; a refusal shows an
   act(() => { button(pending, 'Accept').props.onClick() })
   const [decide] = commands()
   expect(decide).toMatchObject({ type: 'process-proposal-decide', teamPath: '/repo', proposalId: 'p-new', decision: 'accepted', reason: 'Worth a try.' })
-  expect(button(card(page, 'p-new'), 'Accept').props.disabled).toBe(true)
+  // Accept alone reads its pending label; Reject keeps its own and disables
+  // (team-pending-feedback D8).
+  expect(button(card(page, 'p-new'), 'Working…').props['aria-busy']).toBe('true')
+  expect(button(card(page, 'p-new'), 'Reject').props.disabled).toBe(true)
   result(decide!.commandId, { error: 'Proposal p-new was already rejected; a decision is final.' })
   expect(textOf(card(page, 'p-new').findByProps({ role: 'alert' }))).toContain('already rejected')
   act(() => { button(card(page, 'p-new'), 'Accept').props.onClick() })

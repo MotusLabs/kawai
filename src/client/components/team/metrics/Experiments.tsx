@@ -7,11 +7,14 @@
 // outcome reads "observational"; below the sample it is undetermined.
 // Recording, stopping, or completing executes nothing: Kawai changes no
 // routing or threshold and touches no chat; the treatment's configuration is
-// applied, if ever, through the existing authorized paths.
+// applied, if ever, through the existing authorized paths. Each command
+// disables the entry's controls while it waits; the one that sent it reads
+// "Working…" (team-pending-feedback D8).
 import { useState } from 'react'
 import type { ExperimentKind, ProcessExperiment, WorkflowSnapshot } from '@shared/processRecommendations'
 import type { SendClientMessage } from '@shared/types'
-import { useMetricsStore } from '../../../stores/metricsStore'
+import { slotPending, useMetricsStore } from '../../../stores/metricsStore'
+import PendingButton from '../PendingButton'
 
 const pairs = (text: string): Record<string, string> =>
   Object.fromEntries(text.split(',').map(p => p.split('=').map(s => s.trim())).filter(([k, v]) => k && v !== undefined) as Array<[string, string]>)
@@ -27,7 +30,7 @@ function ExperimentEntry({ teamPath, experiment, sendMessage, disabled }: {
   const [targetId, setTargetId] = useState('')
   const busy = disabled || !!slot?.busy
   const send = (payload: { action: 'stop' | 'complete' } | { action: 'link'; arm: 'baseline' | 'treatment'; targetKind: 'assignment' | 'start'; targetId: string }) => {
-    const commandId = useMetricsStore.getState().arm(teamPath, `experiment:${experiment.id}`, payload)
+    const commandId = useMetricsStore.getState().arm(teamPath, `experiment:${experiment.id}`, payload, payload.action)
     sendMessage({ type: 'process-experiment', teamPath, experimentId: experiment.id, ...payload, commandId })
   }
   const { definition: d, outcome } = experiment
@@ -54,10 +57,13 @@ function ExperimentEntry({ teamPath, experiment, sendMessage, disabled }: {
       </select>
       <input value={targetId} disabled={busy} aria-label="Member id" placeholder="Record id" className="border border-border bg-base px-1 text-sm"
         onChange={e => setTargetId(e.target.value)} />
-      <button type="button" className="btn text-sm" disabled={busy || !targetId.trim()} data-testid="experiment-link"
-        onClick={() => send({ action: 'link', arm, targetKind, targetId: targetId.trim() })}>Link member</button>
-      <button type="button" className="btn text-sm" disabled={busy} data-testid="experiment-stop" onClick={() => send({ action: 'stop' })}>Stop</button>
-      <button type="button" className="btn text-sm" disabled={busy} data-testid="experiment-complete" onClick={() => send({ action: 'complete' })}>Complete</button>
+      <PendingButton className="btn text-sm" disabled={busy || !targetId.trim()} testId="experiment-link"
+        state={slotPending(slot, 'link') ? 'pending' : 'idle'} label="Link member" pendingLabel="Working…"
+        onClick={() => send({ action: 'link', arm, targetKind, targetId: targetId.trim() })} />
+      <PendingButton className="btn text-sm" disabled={busy} testId="experiment-stop" onClick={() => send({ action: 'stop' })}
+        state={slotPending(slot, 'stop') ? 'pending' : 'idle'} label="Stop" pendingLabel="Working…" />
+      <PendingButton className="btn text-sm" disabled={busy} testId="experiment-complete" onClick={() => send({ action: 'complete' })}
+        state={slotPending(slot, 'complete') ? 'pending' : 'idle'} label="Complete" pendingLabel="Working…" />
     </div>}
     {slot?.error && <p role="alert" className="text-chat-meta text-chat-danger" data-testid="experiment-error">{slot.error}</p>}
   </li>
@@ -78,7 +84,7 @@ export default function Experiments({ teamPath, workflow, sendMessage, connected
       scope: { groups: list(form.groups) },
       guardrails: { minFirstPassYield: form.minFpy ? Number(form.minFpy) : null }, stopping: { maxDays: form.maxDays ? Number(form.maxDays) : null },
     }
-    const commandId = useMetricsStore.getState().arm(teamPath, 'experiment:new', { definition })
+    const commandId = useMetricsStore.getState().arm(teamPath, 'experiment:new', { definition }, 'record')
     sendMessage({ type: 'process-experiment', teamPath, action: 'record', definition, commandId })
   }
   const input = (key: keyof typeof form, label: string) => <input value={form[key]} disabled={disabled} aria-label={label} placeholder={label}
@@ -101,7 +107,8 @@ export default function Experiments({ teamPath, workflow, sendMessage, connected
       {input('hypothesis', 'Hypothesis')}{input('baseline', 'Baseline label')}{input('baselineSettings', 'Baseline settings (k=v, …)')}
       {input('treatment', 'Treatment label')}{input('treatmentSettings', 'Treatment settings (k=v, …)')}{input('groups', 'Groups (comma-separated)')}
       {input('minFpy', 'Min first-pass yield')}{input('maxDays', 'Max days')}
-      <button type="submit" className="btn text-sm" disabled={disabled} data-testid="experiment-record">Record</button>
+      <PendingButton type="submit" className="btn text-sm" disabled={disabled} testId="experiment-record"
+        state={slotPending(slot, 'record') ? 'pending' : 'idle'} label="Record" pendingLabel="Working…" />
     </form>
     {slot?.error && <p role="alert" className="text-chat-meta text-chat-danger" data-testid="experiment-record-error">{slot.error}</p>}
     {workflow.experiments.length === 0 && <p className="text-sm text-secondary">No experiments recorded.</p>}

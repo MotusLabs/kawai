@@ -5,12 +5,14 @@
 // link candidates (Link, or Replace link), Unlink, the link history, and the
 // outcome of each expected effect. Commands go through the metrics store's
 // armed keys; a refusal shows on the card. Every control disables while
-// disconnected or while the card's command waits.
+// disconnected or while the card's command waits, and the control that sent
+// the waiting command reads "Working…" (team-pending-feedback D8).
 import { useState } from 'react'
 import { METRIC_DEF_BY_ID } from '@shared/processMetrics'
 import type { ProcessProposal } from '@shared/processReports'
 import type { SendClientMessage } from '@shared/types'
-import { useMetricsStore } from '../../../stores/metricsStore'
+import { slotPending, useMetricsStore } from '../../../stores/metricsStore'
+import PendingButton from '../PendingButton'
 import { formatValue } from './metricFormat'
 import { OUTCOME_LABELS, actorLabel, changeLabel, shortHash, targetLabel, timeLabel, type NameOf } from './reportLabels'
 
@@ -33,11 +35,12 @@ export default function ProposalCard({ teamPath, proposal, position, sendMessage
 
   const decide = (decision: 'accepted' | 'rejected') => {
     const payload = { decision, reason: reason.trim() || null }
-    const commandId = useMetricsStore.getState().arm(teamPath, `decide:${proposal.id}`, payload)
+    const commandId = useMetricsStore.getState().arm(teamPath, `decide:${proposal.id}`, payload, decision)
     sendMessage({ type: 'process-proposal-decide', teamPath, proposalId: proposal.id, ...payload, commandId })
   }
   const link = (changeStartId: string | null) => {
-    const commandId = useMetricsStore.getState().arm(teamPath, `link:${proposal.id}`, { changeStartId })
+    // Link and Replace link are one control in two states; Unlink is its own.
+    const commandId = useMetricsStore.getState().arm(teamPath, `link:${proposal.id}`, { changeStartId }, changeStartId === null ? 'unlink' : 'link')
     sendMessage({ type: 'process-proposal-link', teamPath, proposalId: proposal.id, changeStartId, commandId })
   }
   const { decision } = proposal
@@ -57,8 +60,10 @@ export default function ProposalCard({ teamPath, proposal, position, sendMessage
     {!decision && <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="proposal-decide">
       <input value={reason} onChange={event => setReason(event.target.value)} disabled={disabled} placeholder="Reason (optional)"
         aria-label="Decision reason" className="min-w-0 flex-1 border border-border bg-base px-1 text-sm" />
-      <button type="button" className="btn btn-primary text-sm" disabled={disabled} onClick={() => decide('accepted')}>Accept</button>
-      <button type="button" className="btn text-sm" disabled={disabled} onClick={() => decide('rejected')}>Reject</button>
+      <PendingButton className="btn btn-primary text-sm" disabled={disabled} onClick={() => decide('accepted')}
+        state={slotPending(decideSlot, 'accepted') ? 'pending' : 'idle'} label="Accept" pendingLabel="Working…" />
+      <PendingButton className="btn text-sm" disabled={disabled} onClick={() => decide('rejected')}
+        state={slotPending(decideSlot, 'rejected') ? 'pending' : 'idle'} label="Reject" pendingLabel="Working…" />
     </div>}
     {decision && <p className="mt-2 text-sm" data-testid="proposal-decision">
       {decision.decision === 'accepted' ? 'Accepted' : 'Rejected'} {timeLabel(decision.decidedAt)}
@@ -83,10 +88,10 @@ export default function ProposalCard({ teamPath, proposal, position, sendMessage
           <option value="">{candidates.length === 0 ? 'No qualifying version change' : 'Choose a version change…'}</option>
           {candidates.map(change => <option key={change.startId} value={change.startId}>{changeLabel(change)} · start {change.startId}</option>)}
         </select>
-        <button type="button" className="btn text-sm" disabled={disabled || !choice} onClick={() => link(choice)}>
-          {proposal.link ? 'Replace link' : 'Link'}
-        </button>
-        {proposal.link && <button type="button" className="btn text-sm" disabled={disabled} onClick={() => link(null)}>Unlink</button>}
+        <PendingButton className="btn text-sm" disabled={disabled || !choice} onClick={() => link(choice)}
+          state={slotPending(linkSlot, 'link') ? 'pending' : 'idle'} label={proposal.link ? 'Replace link' : 'Link'} pendingLabel="Working…" />
+        {proposal.link && <PendingButton className="btn text-sm" disabled={disabled} onClick={() => link(null)}
+          state={slotPending(linkSlot, 'unlink') ? 'pending' : 'idle'} label="Unlink" pendingLabel="Working…" />}
       </div>
       {linkSlot?.error && <p role="alert" className="text-chat-meta text-chat-danger">{linkSlot.error}</p>}
       {proposal.linkHistory.length > 0 && <ul className="mt-1 text-chat-meta text-secondary" data-testid="proposal-link-history">

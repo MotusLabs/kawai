@@ -128,11 +128,16 @@ describe('the acknowledge dialog', () => {
     const bare = confirm(audit)
     expect(audit.sent).toEqual([{ type: 'team-audit-acknowledge', teamPath: '/repo', requestId: bare.requestId, callId: 'v', commandId: armed }])
     expect(audit.view().pending[bare.requestId]).toBe('acknowledge')
+    // A send waits for its result (team-pending-feedback D8): the reconnect
+    // that lost it releases Confirm between the sends this test stacks.
+    const lostResult = () => audit.change(() => useTeamAuditStore.getState().reconnected('/repo'))
+    lostResult()
     audit.change(() => audit.byLabel('Acknowledgement note').props.onChange({ target: { value: '  reviewed  ' } }))
     const noted = confirm(audit)
     expect(audit.sent).toEqual([{ type: 'team-audit-acknowledge', teamPath: '/repo', requestId: noted.requestId, callId: 'v', commandId: noted.commandId, note: 'reviewed' }])
     expect(noted.commandId).not.toBe(armed)
     // The trimmed payload is the identity: whitespace-only edits replay.
+    lostResult()
     audit.change(() => audit.byLabel('Acknowledgement note').props.onChange({ target: { value: 'reviewed ' } }))
     expect(confirm(audit).commandId).toBe(noted.commandId)
   })

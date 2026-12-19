@@ -9,7 +9,9 @@
 // more never appends to the page that superseded it. The acknowledge dialog mints
 // its command id when it opens and keeps it while the payload is unchanged,
 // so a resend after a lost result replays on the server (D10); success
-// retires it, a refusal marks it so the same command is not re-sent.
+// retires it, a refusal marks it so the same command is not re-sent. While
+// an acknowledge waits, the dialog that sent it alone shows it
+// (`acknowledgePending`, team-pending-feedback D8).
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { OutboundAuditBackups, OutboundAuditCounts, OutboundAuditFilters, OutboundAuditRow } from '@shared/outbound'
@@ -81,6 +83,29 @@ const update = (state: AuditState, teamKey: string, patch: Partial<AuditView>) =
   const view = state.views[teamKey]
   if (!view?.open) return state
   return { views: { ...state.views, [teamKey]: { ...view, ...patch } } }
+}
+
+/** The call an acknowledge payload names (`TeamAuditView` serializes `{ callId, note }`); null when it names none. */
+const acknowledgedCall = (payload: string | null | undefined): string | null => {
+  if (payload === null || payload === undefined) return null
+  try {
+    const callId = (JSON.parse(payload) as { callId?: unknown }).callId
+    return typeof callId === 'string' ? callId : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * True while an acknowledge this view sent still waits for its result. With
+ * `callId`, only when it is the one that row's dialog sent: the other rows'
+ * openers and dialogs disable, but never read its label (team-pending-feedback D8).
+ */
+export function acknowledgePending(view: AuditView | undefined, callId?: string): boolean {
+  if (!view) return false
+  const request = view.commandRequest
+  if (request === null || view.pending[request] !== 'acknowledge') return false
+  return callId === undefined || acknowledgedCall(view.command?.payload) === callId
 }
 
 export const useTeamAuditStore = create<AuditState>(set => ({
