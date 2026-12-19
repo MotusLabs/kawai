@@ -17,7 +17,7 @@ import { useTeamPlanStore } from '../stores/teamPlanStore'
 import { useTeamTaskStore } from '../stores/teamTaskStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { approvedPlanDetail } from './planViewFixtures'
-import { buttonState, createRouterHarness, findButton, resetCommandStores, type ButtonState } from './support/teamCommandHarness'
+import { buttonState, createRouterHarness, findButton, resetCommandStores, textOf, type ButtonState } from './support/teamCommandHarness'
 
 const TEAM = '/repo'
 const WORKING: ButtonState = { label: 'Working…', disabled: true, busy: true }
@@ -83,6 +83,9 @@ function panelOf(renderer: TestRenderer.ReactTestRenderer, sent: ClientMessage[]
 const framesOf = (sent: ClientMessage[], type: string): Array<ClientMessage & { requestId: string }> =>
   sent.filter(next => next.type === type) as Array<ClientMessage & { requestId: string }>
 type AssignFrame = Extract<ClientMessage, { type: 'team-task-assign' }>
+/** The create form's frame; its request key is the one the dispatch leg reuses. */
+type CreateFrame = Extract<ClientMessage, { type: 'team-task-create' }>
+const createFrame = (frame: ClientMessage & { requestId: string }) => frame as CreateFrame & { requestId: string }
 /** An assignment frame's request key: the same key resend means the same assignment. */
 const requestKeyOf = (frame: ClientMessage & { requestId: string }) => (frame as AssignFrame).requestKey
 const planResult = (requestId: string, error?: string): ServerMessage => error === undefined
@@ -262,7 +265,8 @@ test('P2: task actions — while its own request is pending the control reads "W
     deliver(taskResult(frame.requestId))
     expect(buttonState(row.node(panel)), row.id).toEqual(row.settled)
   }
-  // Reassign: the choice panel's confirm sends the assign action and closes with it, so the action's control that remains reads the label.
+  // Reassign: the choice panel's confirm sends the assign action under a pending value of its own and keeps the
+  // panel until its result; only that confirm reads the label. The form gives way to the panel meanwhile.
   const assigned = summary({ assignment: outstanding() })
   reset()
   let panel = mountTasks(assigned, { ...detail(assigned), assignments: [outstanding()] })
@@ -272,11 +276,13 @@ test('P2: task actions — while its own request is pending the control reads "W
   panel.click('task-reassign-confirm')
   const [reassign] = assignFrames(panel)
   expect(reassign).toMatchObject({ taskId: 't1', handling: 'notify' })
-  expect({ choice: panel.has('task-reassign-choice'), send: panel.state('task-assign-send'), status: buttonState(statusButton(panel, 'active')) })
-    .toEqual({ choice: false, send: WORKING, status: { label: 'Mark active', disabled: true, busy: false } })
+  expect({ choice: panel.has('task-reassign-choice'), confirm: panel.state('task-reassign-confirm'), cancel: buttonState(choiceCancel(panel)),
+    status: buttonState(statusButton(panel, 'active')) })
+    .toEqual({ choice: true, confirm: WORKING, cancel: { label: 'Cancel', disabled: true, busy: false }, status: { label: 'Mark active', disabled: true, busy: false } })
   deliver(taskResult(reassign.requestId))
-  expect(panel.state('task-assign-send')).toEqual(ASSIGNED)
-  // Retry assignment: a refused dispatch's Retry sends the same action under its key and leaves; again the action's control reads the label.
+  // A success closes the choice; the form's Assign never read the label and is idle again.
+  expect({ choice: panel.has('task-reassign-choice'), send: panel.state('task-assign-send') }).toEqual({ choice: false, send: ASSIGNED })
+  // Retry assignment: a refused dispatch's Retry sends the same action under its key and stays mounted; only it reads the label.
   reset()
   panel = mountTasks(tasked, detail(tasked))
   target(panel, 'devs', 'Go')
@@ -287,9 +293,105 @@ test('P2: task actions — while its own request is pending the control reads "W
   panel.click('task-retry-assign')
   const retried = assignFrames(panel).at(-1)!
   expect(requestKeyOf(retried)).toBe(requestKeyOf(first))
-  expect({ retry: panel.has('task-retry-assign'), send: panel.state('task-assign-send') }).toEqual({ retry: false, send: WORKING })
+  expect({ retry: panel.state('task-retry-assign'), send: panel.state('task-assign-send') })
+    .toEqual({ retry: WORKING, send: { label: 'Assign / send task', disabled: true, busy: false } })
   deliver(taskResult(retried.requestId))
-  expect(panel.state('task-assign-send')).toEqual(ASSIGNED)
+  expect({ retry: panel.has('task-retry-assign'), send: panel.state('task-assign-send') }).toEqual({ retry: false, send: ASSIGNED })
+})
+
+/** The choice panel's Cancel: its state, and its click (the handler runs as for a pressed button). */
+const choiceCancel = (panel: Panel) => panel.root.findByProps({ 'data-testid': 'task-reassign-choice' })
+  .find(node => node.type === 'button' && textOf(node) === 'Cancel')
+/** The refusals the Tasks view shows in its own alert (an `error` of the view). */
+const refusalsShown = (panel: Panel) => panel.root.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf).filter(text => text !== '')
+const REFUSED = 'Unknown group: devs'
+const taskView = () => useTeamTaskStore.getState().views[TEAM]!
+
+// @covers: team-command-feedback › Controls that already track a pending request show it › A task action shows its pending label
+test('Reassign confirm — while its result is held the confirm stays mounted and alone reads "Working…" (disabled, busy): Cancel is inert and disabled, the status buttons keep their plain labels; a refusal keeps the panel with its confirm idle and the refusal shown, and a success closes it', () => {
+  const assigned = summary({ assignment: outstanding() })
+  const panel = mountTasks(assigned, { ...detail(assigned), assignments: [outstanding()] })
+  target(panel, 'devs', 'Take over')
+  panel.click('task-assign-send')
+  // Stop names the other handling.
+  const stop = panel.root.findByProps({ 'data-testid': 'task-reassign-choice' })
+    .find(node => node.type === 'input' && node.props.type === 'radio' && textOf(node.parent ?? '').startsWith('Stop'))
+  act(() => { stop.props.onChange({ target: { value: 'stop' } }) })
+  panel.click('task-reassign-confirm')
+  const [frame] = assignFrames(panel)
+  expect(frame).toMatchObject({ type: 'team-task-assign', taskId: 't1', handling: 'stop' })
+  // The confirm's own request is the view's one pending action; the control that sent it is the only busy one.
+  expect({ pending: taskView().pending, confirm: panel.state('task-reassign-confirm') }).toEqual({ pending: { [frame.requestId]: 'assign:reassign' }, confirm: WORKING })
+  // Cancel cannot dismiss the panel while its confirm waits: its handler runs and nothing closes or sends.
+  const cancel = () => buttonState(choiceCancel(panel))
+  expect(cancel()).toEqual({ label: 'Cancel', disabled: true, busy: false })
+  act(() => { choiceCancel(panel).props.onClick() })
+  expect({ choice: panel.has('task-reassign-choice'), sent: assignFrames(panel).length, confirm: panel.state('task-reassign-confirm'), cancel: cancel() })
+    .toEqual({ choice: true, sent: 1, confirm: WORKING, cancel: { label: 'Cancel', disabled: true, busy: false } })
+  for (const status of ['active', 'blocked']) expect(buttonState(statusButton(panel, status)), status).toEqual({ label: `Mark ${status}`, disabled: true, busy: false })
+  // A refusal: the panel stays, its confirm and Cancel are idle again, and the view shows the refusal.
+  deliver(taskResult(frame.requestId, 'Unknown group: devs'))
+  expect({ choice: panel.has('task-reassign-choice'), confirm: panel.state('task-reassign-confirm'), cancel: cancel(), refused: refusalsShown(panel).includes(REFUSED), pending: taskView().pending })
+    .toEqual({ choice: true, confirm: idle('Reassign (stop)'), cancel: idle('Cancel'), refused: true, pending: {} })
+  // The confirm again is the same dispatch: the same key under a fresh request id, and again only the confirm is busy.
+  panel.click('task-reassign-confirm')
+  const again = assignFrames(panel).at(-1)!
+  expect({ key: requestKeyOf(again), fresh: again.requestId !== frame.requestId, choice: panel.has('task-reassign-choice'), confirm: panel.state('task-reassign-confirm'), refused: refusalsShown(panel).includes(REFUSED) })
+    .toEqual({ key: requestKeyOf(frame), fresh: true, choice: true, confirm: WORKING, refused: false })
+  deliver(taskResult(again.requestId))
+  // A success settles it: the choice closes and the form's Assign is idle with its plain label.
+  expect({ choice: panel.has('task-reassign-choice'), send: panel.state('task-assign-send'), refused: refusalsShown(panel).includes(REFUSED), pending: taskView().pending })
+    .toEqual({ choice: false, send: ASSIGNED, refused: false, pending: {} })
+  // Cancel still closes an idle choice.
+  panel.click('task-assign-send')
+  expect(panel.has('task-reassign-choice')).toBe(true)
+  act(() => { choiceCancel(panel).props.onClick() })
+  expect(panel.has('task-reassign-choice')).toBe(false)
+})
+
+// @covers: team-command-feedback › Controls that already track a pending request show it › A task action shows its pending label
+test('Retry assignment — while its result is held Retry alone reads "Working…" (disabled, busy) and Assign / send task keeps its plain label, disabled; a refusal keeps Retry idle with the refusal shown, and a success retires it', () => {
+  const tasked = summary()
+  const panel = mountTasks(tasked, detail(tasked))
+  target(panel, 'devs', 'Go')
+  panel.click('task-assign-send')
+  deliver(taskResult(assignFrames(panel)[0]!.requestId, 'Unknown group: devs'))
+  panel.click('task-retry-assign')
+  const retried = assignFrames(panel).at(-1)!
+  expect(taskView().pending).toEqual({ [retried.requestId]: 'assign:retry' })
+  // Only Retry is busy; the form's Assign, which sent the refused request, reads its plain label again, disabled.
+  expect({ retry: panel.state('task-retry-assign'), send: panel.state('task-assign-send'), status: buttonState(statusButton(panel, 'active')), refused: refusalsShown(panel).includes(REFUSED) })
+    .toEqual({ retry: WORKING, send: { label: 'Assign / send task', disabled: true, busy: false }, status: { label: 'Mark active', disabled: true, busy: false }, refused: false })
+  // A refusal: Retry stays, idle, and the view shows the refusal.
+  deliver(taskResult(retried.requestId, 'Unknown group: devs'))
+  expect({ retry: panel.state('task-retry-assign'), send: panel.state('task-assign-send'), refused: refusalsShown(panel).includes(REFUSED), pending: taskView().pending })
+    .toEqual({ retry: idle('Retry assignment'), send: ASSIGNED, refused: true, pending: {} })
+  panel.click('task-retry-assign')
+  const last = assignFrames(panel).at(-1)!
+  expect(panel.state('task-retry-assign')).toEqual(WORKING)
+  deliver(taskResult(last.requestId))
+  // A success retires Retry; Assign never read the label.
+  expect({ retry: panel.has('task-retry-assign'), send: panel.state('task-assign-send'), refused: refusalsShown(panel).includes(REFUSED) }).toEqual({ retry: false, send: ASSIGNED, refused: false })
+})
+
+// @covers: team-command-feedback › Controls that already track a pending request show it › A task action shows its pending label
+test('the create-and-assign form\'s dispatch leg — while it is pending the created task\'s detail shows Assign / send task with its plain label, disabled: the leg sent no control\'s request there', () => {
+  const panel = mountTasks(summary())
+  panel.type('Task title', 'Export')
+  panel.type('Task direction', 'CSV')
+  target(panel, 'devs', 'Go')
+  panel.click('task-create-assign-button')
+  const create = createFrame(framesOf(panel.sent, 'team-task-create')[0]!)
+  // The create commits: the form sends its dispatch leg at once, under the same key.
+  const created = summary({ id: 't2', title: 'Export' })
+  act(() => { useTeamTaskStore.getState().applyResult({ type: 'team-task-result', teamPath: TEAM, requestId: create.requestId, task: created }) })
+  const [leg] = assignFrames(panel)
+  expect(leg).toMatchObject({ type: 'team-task-assign', taskId: 't2', requestKey: create.requestKey })
+  // The created task's detail opens while the leg waits.
+  act(() => { useTeamTaskStore.getState().select(TEAM, 't2') })
+  h.push({ type: 'team-task-detail', teamPath: TEAM, teamId: 'team', detail: detail(created), directory: [] })
+  expect({ pending: taskView().pending, send: panel.state('task-assign-send') })
+    .toEqual({ pending: { [leg.requestId]: 'assign:flow' }, send: { label: 'Assign / send task', disabled: true, busy: false } })
 })
 
 test('P2: task list create — the create button that sent its request reads "Working…" (disabled, busy) while the other keeps its plain label, disabled; a refusal returns both to idle with the form as typed', () => {

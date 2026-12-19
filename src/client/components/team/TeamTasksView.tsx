@@ -232,7 +232,8 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
     const payload = { kind: draft.targetKind as 'group' | 'session', id: draft.targetId }
     useTeamTaskStore.getState().flowSendAssign(teamPath, { targetKind: payload.kind, targetId: payload.id, worker: groupWorker, instruction: draft.instruction })
     const requestId = newClientId()
-    useTeamTaskStore.getState().begin(teamPath, requestId, 'assign')
+    // `assign:flow` is this leg's own pending value: the task detail's Assign reads `assign` alone.
+    useTeamTaskStore.getState().begin(teamPath, requestId, 'assign:flow')
     sendMessage({
       type: 'team-task-assign', teamPath, requestId, taskId: flow.taskId, requestKey: flow.requestKey,
       target: payload, instruction: draft.instruction, ...(groupWorker ? { worker: groupWorker } : {}),
