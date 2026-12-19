@@ -30,6 +30,10 @@
 // (the bindings snapshot shows the new binding); a refusal stays on it, under
 // the picker, until the next pick; a dropped connection deletes a pending
 // one.
+// `rework:<teamPath>:<taskId>` (ReworkControl Send, D5): one record per
+// request with its `commandId` and payload (`reworkCommand.ts`), so a Send unmounted
+// while pending still settles on its result.
+// A team key move takes the mailbox, rework and bind entries along (`mailboxRekey.ts`, `reworkCommand.ts`).
 import { create } from 'zustand'
 import type { ChatPendingRequest } from '@shared/chat'
 import type { PlanWorkspaceRole } from '@shared/planWorkspace'
@@ -41,6 +45,10 @@ import {
   type MailboxAction, type MailboxEntry, type MailboxRecord, type MailboxRendering, type RenderingObservations,
 } from './mailboxRenderings'
 import { earlyOf, rekeyMailbox, type RekeySources } from './mailboxRekey'
+import {
+  dropRework, nextReworkEntry, rekeyRework, retireReworkDoneRecords, reworkPending, reworkTarget, settleRework,
+  type ReworkCommandEntry, type ReworkPayload,
+} from './reworkCommand'
 
 export type CommandState = 'idle' | 'pending' | 'done' | 'refused'
 export type ChatCommandAction = 'allow' | 'deny' | 'answer' | 'hold'
@@ -61,7 +69,7 @@ export interface BindCommandEntry {
   error: string | null
 }
 
-export type CommandEntry = MailboxEntry | ChatCommandEntry | BindCommandEntry
+export type CommandEntry = MailboxEntry | ChatCommandEntry | BindCommandEntry | ReworkCommandEntry
 
 export const mailboxTarget = (teamPath: string, messageId: string) => `mailbox:${teamPath}:${messageId}`
 export const bindTarget = (teamPath: string, role: PlanWorkspaceRole) => `bind:${teamPath}:${role}`
@@ -87,6 +95,10 @@ interface TeamCommandState {
   beginHold: (sessionId: string, requestId: string) => string | null
   /** Begin a bind of `role`: mints the correlation id, or refuses (null) while one for the role is in flight. */
   beginBind: (teamPath: string, role: PlanWorkspaceRole) => string | null
+  /** ReworkControl's Send: the request and replay ids to send, or null while any of its requests is pending. */
+  beginRework: (teamPath: string, payload: ReworkPayload) => { requestId: string; commandId: string } | null
+  /** The human typed a new non-empty note: the Send entry's `done` records retire (D1 "Rework Send"). */
+  retireReworkDone: (teamPath: string, taskId: string) => void
   settle: (result: CommandResult) => void
   /** Called by the router after `rendering`'s store applied a frame for `teamPath`. */
   observe: (rendering: MailboxRendering, teamPath: string, observation: Observation) => void
@@ -98,7 +110,8 @@ interface TeamCommandState {
   /**
    * The team's views moved to a new key (teamViewMigration), each
    * rendering's store keeping the view `sources` names: entries and
-   * observations follow (`rekeyMailbox`), and so does each `bind:` entry.
+   * observations follow (`rekeyMailbox`), and so does each `rework:` entry (`reworkCommand.ts`)
+   * and each `bind:` entry.
    */
   rekey: (from: string, to: string, sources: RekeySources) => void
 }
@@ -147,7 +160,8 @@ function mapRecords(entries: Record<string, CommandEntry>, update: (record: Mail
 }
 
 const isPending = (entry: CommandEntry): boolean =>
-  entry.kind === 'mailbox' ? entry.records.some(record => record.state === 'pending') : entry.state === 'pending'
+  entry.kind === 'mailbox' ? entry.records.some(record => record.state === 'pending')
+    : entry.kind === 'rework' ? reworkPending(entry) : entry.state === 'pending'
 
 export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
   entries: {},
@@ -190,14 +204,39 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
     set({ entries: { ...state.entries, [target]: { kind: 'bind', requestId, state: 'pending', error: null } } })
     return requestId
   },
+  beginRework: (teamPath, payload) => {
+    const state = get()
+    const target = reworkTarget(teamPath, payload.taskId)
+    const next = nextReworkEntry(state.entries[target] as ReworkCommandEntry | undefined, payload, newClientId)
+    if (!next) return null
+    set({ entries: { ...state.entries, [target]: next } })
+    const { requestId, commandId } = next.records.at(-1)!
+    return { requestId, commandId }
+  },
+  retireReworkDone: (teamPath, taskId) => set(state => {
+    const target = reworkTarget(teamPath, taskId)
+    const entry = state.entries[target]
+    if (entry?.kind !== 'rework') return state
+    const next = retireReworkDoneRecords(entry)
+    if (next === entry) return state
+    const entries = { ...state.entries }
+    if (next) entries[target] = next
+    else delete entries[target]
+    return { entries }
+  }),
   settle: result => {
     const state = get()
-    const found = Object.entries(state.entries).find(([, entry]) => entry.kind === 'mailbox'
+    const found = Object.entries(state.entries).find(([, entry]) => entry.kind === 'mailbox' || entry.kind === 'rework'
       ? entry.records.some(record => record.requestId === result.requestId) : entry.requestId === result.requestId)
     if (!found) return
     const [target, entry] = found
     if (entry.kind === 'mailbox') {
       set({ entries: mapRecords(state.entries, record => settleRecord(record, result, state.seq), each => each === target) })
+      return
+    }
+    if (entry.kind === 'rework') {
+      const next = settleRework(entry, result.requestId, result.ok ? null : result.error)
+      if (next && next !== entry) set({ entries: { ...state.entries, [target]: next } })
       return
     }
     if (entry.state !== 'pending') return
@@ -239,6 +278,7 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
     const entries = mapRecords(state.entries, record => record.state === 'pending' ? { ...record, state: 'idle' } : record)
     const kept: Array<[string, CommandEntry]> = Object.entries(entries).flatMap(([target, entry]): Array<[string, CommandEntry]> => {
       if (entry.kind === 'bind') return entry.state === 'pending' ? [] : [[target, entry]]
+      if (entry.kind === 'rework') return [[target, dropRework(entry)]]
       return [[target, entry.kind !== 'mailbox' && entry.state === 'pending' ? { ...entry, state: 'idle' as const } : entry]]
     })
     return retireUnlisted({ ...state, entries: Object.fromEntries(kept) })
@@ -265,7 +305,7 @@ export const useTeamCommandStore = create<TeamCommandState>((set, get) => ({
       else entries[target] = entry
     }
     const { moved, observed } = rekeyMailbox(mailbox, state.observed, from, to, sources)
-    return { entries: { ...entries, ...moved, ...rekeyBind(bind, from, to) }, observed }
+    return { entries: { ...rekeyRework({ ...entries, ...moved }, from, to), ...rekeyBind(bind, from, to) }, observed }
   }),
   retireToday: () => set(state => retireUnlisted(state)),
 }))
@@ -359,13 +399,12 @@ function chatRequestOffered(sessionId: string, requestId: string, kind: 'chat' |
 
 /** A chat or hold control's button state: only the action that sent shows its label. */
 export const chatButtonState = (entry: CommandEntry | undefined, action: ChatCommandAction): 'idle' | 'pending' | 'done' =>
-  entry && entry.kind !== 'mailbox' && entry.kind !== 'bind' && entry.action === action
-    && (entry.state === 'pending' || entry.state === 'done') ? entry.state : 'idle'
+  entry && (entry.kind === 'chat' || entry.kind === 'hold') && entry.action === action && (entry.state === 'pending' || entry.state === 'done') ? entry.state : 'idle'
 
 /** Every control sharing the target is disabled while it is pending or done. */
 export const commandLocked = (entry: CommandEntry | undefined): boolean =>
-  entry !== undefined && entry.kind !== 'mailbox' && (entry.state === 'pending' || entry.state === 'done')
+  entry !== undefined && (entry.kind === 'chat' || entry.kind === 'hold') && (entry.state === 'pending' || entry.state === 'done')
 
 /** The refusal to show inline, if the entry holds one. */
 export const commandRefusal = (entry: CommandEntry | undefined): string | null =>
-  entry !== undefined && entry.kind !== 'mailbox' && entry.state === 'refused' ? entry.error : null
+  entry !== undefined && (entry.kind === 'chat' || entry.kind === 'hold' || entry.kind === 'bind') && entry.state === 'refused' ? entry.error : null

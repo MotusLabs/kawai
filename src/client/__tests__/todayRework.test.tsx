@@ -4,15 +4,17 @@
 // chat (selects that agent's chat), and Let it continue, the human's
 // acknowledgement through the rework store (`team-workspace-rework-ack`).
 // Refusals of either render inline; the writes are disabled while
-// disconnected. Mounted through TodayView, as the Today area does.
+// disconnected. Mounted through TodayView, as the Today area does; the send
+// result goes through the real protocol router (team-pending-feedback D5).
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
-import type { ClientMessage, ServerMessage } from '@shared/types'
+import type { ClientMessage } from '@shared/types'
 import type { AttentionItem, MorningSummary, TeamTaskRow, TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import TodayView from '../components/team/today/TodayView'
 import { useSessionStore } from '../stores/sessionStore'
 import { useTeamReworkStore } from '../stores/teamReworkStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
+import { createRouterHarness, resetCommandStores } from './support/teamCommandHarness'
 
 const TEAM = '/repo'
 const summary = (): MorningSummary => ({
@@ -34,14 +36,11 @@ const snapshot = (): TeamWorkspaceSnapshot =>
   ({ tasks: [row], attention: [stuck], members: [], approvalDefault: null, autoRequestedBy: [], directory: [], summary: summary() }) as never
 
 let sent: ClientMessage[] = []
-const listeners = new Set<(message: ServerMessage) => void>()
-const subscribe = (listener: (message: ServerMessage) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
-const push = (message: ServerMessage) => act(() => { for (const listener of Array.from(listeners)) listener(message) })
 let renderer: TestRenderer.ReactTestRenderer | null = null
 const originalFetch = globalThis.fetch
 
 beforeEach(() => {
-  sent = []; listeners.clear()
+  sent = []; resetCommandStores()
   globalThis.fetch = (async () => Response.json({ groups: [], errors: [] })) as unknown as typeof fetch
 })
 afterEach(() => {
@@ -54,7 +53,7 @@ afterEach(() => {
 })
 
 const element = (connected: boolean) => <TodayView teamKey={TEAM} snapshot={snapshot()} navigate={() => {}}
-  sendMessage={message => { sent.push(message) }} subscribe={subscribe} connected={connected} connectionEpoch={0} sessions={[]} groups={[]} />
+  sendMessage={message => { sent.push(message) }} connected={connected} connectionEpoch={0} sessions={[]} groups={[]} />
 const one = (testId: string) => renderer!.root.findAll(node => node.props['data-testid'] === testId && typeof node.type === 'string')[0]!
 const textOf = (node: TestRenderer.ReactTestInstance | string): string => typeof node === 'string' ? node : node.children.map(textOf).join('')
 const commands = () => sent.filter(message => !message.type.endsWith('-open') && !message.type.endsWith('-close'))
@@ -73,9 +72,9 @@ test('TD8: a stuck task sends the decision note to its agent, acknowledges with 
   act(() => { one('today-rework-note').props.onChange({ target: { value: 'Split the export into two PRs' } }) })
   act(() => { one('today-rework-send').props.onClick() })
   const send = commands()[0] as Extract<ClientMessage, { type: 'team-message-send' }>
-  expect({ ...send, requestId: undefined }).toEqual({ type: 'team-message-send', teamPath: TEAM, requestId: undefined,
-    body: 'Split the export into two PRs', taskId: 't-1', to: { kind: 'session', id: 'dev-1' } })
-  push({ type: 'team-message-send-result', requestId: send.requestId, error: 'Session dev-1 is gone' } as never)
+  expect({ ...send, requestId: undefined, commandId: undefined }).toEqual({ type: 'team-message-send', teamPath: TEAM, requestId: undefined,
+    commandId: undefined, body: 'Split the export into two PRs', taskId: 't-1', to: { kind: 'session', id: 'dev-1' } })
+  createRouterHarness().push({ type: 'team-message-send-result', teamPath: TEAM, requestId: send.requestId, error: 'Session dev-1 is gone' })
   expect(textOf(one('today-refusal'))).toContain('Session dev-1 is gone')
   // Let it continue acknowledges the current round count, with the note.
   act(() => { one('today-rework-continue').props.onClick() })

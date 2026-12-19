@@ -4,7 +4,11 @@
 // for the page it answers — the first page replaces, a cursor page appends —
 // and a change push is unfiltered, so the store applies the view's own
 // filters and drops rows that have just left them. Closed views ignore late
-// pushes.
+// pushes. The composer settles only its own sends: a send result whose
+// request id is not in the view's `pending` (ReworkControl's, which
+// `teamCommandStore` settles) changes nothing, and a dropped connection
+// releases every stranded send and page wait (`dropPending`,
+// team-pending-feedback D7a).
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type {
@@ -73,6 +77,8 @@ interface MessageState {
   applyPush: (message: Extract<ServerMessage, { type: 'team-messages' }>) => void
   applyThread: (message: Extract<ServerMessage, { type: 'team-thread' }>) => void
   applyResult: (message: Extract<ServerMessage, { type: 'team-message-send-result' }>) => void
+  /** The connection dropped: no in-flight send or page can be answered, so every view's waits end. */
+  dropPending: () => void
 }
 
 const update = (state: MessageState, teamKey: string, patch: Partial<MessageView>) => {
@@ -181,9 +187,16 @@ export const useTeamMessageStore = create<MessageState>(set => ({
   }),
   applyResult: message => set(state => {
     const view = state.views[message.teamPath]
-    if (!view?.open) return state
+    if (!view?.open || !Object.hasOwn(view.pending, message.requestId)) return state
     const pending = { ...view.pending }
     delete pending[message.requestId]
     return update(state, message.teamPath, { pending, error: message.error ?? null })
+  }),
+  dropPending: () => set(state => {
+    const stranded = Object.entries(state.views).filter(([, view]) => Object.keys(view.pending).length > 0 || view.loadingMore)
+    if (stranded.length === 0) return state
+    const views = { ...state.views }
+    for (const [teamKey, view] of stranded) views[teamKey] = { ...view, pending: {}, loadingMore: false }
+    return { views }
   }),
 }))
