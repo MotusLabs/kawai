@@ -17,6 +17,7 @@ import ReworkThresholdControl from '../components/team/flow/ReworkThresholdContr
 import type { ConversationSubView } from '../utils/teamLocation'
 import { releaseStrandedWaits } from '../protocol/connectionWaits'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
+import { useTeamMessageStore } from '../stores/teamMessageStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { useTeamSetupStore } from '../stores/teamSetupStore'
 import { useTeamReworkStore } from '../stores/teamReworkStore'
@@ -131,9 +132,22 @@ test('K5: Load more pending, then the connection drops and reconnects: Load more
   const loadMore = () => renderer!.root.findAll(node => node.type === 'button' && node.props['data-testid'] === 'messages-load-more')[0]!
   act(() => { loadMore().props.onClick() })
   expect(loadMore().props.disabled).toBe(true)
-  reconnect(render)
-  // The re-open was sent and is not answered: only `dropPending` can have released the page wait.
-  expect(sent.filter(frame => frame.type === 'team-messages-open')).toHaveLength(3)
+  const paging = useTeamMessageStore.getState().views.dev!.openRequestId
+  expect(paging).toEqual(expect.any(String))
+  // The drop alone (findings F2): the pending page's id is gone at once, and
+  // its wait with it; `loading` is left as it was (note-6cd3ab21).
+  act(() => { releaseStrandedWaits('disconnected'); renderer!.update(render(false, 0)) })
+  expect(useTeamMessageStore.getState().views.dev).toMatchObject({ openRequestId: null, loadingMore: false, loading: false })
+  // The reconnect: the mounted view sends a fresh keyed open, held unanswered.
+  act(() => { releaseStrandedWaits('connected'); renderer!.update(render(true, 1)) })
+  const opens = sent.filter((frame): frame is Extract<ClientMessage, { type: 'team-messages-open' }> => frame.type === 'team-messages-open')
+  expect(opens).toHaveLength(3)
+  const reopen = opens.at(-1)!
+  expect(reopen.cursor).toBeUndefined()
+  expect(reopen.requestId).toEqual(expect.any(String))
+  expect([first.requestId, paging]).not.toContain(reopen.requestId)
+  expect(useTeamMessageStore.getState().views.dev).toMatchObject({ openRequestId: reopen.requestId, loading: true })
+  // The re-open is not answered: only `dropPending` can have released the page wait.
   expect(loadMore().props.disabled).toBe(false)
   expect(loadMore().props['aria-busy']).toBeUndefined()
   expect(textOf(loadMore())).toBe('Load more')

@@ -1,9 +1,10 @@
 // Keyed messages opens, client half (team-pending-feedback D7b, task 7.3):
 // table K's Threads rows K3, K4, K7, K9 and K12–K15, and table P's row P13,
-// committed verbatim. Every row mounts the real `ConversationsView` (and so
-// the real `TeamMessagesView`) and delivers server frames through the
-// production protocol router (hazard M1); each snapshot answers an open the
-// view actually sent, echoing its `requestId` the way the server does.
+// committed verbatim, plus K13's and K14's first-page variants (findings
+// F1, F2). Every row mounts the real `ConversationsView` (and so the real
+// `TeamMessagesView`) and delivers server frames through the production
+// protocol router (hazard M1); each snapshot answers an open the view
+// actually sent, echoing its `requestId` the way the server does.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage, ServerMessage } from '@shared/types'
@@ -12,7 +13,7 @@ import ConversationsView from '../components/team/ConversationsView'
 import type { ConversationSubView } from '../utils/teamLocation'
 import { useTeamMessageStore } from '../stores/teamMessageStore'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
-import { createRouterHarness, message, resetCommandStores } from './support/teamCommandHarness'
+import { createRouterHarness, message, resetCommandStores, textOf } from './support/teamCommandHarness'
 
 // Table K (design.md "K — the D7 controls (F7)"), the Threads rows, verbatim.
 const K = [
@@ -198,6 +199,20 @@ test('K13: an error carrying c ends the Load more wait and shows the error; an e
   expect(h.transientErrors).toEqual(['Unknown team', 'Unknown team: /gone'])
 })
 
+// A refused first open (findings F1): the first page's wait ends too.
+// @covers: team-command-feedback › A stale messages page is dropped › A refused keyed open ends its wait
+test('K13: an error carrying the first open\'s id before any snapshot ends the first-page wait: loading false, openRequestId null, the refusal shown', () => {
+  mount()
+  const a = lastOpen()
+  expect(state()).toMatchObject({ loading: true, openRequestId: a.requestId })
+  expect(textOf(renderer!.root)).toContain('Loading messages')
+  h.push({ type: 'error', message: 'Unknown team: /gone', requestId: a.requestId! })
+  expect(state()).toMatchObject({ loading: false, loadingMore: false, openRequestId: null, error: 'Unknown team: /gone' })
+  const alert = renderer!.root.findAll(node => node.type === 'p' && node.props.role === 'alert')
+  expect(alert.map(node => node.children.join(''))).toContain('Unknown team: /gone')
+  expect(textOf(renderer!.root)).not.toContain('Loading messages')
+})
+
 // @covers: team-command-feedback › A stale messages page is dropped › Leaving Threads ends its paging wait
 test('K14: Threads → Delivery → Threads with Load more c pending and never answered: the reopen\'s first page alone, loading and loadingMore false, Load more enabled', () => {
   exercise('K14')
@@ -212,6 +227,20 @@ test('K14: Threads → Delivery → Threads with Load more c pending and never a
   expect(shownThreads()).toEqual(['t-e1', 't-e2'])
   expect(state()).toMatchObject({ loading: false, loadingMore: false })
   expect(loadMoreState()).toEqual(ENABLED)
+})
+
+// Leaving Threads while the first page is held (findings F2): its wait ends on close.
+// @covers: team-command-feedback › A stale messages page is dropped › Leaving Threads ends its paging wait
+test('K14: leaving Threads while the first page is held: on Delivery, before the remount, loading is false and openRequestId null', () => {
+  mount()
+  const a = lastOpen()
+  expect(state()).toMatchObject({ loading: true, openRequestId: a.requestId })
+  show('delivery')
+  expect(sent.filter(frame => frame.type === 'team-messages-close')).toHaveLength(1)
+  expect(state()).toMatchObject({ loading: false, loadingMore: false, openRequestId: null })
+  // The held page, arriving late, is dropped.
+  h.push(answer(a, [row('late', 1)]))
+  expect(state().messages).toEqual([])
 })
 
 test('K15: c\'s page arriving after the switch to Delivery is dropped (rows unchanged, openRequestId null); back on Threads only the reopen\'s snapshot applies', () => {
