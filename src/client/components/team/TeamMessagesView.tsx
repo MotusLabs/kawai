@@ -17,6 +17,7 @@ import type { MessageEvent, MessageQueryFilters, MessageState, SessionDirectoryE
 import type { SendClientMessage } from '@shared/types'
 import { participantName, resolveParticipant, type LiveParticipant } from '@shared/participants'
 import MessageRow from './MessageRow'
+import PendingButton from './PendingButton'
 import TeamMessageComposer, { type ComposerMode, type RecipientOption } from './TeamMessageComposer'
 import { useTeamMessageStore, type MessageView } from '../../stores/teamMessageStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
@@ -72,9 +73,14 @@ export default function TeamMessagesView({ teamPath, view, sendMessage, connecte
   useEffect(() => {
     if (!connected || !view.open) return
     const filters = JSON.parse(filtersKey) as MessageQueryFilters
-    send.current({ type: 'team-messages-open', teamPath, filters })
+    // The store mints the id it will accept (D7b); only this open's snapshot applies.
+    const requestId = useTeamMessageStore.getState().beginOpen(teamPath)
+    send.current({ type: 'team-messages-open', teamPath, filters, requestId })
     return () => send.current({ type: 'team-messages-close', teamPath })
   }, [teamPath, connected, connectionEpoch, view.open, filtersKey])
+  // Leaving Threads or the team ends this view's open and page waits; a
+  // disconnect never runs this, so its waits stay with `dropPending` (D7b).
+  useEffect(() => () => useTeamMessageStore.getState().endOpen(teamPath), [teamPath])
   const threadId = view.selectedThreadId
   useEffect(() => {
     if (!connected || !view.open || !threadId) return
@@ -88,8 +94,8 @@ export default function TeamMessagesView({ teamPath, view, sendMessage, connecte
     store.setFilters(teamPath, { ...view.filters, ...patch })
   const loadMore = () => {
     if (!view.nextCursor) return
-    store.beginMore(teamPath)
-    send.current({ type: 'team-messages-open', teamPath, filters: view.filters, cursor: view.nextCursor })
+    const requestId = store.beginMore(teamPath)
+    send.current({ type: 'team-messages-open', teamPath, filters: view.filters, cursor: view.nextCursor, requestId })
   }
   const openThread = (target: string) => {
     store.select(teamPath, target)
@@ -196,8 +202,8 @@ export default function TeamMessagesView({ teamPath, view, sendMessage, connecte
         {threads.map(thread => <ThreadRow key={thread.threadId} thread={thread} expanded={expanded.has(thread.threadId)}
           sessions={sessions} names={names} onOpenSession={onOpenSession} renderActions={renderActions}
           onToggle={() => toggleThread(thread.threadId)} onOpenThread={() => openThread(thread.threadId)} />)}
-        {view.nextCursor && <button className="btn" data-testid="messages-load-more" disabled={!connected || view.loadingMore}
-          onClick={loadMore}>{view.loadingMore ? 'Loading more…' : 'Load more'}</button>}
+        {view.nextCursor && <PendingButton testId="messages-load-more" state={view.loadingMore ? 'pending' : 'idle'}
+          disabled={!connected} label="Load more" pendingLabel="Loading more…" onClick={loadMore} />}
         <TeamMessageComposer teamPath={teamPath} mode={{ kind: 'new' }} groups={groups} sessions={sessions}
           directory={names} tasks={view.tasks} view={view} sendMessage={sendMessage} connected={connected} />
       </>}

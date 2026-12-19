@@ -40,13 +40,17 @@ const snapshot = (
   messages: TeamMessage[], extra: {
     filters?: MessageQueryFilters; nextCursor?: MessageCursor | null
     directory?: SessionDirectoryEntry[]; tasks?: { id: string; title: string }[]
-    threadSizes?: Record<string, number>
+    threadSizes?: Record<string, number>; requestId?: string
   } = {},
-): Extract<ServerMessage, { type: 'team-messages-snapshot' }> => ({
-  type: 'team-messages-snapshot', teamPath: 'dev', teamId: 'team', filters: extra.filters ?? {},
-  messages, nextCursor: extra.nextCursor ?? null, directory: extra.directory ?? [], tasks: extra.tasks ?? [],
-  threadSizes: extra.threadSizes ?? {},
-})
+): Extract<ServerMessage, { type: 'team-messages-snapshot' }> => {
+  // The server echoes the open's id (D7b): by default, answer the open the view is waiting for.
+  const requestId = extra.requestId ?? useTeamMessageStore.getState().views.dev?.openRequestId ?? undefined
+  return {
+    type: 'team-messages-snapshot', teamPath: 'dev', teamId: 'team', filters: extra.filters ?? {},
+    messages, nextCursor: extra.nextCursor ?? null, directory: extra.directory ?? [], tasks: extra.tasks ?? [],
+    threadSizes: extra.threadSizes ?? {}, ...(requestId !== undefined ? { requestId } : {}),
+  }
+}
 const push = (messages: TeamMessage[], directory: SessionDirectoryEntry[] = []): Extract<ServerMessage, { type: 'team-messages' }> =>
   ({ type: 'team-messages', teamPath: 'dev', teamId: 'team', messages, directory })
 const thread = (threadId: string, entries: ThreadEntry[], directory: SessionDirectoryEntry[] = []): Extract<ServerMessage, { type: 'team-thread' }> =>
@@ -83,6 +87,8 @@ test('store: snapshots replace, a cursor page appends, pushes merge and drop row
   store.applySnapshot(snapshot([message('a'), message('b')]))
   expect(useTeamMessageStore.getState().views.dev).toBeUndefined()
   act(() => { store.open('dev') })
+  // The open the view would send (D7b), so its snapshot is the one applied.
+  store.beginOpen('dev')
   store.applySnapshot(snapshot([message('a', { createdAt: at(2) }), message('b', { createdAt: at(1) })]))
   expect(useTeamMessageStore.getState().views.dev!.messages.map(row => row.id)).toEqual(['a', 'b'])
   // A page walk appends; the next cursor of the first page is what the
@@ -96,6 +102,7 @@ test('store: snapshots replace, a cursor page appends, pushes merge and drop row
   expect(useTeamMessageStore.getState().views.dev!.messages.map(row => row.id)).toEqual(['z', 'a', 'b', 'c'])
   expect(useTeamMessageStore.getState().views.dev!.messages[2]!.state).toBe('delivered')
   store.setFilters('dev', { state: 'queued' })
+  store.beginOpen('dev')
   store.applySnapshot(snapshot([message('z', { createdAt: at(3) })], { filters: { state: 'queued' } }))
   store.applyPush(push([message('z', { createdAt: at(3), state: 'claimed' }), message('q', { createdAt: at(4), state: 'queued' })]))
   expect(useTeamMessageStore.getState().views.dev!.messages.map(row => row.id)).toEqual(['q'])

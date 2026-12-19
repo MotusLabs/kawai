@@ -14,7 +14,7 @@ import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { mailboxTarget, useTeamCommandStore } from '../stores/teamCommandStore'
 import type { MailboxEntry } from '../stores/mailboxRenderings'
 import {
-  TEAM, buttonState, click, createRouterHarness, deliveryFrame, deliveryItem, listPush, mailboxSends, message, mountRenderings,
+  TEAM, buttonState, click, createRouterHarness, deliveryFrame, deliveryItem, listFrame, listPush, mailboxSends, message, mountRenderings,
   okResult, openRenderings, refusedResult, renderingAlert, renderingButtons, resetCommandStores, textOf, todayFrame,
 } from './support/teamCommandHarness'
 
@@ -216,7 +216,7 @@ describe('table C through the router, every rendering mounted', () => {
   })
 
   test('the Threads list push for another row does not count as an observation of M', () => {
-    h.push({ type: 'team-messages-snapshot', teamPath: TEAM, teamId: 'team', filters: {}, messages: [message('m', 'dead')], nextCursor: null, directory: [], tasks: [], threadSizes: {} })
+    h.push(listFrame([message('m', 'dead')]))
     click(renderer!.root, 'threads-list', 'mailbox-retry')
     h.push(okResult(requestIdOf()))
     h.push(listPush([message('other', 'delivered')]))

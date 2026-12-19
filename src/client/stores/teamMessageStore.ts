@@ -8,7 +8,12 @@
 // request id is not in the view's `pending` (ReworkControl's, which
 // `teamCommandStore` settles) changes nothing, and a dropped connection
 // releases every stranded send and page wait (`dropPending`,
-// team-pending-feedback D7a).
+// team-pending-feedback D7a). Every open and page is keyed (D7b): the store
+// owns the expected `openRequestId`, minted by `beginOpen`/`beginMore` and
+// nulled by a filter change, `endOpen` and `dropPending`, and applies only the
+// snapshot echoing it, so no reply to an earlier open or page — even one
+// landing before the new open is sent — changes the list or the filters. A
+// refusal echoing it (`applyOpenRefusal`) ends the view's waits.
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type {
@@ -26,6 +31,8 @@ export interface MessageView {
   loading: boolean
   /** A cursor page is in flight; its snapshot appends rather than replaces. */
   loadingMore: boolean
+  /** The `requestId` of the open or page whose snapshot the view waits for; null applies none (D7b). */
+  openRequestId: string | null
   teamId: string | null
   filters: MessageQueryFilters
   /** Newest first, the order the pages arrive in. */
@@ -52,7 +59,7 @@ export interface MessageView {
 }
 
 export const closedMessageView = (): MessageView => ({
-  open: false, loading: false, loadingMore: false, teamId: null, filters: {},
+  open: false, loading: false, loadingMore: false, openRequestId: null, teamId: null, filters: {},
   messages: [], threadSizes: {}, nextCursor: null, selectedThreadId: null, thread: null, directory: [],
   tasks: [], pending: {}, error: null,
 })
@@ -68,8 +75,12 @@ interface MessageState {
    */
   rekey: (from: string, to: string) => void
   setFilters: (teamKey: string, filters: MessageQueryFilters) => void
-  /** The component is asking for the next page; its snapshot appends. */
-  beginMore: (teamKey: string) => void
+  /** The view is sending an open; returns the `requestId` to send, which only its snapshot answers. */
+  beginOpen: (teamKey: string) => string
+  /** The component is asking for the next page; its snapshot appends. Returns the `requestId` to send. */
+  beginMore: (teamKey: string) => string
+  /** Threads left (or the team changed): no open or page of this view is waited for any more. */
+  endOpen: (teamKey: string) => void
   select: (teamKey: string, threadId: string | null) => void
   /** A human send is on the wire; the result settles it. */
   beginSend: (teamKey: string, requestId: string) => void
@@ -77,6 +88,8 @@ interface MessageState {
   applyPush: (message: Extract<ServerMessage, { type: 'team-messages' }>) => void
   applyThread: (message: Extract<ServerMessage, { type: 'team-thread' }>) => void
   applyResult: (message: Extract<ServerMessage, { type: 'team-message-send-result' }>) => void
+  /** A keyed `error`: the view waiting for this id stops waiting and shows it; any other id changes nothing. */
+  applyOpenRefusal: (requestId: string, message: string) => void
   /** The connection dropped: no in-flight send or page can be answered, so every view's waits end. */
   dropPending: () => void
 }
@@ -119,6 +132,10 @@ function mergePush(
   return next
 }
 
+let openSeq = 0
+/** A request id for one open or page, unique in this tab. */
+const mintOpenId = () => `open-${Date.now().toString(36)}-${(openSeq += 1)}`
+
 export const useTeamMessageStore = create<MessageState>(set => ({
   views: {},
   open: (teamKey, filters) => set(state => {
@@ -126,7 +143,7 @@ export const useTeamMessageStore = create<MessageState>(set => ({
     return {
       views: { ...state.views, [teamKey]: {
         ...view, open: true, loading: !view.open,
-        ...(filters ? { filters, messages: [], nextCursor: null, loadingMore: false } : {}),
+        ...(filters ? { filters, messages: [], nextCursor: null, loadingMore: false, openRequestId: null } : {}),
       } },
     }
   }),
@@ -144,9 +161,19 @@ export const useTeamMessageStore = create<MessageState>(set => ({
     return { views }
   }),
   setFilters: (teamKey, filters) => set(state => update(state, teamKey, {
-    filters, messages: [], threadSizes: {}, nextCursor: null, loading: true, loadingMore: false, error: null,
+    filters, messages: [], threadSizes: {}, nextCursor: null, loading: true, loadingMore: false, openRequestId: null, error: null,
   })),
-  beginMore: teamKey => set(state => update(state, teamKey, { loadingMore: true })),
+  beginOpen: teamKey => {
+    const openRequestId = mintOpenId()
+    set(state => update(state, teamKey, { openRequestId, loading: true }))
+    return openRequestId
+  },
+  beginMore: teamKey => {
+    const openRequestId = mintOpenId()
+    set(state => update(state, teamKey, { openRequestId, loadingMore: true }))
+    return openRequestId
+  },
+  endOpen: teamKey => set(state => update(state, teamKey, { loading: false, loadingMore: false, openRequestId: null })),
   beginSend: (teamKey, requestId) => set(state => {
     const view = state.views[teamKey]
     if (!view?.open) return state
@@ -160,7 +187,8 @@ export const useTeamMessageStore = create<MessageState>(set => ({
   })),
   applySnapshot: message => set(state => {
     const view = state.views[message.teamPath]
-    if (!view?.open) return state
+    // Only the answer to the newest open or page this view sent (D7b).
+    if (!view?.open || message.requestId === undefined || message.requestId !== view.openRequestId) return state
     const append = view.loadingMore
     const rows = append
       ? [...view.messages, ...message.messages.filter(row => !view.messages.some(known => known.id === row.id))]
@@ -192,11 +220,17 @@ export const useTeamMessageStore = create<MessageState>(set => ({
     delete pending[message.requestId]
     return update(state, message.teamPath, { pending, error: message.error ?? null })
   }),
+  applyOpenRefusal: (requestId, message) => set(state => {
+    const found = Object.entries(state.views).find(([, view]) => view.open && view.openRequestId === requestId)
+    if (!found) return state
+    return update(state, found[0], { loading: false, loadingMore: false, openRequestId: null, error: message })
+  }),
   dropPending: () => set(state => {
-    const stranded = Object.entries(state.views).filter(([, view]) => Object.keys(view.pending).length > 0 || view.loadingMore)
+    const stranded = Object.entries(state.views)
+      .filter(([, view]) => Object.keys(view.pending).length > 0 || view.loadingMore || view.openRequestId !== null)
     if (stranded.length === 0) return state
     const views = { ...state.views }
-    for (const [teamKey, view] of stranded) views[teamKey] = { ...view, pending: {}, loadingMore: false }
+    for (const [teamKey, view] of stranded) views[teamKey] = { ...view, pending: {}, loadingMore: false, openRequestId: null }
     return { views }
   }),
 }))

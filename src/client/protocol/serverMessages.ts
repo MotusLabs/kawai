@@ -4,6 +4,7 @@ import { useSessionStore } from '../stores/sessionStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useUpdateStore } from '../stores/updateStore'
 import { consumeSendAnswer } from '../stores/pendingSendRecovery'
+import { useTeamMessageStore } from '../stores/teamMessageStore'
 import { setClientLogLevel } from '../utils/clientLog'
 import type { ServerMessage } from '@shared/types'
 import type { MessageRouterDeps } from './types'
@@ -55,6 +56,8 @@ export function handleError(
   // A correlated refusal (plan-workspace §6.3, B1) settles its pending send
   // at the connection consumer first; the error itself still shows as today.
   consumeSendAnswer(message)
+  // A keyed messages open's refusal ends its view's waits (team-pending-feedback D7b).
+  if (message.requestId !== undefined) useTeamMessageStore.getState().applyOpenRefusal(message.requestId, message.message)
   deps.setTransientError(message.message)
 }
 
