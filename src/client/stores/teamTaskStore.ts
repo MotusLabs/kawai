@@ -111,8 +111,12 @@ export interface TaskView {
   pending: Record<string, TaskAction>
   /** The last refused action's message, until the next action or selection. */
   error: string | null
-  /** The result last applied for an assign request, by its request id; a control kept mounted until its result reads its own. */
-  assignResult: { requestId: string; error: string | null } | null
+  /**
+   * The result last applied for an assign request, by its request id; a control
+   * kept mounted until its result reads its own. Optional: a hand-built view
+   * (another slice's test) needs no field of this one.
+   */
+  assignResult?: { requestId: string; error: string | null } | null
   /** The create/assign form draft; survives refusals and reconnects. */
   draft: TaskFormDraft
   /** The armed create intent with its request key; null when idle/complete. */
