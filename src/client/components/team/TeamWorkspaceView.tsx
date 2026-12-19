@@ -240,7 +240,7 @@ export default function TeamWorkspaceView({ teamKey, location, sendMessage, subs
     {/* The current area's view; an unknown area reads as Today, so the body always has a view. */}
     <div className="flex min-h-0 flex-1 flex-col" data-testid={`team-area-body-${area}`}>
       {area === 'today' && <TodayView teamKey={teamKey} snapshot={snapshot} navigate={navigate}
-        sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} connected={connected && !unknown} connectionEpoch={connectionEpoch}
+        sendMessage={sendMessage} connected={connected && !unknown} connectionEpoch={connectionEpoch}
         sessions={liveRows} groups={groups.groups.map(group => group.id)} narrow={narrow} />}
       {area === 'conversations' && !unknown && <ConversationsView teamKey={teamKey} sub={conversationSub} selectedId={currentLocation.id}
         sendMessage={sendMessage} connected={connected} connectionEpoch={connectionEpoch}

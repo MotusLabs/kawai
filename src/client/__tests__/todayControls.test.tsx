@@ -7,7 +7,7 @@
 // plan and task controls read the real plan and task stores, as the areas do.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
-import type { ClientMessage, ServerMessage } from '@shared/types'
+import type { ClientMessage } from '@shared/types'
 import type { AttentionItem, MorningSummary, TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
 import type { PlanDetail } from '@shared/plans'
 import { normalizePlanContent } from '@shared/plans'
@@ -42,14 +42,12 @@ const question = item('question:dev-1:req-2', { detail: { kind: 'question', sess
 
 let sent: ClientMessage[] = []
 let navigated: TeamLocation[] = []
-const listeners = new Set<(message: ServerMessage) => void>()
-const subscribe = (listener: (message: ServerMessage) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 let renderer: TestRenderer.ReactTestRenderer | null = null
 let focused: string[] = []
 const originalFetch = globalThis.fetch
 
 beforeEach(() => {
-  sent = []; navigated = []; focused = []; listeners.clear()
+  sent = []; navigated = []; focused = []
   globalThis.fetch = (async () => Response.json({ groups: [{ id: 'devs', label: 'Developers', description: '' }], errors: [] })) as unknown as typeof fetch
 })
 afterEach(() => {
@@ -63,7 +61,7 @@ afterEach(() => {
 })
 
 const element = (attention: AttentionItem[], connected = true) => <TodayView teamKey={TEAM} snapshot={snapshotOf(attention)}
-  navigate={location => { navigated.push(location) }} sendMessage={message => { sent.push(message) }} subscribe={subscribe}
+  navigate={location => { navigated.push(location) }} sendMessage={message => { sent.push(message) }}
   connected={connected} connectionEpoch={0} sessions={[]} groups={['devs']} />
 // TodayView renders the team's accepted workspace snapshot; the store holds the same one, which Today's
 // chat request controls read at send time (teamCommandStore's guard).
@@ -340,7 +338,7 @@ describe('AD3 and TY — Today composition', () => {
       status: 'working', taskId: 't-1' }] } as never
     act(() => {
       renderer = TestRenderer.create(<TodayView teamKey={TEAM} snapshot={{ ...snapshotOf([approval]), tasks: [task], members: [group] }}
-        navigate={() => {}} sendMessage={message => { sent.push(message) }} subscribe={subscribe} connected connectionEpoch={0}
+        navigate={() => {}} sendMessage={message => { sent.push(message) }} connected connectionEpoch={0}
         sessions={[]} groups={['devs']} />)
     })
     expect(all('team-attention-queue')).toHaveLength(1)

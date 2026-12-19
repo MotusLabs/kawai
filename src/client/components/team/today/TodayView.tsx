@@ -11,7 +11,7 @@
 // with the same controls.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { AttentionItem, MorningSummary, SummaryItem, TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
-import type { SendClientMessage, ServerMessage, Session } from '@shared/types'
+import type { SendClientMessage, Session } from '@shared/types'
 import { useTeamPlanStore } from '../../../stores/teamPlanStore'
 import type { TeamLocation } from '../../../utils/teamLocation'
 import { openParticipantChat } from '../../chat/openParticipant'
@@ -23,8 +23,6 @@ import ReworkControl from './ReworkControl'
 import PhoneToday from './PhoneToday'
 import TasksFlowStrip from '../flow/TasksFlowStrip'
 import { planIdOf, todayControlOf } from './todayControlKind'
-
-type Subscribe = (listener: (message: ServerMessage) => void) => () => void
 
 const BUCKETS: Array<{ key: keyof Omit<MorningSummary, 'since'>; title: string }> = [
   { key: 'completedResults', title: 'Completed results' },
@@ -71,13 +69,12 @@ function LastDay({ summary, onOpen }: { summary: MorningSummary; onOpen: (item: 
   </ul>
 }
 
-export default function TodayView({ teamKey, snapshot, navigate, sendMessage, subscribe, connected, connectionEpoch, sessions, groups, narrow = false }: {
+export default function TodayView({ teamKey, snapshot, navigate, sendMessage, connected, connectionEpoch, sessions, groups, narrow = false }: {
   teamKey: string
   /** Null until the first snapshot arrives. */
   snapshot: TeamWorkspaceSnapshot | null
   navigate: (location: TeamLocation) => void
   sendMessage: SendClientMessage
-  subscribe?: Subscribe
   connected: boolean
   connectionEpoch: number
   sessions: Session[]
@@ -123,7 +120,7 @@ export default function TodayView({ teamKey, snapshot, navigate, sendMessage, su
         return <PlanExecutionControl {...shared} planId={planId!} {...(item.link.change ? { change: item.link.change } : {})} />
       case 'rework':
         return <ReworkControl teamPath={teamKey} row={snapshot?.tasks.find(row => row.id === item.link.id) ?? null}
-          connected={connected} sendMessage={sendMessage} {...(subscribe ? { subscribe } : {})} />
+          connected={connected} sendMessage={sendMessage} />
       case 'open-plan':
       case 'open-audit':
       case 'open':
