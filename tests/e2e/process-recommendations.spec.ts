@@ -51,36 +51,45 @@ function seedIncident(root: string): string {
     const db = new Database(file);
     db.exec('PRAGMA busy_timeout = 5000');
     const teamId = (await resolveTeam(root)).teamId;
-    const now = Date.now();
-    const observedAt = new Date(now - 120000).toISOString();
-    const history = new QuotaObservationStore(db);
-    history.record({ teams: [teamId], providerId: 'moon', accountAlias: 'moon@moon.test', accountScope: 'scope-moon', accountBasis: 'routed',
-      reason: 'worker', outcome: 'supported', observedAt,
-      report: { status: 'allowed', source: 'provider', receivedAt: observedAt,
-        windows: [{ key: 'zai:time_limit', label: 'Tool calls', percentUsed: 40, resetsAt: null }] } });
-    const snapshot = {
-      version: 1,
-      limited: { profileId: 'glm', providerId: 'zai', accountScope: 'scope-zai', window: 'five_hour',
-        resetsAt: new Date(now + 3600000).toISOString(), cooldownUntil: new Date(now + 3600000).toISOString() },
-      group: { id: 'devs', max: 2, live: 1 },
-      candidates: [
-        { profileId: 'kimi', providerId: 'moon', accountScope: 'scope-moon', cooldownUntil: null, cap: null, live: 0, sharesLoginWith: [], restriction: null },
-        { profileId: 'glm-flash', providerId: 'zai', accountScope: 'scope-zai', cooldownUntil: null, cap: null, live: 0, sharesLoginWith: [], restriction: null },
-      ],
-      writer: { required: false, occupants: [] },
-    };
-    const store = new RecommendationStore(db);
-    // The incident follows the observation's write: the first assessment reads
-    // only rows recorded by its cutoff (Table E7), so the cutoff is taken after it.
-    const cutoffAt = Date.now();
-    const cutoff = new Date(cutoffAt).toISOString();
-    const { recommendation } = store.create({ teamId, kind: 'quota', episodeKey: 'e2e:quota:zai', sessionId: null, taskId: null, groupId: 'devs',
-      profileId: 'glm', providerId: 'zai', attentionId: null, cutoff, snapshot, snapshotBasis: 'incident' });
-    const evaluation = evaluateIncident({ kind: 'quota', snapshot, cutoff: cutoffAt, observations: history.list(teamId, { until: cutoff, availableBy: cutoff }),
-      limits: [], open: true, comparisons: 0 });
-    if (!store.append(recommendation.id, evaluation, cutoff, previous => assessmentState(previous, evaluation.advice))) throw new Error('no assessment');
+    // One BEGIN IMMEDIATE around every write: the stores' own deferred
+    // transactions read before they write, and SQLite answers a shared-to-
+    // reserved upgrade against the live server's writer with SQLITE_BUSY at
+    // once, without calling the busy handler (it could deadlock). Taking the
+    // write lock first waits under busy_timeout; the store transactions nest
+    // as savepoints.
+    const id = db.transaction(() => {
+      const now = Date.now();
+      const observedAt = new Date(now - 120000).toISOString();
+      const history = new QuotaObservationStore(db);
+      history.record({ teams: [teamId], providerId: 'moon', accountAlias: 'moon@moon.test', accountScope: 'scope-moon', accountBasis: 'routed',
+        reason: 'worker', outcome: 'supported', observedAt,
+        report: { status: 'allowed', source: 'provider', receivedAt: observedAt,
+          windows: [{ key: 'zai:time_limit', label: 'Tool calls', percentUsed: 40, resetsAt: null }] } });
+      const snapshot = {
+        version: 1,
+        limited: { profileId: 'glm', providerId: 'zai', accountScope: 'scope-zai', window: 'five_hour',
+          resetsAt: new Date(now + 3600000).toISOString(), cooldownUntil: new Date(now + 3600000).toISOString() },
+        group: { id: 'devs', max: 2, live: 1 },
+        candidates: [
+          { profileId: 'kimi', providerId: 'moon', accountScope: 'scope-moon', cooldownUntil: null, cap: null, live: 0, sharesLoginWith: [], restriction: null },
+          { profileId: 'glm-flash', providerId: 'zai', accountScope: 'scope-zai', cooldownUntil: null, cap: null, live: 0, sharesLoginWith: [], restriction: null },
+        ],
+        writer: { required: false, occupants: [] },
+      };
+      const store = new RecommendationStore(db);
+      // The incident follows the observation's write: the first assessment reads
+      // only rows recorded by its cutoff (Table E7), so the cutoff is taken after it.
+      const cutoffAt = Date.now();
+      const cutoff = new Date(cutoffAt).toISOString();
+      const { recommendation } = store.create({ teamId, kind: 'quota', episodeKey: 'e2e:quota:zai', sessionId: null, taskId: null, groupId: 'devs',
+        profileId: 'glm', providerId: 'zai', attentionId: null, cutoff, snapshot, snapshotBasis: 'incident' });
+      const evaluation = evaluateIncident({ kind: 'quota', snapshot, cutoff: cutoffAt, observations: history.list(teamId, { until: cutoff, availableBy: cutoff }),
+        limits: [], open: true, comparisons: 0 });
+      if (!store.append(recommendation.id, evaluation, cutoff, previous => assessmentState(previous, evaluation.advice))) throw new Error('no assessment');
+      return recommendation.id;
+    }).immediate();
     db.close();
-    process.stdout.write('@@id@@' + recommendation.id);
+    process.stdout.write('@@id@@' + id);
   `, [isolatedDb(), root]).split('@@id@@').at(-1)!.trim()
 }
 
