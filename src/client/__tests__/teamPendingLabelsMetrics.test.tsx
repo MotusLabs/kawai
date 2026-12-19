@@ -13,7 +13,11 @@
 // Table P, row P4 (design.md D8), verbatim:
 // | P4 | Metrics commands (`metricsStore.arm`; `metrics/AdviceDecisions.tsx`, `metrics/Experiments.tsx`) | the slot's `busy` | "Working…" |
 // The row turns over each command group (one test each); a title holds no
-// backtick, so a coverage map can cite it.
+// backtick, so a coverage map can cite it. Three more tests take the
+// production order, where the command's committed data is published before
+// its result: the control that sent it leaves with its data when the data no
+// longer offers its action, else it keeps "Working…"; its slot stays busy
+// until the result, and every remaining control stays disabled meanwhile.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ClientMessage, SendClientMessage, Session } from '@shared/types'
@@ -323,4 +327,110 @@ test('P4: Metrics commands (an experiment: Record, Link member, Stop, Complete; 
   expect(buttonState(save())).toEqual(plain('Save'))
   expect(byTestId('workflow-time-zone').props.disabled).toBe(false)
   expect(textOf(byTestId('workflow-settings-error'))).toBe('Unknown time zone. Nothing was stored.')
+})
+
+// ---- the production order: the committed data lands before the result --------------------------------
+//
+// A command commits and publishes before its result frame: the service's
+// commit hook sends every subscriber a fresh snapshot and every open report
+// its detail (`metricsConnections.ts`, `publish`), and the result follows to
+// its sender. When the new data no longer offers the action, the control that
+// sent it leaves with the data, as D1 says of a control whose row leaves the
+// data (a decided card has no Accept; a stopped experiment has no Stop); else
+// it stays and keeps "Working…". Either way its slot stays busy until the
+// result, so every remaining control of the card, entry or form stays
+// disabled, without the label (A2, I1).
+
+test('P4, production order (a proposal card): the decided card is published before the result; Accept left with its data, and Link stays disabled until the result, then it is enabled', () => {
+  mount(REPORT)
+  h.push(snapshotFrame(TEAM, AT, { reports: [report] }))
+  const newCard = () => card('p-new')
+  const pick = () => newCard().find(node => node.props['aria-label'] === 'Version change')
+  const slot = () => useMetricsStore.getState().views[TEAM]!.commands['decide:p-new']
+  click(button(newCard(), 'Accept'))
+  expectWorking(newCard())
+  // The decision committed and was published: a fresh snapshot, then the open report's detail.
+  const decided: ProcessReport = { ...report, proposals: [
+    proposal('p-new', { decision: accepted, candidates: [change('s-b', 'bbbbbbbbbbbb'), change('s-c', 'cccccccccccc')] }), ...report.proposals.slice(1)] }
+  h.push(snapshotFrame(TEAM, '2026-12-19T10:00:01.000Z', { reports: [decided] }),
+    { type: 'process-report-detail', teamPath: TEAM, teamId: `${TEAM}/.git`, reportId: 'r-1', report: decided })
+  // Accept left with its data: the card reads decided, and nothing on it reads "Working…".
+  expect(textOf(newCard().find(node => node.props['data-testid'] === 'proposal-decision'))).toContain('Accepted')
+  expect(newCard().findAll(node => node.type === 'button' && textOf(node) === P4)).toHaveLength(0)
+  // Its slot still waits: the card's remaining controls stay disabled, without the label.
+  expect(slot()).toMatchObject({ busy: true, origin: 'accepted' })
+  expect(pick().props.disabled).toBe(true)
+  expect(buttonState(button(newCard(), 'Link'))).toEqual(plain('Link', true))
+  // Its result clears the slot: the controls are enabled again.
+  answer()
+  expect(slot()).toBeUndefined()
+  expect(pick().props.disabled).toBe(false)
+  typeInto(newCard(), 'Version change', 's-b')
+  expect(buttonState(button(newCard(), 'Link'))).toEqual(plain('Link'))
+})
+
+test('P4, production order (an experiment): the stopped experiment is published before the result; Stop left with its data, and its slot stays busy until the result', () => {
+  mount(METRICS)
+  h.push(snapshotFrame(TEAM, AT, { workflow }))
+  const slot = () => useMetricsStore.getState().views[TEAM]!.commands['experiment:exp-1']
+  click(byTestId('experiment-stop'))
+  expectWorking(byTestId('experiment'))
+  // The stop committed and was published: the workflow carries the stopped experiment.
+  const stopped: WorkflowSnapshot = { ...workflow, experiments: [{ ...experiment, state: 'stopped' }] }
+  h.push(snapshotFrame(TEAM, '2026-12-19T10:00:01.000Z', { workflow: stopped }))
+  // Stop left with its data: the entry offers no command, so nothing reads "Working…".
+  expect(find('experiment-stop')).toHaveLength(0)
+  expect(byTestId('experiment').props['data-state']).toBe('stopped')
+  expect(byTestId('experiments').findAll(node => node.type === 'button' && textOf(node) === P4)).toHaveLength(0)
+  // Its slot still waits for the result, then clears.
+  expect(slot()).toMatchObject({ busy: true, origin: 'stop' })
+  answer()
+  expect(slot()).toBeUndefined()
+})
+
+test('P4, production order (the entry and the form keep their controls): the committed data is published first; "Working…" stays and the siblings stay disabled until the result, then they are enabled', () => {
+  mount(METRICS)
+  h.push(snapshotFrame(TEAM, AT, { workflow }))
+  const entry = () => byTestId('experiment')
+  const stop = () => byTestId('experiment-stop')
+  const complete = () => byTestId('experiment-complete')
+  const link = () => byTestId('experiment-link')
+  const member = () => entry().find(node => node.props['aria-label'] === 'Member id')
+  const slots = () => useMetricsStore.getState().views[TEAM]!.commands
+  // Link member: the committed data is the linked member, and the entry keeps its controls.
+  typeInto(entry(), 'Member id', 'start-9')
+  click(link())
+  expect(commands().at(-1)).toMatchObject({ action: 'link', targetId: 'start-9' })
+  expectWorking(entry())
+  const linked = { ...experiment, members: [{ arm: 'treatment' as const, targetKind: 'start' as const, targetId: 'start-9', linkedAt: '2026-12-19T10:00:01.000Z' }] }
+  h.push(snapshotFrame(TEAM, '2026-12-19T10:00:01.000Z', { workflow: { ...workflow, experiments: [linked] } }))
+  // The sender stays and keeps its label; its siblings stay disabled; the slot stays busy.
+  expectWorking(entry())
+  expect(buttonState(stop())).toEqual(plain('Stop', true))
+  expect(buttonState(complete())).toEqual(plain('Complete', true))
+  expect(member().props.disabled).toBe(true)
+  expect(slots()['experiment:exp-1']).toMatchObject({ busy: true, origin: 'link' })
+  answer()
+  expect(slots()['experiment:exp-1']).toBeUndefined()
+  expect(buttonState(stop())).toEqual(plain('Stop'))
+  expect(buttonState(complete())).toEqual(plain('Complete'))
+  // The member id is still typed, so Link member is enabled too.
+  expect(buttonState(link())).toEqual(plain('Link member'))
+  expect(member().props.disabled).toBe(false)
+  // Record: the committed data is the recorded experiment in the list, and the form keeps its controls.
+  const record = () => byTestId('experiment-record')
+  typeInto(byTestId('experiments'), 'Title', 'Model trial')
+  submit(record())
+  expect(commands().at(-1)).toMatchObject({ type: 'process-experiment', teamPath: TEAM, action: 'record', definition: { title: 'Model trial' } })
+  expectWorking(byTestId('experiments'))
+  const second = { ...experiment, id: 'exp-2', definition: { ...experiment.definition, title: 'Model trial' } }
+  h.push(snapshotFrame(TEAM, '2026-12-19T10:00:02.000Z', { workflow: { ...workflow, experiments: [linked, second] } }))
+  expect(find('experiment')).toHaveLength(2)
+  expectWorking(byTestId('experiments'))
+  expect(byTestId('experiment-title').props.disabled).toBe(true)
+  expect(slots()['experiment:new']).toMatchObject({ busy: true, origin: 'record' })
+  answer()
+  expect(slots()['experiment:new']).toBeUndefined()
+  expect(buttonState(record())).toEqual(plain('Record'))
+  expect(byTestId('experiment-title').props.disabled).toBe(false)
 })
