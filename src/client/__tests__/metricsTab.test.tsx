@@ -148,7 +148,8 @@ test('a reloaded 7d location opens the 7d window; window and slice changes resub
 
   sent.length = 0
   act(() => { find(renderer, 'metrics-refresh')[0]!.props.onClick() })
-  expect(metricsSent()).toEqual([{ type: 'process-metrics-refresh', teamPath: '/repo', window: '1d', slice: null }])
+  // The refresh is keyed (team-pending-feedback D10): its frame carries the wait's request id.
+  expect(metricsSent()).toEqual([{ type: 'process-metrics-refresh', teamPath: '/repo', window: '1d', slice: null, requestId: expect.any(String) }])
   expect(textOf(find(renderer, 'metrics-computed-at')[0]!)).toBe('Loading…')
 })
 

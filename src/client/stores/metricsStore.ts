@@ -20,6 +20,12 @@
 // process workflow (digests, advice decisions, interventions, settings,
 // experiments) rides the snapshot too; its commands arm slots like proposals
 // (`advice:<id>`, `intervention:<id>`, `settings`, `experiment:<id|new>`).
+// A slot records the control that armed it (`origin`, team-pending-feedback
+// D8): several controls share a slot and all disable while it is busy, but
+// only the one that sent the request reads the pending label. The keyed
+// Refresh has an entry of its own (`refresh`, D10): it is pending until the
+// `process-metrics-refresh-result` carrying its id arrives, never until a
+// snapshot (the server also pushes unsolicited ones) or the shared `loading`.
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { ToolStreakEntry, MetricSlice, MetricWindow, ProcessMetrics } from '@shared/processMetrics'
@@ -41,10 +47,21 @@ export interface ToolDrillView {
   error:string|null
 }
 
+/** The view's keyed Refresh (team-pending-feedback D10): pending from its click until the result carrying its id. */
+export interface RefreshEntry {
+  requestId: string | null
+  state: 'idle' | 'pending' | 'refused'
+  error: string | null
+}
+
+export const idleRefresh = (): RefreshEntry => ({ requestId: null, state: 'idle', error: null })
+
 export interface MetricsView {
   toolDrill?:ToolDrillView
 
   open: boolean
+  /** The keyed Refresh's wait; it outlives `close`, because its result always arrives (D10). */
+  refresh: RefreshEntry
   /** True from a request until its snapshot arrives. */
   loading: boolean
   requested: MetricsRequest | null
@@ -71,10 +88,16 @@ export interface ProposalCommand {
   payload: string
   busy: boolean
   error: string | null
+  /** The control that armed the slot for this request (D8); alone it reads "Working…" while busy. */
+  origin?: string
 }
+
+/** True while the command the control `origin` sent on its slot waits for its result. */
+export const slotPending = (slot: ProposalCommand | undefined, origin: string): boolean => slot?.busy === true && slot.origin === origin
 
 export const closedMetricsView = (): MetricsView => ({
   open: false, loading: false, requested: null, metrics: null, reports: [], freshness: [], unproposed: [], recommendations: [], workflow: null, commands: {}, opened: {},
+  refresh: idleRefresh(),
 })
 
 const mintCommandId = () => newClientId()
@@ -99,9 +122,15 @@ interface MetricsState {
   requestToolPage:(teamKey:string,cursor:string|null)=>Extract<import('@shared/metricsMessages').MetricsClientMessage,{type:'process-tool-drill-page'}>|null
   applyToolPage:(message:Extract<ServerMessage,{type:'process-tool-drill-page'}>)=>void
   applySnapshot: (message: Extract<ServerMessage, { type: 'process-metrics-snapshot' }>) => void
-  /** Arm (or reuse) the slot's command key for `payload` and mark it busy; returns the key. */
-  arm: (teamKey: string, slot: string, payload: unknown) => string
+  /** Arm (or reuse) the slot's command key for `payload`, sent by the control `origin`; returns the key. */
+  arm: (teamKey: string, slot: string, payload: unknown, origin?: string) => string
   applyResult: (message: Extract<ServerMessage, { type: 'process-proposal-result' }>) => void
+  /** Begin the view's keyed Refresh: the request id its frame carries, or null while one is pending (nothing to send). */
+  beginRefresh: (teamKey: string) => string | null
+  /** Settle the view's keyed Refresh from the result carrying its id (D10); a result for any other id changes nothing. */
+  applyRefreshResult: (message: Extract<ServerMessage, { type: 'process-metrics-refresh-result' }>) => void
+  /** The connection dropped (releaseStrandedWaits): every pending Refresh returns to idle; a refusal is kept. */
+  dropPendingRefresh: () => void
   applyReport: (message: Extract<ServerMessage, { type: 'process-report-detail' }>) => void
   /** Drop a report opened by id (the view closed it). */
   forgetReport: (teamKey: string, reportId: string) => void
@@ -163,7 +192,7 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
       recommendations: message.recommendations ?? [], workflow: message.workflow ?? null,
     } } }
   }),
-  arm: (teamKey, slot, payload) => {
+  arm: (teamKey, slot, payload, origin) => {
     const serialized = JSON.stringify(payload)
     const view = get().views[teamKey] ?? closedMetricsView()
     const current = view.commands[slot]
@@ -171,7 +200,7 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
     set(state => {
       const latest = state.views[teamKey] ?? closedMetricsView()
       return { views: { ...state.views, [teamKey]: {
-        ...latest, commands: { ...latest.commands, [slot]: { commandId, payload: serialized, busy: true, error: null } },
+        ...latest, commands: { ...latest.commands, [slot]: { commandId, payload: serialized, busy: true, error: null, ...(origin === undefined ? {} : { origin }) } },
       } } }
     })
     return commandId
@@ -184,6 +213,33 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
     if (message.error) commands[slot] = { ...commands[slot]!, busy: false, error: message.error }
     else delete commands[slot]
     return { views: { ...state.views, [message.teamPath]: { ...view, commands } } }
+  }),
+  beginRefresh: teamKey => {
+    const view = get().views[teamKey] ?? closedMetricsView()
+    // A second activation while the request waits sends nothing (I1).
+    if (view.refresh.state === 'pending') return null
+    const requestId = mintCommandId()
+    set(state => {
+      const latest = state.views[teamKey] ?? closedMetricsView()
+      return { views: { ...state.views, [teamKey]: { ...latest, refresh: { requestId, state: 'pending', error: null } } } }
+    })
+    return requestId
+  },
+  applyRefreshResult: message => set(state => {
+    const view = state.views[message.teamPath]
+    // Only the waiting request's own result settles it; a later or foreign id changes nothing.
+    if (!view || view.refresh.state !== 'pending' || view.refresh.requestId !== message.requestId) return state
+    const refresh: RefreshEntry = message.ok || message.superseded === true
+      ? idleRefresh()
+      : { requestId: message.requestId, state: 'refused', error: message.error }
+    return { views: { ...state.views, [message.teamPath]: { ...view, refresh } } }
+  }),
+  dropPendingRefresh: () => set(state => {
+    const waiting = Object.keys(state.views).filter(teamKey => state.views[teamKey]!.refresh.state === 'pending')
+    if (waiting.length === 0) return state
+    const views = { ...state.views }
+    for (const teamKey of waiting) views[teamKey] = { ...views[teamKey]!, refresh: idleRefresh() }
+    return { views }
   }),
   applyReport: message => set(state => {
     const view = state.views[message.teamPath] ?? closedMetricsView()

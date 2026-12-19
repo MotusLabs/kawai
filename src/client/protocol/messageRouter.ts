@@ -66,10 +66,9 @@ export function createMessageRouter(
       case 'terminal-output':
         return
       // The correlated answer of a keyed Metrics Refresh (team-pending-feedback
-      // D10). Accepted and ignored here until the client settles the button
-      // from it; it never reaches the error banner.
-      case 'process-metrics-refresh-result':
-        return
+      // D10): the metrics protocol settles the view's `refresh` entry from it,
+      // by request id only; it never reaches the error banner.
+      case 'process-metrics-refresh-result': return handleMetricsMessage(message)
       case 'sessions': return handleSessions(message, deps)
       case 'session-update': return handleSessionUpdate(message, deps)
       case 'session-created': return handleSessionCreated(message, deps)
