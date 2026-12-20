@@ -288,6 +288,18 @@ are idempotent under a stable request identity").
   applies only once the outcome is known: after a refusal, Retry assignment
   re-keys a changed payload, as base `retryAssign` does; after a success, the
   human reassigns from the task detail.
+- **Invariant K (key reuse).** A key is never sent again for a leg that
+  succeeded under it. The flow key goes out again only:
+  - (a) to replay a leg whose outcome is unknown, with that leg's sent
+    payload;
+  - (b) for the first assign leg after its create committed, since base's two
+    legs share `requestKey` (RK46);
+  - (c) for Retry assignment with an unchanged payload after a refused assign,
+    as base `retryAssign` does (`teamTaskStore.ts:258-272`, RK45).
+
+  A changed payload after a refusal takes a new key (RK43). Command keys
+  follow the same rule through D4: a success retires the key from every
+  entry.
 
 ### D6 — The disconnect release
 
@@ -365,6 +377,22 @@ the release confirm's Cancel (C6) and the replace question's Keep my draft
 (C11) are disabled while their own request waits. The data rules that close
 them are unchanged (accepted result, landed handoff, released members, loaded
 draft).
+
+**Invariant S (sent input).** While a control's own request waits, the input
+it sent cannot change. The input is frozen; no second copy is kept:
+
+- the inputs render disabled;
+- their change handlers ignore changes. The `resultForms` setters refuse input
+  edits on a bound entry (C1's reason; C3's kind, request and instructions),
+  and component-state fields guard their `onChange` while their request waits
+  (C6's release fields; the decline reason beside C12; the dispute rationale
+  beside C4/C5; the direction editor's fields beside C13–C17);
+- a refusal unbinds the entry and re-enables editing, so the edit applies.
+
+S covers every input beside a control that reads "Working…". A frozen bound
+entry is the one PS16 keeps through a team-key merge, so the reason shown
+there is the reason sent. *Rejected:* a separate `sentInput`, which would need
+two inputs, a display rule, and a restore rule on refusal.
 
 ### D10 — Confirmations survive a collapse
 
@@ -454,6 +482,8 @@ spec-verification findings F1–F4 and F9 (their finding is named).
 | RK42 (F9) | as RK41 | the human types X with worker w2 or instruction I2 and presses Create and assign | no `team-task-create` frame; one `team-task-assign` frame: key a, task T, G, w1, I (never w2 or I2) |
 | RK43 (F9) | as RK42 | the replayed assign is refused E, then the human presses Retry assignment | E is the view error; the retry's `team-task-assign` carries a new key with w2 or I2 (base re-key after a refusal) |
 | RK44 (F9) | one flow, key a: create r1 released, create r2 owed | result r2 refused E, then the human creates X again | r1's entry kept after the refusal; the outbound create carries key a |
+| RK45 (F9) | one view, no move; committed create-and-assign flow (key a, task T); assign s1 (G, w1, I) refused E | the human presses Retry assignment with unchanged fields | the retry's `team-task-assign` carries key a with G, w1, I (K(c)) |
+| RK46 (F9) | one view, no move; create-and-assign flow, key a; create c ok (task T) | the dispatch effect runs | exactly one `team-task-assign` frame: key a, task T, the form's target, worker and instruction (K(b)) |
 
 Unreachable: a view under `from` with `open: false` (no production caller of
 `close`; `open` always sets `open: true`); a request id in both views (client
@@ -463,8 +493,10 @@ ids); two keys with the same `seq` (one counter).
 
 Every row of table C is run against PS1–PS6 as a table-driven test through the
 mounted `TeamTaskDetail` (and C1–C3 through `AcceptanceControl`); the other
-rows run on the controls they name. PS12–PS18 come from findings F5, F6 and
-F10; PS16–PS18 run through `rekeyTeamViewsForTests` with Today mounted.
+rows run on the controls they name. PS12–PS22 come from findings F5, F6 and
+F10; PS16–PS18 and PS20 run through `rekeyTeamViewsForTests` with Today
+mounted. PS19–PS22 edit through `fireEvent.change`, which React delivers even
+to a disabled field.
 
 | Id | State | Observable result |
 |---|---|---|
@@ -486,6 +518,10 @@ F10; PS16–PS18 run through `rekeyTeamViewsForTests` with Today mounted.
 | PS16 (F10) | the destination key holds an unsent Accept confirmation on result R with reason Y; under the old key on Today, Accept R is sent with reason X and the item collapsed; the team key moves (Tasks not shown) and the item is expanded before the reply | the confirmation shows X; its confirm reads "Working…", disabled; Cancel disabled; Y is not shown |
 | PS17 (F10) | as PS16, but both views' Accept confirmations on R are bound (X sent by the old key's view, Y by the destination's) | Y's confirmation with "Working…" (the winner's); X's request is detached: its result changes no confirmation, and a refusal is the view alert |
 | PS18 (F10) | as PS16, but neither confirmation was sent | the winner's (Y's) confirmation, enabled, plain labels |
+| PS19 (F10) | C1 sent with reason X; while it waits, `fireEvent.change` sets the reason field to Z | the field is disabled and shows X; the stored `resultForms` entry holds X; the confirm reads "Working…" |
+| PS20 (F10) | PS16 (rekey, expand), then while the request waits `fireEvent.change` sets the reason to Z | the field shows X; the stored entry holds X |
+| PS21 (F10) | C3 sent with kind and instructions H, and separately C6 sent with release fields R; while each waits, `fireEvent.change` edits every field | the handoff fields still show H and the store holds H; the release fields still show R |
+| PS22 (F10) | C1 sent with X, refused E; then `fireEvent.change` sets the reason to Z | the field is enabled and shows Z; the store holds Z; the binding is cleared; E is the view alert |
 
 ### Properties
 
@@ -517,7 +553,7 @@ F10; PS16–PS18 run through `rekeyTeamViewsForTests` with Today mounted.
 
 ### Production wiring
 
-- W1: RK7, RK11–RK13, RK15, RK24–RK25, RK35, RK37 and RK39–RK43 run through the real
+- W1: RK7, RK11–RK13, RK15, RK24–RK25, RK35, RK37 and RK39–RK46 run through the real
   `rekeyTeamViewsForTests` with `useTeamLocationStore` set, with
   `TeamTasksView` mounted under the new key, asserting rendered buttons and
   the outbound `team-task-create`, `team-task-assign`, `team-task-publish` and
@@ -582,13 +618,13 @@ task. It parses with `parseContract` as written.
 - A3: The correlated team-task-result ends the label: success or refusal leaves the control with its plain label, enabled when the data still offers it, and a refusal shows as the view's alert as today (PS5, PS6).
 - A4: The sending control reads "Working…" again whenever it renders before its result: after its section collapses and expands, and after the selection moves away and back (PS7, PS8).
 - A5: The Accept confirm's Cancel, the handoff form's Close, the release confirm's Cancel and the replace question's Keep my draft are disabled while their own request waits (D9, PS11).
-- A6: The Results confirmations (Accept with its reason, the handoff form with its request) live in the task store per task and survive a Results collapse, a Today item collapse and a move between Today and Tasks; Findings, Release, Publications and Direction keep their children mounted and hidden while collapsed, so their inputs and confirmations survive (D10, PS13–PS15). A sent confirmation is bound to its request and wins a team-key merge whatever the winner; with both bound the winner's wins and the other's request is detached; a losing unsent entry is dropped (D1, PS16–PS18).
+- A6: The Results confirmations (Accept with its reason, the handoff form with its request) live in the task store per task and survive a Results collapse, a Today item collapse and a move between Today and Tasks; Findings, Release, Publications and Direction keep their children mounted and hidden while collapsed, so their inputs and confirmations survive (D10, PS13–PS15). A sent confirmation is bound to its request and wins a team-key merge whatever the winner; with both bound the winner's wins and the other's request is detached; a losing unsent entry is dropped (D1, PS16–PS18). While a control's own request waits, the input it sent is frozen: its fields render disabled, the resultForms setters refuse edits on a bound entry and component-state fields guard their onChange, and a refusal unbinds and re-enables editing (D9 invariant S, PS19–PS22).
 - A7: On Today, the acceptance control shows C1–C3's labels from the same pending entries and resultForms as Tasks, and its waits release on a dropped connection (D11, PS9).
 - A8: No server, protocol or client message type changes; the bare values accept, recheck, handoff, release, decide-dispute, notify, publish and draft are no longer sent by the six sections.
 ### Invariants
 - I1: Only the control whose pending value equals a waiting request's value, and is not detached, reads "Working…".
 - I2: No control in the six sections is enabled while any task request of its view waits.
-- I3: An open confirmation's input is never discarded by a collapse or a move between Today and Tasks; only Cancel, Close or its closing data rule clears it, and a confirmation showing "Working…" always shows the input its request sent.
+- I3: An open confirmation's input is never discarded by a collapse or a move between Today and Tasks; only Cancel, Close or its closing data rule clears it. While a control's own request waits, the input it sent cannot change, shown or stored, through any edit, collapse or team-key merge (invariant S).
 ### Scope
 - `src/client/stores/teamTaskStore.ts`
 - `src/client/stores/taskViewMerge.ts`
@@ -607,8 +643,8 @@ task. It parses with `parseContract` as written.
 - `docs/architecture/team-page.md`
 - `docs/architecture/tasks.md`
 ### Verification
-- V1: `src/client/__tests__/taskSectionPending.test.tsx` runs table C against PS1–PS6 as a table through the mounted TeamTaskDetail, and PS7, PS8, PS10–PS13 and PS15 on their named rows, covering A1–A6, I1–I3; PS16–PS18 run in `src/client/__tests__/todayControls.test.tsx` through rekeyTeamViewsForTests.
-- V2: `src/client/__tests__/todayControls.test.tsx` covers A7 and PS14 (C1–C3 on Today, the confirmation across an item collapse, and the release on a dropped connection).
+- V1: `src/client/__tests__/taskSectionPending.test.tsx` runs table C against PS1–PS6 as a table through the mounted TeamTaskDetail, and PS7, PS8, PS10–PS13 and PS15 on their named rows, covering A1–A6, I1–I3, plus PS19, PS21 and PS22 through fireEvent.change; PS16–PS18 and PS20 run in `src/client/__tests__/todayControls.test.tsx` through rekeyTeamViewsForTests.
+- V2: `src/client/__tests__/todayControls.test.tsx` covers A7, PS14 and PS16–PS18 and PS20 (C1–C3 on Today, the confirmation across an item collapse and a team-key merge, the frozen reason after the merge, and the release on a dropped connection).
 - V3: `tests/e2e/task-detail-pending.spec.ts` covers W4 in a real browser after `bun run build`, in a disposable checkout on a spare port.
 - V4: the existing `taskResultsUi`, `taskFindingsUi`, `taskPublicationHandoff`, `teamTasks` and `teamTasksWorkflow` tests pass, changed only to read visible nodes in collapsed sections.
 - V5: `bun run check` passes on the clean committed tree, and `openspec validate task-detail-pending-feedback --strict` passes.
@@ -625,13 +661,13 @@ task. It parses with `parseContract` as written.
 - A3: Requests the kept presentation did not send (the dropped flow's legs, the losing presentation's detail assigns and previews) wait in the background: no label, and their result changes only their own wait and record, plus the view error on a refused task action; the winner's own requests are never detached (RK11–RK14, RK24, RK25, RK37).
 - A4: Each result writes only what its own request owns (design O1): a leg of the current flow writes draft, flow, preview and the selection a create opens; a non-detached detail assign sets assignResult and clears preview on success and sets the error on refusal, never writing draft or flow or setting assignFailed, in a merged view or a single one; a detached request writes only its wait and record, plus the view error on refusal (RK24–RK26, RK37, RK38).
 - A5: commandRequests records each request's slot, requestKey, payload and seq; command() picks the highest-seq owed or released key with the slot and payload, else a matching lead, else mints (dropping the slot's released entries); a success deletes every entry with its key and the lead when the keys match (RK15–RK21, RK27–RK31).
-- A6: A flow records each leg by request id and kind; a leg's success retires every entry of that kind in its record and a refusal only its own; a flow the merge drops keeps its key, legs and payloads in detachedFlows until every leg's outcome is known; armFlow with the same mode and create payload reuses that key, sending the create leg only when the create has not committed, and an unmatched arm drops only released detached flows; every assign send under a key carries the payload first sent under it (RK35, RK36, RK39–RK44).
+- A6: A flow records each leg by request id and kind; a leg's success retires every entry of that kind in its record and a refusal only its own; a flow the merge drops keeps its key, legs and payloads in detachedFlows until every leg's outcome is known; armFlow with the same mode and create payload reuses that key, sending the create leg only when the create has not committed, and an unmatched arm drops only released detached flows; every assign send under a key carries the payload first sent under it; a committed create hands its key to the first assign leg, and Retry assignment after a refused assign resends the key with an unchanged payload and takes a new key for a changed one (RK35, RK36, RK39–RK46).
 - A7: releaseStrandedWaits calls the task store's dropPending, which empties pending, previewPending and detached in every view, mounted or not, keeping flows and command entries; the dispatch effect sends no assign leg while disconnected and sends it under the flow key once connected (RK23, RK32–RK34).
 - A8: A team-task-result naming the old key after the move settles the request on the new key's view through the router (RK22), and teamViewMigration reads the Team location before rewriting it and passes whether the Tasks area showed the old key.
 ### Invariants
 - I1: No merge, result or release removes a wait whose result has not arrived and no connection drop has released, or a replay key whose outcome is unknown, except an unmatched arm superseding released keys.
 - I2: A result writes only state its own request owns, plus the view error on refusal: no result outside the current flow's legs writes draft or flow, and a detached result writes none of draft, flow, selectedTaskId, detail, preview or assignResult.
-- I3: Once a success for command key k is applied, no command() returns k for that slot; once a flow leg's success is applied, no frame repeats that leg under the flow's key, and the key survives only for a leg whose outcome is unknown.
+- I3: A key is never sent again for a command or flow leg that succeeded under it (invariant K): once a success for command key k is applied, no command() returns k for that slot; a flow key goes out again only to replay a leg whose outcome is unknown with that leg's sent payload, for the first assign leg after its create committed, or for Retry assignment with an unchanged payload after a refused assign.
 - I4: A move onto no existing view, or with from equal to to, behaves exactly as at base.
 ### Scope
 - `src/client/stores/teamTaskStore.ts`

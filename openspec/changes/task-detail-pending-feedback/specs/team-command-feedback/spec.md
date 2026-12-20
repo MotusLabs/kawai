@@ -9,7 +9,7 @@ together with the correlated result frames and replay keys behind it.
 ## ADDED Requirements
 
 ### Requirement: A team-key move keeps the task view's waits
-When a task view moves to a key that has one, every request either view sent SHALL stay owed until its result or a dropped connection, which releases it mounted or not. A key SHALL replay only a request whose outcome is unknown, with its sent payload, and never a succeeded one. The view the Tasks area showed under the moved key, else the existing one, SHALL keep its selection and form; the other's create, assign and preview requests SHALL disable controls unlabelled, never writing that form.
+When a task view moves to a key that has one, every request either view sent SHALL stay owed until its result or a dropped connection, which releases it mounted or not. A request key SHALL never be sent again for a request that succeeded under it. The view the Tasks area showed under the moved key, else the existing one, SHALL keep its selection and form; the other's create, assign and preview requests SHALL disable controls unlabelled, never writing that form.
 
 #### Scenario: A moved request keeps the controls disabled
 - **WHEN** a task request sent under the old key still waits and the view moves onto an existing view under the new key
@@ -47,6 +47,22 @@ When a task view moves to a key that has one, every request either view sent SHA
 - **WHEN** a create from a form the merge did not keep lost its result to a dropped connection, and the human creates the same task from the kept form
 - **THEN** the create request carries the dropped create's request key
 
+#### Scenario: A key with an unknown outcome replays with its sent payload
+- **WHEN** a publish lost its result to a dropped connection and the human sends the same publish again
+- **THEN** the request carries the original request key and the same payload
+
+#### Scenario: A committed create hands its key to the first assign
+- **WHEN** the create leg of a create-and-assign succeeds
+- **THEN** exactly one assign request is sent, carrying the create's request key
+
+#### Scenario: An unchanged retry after a refused assignment reuses the key
+- **WHEN** a create-and-assign's assign leg is refused and the human presses Retry assignment without changing the target, worker or instruction
+- **THEN** the retry carries the same request key and the same assignment
+
+#### Scenario: A changed retry after a refused assignment takes a new key
+- **WHEN** a create-and-assign's assign leg is refused and the human changes the worker or instruction, then presses Retry assignment
+- **THEN** the retry carries a new request key with the changed assignment
+
 #### Scenario: A succeeded create is not replayed
 - **WHEN** a create from a form the merge did not keep was resent under its key after a dropped connection, that resend succeeded, and the human creates the same task again from the kept form
 - **THEN** the create request carries a new request key
@@ -68,7 +84,7 @@ When a task view moves to a key that has one, every request either view sent SHA
 - **THEN** no assign request is sent until the connection returns, and then one is sent under the form's request key
 
 ### Requirement: Task detail sections show their own request in flight
-In the task detail's Results, Findings, Release, Publications, publication handoff and direction editor sections, the control that sent a request SHALL read "Working…", disabled and with `aria-busy="true"`, until that request's result, whenever it renders, including on Today. Other task controls SHALL disable without the label. A confirmation's input SHALL survive a collapse, and its Cancel or Close SHALL stay disabled while its own request waits.
+In the task detail's Results, Findings, Release, Publications, publication handoff and direction editor sections, the control that sent a request SHALL read "Working…", disabled with `aria-busy="true"`, until that request's result, whenever it renders, including on Today. Other task controls SHALL disable without the label. Until that result, the input it sent SHALL not change, and its Cancel or Close SHALL stay disabled; the input SHALL survive a collapse.
 
 #### Scenario: Accept result shows its pending label
 - **WHEN** the human confirms Accept result on a result and the server has not answered
@@ -93,6 +109,14 @@ In the task detail's Results, Findings, Release, Publications, publication hando
 #### Scenario: A sent confirmation keeps its input through a team-key move
 - **WHEN** Accept result was sent from Today with reason X and the item collapsed, the existing view under the new key holds an unsent Accept confirmation on the same result with another reason, the team key moves, and the item is expanded before the result
 - **THEN** the confirmation shows reason X and its confirm reads "Working…"
+
+#### Scenario: A sent reason cannot be edited while its request waits
+- **WHEN** the human confirms Accept result with reason X and, before the result, tries to change the reason
+- **THEN** the reason field is disabled and still shows X, and X is what the confirmation keeps, also after a team-key move
+
+#### Scenario: A refusal re-enables editing the sent input
+- **WHEN** the Accept result request is refused and the human changes the reason
+- **THEN** the reason field accepts the change
 
 #### Scenario: The result clears the label
 - **WHEN** the result for the pending request arrives, accepted or refused
