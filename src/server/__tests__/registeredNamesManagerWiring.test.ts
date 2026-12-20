@@ -27,6 +27,7 @@ import { initDatabase, type SessionDatabase } from '../db'
 import { SessionRegistry } from '../SessionRegistry'
 import { anyDirectory, closeDispatchers, FakeHandle, fakeQueryFactory, flush, initMessage, installManagerCleanup, managedManager, spawned } from './helpers/chatSessionManagerHarness'
 import { FAKE_CODEX, Script, startHarness, THREAD_ID, until } from './codexDriverHarness'
+import { HARNESS_WAIT_MS } from './helpers/harnessWait'
 
 installManagerCleanup()
 
@@ -177,7 +178,12 @@ describe('registered names through the real manager wiring', () => {
       fs.rmSync(namesFile, { force: true })
       process.env.FAKE_RUN = String(run)
       await trigger()
-      await until(() => anyExits() >= run)
+      // The child's whole run (boot, names, replay, exit) is outside this
+      // test's control: a host load burst can hold it past the 4 s default
+      // (CI failed it there), so the wait lasts for the test's own. Its bound
+      // is no product deadline; the reads below still assert what the child
+      // received.
+      await until(() => anyExits() >= run, HARNESS_WAIT_MS)
       return fs.readFileSync(namesFile, 'utf8').split('\n')
     }
 

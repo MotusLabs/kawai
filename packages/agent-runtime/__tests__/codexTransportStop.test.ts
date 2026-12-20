@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import type { ProcessExitFact } from '../src/contract.js'
 import type { AgentRuntimeError } from '../src/errors.js'
 import type { AppServerTransport } from '../src/codex/appServerTransport.js'
-import { alive, fake, rejection, settled, stopAll, until } from './helpers/appServerHarness.js'
+import { alive, fake, HARNESS_WAIT_MS, rejection, settled, stopAll, until } from './helpers/appServerHarness.js'
 
 afterEach(stopAll)
 afterAll(stopAll)
@@ -115,7 +115,11 @@ describe('terminal stop (A3)', () => {
     })
     f.transport.start()
     void f.transport.request('ask', { method: 'tool', id: 'srv-abort' }).catch(() => {})
-    await until(() => entered)
+    // The handler's entry is a boot and a handshake round trip of the real
+    // child: a host load burst can hold it past the 3 s default (CI failed it
+    // there), so the wait lasts for the test's own. The stop's own account is
+    // unchanged.
+    await until(() => entered, HARNESS_WAIT_MS)
     expect((await f.transport.stop()).state).toBe('exited')
   })
 

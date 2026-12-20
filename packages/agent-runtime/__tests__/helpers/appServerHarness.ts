@@ -83,6 +83,15 @@ export function alive(pid: number): boolean {
   }
 }
 
+/** The bound of an `until` whose condition is the fake app-server's own work
+ * (a boot, a handshake round trip, a handler's entry): host load can hold
+ * such work for seconds, so the wait lasts for the test's own timeout rather
+ * than the 3 s default. The runner gives each test 20 s; the margin keeps
+ * this wait's error ahead of Bun's timeout for a wait that starts in the
+ * test's first seconds. A bound that is itself the behavior under test (a
+ * request timeout, a terminate grace) keeps its own value. */
+export const HARNESS_WAIT_MS = 15_000
+
 export async function until(done: () => boolean, ms = 3000): Promise<void> {
   const deadline = Date.now() + ms
   while (!done()) {
