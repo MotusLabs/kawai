@@ -1,0 +1,10 @@
+## 1. Today's reminder of plans awaiting promotion
+
+- [ ] 1.1 Add `today/PromotionReminder.tsx`: the Awaiting promotion section from the shown team's plan list (`state === 'awaiting-promotion'`), rendered only when loaded and non-empty, each row with a Promote button; mount it in `TodayView` before Plans in flight and in `PhoneToday` (design D1, D2).
+  - Verify: table L in `src/client/__tests__/todayPromotionReminder.test.tsx`, committed verbatim as the table, through the router's `team-plans-snapshot` handling (W1), and A5 in `src/client/__tests__/phoneToday.test.tsx`. Mutants to kill: filtering on `in-progress` (L1 fails); rendering the empty section (L10 fails); reading another team's view (L13 fails).
+- [ ] 1.2 Wire Promote: `requestReveal(teamKey, planId, 'plan-promote')` and navigate to the plan; add the `plan-promote` anchor to `revealTargetRendered`, pass the anchor from `PlanExecutionSection` to `PlanIntegrationPanel`, and focus the first eligible branch's Promote opener once per reveal (D3).
+  - Verify: table R in `src/client/__tests__/teamPlansView.test.tsx` through the mounted views (W2). Mutants to kill: `revealTargetRendered` returning false for `plan-promote` (R1 fails: title focused); focusing every branch's opener (R2 fails); refocusing on re-render (R5 fails).
+- [ ] 1.3 Extend `tests/e2e/plan-integration.spec.ts` (W3): after the landing Today lists the plan under Awaiting promotion, Promote opens it with the opener focused, and after the merge the section is gone.
+  - Verify: the spec passes after `bun run build` with the fixture webServer in a disposable checkout and database on a spare port; never `bun run test:e2e` against a live server. Mutant to kill: Promote navigating without the reveal (the focus assertion fails).
+- [ ] 1.4 Annotate the tests with `@covers` for the scenarios of "Today reminds the owner of plans awaiting promotion", and update the Today bullet in `docs/architecture/team-page.md`.
+  - Verify: `scripts/__tests__/specCoverageGuard.test.ts` and `scripts/__tests__/readsGuard.test.ts` pass, and `bun run check` passes on the clean committed tree.

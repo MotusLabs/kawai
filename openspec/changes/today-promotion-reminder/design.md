@@ -1,0 +1,207 @@
+# Design
+
+## Context
+
+Read at origin/master 8a2bc877.
+
+- plan-completes-on-promotion (archived 2026-12-17) derives one reading per
+  plan, `PlanStore.delivery(planId)`, and `planStore.summary` passes it to
+  `planDisplayState` (`src/shared/plans.ts:345-357`), so a `PlanSummary`'s
+  `state` is `'awaiting-promotion'` for an open plan with an approved revision
+  whose last execution ran the current revision on an integration branch,
+  completed, and left a landed candidate unpromoted (its table T4). Its X1
+  excluded any Today, attention or rail item for that state.
+- `promotedThrough` counts merged Kawai promotions only, so a cancelled or
+  failed promotion leaves the plan awaiting promotion; a running promotion does
+  too (the archive rejected `somethingToPromote` as the reading because it is
+  false while a promotion runs).
+- Today already holds the plan list subscription
+  (`today/TodayView.tsx:86-93`: `useTeamPlanStore.open(teamKey)` and
+  `team-plans-open`) and renders "Plans in flight" from `state ===
+  'in-progress'` (`:138-157`). The phone layout (`today/PhoneToday.tsx`)
+  receives the same `plans`.
+- The server re-sends the whole list (`team-plans-snapshot`) to every list
+  subscriber of the team on every committed plan write, execution write, and
+  candidate, promotion or promotion-effect write
+  (`src/server/chat/ChatSessionManager.ts:1493-1504`,
+  `src/server/plans/planConnections.ts:60-78`). Every transition that changes
+  the derived state therefore reaches Today without a new push.
+- Attention (`src/server/team/planAttention.ts:287-300`) already raises
+  `plan-promotion` (**Promote again**) for a plan's newest failed promotion,
+  expanding on Today to the plan's execution section
+  (`today/todayControlKind.ts:26`).
+- The Promote control is `PlanPromoteDialog`'s opener **Promote to
+  <target>…** (`data-testid="plan-promote-open"`), rendered by
+  `PlanIntegrationPanel` per branch while `somethingToPromote(view)` holds and
+  no execution of the plan runs (`PlanIntegrationPanel.tsx:58-61`).
+- Plans view reveals: `useTeamPlanStore.requestReveal(teamKey, planId,
+  anchor)` sets a one-shot target that `TeamPlansView` consumes; a child marked
+  `revealed` scrolls and focuses itself, and when `revealTargetRendered` says
+  the target is not rendered, focus goes to the plan title
+  (`TeamPlansView.tsx:237-263`, `:329-344`). Anchors today are
+  `plan-change-<change>` and `decision-card-<id>`. The reveal follows the team
+  on a key move (`teamPlanStore.ts:222-237`).
+- Active changes: none touches Today, the plan list or the Plans reveal.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Today names every plan of the shown team that awaits promotion, with one
+  action that lands the owner on its Promote control.
+- The list appears and leaves exactly when the displayed state does.
+
+**Non-Goals:**
+
+- No attention kind, toast, rail count or morning summary bucket.
+- No server, protocol or plan-state change.
+- No promotion from Today itself: Promote opens the existing dialog's place.
+
+## Decisions
+
+### D1 — The data is the plan list Today already reads
+
+The section lists `plans.filter(plan => plan.state === 'awaiting-promotion')`
+from the shown team's plan view, in the list's order. The state is the
+server's single derivation, so Today, the Plans list, the detail header and
+the Complete reason rule never disagree. No new subscription is opened.
+
+*Alternative rejected:* a server attention kind (`plan-promotion-owed`). It
+would toast once per plan, count on the rail and in Needs you, and sit beside
+the failed-promotion item for one plan. An owed promotion is a timing choice
+the owner makes, not a blocker, and the owner asked for a list of plans with a
+link. The plan-attention facts would also need the delivery reader, which the
+list already carries.
+
+### D2 — When it shows
+
+- Rendered only when the plan list has loaded and holds at least one such
+  plan; otherwise absent (Plans in flight keeps its loading line).
+- Desktop: a section titled **Awaiting promotion** (`data-testid=
+  "today-awaiting-promotion"`) placed before "Plans in flight" in the same
+  grid. Phone: the same rows in a section after the attention lists.
+- Each row: the plan title and a **Promote** button
+  (`data-testid="today-promote"`), with an accessible name naming the plan.
+- Disconnected: the last list stays shown and Promote still navigates; the
+  Plans area handles its own disconnected state.
+
+### D3 — The link target
+
+**Promote** calls `requestReveal(teamKey, planId, 'plan-promote')` and
+navigates to `{ teamKey, tab: 'plans', id: planId }` (one history entry, like
+every Today link). The Plans view gains the anchor `plan-promote`:
+
+- `revealTargetRendered('plan-promote', detail)` is true when some
+  integration view of the detail has `somethingToPromote` and the newest
+  execution is not running, the conditions under which
+  `PlanIntegrationPanel` renders the opener.
+- `PlanIntegrationPanel` takes `revealAnchor` and marks the first such
+  branch's `PlanPromoteDialog` as revealed; the opener scrolls into view
+  within its container and takes focus, once per reveal.
+- Otherwise (a promotion is running, the integration view is not loaded) the
+  existing fallback focuses the plan title.
+
+### D4 — When it leaves
+
+The row leaves on the first list snapshot whose `state` for the plan is not
+`'awaiting-promotion'`; nothing on the client remembers it. Table L below maps
+each lifecycle event to its observable result.
+
+## Acceptance oracles
+
+### L — appearance and departure
+
+Rows assert the rendered section given the plan list frame the event produces.
+
+| Id | Plan and event | Plan list `state` | Today |
+|---|---|---|---|
+| L1 | integration plan, last change landed, unpromoted | `awaiting-promotion` | listed with Promote |
+| L2 | L1, then a promotion starts and runs | `awaiting-promotion` | still listed |
+| L3 | L2, then the promotion is cancelled | `awaiting-promotion` | still listed |
+| L4 | L2, then the promotion fails | `awaiting-promotion` | still listed; Needs you also shows the `plan-promotion` item |
+| L5 | L2, then the promotion merges carrying the last landed candidate | `completed` | not listed |
+| L6 | L2, merge leaves the plan open and delivered (archive C3a) | `in-progress` | not listed; shown under Plans in flight |
+| L7 | L1, then the owner completes with a reason or cancels | `completed` / `cancelled` | not listed |
+| L8 | L1, then the owner approves a newer revision | `in-progress` | not listed; shown under Plans in flight |
+| L9 | a `direct` plan | never `awaiting-promotion` | never listed |
+| L10 | no plan awaits promotion | — | section absent |
+| L11 | plan list not loaded (`plans` null) | — | section absent |
+| L12 | two plans awaiting promotion | both | both listed in list order |
+| L13 | team A has one, team B none; Today switches from A to B | — | section absent; A's plan not listed |
+| L14 | L1 | — | no attention item, toast or rail count added |
+
+### R — the Promote link
+
+| Id | Detail when the Plans view consumes the reveal | Focused element |
+|---|---|---|
+| R1 | one branch with something to promote, no running execution | that branch's Promote to <target>… opener |
+| R2 | two branches, the second with something to promote | the second branch's opener |
+| R3 | a promotion is running (no opener rendered) | the plan title |
+| R4 | integration views absent from the detail | the plan title |
+| R5 | the reveal was consumed, then the detail re-renders | focus unchanged (one-shot) |
+
+Unreachable: an awaiting-promotion plan with a running execution (the state
+requires the last execution completed; Start then makes it In progress).
+
+### Production wiring
+
+- W1: L1, L5 and L13 run against the mounted `TodayView` fed through the
+  protocol router's `team-plans-snapshot` handling, not a store call.
+- W2: R1 runs by clicking Today's mounted Promote button, then rendering the
+  mounted `TeamPlansView` at the location it navigated to, asserting
+  `document.activeElement`; `PlanExecutionSection` passes the reveal anchor to
+  `PlanIntegrationPanel`.
+- W3: `tests/e2e/plan-integration.spec.ts` asserts, after the landing, that
+  Today lists the plan under Awaiting promotion, that Promote opens the plan
+  with the Promote to <target>… opener focused, and, after the promotion
+  merges, that the section is gone. It runs with the fixture webServer in a
+  disposable checkout and database on a spare port, never against a live
+  server.
+
+## Risks / Trade-offs
+
+- [A plan can sit awaiting promotion for a long time] → The section stays as
+  long as the work is owed, by design; it raises no toast, so it never nags.
+- [A failed promotion shows twice on Today] → The Needs you item asks to
+  Promote again; the section reminds that the work is owed. They answer
+  different questions and both lead to the same control.
+- [A running promotion still reads as owed] → True by the derivation: the work
+  is not on the default branch yet. Promote then focuses the title, and the
+  plan's promotion row shows its progress.
+
+## Migration Plan
+
+Client only; no stored data. Rollback is reverting the commit.
+
+## Implementation contract
+### Acceptance
+- A1: Today shows an Awaiting promotion section (`today-awaiting-promotion`) listing, in plan list order, every plan of the shown team whose PlanSummary state is awaiting-promotion, each with a Promote button (`today-promote`) whose accessible name names the plan (L1, L12).
+- A2: The section is absent while the plan list is not loaded or holds no such plan, and a plan leaves on the first list snapshot whose state for it is anything else; it stays through a running, cancelled or failed promotion (table L, L2–L11).
+- A3: Switching Today to another team lists only that team's plans awaiting promotion (L13).
+- A4: Promote requests the plans store reveal `plan-promote` for the plan and navigates to the plan in the Plans area; the Plans view focuses the first rendered Promote to <target>… opener, else the plan title (table R).
+- A5: The phone layout of Today shows the same rows and Promote action.
+- A6: No attention item, toast, rail count, server message or plan-state change is added (L14).
+### Invariants
+- I1: Today never lists a plan whose current PlanSummary state is not awaiting-promotion, nor a plan of another team.
+- I2: The reveal stays one-shot: a consumed plan-promote reveal moves focus at most once.
+### Scope
+- `src/client/components/team/today/TodayView.tsx`
+- `src/client/components/team/today/PhoneToday.tsx`
+- `src/client/components/team/today/PromotionReminder.tsx`
+- `src/client/components/team/TeamPlansView.tsx`
+- `src/client/components/team/PlanExecutionSection.tsx`
+- `src/client/components/team/PlanIntegrationPanel.tsx`
+- `src/client/components/team/PlanPromoteDialog.tsx`
+- `src/client/__tests__/**`
+- `tests/e2e/plan-integration.spec.ts`
+- `docs/architecture/team-page.md`
+### Verification
+- V1: `src/client/__tests__/todayPromotionReminder.test.tsx` runs table L as a table against the mounted TodayView fed through the router (W1), covering A1–A3, A6 and I1.
+- V2: `src/client/__tests__/teamPlansView.test.tsx` runs table R through the mounted TeamPlansView with the real reveal (W2), covering A4 and I2.
+- V3: `src/client/__tests__/phoneToday.test.tsx` covers A5.
+- V4: `tests/e2e/plan-integration.spec.ts` covers W3 in a real browser after `bun run build`, in a disposable checkout on a spare port.
+- V5: `bun run check` passes on the clean committed tree, and `openspec validate today-promotion-reminder --strict` passes.
+### Excluded
+- X1: No attention kind, toast, rail count or morning summary bucket for an owed promotion.
+- X2: No promotion command on Today; Promote only navigates to the existing dialog.
+- X3: No server or protocol change.
