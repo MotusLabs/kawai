@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { ClientMessage, ServerMessage } from '../../shared/types'
 import type { TaskStatus } from '../../shared/teamTasks'
+import { fixtureTmuxSocketEnv } from './helpers/fixtureTmuxSocket'
 import { openRawWebSocket } from './helpers/rawWebSocket'
 
 type Message<Type extends ServerMessage['type']> = Extract<ServerMessage, { type: Type }>
@@ -31,6 +32,8 @@ beforeAll(async () => {
       LOG_FILE: path.join(root, 'server.log'), KAWAI_LOG_POLL_MS: '0',
       KAWAI_PROJECT_DIR: root, PORT: '4040', HOSTNAME: '127.0.0.1',
       TMUX_SESSION: 'slow-link-fixture', NODE_ENV: 'test',
+      // The startup listing asks tmux over this env (runTmux → sanitizedTmuxEnv); keep it off the host socket.
+      ...fixtureTmuxSocketEnv(root),
     },
     stdout: 'ignore', stderr: 'pipe',
     ipc(message) {

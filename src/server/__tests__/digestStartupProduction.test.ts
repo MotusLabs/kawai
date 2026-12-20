@@ -8,9 +8,10 @@
 // @reads: src/server/__tests__/helpers/digestStartupApp.ts, src/server/bootstrap.ts
 import { afterEach, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fixtureTmuxSocketEnv } from './helpers/fixtureTmuxSocket'
 
 const DAY = 86_400_000
 /** A JSON line of the fixture server's log (`logger` writes the name as `event`). */
@@ -51,10 +52,6 @@ function dueBetween(from: number, to: number): Array<{ date: string; at: string 
 // @covers: process-recommendations › Each team receives one daily reassessment digest › Restart after scheduled time
 test('the real bootstrap with a digest due at startup logs no process_digest_failed and writes the catch-up digest', async () => {
   root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'kawai-digest-startup-')))
-  // Bootstrap's startup listing asks tmux, so tmux gets a socket directory of
-  // the fixture's own: it finds no server there and reads no host session.
-  const tmuxDir = path.join(root, 'tmux')
-  mkdirSync(tmuxDir)
   const heartbeat = Date.now() - 3 * DAY
   const bootedAt = Date.now()
   const ready = Promise.withResolvers<number>()
@@ -67,8 +64,10 @@ test('the real bootstrap with a digest due at startup logs no process_digest_fai
       CLAUDE_CONFIG_DIR: path.join(root, 'claude'), KAWAI_DB_PATH: path.join(root, 'sessions.db'),
       LOG_FILE: path.join(root, 'server.log'), KAWAI_LOG_POLL_MS: '0',
       KAWAI_REMOTE_HOSTS: '', KAWAI_CHAT_ENV: '', KAWAI_WS_DEFLATE: 'false',
-      KAWAI_PROJECT_DIR: root, PORT: '4046', HOSTNAME: '127.0.0.1', TMUX_TMPDIR: tmuxDir,
+      KAWAI_PROJECT_DIR: root, PORT: '4046', HOSTNAME: '127.0.0.1',
       TMUX_SESSION: 'digest-startup-fixture', TLS_CERT: '', TLS_KEY: '', NODE_ENV: 'test',
+      // The startup listing asks tmux, so tmux gets a socket directory of the fixture's own: it finds no server there and reads no host session.
+      ...fixtureTmuxSocketEnv(root),
     },
     stdout: 'ignore', stderr: 'pipe',
     ipc(message) {
