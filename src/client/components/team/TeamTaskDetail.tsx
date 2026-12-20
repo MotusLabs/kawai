@@ -20,8 +20,13 @@
 // While its own request awaits the result, an action control reads "Working…"
 // (team-pending-feedback D8); the detail's other controls only disable. The
 // Reassign confirm and Retry assignment send the assign action under a pending
-// value of their own and stay mounted until its result: a success closes the
-// choice panel, a refusal leaves it with its confirm idle (A2).
+// value of their own and stay mounted until its result while the task stays
+// selected: a success closes the choice panel, a refusal leaves it with its
+// confirm idle (A2). The detail's local command state (the assign form with its
+// armed key, the choice panel and its choice, the request the confirm or Retry
+// sent, the note draft) belongs to one (team, selected task): a selection move
+// remounts the body empty, and the pending entry stays in the store, per team,
+// keeping every control disabled until the result.
 import { useEffect, useState } from 'react'
 import type { Session, SendClientMessage } from '@shared/types'
 import { TASK_STATUSES, type TaskStatus } from '@shared/teamTasks'
@@ -86,7 +91,7 @@ function Section({ teamPath, name, children }: { teamPath: string; name: string;
   </section>
 }
 
-export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessage, connected, sessions, onBack, onNavigate, onOpenThread, onOpenSession, onOpenMailbox }: {
+interface TeamTaskDetailProps {
   teamPath: string; projectPath: string; view: TaskView; sendMessage: SendClientMessage; connected: boolean; sessions: Session[]
   /** Leave the detail for the list; the Team page also clears its URL. */
   onBack?: () => void
@@ -98,7 +103,19 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
   onOpenSession?: (sessionId: string) => void
   /** Open the team mailbox (an uncertain revision notice is resolved there). */
   onOpenMailbox?: () => void
-}) {
+}
+
+/**
+ * The body is keyed by the team and the selected task, so every selection move
+ * (parent and subtask links, list, board and sheet) remounts it empty: its
+ * local command state never renders on or sends for another task
+ * (team-pending-feedback A2).
+ */
+export default function TeamTaskDetail(props: TeamTaskDetailProps) {
+  return <TaskDetailBody key={JSON.stringify([props.teamPath, props.view.selectedTaskId])} {...props} />
+}
+
+function TaskDetailBody({ teamPath, projectPath, view, sendMessage, connected, sessions, onBack, onNavigate, onOpenThread, onOpenSession, onOpenMailbox }: TeamTaskDetailProps) {
   const detail = view.detail
   const task = detail?.task
   const { groups } = useTeamGroups(connected, projectPath)
@@ -220,6 +237,7 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
             <PendingButton className="btn btn-primary" disabled={assignDisabled} state={working('assign') ? 'pending' : 'idle'}
               onClick={() => (outstanding ? setChoosing(true) : sendAssign())} label="Assign / send task" pendingLabel="Working…"
               testId="task-assign-send" />
+            {/* Data that stops offering Retry — a detail push showing an outstanding assignment — removes it, busy or not (D1 C20). */}
             {form.requestKey && !outstanding && (view.error !== null || assignSent('assign:retry')) && <PendingButton className="btn text-chat-meta" disabled={assignDisabled}
               state={assignSent('assign:retry') ? 'pending' : 'idle'} onClick={() => sendAssign('assign:retry')} label="Retry assignment" pendingLabel="Working…"
               testId="task-retry-assign" />}
