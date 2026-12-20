@@ -20,7 +20,10 @@ with a link to Promote.
   **Promote to <target>…** control in the Integration panel, through the plans
   store's existing one-shot reveal. When no such control is enabled (offline,
   a promote request waiting, every owed branch's promotion running), focus
-  falls back to the plan title, as for every reveal.
+  falls back to the plan title, as for every reveal. While a plan's detail
+  is not loaded (never opened, perhaps offline), the loading state shows the
+  title from the plan list and focuses it; the reveal applies once the detail
+  loads.
 - The rows come from the plan list Today already subscribes to; a plan leaves
   when its displayed state stops being Awaiting promotion (nothing landed left
   unpromoted on any branch, closed, or a newer approved revision), and stays

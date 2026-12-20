@@ -9,7 +9,7 @@ together with the correlated result frames and replay keys behind it.
 ## ADDED Requirements
 
 ### Requirement: A team-key move keeps the task view's waits
-When a task view moves to a key that has one, every request either view sent SHALL stay owed until its result or a dropped connection, which releases it mounted or not. A key with an unknown outcome SHALL replay for a resend of the same payload; a succeeded key SHALL never replay. The view the Tasks area showed under the moved key, else the existing one, SHALL keep its selection and form; the other's create, assign and preview requests SHALL disable controls unlabelled, never writing that form.
+When a task view moves to a key that has one, every request either view sent SHALL stay owed until its result or a dropped connection, which releases it mounted or not. A key SHALL replay only a request whose outcome is unknown, with its sent payload, and never a succeeded one. The view the Tasks area showed under the moved key, else the existing one, SHALL keep its selection and form; the other's create, assign and preview requests SHALL disable controls unlabelled, never writing that form.
 
 #### Scenario: A moved request keeps the controls disabled
 - **WHEN** a task request sent under the old key still waits and the view moves onto an existing view under the new key
@@ -47,6 +47,18 @@ When a task view moves to a key that has one, every request either view sent SHA
 - **WHEN** a create from a form the merge did not keep lost its result to a dropped connection, and the human creates the same task from the kept form
 - **THEN** the create request carries the dropped create's request key
 
+#### Scenario: A succeeded create is not replayed
+- **WHEN** a create from a form the merge did not keep was resent under its key after a dropped connection, that resend succeeded, and the human creates the same task again from the kept form
+- **THEN** the create request carries a new request key
+
+#### Scenario: A lost assignment replays its own payload
+- **WHEN** a create-and-assign's create committed, its assign result was lost to a dropped connection, the merge did not keep its form, and the human creates the same task from the kept form with a changed worker or instruction
+- **THEN** no create request is sent, and one assign request carries the original request key, target, worker and instruction
+
+#### Scenario: The kept view's own detail assign shows its result
+- **WHEN** after a move the kept view's own detail Assign succeeds
+- **THEN** the assignment result is shown and the dispatch preview is cleared, while the create form is unchanged
+
 #### Scenario: A dropped connection releases an unmounted view's waits
 - **WHEN** an Accept result was sent from Today, the item was collapsed, and the connection drops and returns
 - **THEN** on expanding the item the task's controls are enabled with their plain labels
@@ -77,6 +89,10 @@ In the task detail's Results, Findings, Release, Publications, publication hando
 #### Scenario: A confirmation keeps its reason across a collapse
 - **WHEN** the human confirms Accept result with a reason, then collapses and expands Results, or Today's item, before the result
 - **THEN** the confirmation is shown with the same reason and its confirm reads "Working…"
+
+#### Scenario: A sent confirmation keeps its input through a team-key move
+- **WHEN** Accept result was sent from Today with reason X and the item collapsed, the existing view under the new key holds an unsent Accept confirmation on the same result with another reason, the team key moves, and the item is expanded before the result
+- **THEN** the confirmation shows reason X and its confirm reads "Working…"
 
 #### Scenario: The result clears the label
 - **WHEN** the result for the pending request arrives, accepted or refused

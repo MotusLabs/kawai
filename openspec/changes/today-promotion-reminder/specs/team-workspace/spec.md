@@ -8,12 +8,20 @@ While the shown team has open plans whose displayed state is Awaiting promotion,
 - **THEN** Today lists the plan by title under Awaiting promotion with a Promote button
 
 #### Scenario: Promote opens the plan's Promote control
-- **WHEN** the human activates Promote on a listed plan while connected and no promotion request waits
+- **WHEN** the human activates Promote on a listed plan while connected, no promotion request waits, and a branch of the plan has landed work to promote with no promotion of it running
 - **THEN** the Plans area shows that plan and its first enabled Promote control has focus
+
+#### Scenario: Promote during a running promotion focuses the plan title
+- **WHEN** the human activates Promote on a listed plan whose only branch owing promotion has a promotion running
+- **THEN** the Plans area shows that plan with focus on its title, not on a disabled control
 
 #### Scenario: Promote while disconnected focuses the plan title
 - **WHEN** the human activates Promote on a listed plan while disconnected
 - **THEN** the Plans area shows that plan with focus on its title, not on a disabled control
+
+#### Scenario: Promote for a plan never opened focuses its title while loading
+- **WHEN** the human activates Promote on a listed plan whose detail was never loaded, while disconnected
+- **THEN** the Plans area shows the plan's title from the list, focused, above the loading line, and once the detail loads focus moves to its first enabled Promote control, if any
 
 #### Scenario: A promoted plan leaves the list
 - **WHEN** a promotion merges and no branch of the plan holds landed work that is not promoted

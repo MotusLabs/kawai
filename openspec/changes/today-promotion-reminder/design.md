@@ -120,7 +120,23 @@ is the first *enabled* Promote opener:
   container and takes focus, once per reveal.
 - When no opener is enabled (disconnected with a cached detail, a promote
   request waiting, every owed branch's promotion running, integration views
-  not loaded), the existing fallback focuses the plan title.
+  not loaded), the existing fallback focuses the plan title. Being connected
+  with no request waiting does not by itself enable an opener: a running
+  promotion makes `somethingToPromote` false (`planIntegration.ts:193-195`).
+- **Detail not loaded (finding F11).** Today lists plans from the plan list,
+  and the detail of a plan never opened may not be cached
+  (`teamPlanStore.ts:241-249` drops another plan's detail on select). Base
+  then renders only "Loading plan…", focuses nothing and keeps the reveal
+  pending until the detail loads (`TeamPlansView.tsx:230-267`). The loading
+  state therefore renders the plan's title from its `PlanSummary` in the
+  list, as the same `plan-title` heading (`tabIndex=-1`) above "Loading
+  plan…", and the title-focus effect focuses it on entry. The reveal stays
+  pending, because it is consumed only once the detail loads, as at base.
+  When the detail arrives, the reveal applies: focus moves to the first
+  enabled opener, or stays on the title when none is enabled. The heading
+  keeps one element across the loading and loaded states, so focus never
+  drops to the body. With no summary for the plan (not in the list), the
+  loading state stays as at base.
 
 ### D4 — When it leaves
 
@@ -158,7 +174,7 @@ L4's wording come from finding F8.
 
 ### R — the Promote link
 
-Rows R6–R9 come from finding F7.
+Rows R6–R9 come from finding F7 and rows R10–R13 from finding F11.
 
 | Id | Detail when the Plans view consumes the reveal | Focused element |
 |---|---|---|
@@ -171,6 +187,10 @@ Rows R6–R9 come from finding F7.
 | R7 | as R1, but a `promote` request of the plan view waits | the plan title |
 | R8 | two branches: the first's promotion runs, the second has something to promote | the second branch's opener |
 | R9 | two branches: the first has nothing to promote, the second has | the second branch's opener |
+| R10 (F11) | none: the plan was never opened, the list was loaded, then the connection dropped before Promote | the plan title from the list summary, above "Loading plan…"; the reveal still pending |
+| R11 (F11) | R10, then the connection returns and the detail loads with one branch that has something to promote | that branch's opener (the reveal applies once) |
+| R12 (F11) | R10, then the detail loads with the only owed branch's promotion running | the plan title (the same element; focus not on the body) |
+| R13 (F11) | none (never opened), connected; the detail loads as in R1 | the title while loading, then the R1 opener |
 
 Unreachable: an awaiting-promotion plan with a running execution (the state
 requires the last execution completed; Start then makes it In progress).
@@ -179,7 +199,7 @@ requires the last execution completed; Start then makes it In progress).
 
 - W1: L1, L5a, L5b and L13 run against the mounted `TodayView` fed through the
   protocol router's `team-plans-snapshot` handling, not a store call.
-- W2: R1, R6 and R7 run by clicking Today's mounted Promote button, then rendering the
+- W2: R1, R6, R7, R10 and R11 run by clicking Today's mounted Promote button, then rendering the
   mounted `TeamPlansView` at the location it navigated to, asserting
   `document.activeElement`; `PlanExecutionSection` passes the reveal anchor to
   `PlanIntegrationPanel`.
@@ -211,7 +231,7 @@ Client only; no stored data. Rollback is reverting the commit.
 - A1: Today shows an Awaiting promotion section (`today-awaiting-promotion`) listing, in plan list order, every plan of the shown team whose PlanSummary state is awaiting-promotion, each with a Promote button (`today-promote`) whose accessible name names the plan (L1, L12).
 - A2: The section is absent while the plan list is not loaded or holds no such plan, and a plan leaves on the first list snapshot whose state for it is anything else; it stays through a running, cancelled or failed promotion and through a merged promotion that leaves another branch owing (table L, L2–L11, L5a, L5b).
 - A3: Switching Today to another team lists only that team's plans awaiting promotion (L13).
-- A4: Promote requests the plans store reveal `plan-promote` for the plan and navigates to the plan in the Plans area; the Plans view focuses the first enabled Promote to <target>… opener, judged by the one predicate PlanPromoteDialog also uses (something to promote, no running execution, connected, no promote request waiting), else the plan title (table R, R1–R9).
+- A4: Promote requests the plans store reveal `plan-promote` for the plan and navigates to the plan in the Plans area; the Plans view focuses the first enabled Promote to <target>… opener, judged by the one predicate PlanPromoteDialog also uses (something to promote, no running execution, connected, no promote request waiting), else the plan title; while the detail is not loaded, the loading state shows the plan's title from the list summary and focuses it, and the reveal applies once the detail loads (table R, R1–R13).
 - A5: The phone layout of Today shows the same rows and Promote action.
 - A6: No attention item, toast, rail count, server message or plan-state change is added (L14).
 ### Invariants
@@ -232,7 +252,7 @@ Client only; no stored data. Rollback is reverting the commit.
 - `docs/architecture/team-page.md`
 ### Verification
 - V1: `src/client/__tests__/todayPromotionReminder.test.tsx` runs table L as a table against the mounted TodayView fed through the router (W1), covering A1–A3, A6 and I1.
-- V2: `src/client/__tests__/teamPlansView.test.tsx` runs table R (R1–R9) as a table through the mounted TeamPlansView with the real reveal (W2), asserting document.activeElement and that it is not disabled, covering A4, I2 and I3.
+- V2: `src/client/__tests__/teamPlansView.test.tsx` runs table R (R1–R13) as a table through the mounted TeamPlansView with the real reveal (W2), asserting document.activeElement and that it is not disabled, covering A4, I2 and I3.
 - V3: `src/client/__tests__/phoneToday.test.tsx` covers A5.
 - V4: `tests/e2e/plan-integration.spec.ts` covers W3 in a real browser after `bun run build`, in a disposable checkout on a spare port.
 - V5: `bun run check` passes on the clean committed tree, and `openspec validate today-promotion-reminder --strict` passes.

@@ -34,14 +34,17 @@ task-f8f47477).
   - the key of a command whose outcome is unknown, which a resend of the same
     payload replays, and the key of a create whose form the merge drops.
 
-  A key whose replay succeeded is retired, so a later press never replays it.
-  The Tasks area shown under the moved key at the move decides whose
+  Request-bound state (a flow leg with its key and sent payload, a command
+  entry, a sent confirmation with its input) belongs to its request, not to
+  whichever view is shown. A key whose replay succeeded is retired, so a later
+  press never replays it. A create-and-assign whose create committed replays
+  only its unknown assign leg, with the payload it sent. The Tasks area shown under the moved key at the move decides whose
   selection, detail and create form are kept. A request that the kept
   presentation did not send (a dropped form's create, the other view's detail
   assign or preview) waits in the background: it disables the view's controls
   without a label, and its result settles only its wait. Only the form's own
-  requests write the form; a detail Assign never does, which also fixes it
-  for a single view. The task store's waits release on a dropped connection
+  requests write the form; a detail Assign writes only its own result and
+  preview, never the form, which also fixes it for a single view. The task store's waits release on a dropped connection
   whether or not a view is mounted, and the create-and-assign leg waits for
   the connection before it is sent.
 - **Slice 2, the child section labels.** Each control in the Results,
@@ -52,7 +55,8 @@ task-f8f47477).
   task controls disable without the label, as today. A confirmation keeps its
   input and its sending control across a collapse: the Results
   confirmations live in the task store per task, and the other four sections
-  keep their content mounted while collapsed. A confirmation's Cancel or
+  keep their content mounted while collapsed. A sent confirmation wins a
+  team-key merge, so its reason stays beside its label. A confirmation's Cancel or
   Close waits with its request. Today's acceptance control shows the same
   labels and confirmations.
 - No server or protocol change: every human task action already answers with
