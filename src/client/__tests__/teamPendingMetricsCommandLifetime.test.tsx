@@ -289,6 +289,33 @@ test('F1: Accept pending on a report card; All reports leaves the report → the
   expect(buttonState(button(card('p-new'), 'Reject'))).toEqual(plain('Reject'))
 })
 
+/** The server's answer to the report r-1 opened by id: the slice's report. */
+const reportDetail = () => push({ type: 'process-report-detail', teamPath: TEAM, teamId: `${TEAM}/.git`, reportId: 'r-1', report })
+
+test('F1: Accept pending on a report card of a report opened by id; All reports leaves the report → opened by id again before the result, the card reads "Working…" again', () => {
+  mount(REPORT)
+  push(snapshotFrame(TEAM, AT))
+  expect(sentMessages().filter(next => next.type === 'process-report-open')).toEqual([{ type: 'process-report-open', teamPath: TEAM, reportId: 'r-1' }])
+  reportDetail()
+  click(button(card('p-new'), 'Accept'))
+  const command = lastCommand()
+  expectWorking(card('p-new'))
+  // A report opened by id is left through a store action: the view forgets that report, and nothing else.
+  const before = sentMessages().length
+  click(button(byTestId('report-detail'), '← All reports'))
+  expect(sentMessages().slice(before).filter(next => next.type.startsWith('process-report-'))).toEqual([{ type: 'process-report-close', teamPath: TEAM, reportId: 'r-1' }])
+  expect(metricsView()!.opened).toEqual({})
+  expect(metricsView()!.commands['decide:p-new']).toMatchObject({ commandId: command.commandId, busy: true, origin: 'accepted' })
+  // Opened by id again, before the result: the card that sent reads its label; its siblings disable without it.
+  go(REPORT)
+  reportDetail()
+  expectWorking(card('p-new'))
+  expect(buttonState(button(card('p-new'), 'Reject'))).toEqual(plain('Reject', true))
+  expect(commands()).toHaveLength(1)
+  answer()
+  expect(buttonState(button(card('p-new'), 'Accept'))).toEqual(plain('Accept'))
+})
+
 // ---- a lost connection releases the guard -----------------------------------------------------
 
 /** Record pending on the page, with its command sent. */
