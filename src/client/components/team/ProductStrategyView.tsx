@@ -11,7 +11,10 @@
 // The Team page's Strategy area (team-workspace-redesign D7): the newest
 // revision in review leads as a banner (StrategyBanner) on every sub-view
 // but its own review; the overview reads as a document with an outline; a
-// review highlights the sections its revision changes.
+// review highlights the sections its revision changes. Save, Submit and the
+// two Withdraw controls read their pending label from the store
+// (team-pending-feedback D8 table P row P3), and a Withdraw sends its
+// target's armed command id (D6).
 import { useEffect, useMemo, useState } from 'react'
 import type { SendClientMessage, Session } from '@shared/types'
 import type { StrategyDetail, StrategyRevision } from '@shared/productStrategy'
@@ -21,12 +24,16 @@ import StrategyRevisionHistory from './StrategyRevisionHistory'
 import StrategyImpactReview from './StrategyImpactReview'
 import { useReferencedSessions } from '../../hooks/useReferencedSessions'
 import { scrollWithinContainer } from '../../utils/scrollWithinContainer'
-import { useStrategyStore, type StrategyAction, type StrategyView } from '../../stores/strategyStore'
+import { draftTarget, revisionTarget, strategyButtonState, useStrategyStore, type StrategyAction, type StrategyView } from '../../stores/strategyStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import type { StrategySubView } from '../../utils/teamLocation'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import StrategyBanner, { DIRECTION_SECTIONS, SECTION_LABELS, changedSections } from './StrategyBanner'
+import PendingButton, { type PendingButtonState } from './PendingButton'
 import { newClientId } from '../../utils/clientId'
+
+/** Table P row P3: the pending labels of the strategy controls. */
+const PENDING_LABELS = { save: 'Saving…', submit: 'Submitting…', withdraw: 'Withdrawing…' } as const
 
 
 /** Overview sections that start collapsed (team-workspace-pages 5.2). */
@@ -70,8 +77,14 @@ export default function ProductStrategyView({ teamPath, view, sendMessage, conne
     useStrategyStore.getState().begin(teamPath, message.requestId, action)
     sendMessage(message)
   }
-  const withdrawRevision = (target: number) => {
-    request({ type: 'strategy-withdraw', teamPath, requestId: newClientId(), revision: target, commandId: newClientId() }, 'withdraw')
+  // A Withdraw sends its target's armed command id (D6): minted at the first
+  // click, reused after a lost result, retired by its result or a settled detail.
+  const withdraw = (target: { revision: number } | { draftId: string }) => {
+    const requestId = newClientId()
+    const commandId = useStrategyStore.getState().beginWithdraw(teamPath, requestId,
+      'revision' in target ? revisionTarget(target.revision) : draftTarget(target.draftId))
+    if (commandId === null) return
+    sendMessage({ type: 'strategy-withdraw', teamPath, requestId, ...target, commandId })
   }
 
   return <div data-testid="product-strategy" className="flex h-full min-h-0 flex-col">
@@ -109,15 +122,19 @@ export default function ProductStrategyView({ teamPath, view, sendMessage, conne
       ) : <>
         {activeSub === 'overview' && <Overview detail={detail} sessions={sessions} teamPath={teamPath} />}
         {activeSub === 'review' && <Review detail={detail} sessions={sessions} connected={connected} busy={busy}
-          request={request} teamPath={teamPath} revisionNumber={activeRevision} onWithdrawRevision={withdrawRevision} />}
+          request={request} teamPath={teamPath} revisionNumber={activeRevision} view={view} onWithdrawRevision={revision => withdraw({ revision })} />}
         {activeSub === 'impact' && (view.impact
           ? <StrategyImpactReview teamPath={teamPath} view={view} impact={view.impact} strategyId={detail.strategy.id} connected={connected}
               sessions={sessions} sendMessage={sendMessage} {...(activeRevision !== undefined ? { revision: activeRevision } : {})}
               onSelectRevision={next => goto({ sub: 'impact', revision: next })} />
           : <p className="text-sm text-secondary">No impact review yet.</p>)}
-        {activeSub === 'draft' && <DraftSubView detail={detail} view={view} teamPath={teamPath} connected={connected} busy={busy} request={request} />}
+        {activeSub === 'draft' && <DraftSubView detail={detail} view={view} teamPath={teamPath} connected={connected} busy={busy}
+          saving={strategyButtonState(view, 'save') === 'pending'} submitting={strategyButtonState(view, 'submit') === 'pending'}
+          withdrawingDraft={strategyButtonState(view, 'withdraw', draftTarget('human')) === 'pending'} request={request}
+          withdrawDraft={() => withdraw({ draftId: 'human' })} />}
         {activeSub === 'history' && <StrategyRevisionHistory detail={detail} impact={view.impact} sessions={sessions} connected={connected} busy={busy}
-          onWithdrawRevision={withdrawRevision} onOpenImpact={revision => goto({ sub: 'impact', revision })} />}
+          withdrawState={revision => strategyButtonState(view, 'withdraw', revisionTarget(revision))}
+          onWithdrawRevision={revision => withdraw({ revision })} onOpenImpact={revision => goto({ sub: 'impact', revision })} />}
       </>}
     </div>
   </div>
@@ -191,7 +208,7 @@ function Overview({ detail, sessions, teamPath }: { detail: StrategyDetail; sess
 }
 
 /** The review of one in-review revision: diff beside findings, approve controls below (5.2). */
-function Review({ detail, sessions, connected, busy, request, teamPath, revisionNumber, onWithdrawRevision }: {
+function Review({ detail, sessions, connected, busy, request, teamPath, revisionNumber, view, onWithdrawRevision }: {
   detail: StrategyDetail
   sessions: Session[]
   connected: boolean
@@ -199,6 +216,7 @@ function Review({ detail, sessions, connected, busy, request, teamPath, revision
   request: (message: Parameters<SendClientMessage>[0], action: StrategyAction) => void
   teamPath: string
   revisionNumber?: string
+  view: StrategyView
   onWithdrawRevision: (revision: number) => void
 }) {
   const inReview = detail.revisions.filter(entry => entry.status === 'in_review')
@@ -209,10 +227,11 @@ function Review({ detail, sessions, connected, busy, request, teamPath, revision
   // its own command id and its own scope inputs (one command id per dialog,
   // so a retry replays — product-strategy 5.3).
   return <ReviewBody key={revision.revision} revision={revision} detail={detail} sessions={sessions}
-    connected={connected} busy={busy} request={request} teamPath={teamPath} onWithdrawRevision={onWithdrawRevision} />
+    connected={connected} busy={busy} request={request} teamPath={teamPath}
+    withdrawState={strategyButtonState(view, 'withdraw', revisionTarget(revision.revision))} onWithdrawRevision={onWithdrawRevision} />
 }
 
-function ReviewBody({ revision, detail, sessions, connected, busy, request, teamPath, onWithdrawRevision }: {
+function ReviewBody({ revision, detail, sessions, connected, busy, request, teamPath, withdrawState, onWithdrawRevision }: {
   revision: StrategyRevision
   detail: StrategyDetail
   sessions: Session[]
@@ -220,6 +239,8 @@ function ReviewBody({ revision, detail, sessions, connected, busy, request, team
   busy: boolean
   request: (message: Parameters<SendClientMessage>[0], action: StrategyAction) => void
   teamPath: string
+  /** The Withdraw control's state for this revision (table P row P3). */
+  withdrawState: PendingButtonState
   onWithdrawRevision: (revision: number) => void
 }) {
   const known = revision.content.claims.filter(claim => claim.kind === 'validated_observation' || claim.kind === 'explicit_user_statement')
@@ -264,21 +285,27 @@ function ReviewBody({ revision, detail, sessions, connected, busy, request, team
           }, 'approve')}>
           Approve revision {revision.revision}
         </button>
-        <button type="button" className="btn" disabled={!connected || busy} data-testid={`withdraw-${revision.revision}`}
-          onClick={() => onWithdrawRevision(revision.revision)}>Withdraw</button>
+        <PendingButton className="btn" testId={`withdraw-${revision.revision}`} state={withdrawState}
+          label="Withdraw" pendingLabel={PENDING_LABELS.withdraw} disabled={!connected || busy}
+          onClick={() => onWithdrawRevision(revision.revision)} />
       </div>
     </div>
   </section>
 }
 
 /** The draft editor with its section list, kept text, and submit/withdraw (5.2). */
-function DraftSubView({ detail, view, teamPath, connected, busy, request }: {
+function DraftSubView({ detail, view, teamPath, connected, busy, saving, submitting, withdrawingDraft, request, withdrawDraft }: {
   detail: StrategyDetail
   view: StrategyView
   teamPath: string
   connected: boolean
   busy: boolean
+  /** Whether this control sent the request in flight (table P row P3). */
+  saving: boolean
+  submitting: boolean
+  withdrawingDraft: boolean
   request: (message: Parameters<SendClientMessage>[0], action: StrategyAction) => void
+  withdrawDraft: () => void
 }) {
   const retained = view.retained
   const retain = useStrategyStore.getState().retainDraft
@@ -299,7 +326,7 @@ function DraftSubView({ detail, view, teamPath, connected, busy, request }: {
     <div className="min-w-0 flex-1">
       <StrategyDraftEditor
         draft={detail.drafts.find(draft => draft.draftId === 'human') ?? null}
-        connected={connected} busy={busy} sectionAnchors
+        connected={connected} busy={busy} saving={saving} sectionAnchors
         error={view.pending && Object.values(view.pending).includes('save') ? null : view.error}
         conflict={view.conflict}
         retained={retained} onRetain={next => retain(teamPath, next)}
@@ -310,11 +337,12 @@ function DraftSubView({ detail, view, teamPath, connected, busy, request }: {
           expectedDraftHash: payload.expectedDraftHash, expectedBaseRevision: payload.expectedBaseRevision,
         }, 'save')} />
       <div className="mt-2 flex gap-2">
-        <button type="button" className="btn text-sm" disabled={!connected || busy} data-testid="strategy-submit"
-          onClick={() => request({ type: 'strategy-submit', teamPath, requestId: newClientId() }, 'submit')}>Submit draft for review</button>
-        {detail.drafts.find(draft => draft.draftId === 'human') && connected && <button type="button" className="btn text-sm" disabled={busy}
-          data-testid="strategy-withdraw-draft"
-          onClick={() => request({ type: 'strategy-withdraw', teamPath, requestId: newClientId(), draftId: 'human', commandId: newClientId() }, 'withdraw')}>Withdraw draft</button>}
+        <PendingButton className="btn text-sm" testId="strategy-submit" state={submitting ? 'pending' : 'idle'}
+          label="Submit draft for review" pendingLabel={PENDING_LABELS.submit} disabled={!connected || busy}
+          onClick={() => request({ type: 'strategy-submit', teamPath, requestId: newClientId() }, 'submit')} />
+        {detail.drafts.find(draft => draft.draftId === 'human') && connected && <PendingButton className="btn text-sm"
+          testId="strategy-withdraw-draft" state={withdrawingDraft ? 'pending' : 'idle'}
+          label="Withdraw draft" pendingLabel={PENDING_LABELS.withdraw} disabled={busy} onClick={withdrawDraft} />}
       </div>
     </div>
   </div>

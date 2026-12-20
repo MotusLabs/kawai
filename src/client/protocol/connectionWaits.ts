@@ -8,6 +8,7 @@
 // pending Team commands (team-pending-feedback D1: `pending` turns `idle`;
 // a held success stays until the reconnect's data), and the Threads
 // composer's sends and Load more pages (D7a: their results never arrive),
+// and routing rules reloads (D7: `reloading` survived the reopen),
 // and the Metrics tab's keyed Refresh (team-pending-feedback D10: back to
 // idle with no alert, since its result never arrives), its waiting proposal
 // and workflow commands (team-pending-feedback D1: released, not busy and
@@ -21,6 +22,7 @@ import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { useTeamSetupStore } from '../stores/teamSetupStore'
 import { useTeamCommandStore } from '../stores/teamCommandStore'
 import { useTeamMessageStore } from '../stores/teamMessageStore'
+import { useTeamMailboxStore } from '../stores/teamMailboxStore'
 import { useMetricsStore } from '../stores/metricsStore'
 import { useTeamAuditStore } from '../stores/teamAuditStore'
 
@@ -31,6 +33,7 @@ export function releaseStrandedWaits(status: ConnectionStatus): void {
   useTeamSetupStore.getState().dropPending()
   useTeamCommandStore.getState().dropPending()
   useTeamMessageStore.getState().dropPending()
+  useTeamMailboxStore.getState().dropPending()
   useMetricsStore.getState().dropPendingRefresh()
   useMetricsStore.getState().dropPendingCommands()
   useTeamAuditStore.getState().dropPending()

@@ -19,6 +19,7 @@ import { transferBindingsOnReset } from '../utils/planWorkspaceResetTransfer'
 import { useChatStore } from '../stores/chatStore'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { useTeamPlanWorkspaceStore } from '../stores/teamPlanWorkspaceStore'
+import { useTeamCommandStore } from '../stores/teamCommandStore'
 import { usePlanWorkspaceScopeStore } from '../stores/planWorkspaceScopeStore'
 
 const renderers: TestRenderer.ReactTestRenderer[] = []
@@ -28,6 +29,8 @@ afterEach(() => {
   useChatStore.setState({ sessions: {}, drafts: {}, pendingReveal: null })
   useWorkspaceStore.setState({ snapshot: null })
   useTeamPlanWorkspaceStore.setState({ views: {}, teamBindings: {} })
+  // The Bind picker's wait outlives the panel (team-pending-feedback D1).
+  useTeamCommandStore.setState({ entries: {}, seq: 0, observed: {} })
   usePlanWorkspaceScopeStore.setState({ scopes: {}, attempts: {} })
 })
 

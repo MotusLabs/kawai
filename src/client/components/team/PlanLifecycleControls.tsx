@@ -17,7 +17,7 @@ export default function PlanLifecycleControls({ teamPath, detail, sendMessage, c
   const { plan } = detail
   if (plan.lifecycle !== 'open') {
     return <div className="mt-3 flex flex-wrap gap-2" data-testid="plan-lifecycle">
-      <PlanCommandDialog teamPath={teamPath} slot={`reopen:${plan.id}`} openLabel="Reopen plan" confirmLabel="Reopen" testId="plan-reopen"
+      <PlanCommandDialog teamPath={teamPath} slot={`reopen:${plan.id}`} action="reopen" openLabel="Reopen plan" confirmLabel="Reopen" testId="plan-reopen"
         connected={connected} busy={busy}
         onConfirm={() => sendPlanCommand(teamPath, sendMessage, 'reopen', `reopen:${plan.id}`, { planId: plan.id },
           ids => ({ type: 'team-plan-reopen', teamPath, ...ids, planId: plan.id }))}>
@@ -33,7 +33,7 @@ export default function PlanLifecycleControls({ teamPath, detail, sendMessage, c
       ids => ({ type: 'team-plan-finish', teamPath, ...ids, ...payload }))
   }
   return <div className="mt-3 flex flex-wrap gap-2" data-testid="plan-lifecycle">
-    <PlanCommandDialog teamPath={teamPath} slot={`finish:${plan.id}:completed`} openLabel="Complete plan" confirmLabel="Complete" testId="plan-complete"
+    <PlanCommandDialog teamPath={teamPath} slot={`finish:${plan.id}:completed`} action="finish" openLabel="Complete plan" confirmLabel="Complete" testId="plan-complete"
       connected={connected} busy={busy} disabled={plan.currentApprovedRevision === null}
       reason={{ label: 'Reason', required: unfinished.length > 0 || awaiting }} onConfirm={finish('completed')}>
       {unfinished.length > 0
@@ -41,7 +41,7 @@ export default function PlanLifecycleControls({ teamPath, detail, sendMessage, c
         : <p className="text-chat-meta">Every change is done.</p>}
       {awaiting && <p className="text-chat-meta" data-testid="plan-complete-unpromoted">The landed work is not promoted yet. Completing anyway needs a reason.</p>}
     </PlanCommandDialog>
-    <PlanCommandDialog teamPath={teamPath} slot={`finish:${plan.id}:cancelled`} openLabel="Cancel plan" confirmLabel="Cancel the plan" testId="plan-cancel"
+    <PlanCommandDialog teamPath={teamPath} slot={`finish:${plan.id}:cancelled`} action="finish" openLabel="Cancel plan" confirmLabel="Cancel the plan" testId="plan-cancel"
       connected={connected} busy={busy} reason={{ label: 'Reason', required: true }} onConfirm={finish('cancelled')}>
       <p className="text-chat-meta">Linked tasks keep their status; cancel or finish them separately.</p>
     </PlanCommandDialog>

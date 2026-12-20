@@ -8,8 +8,9 @@ import { IMPACT_DISPOSITION_LABELS, IMPACT_REVIEW_STATE_LABELS, type StrategyImp
 import type { Session } from '@shared/types'
 import { useState } from 'react'
 import { REVISION_STATUS_LABELS, actorLabel, shortHash } from '../chat/strategyLabels'
+import PendingButton, { type PendingButtonState } from './PendingButton'
 
-export default function StrategyRevisionHistory({ detail, impact = null, sessions, onWithdrawRevision, onOpenImpact, connected, busy }: {
+export default function StrategyRevisionHistory({ detail, impact = null, sessions, onWithdrawRevision, onOpenImpact, connected, busy, withdrawState }: {
   detail: StrategyDetail
   /** The impact reviews; null lists the stored review rows only. */
   impact?: StrategyImpactDetail | null
@@ -17,6 +18,8 @@ export default function StrategyRevisionHistory({ detail, impact = null, session
   connected: boolean
   busy: boolean
   onWithdrawRevision: (revision: number) => void
+  /** Each revision's Withdraw state (team-pending-feedback D8 table P row P3); a missing function reads idle. */
+  withdrawState?: (revision: number) => PendingButtonState
   onOpenImpact?: (revision: number) => void
 }) {
   const [expanded, setExpanded] = useState<number | null>(null)
@@ -56,8 +59,9 @@ export default function StrategyRevisionHistory({ detail, impact = null, session
         <Section title="Decisions">{revision.content.decisions.length > 0
           ? revision.content.decisions.map(decision => `${decision.decision}${decision.date ? ` (${decision.date})` : ''}`).join('; ')
           : '(none)'}</Section>
-        {connected && revision.status !== 'withdrawn' && <button type="button" className="btn text-chat-meta" disabled={busy}
-          data-testid={`withdraw-revision-${revision.revision}`} onClick={() => onWithdrawRevision(revision.revision)}>Withdraw</button>}
+        {connected && revision.status !== 'withdrawn' && <PendingButton className="btn text-chat-meta" disabled={busy}
+          testId={`withdraw-revision-${revision.revision}`} state={withdrawState?.(revision.revision) ?? 'idle'}
+          label="Withdraw" pendingLabel="Withdrawing…" onClick={() => onWithdrawRevision(revision.revision)} />}
       </div>}
     </article>)}
     {detail.drafts.length > 0 && <div className="mt-3">

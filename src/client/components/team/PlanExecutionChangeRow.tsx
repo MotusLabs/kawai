@@ -105,7 +105,7 @@ export default function PlanExecutionChangeRow({ teamPath, connected, onSend, ro
       </ul>}
     </div>}
     {execution.state === 'running' && row.state === 'stopped' && <div className="mt-1" data-testid="plan-execution-retry">
-      <PlanCommandDialog teamPath={teamPath} slot={retrySlot} openLabel="Retry…" confirmLabel="Retry"
+      <PlanCommandDialog teamPath={teamPath} slot={retrySlot} action="retry" openLabel="Retry…" confirmLabel="Retry"
         testId="plan-execution-retry-command" connected={connected} busy={retryBusy}
         onConfirm={() => sendPlanCommand(teamPath, onSend, 'retry', retrySlot,
           { executionId: execution.id, change: row.change },

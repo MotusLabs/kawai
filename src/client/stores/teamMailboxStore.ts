@@ -7,7 +7,8 @@
 // panel shows inline (profile routing). Hand-off results are kept per team
 // and message outside the views, so Today shows them with Delivery closed, and
 // a refusal never replaces a stored success for the same message
-// (team-pending-feedback D3).
+// (team-pending-feedback D3). A dropped connection ends every view's rules
+// reload wait (`dropPending`, D7): its result can no longer arrive.
 import { create } from 'zustand'
 import type { TeamRoutingState } from '@shared/routing'
 import type { TeamMessage, TeamWorktreeOccupancy, WaitingReason } from '@shared/team'
@@ -46,6 +47,8 @@ interface MailboxState {
   beginReload: (teamKey: string) => void
   applyRulesResult: (message: RulesResult) => void
   applyHandOffResult: (message: HandOffResult) => void
+  /** The connection dropped: no reload result can arrive, so every view's `reloading` ends. */
+  dropPending: () => void
 }
 
 const patch = (state: MailboxState, teamKey: string, update: Partial<MailboxView>) => state.views[teamKey]?.open
@@ -90,5 +93,12 @@ export const useTeamMailboxStore = create<MailboxState>(set => ({
     const team = state.handOffResults[message.teamPath] ?? {}
     if (team[message.messageId]?.ok && !message.ok) return state
     return { handOffResults: { ...state.handOffResults, [message.teamPath]: { ...team, [message.messageId]: message } } }
+  }),
+  dropPending: () => set(state => {
+    const stranded = Object.entries(state.views).filter(([, view]) => view.reloading)
+    if (stranded.length === 0) return state
+    const views = { ...state.views }
+    for (const [teamKey, view] of stranded) views[teamKey] = { ...view, reloading: false }
+    return { views }
   }),
 }))

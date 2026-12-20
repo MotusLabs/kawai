@@ -1,7 +1,10 @@
 // Per-team Plan workspace views (plan-workspace §5, design D1/D8): the open
 // plan's workspace snapshot, its composed checklists and documents, the
-// keyed bind/reference command results, and the view state — expansions, the
-// selected change and document, and the row filter. Server snapshots are
+// keyed reference command results, and the view state — expansions, the
+// selected change and document, and the row filter. The Bind picker's wait
+// lives in `teamCommandStore` under `bind:<teamPath>:<role>`, so it works
+// with no plan selected (team-pending-feedback D1); only its results for
+// reference commands reach this store. Server snapshots are
 // authoritative and replace local state whole; a push for a plan that is no
 // longer open is dropped, like the Plans view's late detail. View state is
 // client-local (never sent to the server) and survives tab switches, so
@@ -10,6 +13,7 @@
 // Plans view's single detail pane; selecting another plan resets the view,
 // and the section's effect ends the old subscription.
 import { create } from 'zustand'
+import { newClientId } from '../utils/clientId'
 import type { ServerMessage } from '@shared/types'
 import type {
   WorkspaceArtifactsView, WorkspaceBindingView, WorkspaceChecklist, WorkspaceChecklistUnavailable,
@@ -19,8 +23,26 @@ import { routedTeamPath } from '../utils/teamKeyAliases'
 
 /** The WBS row filters (design D2): all, work in flight, or work waiting on a cause. */
 export type WorkspaceFilter = 'all' | 'active' | 'blocked'
-/** The keyed workspace commands (design D4/D6). */
-export type WorkspaceCommand = 'bind' | 'ref-add' | 'ref-remove'
+/** The keyed workspace commands this store tracks (design D4/D6). */
+export type WorkspaceCommand = 'ref-add' | 'ref-remove'
+
+/** One command awaiting its `team-plan-workspace-result`: its kind and the target it names (a ref id for Remove). */
+export interface WorkspacePending {
+  command: WorkspaceCommand
+  target: string | null
+}
+
+/**
+ * The Add form's armed command (team-pending-feedback D6): minted when the
+ * form opens, reused while the payload is unchanged, and gone when the form
+ * closes or its Add succeeds. `payload` is the serialized payload it was last
+ * sent with (null = not sent yet); `requestId` names that send.
+ */
+export interface ArmedRefAdd {
+  commandId: string
+  payload: string | null
+  requestId: string | null
+}
 
 /** The document the reader displays: the subscription identity (design D4). */
 export interface WorkspaceDocumentSelection {
@@ -67,9 +89,12 @@ export interface PlanWorkspaceView {
   /** Canonical artifact enumerations by change name (5.3, lazy descriptors). */
   artifacts: Record<string, WorkspaceArtifactsView>
   /** Keyed commands awaiting their `team-plan-workspace-result`, by request id. */
-  pending: Record<string, WorkspaceCommand>
-  /** The last command refusal, until the next command or a success. */
+  pending: Record<string, WorkspacePending>
+  /** The last command refusal and the command that earned it, until the next command or a success. */
   error: string | null
+  errorCommand: WorkspaceCommand | null
+  /** The Add form's armed command while the form is open (D6); null when it is closed. */
+  refAdd: ArmedRefAdd | null
   // View state (design D8), client-local:
   /** Changes whose checklist rows are expanded. */
   expanded: string[]
@@ -83,7 +108,7 @@ export interface PlanWorkspaceView {
 const emptyView = (planId: string): PlanWorkspaceView => ({
   planId, version: null, executionId: null, snapshot: null, teamId: null,
   checklists: {}, documents: {}, artifacts: {},
-  pending: {}, error: null, expanded: [], selectedChange: null, selectedDocument: null, filter: 'all',
+  pending: {}, error: null, errorCommand: null, refAdd: null, expanded: [], selectedChange: null, selectedDocument: null, filter: 'all',
 })
 
 interface PlanWorkspaceState {
@@ -101,7 +126,14 @@ interface PlanWorkspaceState {
   selectChange: (teamKey: string, change: string | null) => void
   openDocument: (teamKey: string, selection: WorkspaceDocumentSelection | null) => void
   setFilter: (teamKey: string, filter: WorkspaceFilter) => void
-  begin: (teamKey: string, requestId: string, command: WorkspaceCommand) => void
+  /** `target` names what the command settles: a ref id for Remove, null for Add. */
+  begin: (teamKey: string, requestId: string, command: WorkspaceCommand, target?: string | null) => void
+  /** The Add form opened: mint its command id (D6). */
+  armRefAdd: (teamKey: string) => void
+  /** The Add form closed: its armed command, and a refusal of its own, go with it. */
+  disarmRefAdd: (teamKey: string) => void
+  /** The command id an Add from the open form sends with `payload`: the armed one unless the payload changed since its last send. */
+  refAddCommand: (teamKey: string, payload: string, requestId: string) => string
   /** The connection came back: results of pending commands are lost, so stop waiting. */
   reconnected: (teamKey: string) => void
   applySnapshot: (message: Extract<ServerMessage, { type: 'team-plan-workspace-snapshot' }>) => void
@@ -162,9 +194,30 @@ export const useTeamPlanWorkspaceStore = create<PlanWorkspaceState>(set => ({
   selectChange: (teamKey, change) => set(state => update(state, teamKey, { selectedChange: change })),
   openDocument: (teamKey, selection) => set(state => update(state, teamKey, { selectedDocument: selection })),
   setFilter: (teamKey, filter) => set(state => update(state, teamKey, { filter })),
-  begin: (teamKey, requestId, command) => set(state => update(state, teamKey, {
-    pending: { ...state.views[teamKey]?.pending, [requestId]: command }, error: null,
+  begin: (teamKey, requestId, command, target = null) => set(state => update(state, teamKey, {
+    pending: { ...state.views[teamKey]?.pending, [requestId]: { command, target } }, error: null, errorCommand: null,
   })),
+  armRefAdd: teamKey => set(state => update(state, teamKey, { refAdd: { commandId: newClientId(), payload: null, requestId: null } })),
+  disarmRefAdd: teamKey => set(state => {
+    const view = state.views[teamKey]
+    if (!view || view.refAdd === null) return state
+    // The form's own refusal shows inside it, so it leaves with the form.
+    return view.errorCommand === 'ref-add'
+      ? update(state, teamKey, { refAdd: null, error: null, errorCommand: null })
+      : update(state, teamKey, { refAdd: null })
+  }),
+  refAddCommand: (teamKey, payload, requestId) => {
+    let commandId: string = newClientId()
+    set(state => {
+      const view = state.views[teamKey]
+      if (!view) return state
+      const armed = view.refAdd
+      // An edit mints a new id: the server refuses a reused id whose payload differs (D6).
+      if (armed && (armed.payload === null || armed.payload === payload)) commandId = armed.commandId
+      return update(state, teamKey, { refAdd: { commandId, payload, requestId } })
+    })
+    return commandId
+  },
   reconnected: teamKey => set(state => {
     const view = state.views[teamKey]
     if (!view || Object.keys(view.pending).length === 0) return state
@@ -212,14 +265,23 @@ export const useTeamPlanWorkspaceStore = create<PlanWorkspaceState>(set => ({
   applyResult: message => set(state => {
     const key = routedTeamPath(message.teamPath, state.views)
     const view = state.views[key]
-    if (!view || !(message.requestId in view.pending)) return state
+    if (!view) return state
+    const sent = view.pending[message.requestId]
+    if (!sent) return state
     const pending = { ...view.pending }
     delete pending[message.requestId]
     if (message.error) {
-      return update(state, key, { pending, error: message.error })
+      return update(state, key, { pending, error: message.error, errorCommand: sent.command })
     }
-    // A committed bind or reference change arrives again in the re-pushed
-    // snapshot, so the result only settles the request.
-    return update(state, key, { pending, error: null })
+    // A committed reference change arrives again in the re-pushed snapshot,
+    // so the result only settles the request. A successful Add closes its
+    // form: the armed command goes with it (D6), unless the form was closed
+    // and reopened meanwhile — that form arms a command of its own.
+    const stillArmed = view.refAdd?.requestId === message.requestId
+    return update(state, key, { pending, error: null, errorCommand: null, ...(sent.command === 'ref-add' && stillArmed ? { refAdd: null } : {}) })
   }),
 }))
+
+/** True while a request of `command` is pending — for Remove, one that names this ref id (D8 rows P9 and P10). */
+export const workspacePending = (view: Pick<PlanWorkspaceView, 'pending'>, command: WorkspaceCommand, target: string | null = null): boolean =>
+  Object.values(view.pending).some(entry => entry.command === command && (command !== 'ref-remove' || entry.target === target))

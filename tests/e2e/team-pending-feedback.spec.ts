@@ -1,5 +1,5 @@
-// Browser oracle OW4 for team-pending-feedback, Retry and Send parts
-// (design.md D1, D5, "Production wiring" OW4), against a seeded team on the
+// Browser oracle OW4 for team-pending-feedback, Retry, Send and Withdraw parts
+// (design.md D1, D5, D8 and "Production wiring" OW4), against a seeded team on the
 // SDK-free fixture:
 // - a Retry double click sends one frame and shows "Retrying…" while the
 //   server's result is held;
@@ -9,6 +9,8 @@
 // - post-success repeat: the result arrives before Delivery's snapshot, so
 //   the held "Retried" control sends no frame and shows no alert, and the
 //   snapshot then shows Cancel;
+// - Withdraw shows "Withdrawing…" while the server's answer is held, then
+//   the revision withdrawn.
 // - ReworkControl Send: a double click on a task stuck in rework sends one
 //   frame with a `commandId`, reads "Sending…" while the result is held and
 //   "Note sent." after it, and the team holds exactly one message with the
@@ -92,6 +94,7 @@ async function tapSocket(page: Page) {
   })
   return {
     retries: () => sent.filter(frame => frame.type === 'team-mailbox-retry'),
+    withdraws: () => sent.filter(frame => frame.type === 'strategy-withdraw'),
     frames: (type: ClientMessage['type']) => sent.filter(frame => frame.type === type),
     // The server's frames that reached the page on arrival; a held one counts never.
     landed: (type: ServerMessage['type']) => received.filter(frame => frame.type === type),
@@ -169,6 +172,64 @@ test('Retry: a double click sends one frame, pending while held; a stale attempt
     await expect(row(repeat).getByTestId('mailbox-cancel')).toHaveText('Cancel')
     await expect(row(repeat).getByTestId('mailbox-cancel')).toBeEnabled()
     expect(tap.retries().filter(frame => frame.messageId === repeat)).toHaveLength(1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+/** Open the team's Strategy tab through its URL route, optionally deep-linking a sub-view. */
+async function openStrategy(page: Page, root: string, sub?: 'draft' | 'history') {
+  await page.evaluate(([teamKey, subView]) => {
+    window.location.hash = `#/team/${encodeURIComponent(teamKey)}/strategy${subView ? `/${subView}` : ''}`
+  }, [root, sub] as const)
+  const view = page.getByTestId('product-strategy')
+  await expect(view).toBeVisible()
+  return view
+}
+
+test('Withdraw: the control reads "Withdrawing…" while the server is held, then the revision shows withdrawn', async ({ page }, info) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kawai-pending-feedback-')))
+  mkdirSync(join(root, '.kawai/groups'), { recursive: true })
+  writeFileSync(join(root, '.kawai/groups/devs.md'), '---\nlabel: Developers\n---\nBuild features')
+  try {
+    const tap = await tapSocket(page)
+    await page.goto('/')
+    // Its own chat name and product id: spec files run in name order, so
+    // strategy.spec.ts has created its "Strategy author" and captured
+    // browser-product in this server (a product id is unique database-wide).
+    await createChat(page, root, 'Feedback author', 'devs')
+    const panel = await openStrategy(page, root)
+    // Capture a strategy and bring its first revision into review.
+    await panel.getByLabel('Product id').fill('feedback-product')
+    await panel.getByLabel('Product title').fill('Feedback Product')
+    await panel.getByLabel('Initial purpose').fill('Serve the walkthrough')
+    await panel.getByTestId('capture-create').click()
+    await expect(panel.getByTestId('strategy-status')).toContainText('No approved revision yet')
+    await panel.getByTestId('strategy-sub-draft').click()
+    const editor = panel.getByTestId('strategy-draft-editor')
+    await editor.getByLabel('Purpose').fill('Direction A: supervised delivery')
+    await editor.getByTestId('draft-save').click()
+    await expect(editor.getByTestId('draft-error')).toHaveCount(0)
+    await page.getByTestId('strategy-submit').click()
+    await page.getByTestId('strategy-sub-history').click()
+    const article = page.getByTestId('product-strategy').locator('article[data-revision="1"]')
+    await expect(article.getByTestId('revision-status-1')).toContainText('In review')
+    await article.getByRole('button').first().click()
+    const withdraw = article.getByTestId('withdraw-revision-1')
+    await expect(withdraw).toHaveText('Withdraw')
+
+    // The server commits and answers with its pushes and the result; every strategy frame is held after the click.
+    tap.holdWhile(frame => frame.type.startsWith('strategy-'))
+    await withdraw.click()
+    await expect(withdraw).toHaveText('Withdrawing…')
+    await expect(withdraw).toBeDisabled()
+    await expect(withdraw).toHaveAttribute('aria-busy', 'true')
+    expect(tap.withdraws()).toHaveLength(1)
+    await page.screenshot({ path: info.outputPath('withdraw-pending.png') })
+    tap.release()
+    await expect(article.getByTestId('revision-status-1')).toContainText('Withdrawn')
+    // A withdrawn revision has no Withdraw control, and nothing was sent twice.
+    await expect(withdraw).toHaveCount(0)
+    expect(tap.withdraws()).toHaveLength(1)
+    await page.screenshot({ path: info.outputPath('withdraw-withdrawn.png') })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
@@ -251,6 +312,182 @@ test('ReworkControl Send: a double click sends one frame, reads "Sending…" whi
     await expect(control.getByRole('alert')).toHaveCount(0)
     expect(tap.frames('team-message-send').filter(frame => (frame as { body?: string }).body === note)).toHaveLength(1)
     expect(store('return db.query("SELECT COUNT(*) AS n FROM team_messages WHERE body = ?").get(input.note).n;', { note })).toBe(1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+// Browser oracle OW5 (design.md D7, D7b, "Production wiring" OW5): Threads
+// paging, stranded waits and the routing reload, through the production
+// client router. `tapLive` routes the page's socket like `tapSocket`, holds
+// chosen server frames and releases them one at a time, and can close the
+// socket so the client reconnects; frames held for a closed socket are
+// dropped with it, as a real lost connection drops them.
+async function tapLive(page: Page) {
+  const sent: ClientMessage[] = []
+  let held: Array<{ frame: ServerMessage; deliver: () => void }> = []
+  let hold: (frame: ServerMessage) => boolean = () => false
+  let drop: (() => void) | null = null
+  let connections = 0
+  await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
+    connections += 1
+    const server = socket.connectToServer()
+    let live = true
+    drop = () => { live = false; held = []; void server.close(); void socket.close() }
+    socket.onMessage(message => {
+      if (typeof message === 'string') sent.push(JSON.parse(message) as ClientMessage)
+      if (live) server.send(message)
+    })
+    server.onMessage(message => {
+      if (!live) return
+      if (typeof message === 'string') {
+        const frame = JSON.parse(message) as ServerMessage
+        if (hold(frame)) { held.push({ frame, deliver: () => socket.send(message) }); return }
+      }
+      socket.send(message)
+    })
+  })
+  return {
+    frames: <T extends ClientMessage['type']>(type: T) => sent.filter((frame): frame is Extract<ClientMessage, { type: T }> => frame.type === type),
+    holdWhile: (predicate: (frame: ServerMessage) => boolean) => { hold = predicate },
+    held: () => held.map(entry => entry.frame),
+    /** Deliver the oldest held frame alone. */
+    releaseOne: () => { held.shift()!.deliver() },
+    connections: () => connections,
+    /** Close the socket (both sides); the client reconnects on its own. */
+    drop: () => drop!(),
+  }
+}
+
+/** Seed `count` queued messages to the group (due in an hour, so nothing delivers them), oldest first, then `dead` dead letters older than all of them. */
+const seedPages = (team: string, count: number, dead: number) => store(`
+  const later = new Date(Date.now() + 3600000).toISOString();
+  for (let i = 0; i < input.dead; i++) {
+    const message = store.enqueue({ teamId: input.team, fromSession: 'chat-lead', fromGroup: 'leads', originPath: input.team,
+      toKind: 'group', toId: 'devs', body: 'Dead row ' + i, deliverAt: later });
+    store.deadLetter(message.id, 'test dead letter');
+  }
+  for (let i = 0; i < input.count; i++) store.enqueue({ teamId: input.team, fromSession: 'chat-lead', fromGroup: 'leads',
+    originPath: input.team, toKind: 'group', toId: 'devs', body: 'Paging row ' + i, deliverAt: later });
+`, { team, count, dead })
+
+async function pagingTeam(prefix: string) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
+  mkdirSync(join(root, '.kawai/groups'), { recursive: true })
+  writeFileSync(join(root, '.kawai/groups/devs.md'), '---\nlabel: Developers\n---\nBuild features')
+  return root
+}
+
+async function openThreads(page: Page, root: string) {
+  await page.evaluate(team => { window.location.hash = `#/team/${encodeURIComponent(team)}/messages` }, root)
+  const view = page.getByTestId('team-messages')
+  await expect(view).toBeVisible()
+  await expect(view.getByTestId('thread-row')).toHaveCount(50)
+  return view
+}
+
+test('OW5 paging: a held Load more page arriving after a filter change shows no old row, and the filter keeps the new choice', async ({ page }, info) => {
+  const root = await pagingTeam('kawai-pending-paging-')
+  try {
+    const tap = await tapLive(page)
+    await page.goto('/')
+    await createChat(page, root, 'Paging developer', 'devs')
+    seedPages(root, 52, 2)
+    const view = await openThreads(page, root)
+    const loadMore = view.getByTestId('messages-load-more')
+
+    tap.holdWhile(frame => frame.type === 'team-messages-snapshot')
+    await loadMore.click()
+    await expect(loadMore).toHaveText('Loading more…')
+    await expect(loadMore).toHaveAttribute('aria-busy', 'true')
+    await expect(loadMore).toBeDisabled()
+    const state = view.getByLabel('Filter by delivery state')
+    await state.selectOption('dead')
+    // Both answers are held: the page's (c), then the new filters' open (d).
+    await expect.poll(() => tap.held().length).toBe(2)
+    const opens = tap.frames('team-messages-open')
+    expect(opens.every(frame => typeof frame.requestId === 'string')).toBe(true)
+    expect(opens.at(-1)).toMatchObject({ filters: { state: 'dead' } })
+    await page.screenshot({ path: info.outputPath('paging-held.png') })
+
+    // c's page alone: dropped, so the filter stays "dead" and no paging row shows.
+    tap.releaseOne()
+    await page.waitForTimeout(500)
+    await expect(state).toHaveValue('dead')
+    await expect(view.getByText(/^Paging row/)).toHaveCount(0)
+    // d's snapshot: the dead letters under the new filter.
+    tap.holdWhile(() => false)
+    tap.releaseOne()
+    await expect(view.getByTestId('thread-row')).toHaveCount(2)
+    await expect(view.getByText(/^Paging row/)).toHaveCount(0)
+    await expect(state).toHaveValue('dead')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('OW5 stranded waits: a held Load more and a held composer send are released by the reconnect while the re-open\'s snapshot is still held', async ({ page }, info) => {
+  const root = await pagingTeam('kawai-pending-stranded-')
+  try {
+    const tap = await tapLive(page)
+    await page.goto('/')
+    await createChat(page, root, 'Stranded developer', 'devs')
+    seedPages(root, 52, 0)
+    const view = await openThreads(page, root)
+    const loadMore = view.getByTestId('messages-load-more')
+    const composer = view.getByTestId('message-composer')
+
+    tap.holdWhile(frame => frame.type === 'team-messages-snapshot' || frame.type === 'team-message-send-result')
+    await loadMore.click()
+    await expect(loadMore).toHaveText('Loading more…')
+    await composer.getByLabel('Recipient').selectOption({ index: 1 })
+    await composer.getByLabel('Message body').fill('Stranded send')
+    await composer.getByRole('button', { name: 'Send message' }).click()
+    await expect(composer.getByRole('button', { name: 'Sending…' })).toBeDisabled()
+    await expect(composer.getByLabel('Message body')).toBeDisabled()
+    await expect.poll(() => tap.frames('team-message-send').length).toBe(1)
+    const opensBefore = tap.frames('team-messages-open').length
+
+    tap.drop()
+    // The reconnect re-opens Threads; its snapshot stays held, so no snapshot or filter change can release anything.
+    await expect.poll(() => tap.connections()).toBe(2)
+    await expect.poll(() => tap.frames('team-messages-open').length).toBeGreaterThan(opensBefore)
+    await expect.poll(() => tap.held().some(frame => frame.type === 'team-messages-snapshot')).toBe(true)
+    await expect(loadMore).toHaveText('Load more')
+    await expect(loadMore).toBeEnabled()
+    await expect(loadMore).not.toHaveAttribute('aria-busy', 'true')
+    const body = composer.getByLabel('Message body')
+    await expect(body).toBeEnabled()
+    await expect(composer.getByLabel('Recipient')).toBeEnabled()
+    await body.fill('A new body')
+    await expect(composer.getByRole('button', { name: 'Send message' })).toBeEnabled()
+    await expect(composer.getByTestId('composer-error')).toHaveCount(0)
+    await page.screenshot({ path: info.outputPath('stranded-released.png') })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('OW5 routing reload: a held Reload routing rules is enabled again after the reconnect and reads its plain label', async ({ page }, info) => {
+  const root = await pagingTeam('kawai-pending-routing-')
+  try {
+    const tap = await tapLive(page)
+    await page.goto('/')
+    await createChat(page, root, 'Routing developer', 'devs')
+    await page.evaluate(team => { window.location.hash = `#/team/${encodeURIComponent(team)}/mailbox` }, root)
+    const panel = page.getByTestId('team-mailbox')
+    await expect(panel).toBeVisible()
+    const toggle = panel.getByTestId('mailbox-section-toggle-Routing')
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+
+    tap.holdWhile(frame => frame.type === 'team-mailbox-rules-result')
+    const reload = panel.getByRole('button', { name: 'Reload routing rules' })
+    await expect(reload).toBeEnabled()
+    await reload.click()
+    const reloading = panel.getByRole('button', { name: 'Reloading…' })
+    await expect(reloading).toBeDisabled()
+    await expect.poll(() => tap.frames('team-mailbox-reload-rules').length).toBe(1)
+
+    tap.drop()
+    await expect.poll(() => tap.connections()).toBe(2)
+    await expect(reload).toBeEnabled()
+    await expect(reload).toHaveText('Reload routing rules')
+    await expect(reloading).toHaveCount(0)
+    await page.screenshot({ path: info.outputPath('routing-released.png') })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

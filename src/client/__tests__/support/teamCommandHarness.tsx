@@ -17,6 +17,7 @@ import { releaseStrandedWaits } from '../../protocol/connectionWaits'
 import { useTeamCommandStore } from '../../stores/teamCommandStore'
 import { useTeamMailboxStore } from '../../stores/teamMailboxStore'
 import { useTeamMessageStore } from '../../stores/teamMessageStore'
+import { routedTeamPath } from '../../utils/teamKeyAliases'
 import { useTeamWorkspaceDataStore } from '../../stores/teamWorkspaceDataStore'
 import { useChatStore } from '../../stores/chatStore'
 import MailboxActions from '../../components/team/MailboxActions'
@@ -45,8 +46,15 @@ export function createRouterHarness() {
     transientErrors,
     /** Deliver server frames through the production router. */
     push: (...frames: ServerMessage[]) => act(() => { for (const frame of frames) route(frame) }),
-    /** The socket dropped and came back (the app's status handler). */
-    reconnect: () => act(() => { releaseStrandedWaits('disconnected'); releaseStrandedWaits('connected') }),
+    /**
+     * The socket dropped and came back (the app's status handler), and each
+     * open Threads list sent its keyed re-open, as a mounted view's effect does (D7b).
+     */
+    reconnect: () => act(() => {
+      releaseStrandedWaits('disconnected'); releaseStrandedWaits('connected')
+      const messages = useTeamMessageStore.getState()
+      for (const [teamKey, view] of Object.entries(messages.views)) if (view.open) messages.beginOpen(teamKey)
+    }),
   }
 }
 
@@ -71,11 +79,19 @@ export const message = (id: string, state: MessageState, extra: Partial<TeamMess
 /** Delivery's full replacement (the server omits cancelled and discarded rows). */
 export const deliveryFrame = (rows: TeamMessage[], teamPath = TEAM): ServerMessage =>
   ({ type: 'team-mailbox-snapshot', teamPath, teamId: 'team', messages: rows })
-/** A Threads first page: a full replacement of the list. */
-export const listFrame = (rows: TeamMessage[], teamPath = TEAM): ServerMessage => ({
-  type: 'team-messages-snapshot', teamPath, teamId: 'team', filters: {},
-  messages: rows, nextCursor: null, directory: [], tasks: [], threadSizes: {},
-})
+/**
+ * A Threads first page: a full replacement of the list, answering the open
+ * the view (under the key the frame routes to) is waiting for (D7b).
+ */
+export const listFrame = (rows: TeamMessage[], teamPath = TEAM): ServerMessage => {
+  const views = useTeamMessageStore.getState().views
+  const requestId = views[routedTeamPath(teamPath, views)]?.openRequestId ?? undefined
+  return {
+    type: 'team-messages-snapshot', teamPath, teamId: 'team', filters: {},
+    messages: rows, nextCursor: null, directory: [], tasks: [], threadSizes: {},
+    ...(requestId !== undefined ? { requestId } : {}),
+  }
+}
 /** A Threads change push, naming only these rows. */
 export const listPush = (rows: TeamMessage[]): ServerMessage => ({ type: 'team-messages', teamPath: TEAM, teamId: 'team', messages: rows, directory: [] })
 /** The selected thread's replacement. */
@@ -106,11 +122,17 @@ export const attentionFrame = (attention: AttentionItem[]): ServerMessage =>
 
 export type Rendering = 'delivery' | 'threads-list' | 'threads-detail' | 'today'
 
+/** Open the Threads list's store slot and its keyed open, as a mounted `TeamMessagesView` does (D7b). */
+export function openThreadsList(teamPath = TEAM): void {
+  useTeamMessageStore.getState().open(teamPath)
+  useTeamMessageStore.getState().beginOpen(teamPath)
+}
+
 /** Open every rendering's store slot, as the mounted views do. */
 export function openRenderings(threadId = 't-1', teamPath = TEAM): void {
   act(() => {
     useTeamMailboxStore.getState().open(teamPath)
-    useTeamMessageStore.getState().open(teamPath)
+    openThreadsList(teamPath)
     useTeamMessageStore.getState().select(teamPath, threadId)
     useTeamWorkspaceDataStore.getState().open(teamPath)
   })

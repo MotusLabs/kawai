@@ -17,7 +17,7 @@ import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
 import {
-  TEAM, click, createRouterHarness, deliveryFrame, deliveryItem, listFrame, listPush, mailboxSends, message, mountRenderings,
+  TEAM, click, createRouterHarness, openThreadsList, deliveryFrame, deliveryItem, listFrame, listPush, mailboxSends, message, mountRenderings,
   okResult, openRenderings, refusedResult, renderingAlert, renderingButtons, resetCommandStores, threadFrame, todayFrame,
   type ButtonState, type Rendering,
 } from './support/teamCommandHarness'
@@ -313,7 +313,7 @@ test('F2 challenge: a success held by a rendering without data on the command\'s
   closeStore('today', WT)
   h.push(deliveryFrame([message('m', 'dead')], WT), listFrame([message('m', 'dead')], WT), threadFrame([message('m', 'dead')], 't-1', WT))
   // Canonical Threads shows M dead from before the result.
-  act(() => { useTeamMessageStore.getState().open(TEAM); useTeamMessageStore.getState().select(TEAM, 't-1') })
+  act(() => { openThreadsList(TEAM); useTeamMessageStore.getState().select(TEAM, 't-1') })
   h.push(listFrame([message('m', 'dead')]), threadFrame([message('m', 'dead')]))
   let retry = ''
   under(WT, (root, sent) => { click(root, 'delivery', 'mailbox-retry'); retry = mailboxSends(sent)[0]!.requestId! })

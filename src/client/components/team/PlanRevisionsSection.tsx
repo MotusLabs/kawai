@@ -50,7 +50,7 @@ export default function PlanRevisionsSection({ teamPath, detail, sessions, sendM
         earlierRevisions={(validation ?? []).filter(entry => entry.revision < revision.revision)}
         onCaptureStrategy={onCaptureStrategy} sendMessage={sendMessage} connected={connected} busy={busy} />
       <div className="mt-2 flex flex-wrap gap-2">
-        <PlanCommandDialog teamPath={teamPath} slot={`approve:${plan.id}:${revision.revision}`} openLabel={`Approve revision ${revision.revision}`}
+        <PlanCommandDialog teamPath={teamPath} slot={`approve:${plan.id}:${revision.revision}`} action="approve" openLabel={`Approve revision ${revision.revision}`}
           confirmLabel="Approve" testId={`plan-approve-${revision.revision}`} primary connected={connected} busy={busy} disabled={!isOpen}
           onOpen={() => setSeen(current => ({ ...current, [revision.revision]: plan.currentApprovedRevision }))}
           onConfirm={() => {
@@ -62,7 +62,7 @@ export default function PlanRevisionsSection({ teamPath, detail, sessions, sendM
           <p className="text-chat-meta">Approve exactly revision {revision.revision}, content hash <code>{revision.contentHash}</code>, pinned to {pinLabel(revision.pin).toLowerCase()}.</p>
           <p className="text-chat-meta text-secondary">It becomes the plan's direction{seenApproved(revision.revision) !== null ? `, superseding revision ${seenApproved(revision.revision)}` : ''}. Approval starts no work: nothing is dispatched, and no task or mail is created.</p>
         </PlanCommandDialog>
-        <PlanCommandDialog teamPath={teamPath} slot={`withdraw:${plan.id}:${revision.revision}`} openLabel="Withdraw" confirmLabel={`Withdraw revision ${revision.revision}`}
+        <PlanCommandDialog teamPath={teamPath} slot={`withdraw:${plan.id}:${revision.revision}`} action="withdraw" openLabel="Withdraw" confirmLabel={`Withdraw revision ${revision.revision}`}
           testId={`plan-withdraw-${revision.revision}`} connected={connected} busy={busy}
           onConfirm={() => {
             const payload = { planId: plan.id, revision: revision.revision }
@@ -93,7 +93,7 @@ export default function PlanRevisionsSection({ teamPath, detail, sessions, sendM
     {detail.drafts.length === 0 ? <p className="text-chat-meta text-secondary">(none)</p> : <ul className="space-y-1">
       {detail.drafts.map(draft => <li key={draft.draftId} className="flex flex-wrap items-center gap-2 text-chat-meta" data-testid={`plan-draft-${draft.draftId}`}>
         <span>{draft.draftId} · by {planActorLabel(draft.author, sessions)} · based on {draft.baseRevision === null ? 'no approved revision' : `revision ${draft.baseRevision}`} · {shortHash(draft.contentHash)}</span>
-        <PlanCommandDialog teamPath={teamPath} slot={`discard:${plan.id}:${draft.draftId}`} openLabel="Discard draft" confirmLabel={`Discard draft ${draft.draftId}`}
+        <PlanCommandDialog teamPath={teamPath} slot={`discard:${plan.id}:${draft.draftId}`} action="withdraw" openLabel="Discard draft" confirmLabel={`Discard draft ${draft.draftId}`}
           testId={`plan-discard-${draft.draftId}`} connected={connected} busy={busy}
           onConfirm={() => {
             const payload = { planId: plan.id, draftId: draft.draftId }
