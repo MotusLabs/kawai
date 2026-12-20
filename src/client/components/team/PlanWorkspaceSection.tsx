@@ -95,7 +95,9 @@ export default function PlanWorkspaceSection({ teamPath, detail, sessions, conne
       onVersion={selector => useTeamPlanWorkspaceStore.getState().setVersion(teamPath, selector)}
       onExecution={id => useTeamPlanWorkspaceStore.getState().setExecution(teamPath, id)} />
     {!connected && <p role="status" className="text-chat-meta text-secondary">Disconnected — workspace facts are stale and edits are disabled.</p>}
-    {view.error !== null && <p role="alert" data-testid="plan-workspace-error" className="text-chat-meta text-chat-danger">{view.error}</p>}
+    {/* The open Add form shows its own refusal inside it (team-pending-feedback D6); every other refusal reads here. */}
+    {view.error !== null && !(view.errorCommand === 'ref-add' && view.refAdd !== null) && (
+      <p role="alert" data-testid="plan-workspace-error" className="text-chat-meta text-chat-danger">{view.error}</p>)}
     {snapshot !== null && <BindingsLine snapshot={snapshot} />}
     {snapshot?.displayedVersion === null && snapshot !== null && (
       <p data-testid="plan-workspace-no-version" className="text-chat-meta text-secondary">
@@ -250,19 +252,23 @@ function WorkspaceBody({ teamPath, detail, sessions, snapshot, view, connected, 
       onOpenDocument={(selection: WorkspaceDocumentSelection | null) => store.openDocument(teamPath, selection)}
       onAddRef={(payload: ReaderRefAdd) => {
         const requestId = newClientId()
-        useTeamPlanWorkspaceStore.getState().begin(teamPath, requestId, 'ref-add')
-        sendMessage({
-          type: 'team-plan-workspace-ref-add', teamPath, requestId, commandId: newClientId(),
+        // The fields are the payload the server's ledger compares, so an unchanged form resends the armed id (D6).
+        const fields = {
           planId, label: payload.label, kind: payload.kind,
           ...(payload.changeName !== undefined ? { changeName: payload.changeName } : {}),
           ...(payload.worktreeId !== undefined ? { worktreeId: payload.worktreeId } : {}),
           ...(payload.relativePath !== undefined ? { relativePath: payload.relativePath } : {}),
           ...(payload.url !== undefined ? { url: payload.url } : {}),
-        })
+        }
+        const store = useTeamPlanWorkspaceStore.getState()
+        const commandId = store.refAddCommand(teamPath, JSON.stringify(fields), requestId)
+        store.begin(teamPath, requestId, 'ref-add')
+        sendMessage({ type: 'team-plan-workspace-ref-add', teamPath, requestId, commandId, ...fields })
       }}
+      // Remove keeps a fresh id per click: a repeat is refused by state (design X3).
       onRemoveRef={refId => {
         const requestId = newClientId()
-        useTeamPlanWorkspaceStore.getState().begin(teamPath, requestId, 'ref-remove')
+        useTeamPlanWorkspaceStore.getState().begin(teamPath, requestId, 'ref-remove', refId)
         sendMessage({ type: 'team-plan-workspace-ref-remove', teamPath, requestId, commandId: newClientId(), refId })
       }} />
     {view.expanded.map(change => (

@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import type { StrategyContent, StrategyDraft } from '@shared/productStrategy'
 import { UNKNOWN, STRATEGY_CLAIM_KINDS, normalizeStrategyContent, strategyContentErrors } from '@shared/productStrategy'
 import { claimLabel } from '../chat/strategyLabels'
+import PendingButton from './PendingButton'
 
 export interface DraftSavePayload {
   content: unknown
@@ -20,10 +21,12 @@ export interface DraftSavePayload {
 const EMPTY: StrategyContent = normalizeStrategyContent({})
 const blank = <T extends object>(fields: T): T => ({ ...fields })
 
-export default function StrategyDraftEditor({ draft, connected, busy, error, conflict, onSave, onReload, retained, onRetain, sectionAnchors = false }: {
+export default function StrategyDraftEditor({ draft, connected, busy, saving = false, error, conflict, onSave, onReload, retained, onRetain, sectionAnchors = false }: {
   draft: StrategyDraft | null
   connected: boolean
   busy: boolean
+  /** This control sent the save in flight (team-pending-feedback D8 table P row P3). */
+  saving?: boolean
   error: string | null
   conflict: StrategyDraft | null
   onSave: (payload: DraftSavePayload) => void
@@ -209,7 +212,8 @@ export default function StrategyDraftEditor({ draft, connected, busy, error, con
       <p className="mt-1 whitespace-pre-wrap">{conflict.content.purpose || '(empty purpose)'}</p>
     </div>}
     <div className="mt-2 flex gap-2">
-      <button type="button" className="btn btn-primary text-chat-meta" disabled={!connected || busy} data-testid="draft-save" onClick={save}>Save draft</button>
+      <PendingButton className="btn btn-primary text-chat-meta" testId="draft-save" state={saving ? 'pending' : 'idle'}
+        label="Save draft" pendingLabel="Saving…" disabled={!connected || busy} onClick={save} />
       {(draft || conflict) && <button type="button" className="btn text-chat-meta" disabled={!connected} onClick={reload}>Reload stored draft</button>}
     </div>
   </section>

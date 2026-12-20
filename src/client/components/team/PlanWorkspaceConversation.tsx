@@ -28,8 +28,14 @@ import { selectSessionFromRows } from '../../stores/sessionStore'
 // (open on mount, re-sent on reconnect, closed on unmount) and every read —
 // here and in the per-plan snapshot — reconciles into that one slot per role
 // by CAS version, so a no-plan empty state binds exactly like the plan
-// detail and the two read paths never diverge.
-import { useEffect, useMemo, useRef, useState } from 'react'
+// detail and the two read paths never diverge. The picker's wait lives in
+// `teamCommandStore` under `bind:<teamPath>:<role>` (team-pending-feedback
+// D1), outside any workspace view: while the bind is in flight the picker is
+// disabled and busy with a "Binding…" status, its result settles the entry
+// through the protocol router, and a refusal shows under the picker until
+// the next pick — both outside its label, so the select's accessible name
+// does not change.
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { SendClientMessage, ServerMessage, Session } from '@shared/types'
 import type { PlanDetail } from '@shared/plans'
 import type {
@@ -42,6 +48,7 @@ import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useChatStore } from '../../stores/chatStore'
 import { useChatImageDrafts } from '../../stores/chatImageDrafts'
 import { useTeamPlanWorkspaceStore } from '../../stores/teamPlanWorkspaceStore'
+import { bindTarget, commandRefusal, useTeamCommandStore, type CommandEntry } from '../../stores/teamCommandStore'
 import {
   sameEnvelope, usePlanWorkspaceScopeStore,
   type CapturedWorkspaceScope, type ResetTransferAttempt,
@@ -102,7 +109,8 @@ export default function PlanWorkspaceConversation({ teamPath, sessions, connecte
   }, [teamPath, connected, connectionEpoch, sendMessage])
   const bindings = useTeamPlanWorkspaceStore(state => state.teamBindings[teamPath]) ?? EMPTY_BINDINGS
   const [role, setRole] = useState<PlanWorkspaceRole>('architect')
-  const [bindError, setBindError] = useState<string | null>(null)
+  // The selected role's bind entry: its wait and its last refusal.
+  const command = useTeamCommandStore(state => state.entries[bindTarget(teamPath, role)])
   // The create-then-bind arm (B5): the role plus the binding version the arm
   // observed when the dialog opened. Discharged by the dialog closing without
   // a creation, a picker pick, a role switch, any error reply, or the first
@@ -122,14 +130,13 @@ export default function PlanWorkspaceConversation({ teamPath, sessions, connecte
   // offered labelled, since binding them read-only is allowed.
   const candidates = sessions.filter(entry =>
     entry.kind === 'chat' && sameTeam(entry) && entry.id !== otherBinding?.sessionId)
-  // The bind results of this panel's own commands: errors surface here even
-  // where no workspace view is open to carry them.
-  const ownRequests = useRef(new Set<string>())
+  // A bind is keyed by a fresh command id per click; its wait is the role's
+  // command entry, so a refusal surfaces here even where no workspace view
+  // is open to carry it.
   const bindRole = (target: PlanWorkspaceRole, sessionId: string, expectedVersion: number | null) => {
     if (!connected) return
-    const requestId = newClientId()
-    ownRequests.current.add(requestId)
-    setBindError(null)
+    const requestId = useTeamCommandStore.getState().beginBind(teamPath, target)
+    if (!requestId) return
     sendMessage({
       type: 'team-plan-workspace-bind', teamPath, requestId, commandId: newClientId(),
       role: target, sessionId, expectedVersion,
@@ -144,10 +151,7 @@ export default function PlanWorkspaceConversation({ teamPath, sessions, connecte
         usePlanWorkspaceScopeStore.getState().recordTransferOutcome(message.requestId,
           { ok: !message.error, error: message.error ?? null })
       }
-      if (message.type === 'team-plan-workspace-result' && ownRequests.current.has(message.requestId)) {
-        ownRequests.current.delete(message.requestId)
-        if (message.error) setBindError(message.error)
-      } else if (message.type === 'error' && awaitingCreate !== null) {
+      if (message.type === 'error' && awaitingCreate !== null) {
         setAwaitingCreate(null)
       } else if (message.type === 'session-created' && awaitingCreate !== null) {
         // One creation discharges the arm — same-team or not — so a creation
@@ -207,7 +211,7 @@ export default function PlanWorkspaceConversation({ teamPath, sessions, connecte
       {(['architect', 'lead'] as const).map(entry => (
         <button key={entry} role="tab" aria-selected={entry === role} data-testid={`conversation-role-${entry}`}
           className={`btn text-chat-meta ${entry === role ? 'btn-primary' : ''}`}
-          onClick={() => { setAwaitingCreate(null); setBindError(null); setRole(entry) }}>
+          onClick={() => { setAwaitingCreate(null); setRole(entry) }}>
           {ROLE_LABELS[entry]}{bindings.some(b => b.role === entry) ? '' : ' (unbound)'}
         </button>
       ))}
@@ -215,7 +219,6 @@ export default function PlanWorkspaceConversation({ teamPath, sessions, connecte
         {connected ? 'Bindings live' : 'Bindings unavailable offline'}
       </span>
     </div>
-    {bindError !== null && <p role="alert" data-testid="conversation-bind-error" className="mt-1 text-chat-meta text-chat-danger">{bindError}</p>}
     {transferConflicts.map((conflict, index) => {
       const created = selectSessionFromRows(sessions, conflict.attempt.newSessionId)
       const holder = selectSessionFromRows(sessions, conflict.attempt.previousSessionId)
@@ -228,7 +231,7 @@ export default function PlanWorkspaceConversation({ teamPath, sessions, connecte
     })}
     {binding === null && <div className="mt-2 text-chat-meta text-secondary" data-testid={`conversation-unbound-${role}`}>
       <p>No {ROLE_LABELS[role].toLowerCase()} chat is bound. Pick an existing same-team chat or create one; the role is a label, not an authority.</p>
-      <RolePicker candidates={candidates} disabled={!connected} onPick={sessionId => {
+      <RolePicker candidates={candidates} disabled={!connected} command={command} onPick={sessionId => {
         setAwaitingCreate(null) // an explicit pick abandons the create-then-bind arm
         bindRole(role, sessionId, null)
       }} />
@@ -248,7 +251,7 @@ export default function PlanWorkspaceConversation({ teamPath, sessions, connecte
         The plan&rsquo;s Lead role is “{shownLeadGroup}”, but this chat&rsquo;s group is {leadSession!.groupLabel ?? leadSession!.groupId ?? 'none'}.
         The binding grants no authority; execution routing and decisions follow the plan.
       </p>}
-      <RolePicker candidates={candidates.filter(entry => entry.id !== binding.sessionId)} disabled={!connected}
+      <RolePicker candidates={candidates.filter(entry => entry.id !== binding.sessionId)} disabled={!connected} command={command}
         label={`Replace ${ROLE_LABELS[role].toLowerCase()} with…`} onPick={sessionId => {
           setAwaitingCreate(null) // an explicit pick abandons the create-then-bind arm
           bindRole(role, sessionId, binding.version)
@@ -357,26 +360,45 @@ function BindingLine({ binding, session, role }: {
   </p>
 }
 
-/** The same-team chat picker (existing sessions, other role's excluded). */
-function RolePicker({ candidates, disabled, onPick, label = 'Bind existing chat…' }: {
+/**
+ * The same-team chat picker (existing sessions, other role's excluded). Its
+ * command entry (team-pending-feedback D1, table P row P11) drives the wait:
+ * disabled and busy with a "Binding…" status while pending, the last
+ * refusal under it until the next pick.
+ */
+function RolePicker({ candidates, disabled, command, onPick, label = 'Bind existing chat…' }: {
   candidates: Session[]
   disabled: boolean
+  /** The role's `bind:` entry. */
+  command?: CommandEntry
   onPick: (sessionId: string) => void
   label?: string
 }) {
-  return <label className="mt-1 block text-chat-meta text-secondary">
-    {label}
-    <select className="input ml-2 max-w-72 text-xs" data-testid="conversation-bind-picker" value=""
-      disabled={disabled || candidates.length === 0}
-      onChange={event => { if (event.target.value !== '') onPick(event.target.value) }}>
-      <option value="">{candidates.length === 0 ? 'No same-team chats available' : 'Choose a chat…'}</option>
-      {candidates.map(entry => (
-        <option key={entry.id} value={entry.id}>
-          {entry.name}{entry.archivedAt != null ? ' (archived)' : ''} — {entry.id.slice(0, 8)}
-        </option>
-      ))}
-    </select>
-  </label>
+  const pending = command?.kind === 'bind' && command.state === 'pending'
+  const refusal = command?.kind === 'bind' ? commandRefusal(command) : null
+  // The status and the refusal sit outside the select's label and describe it
+  // by id, so the select keeps one accessible name while it waits or is refused.
+  const ids = useId()
+  const statusId = `${ids}-status`
+  const errorId = `${ids}-error`
+  const describedBy = [pending ? statusId : null, refusal !== null ? errorId : null].filter(Boolean).join(' ') || undefined
+  return <>
+    <label className="mt-1 block text-chat-meta text-secondary">
+      {label}
+      <select className="input ml-2 max-w-72 text-xs" data-testid="conversation-bind-picker" value=""
+        disabled={disabled || candidates.length === 0 || pending} aria-busy={pending ? 'true' : undefined} aria-describedby={describedBy}
+        onChange={event => { if (event.target.value !== '') onPick(event.target.value) }}>
+        <option value="">{candidates.length === 0 ? 'No same-team chats available' : 'Choose a chat…'}</option>
+        {candidates.map(entry => (
+          <option key={entry.id} value={entry.id}>
+            {entry.name}{entry.archivedAt != null ? ' (archived)' : ''} — {entry.id.slice(0, 8)}
+          </option>
+        ))}
+      </select>
+    </label>
+    {pending && <span role="status" data-testid="conversation-bind-status" id={statusId} className="block text-chat-meta text-secondary">Binding…</span>}
+    {refusal !== null && <p role="alert" data-testid="conversation-bind-error" id={errorId} className="mt-1 text-chat-meta text-chat-danger">{refusal}</p>}
+  </>
 }
 
 /** The captured identity's short label: version, execution, change, document. */

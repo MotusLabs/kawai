@@ -1,5 +1,5 @@
-// Browser oracle OW4 for team-pending-feedback, Retry and Send parts
-// (design.md D1, D5, "Production wiring" OW4), against a seeded team on the
+// Browser oracle OW4 for team-pending-feedback, Retry, Send and Withdraw parts
+// (design.md D1, D5, D8 and "Production wiring" OW4), against a seeded team on the
 // SDK-free fixture:
 // - a Retry double click sends one frame and shows "Retrying…" while the
 //   server's result is held;
@@ -9,6 +9,8 @@
 // - post-success repeat: the result arrives before Delivery's snapshot, so
 //   the held "Retried" control sends no frame and shows no alert, and the
 //   snapshot then shows Cancel;
+// - Withdraw shows "Withdrawing…" while the server's answer is held, then
+//   the revision withdrawn.
 // - ReworkControl Send: a double click on a task stuck in rework sends one
 //   frame with a `commandId`, reads "Sending…" while the result is held and
 //   "Note sent." after it, and the team holds exactly one message with the
@@ -83,6 +85,7 @@ async function tapSocket(page: Page) {
   })
   return {
     retries: () => sent.filter(frame => frame.type === 'team-mailbox-retry'),
+    withdraws: () => sent.filter(frame => frame.type === 'strategy-withdraw'),
     frames: (type: ClientMessage['type']) => sent.filter(frame => frame.type === type),
     holdWhile: (predicate: (frame: ServerMessage) => boolean) => { hold = predicate },
     release: () => { hold = () => false; for (const send of held.splice(0)) send() },
@@ -158,6 +161,64 @@ test('Retry: a double click sends one frame, pending while held; a stale attempt
     await expect(row(repeat).getByTestId('mailbox-cancel')).toHaveText('Cancel')
     await expect(row(repeat).getByTestId('mailbox-cancel')).toBeEnabled()
     expect(tap.retries().filter(frame => frame.messageId === repeat)).toHaveLength(1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+/** Open the team's Strategy tab through its URL route, optionally deep-linking a sub-view. */
+async function openStrategy(page: Page, root: string, sub?: 'draft' | 'history') {
+  await page.evaluate(([teamKey, subView]) => {
+    window.location.hash = `#/team/${encodeURIComponent(teamKey)}/strategy${subView ? `/${subView}` : ''}`
+  }, [root, sub] as const)
+  const view = page.getByTestId('product-strategy')
+  await expect(view).toBeVisible()
+  return view
+}
+
+test('Withdraw: the control reads "Withdrawing…" while the server is held, then the revision shows withdrawn', async ({ page }, info) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kawai-pending-feedback-')))
+  mkdirSync(join(root, '.kawai/groups'), { recursive: true })
+  writeFileSync(join(root, '.kawai/groups/devs.md'), '---\nlabel: Developers\n---\nBuild features')
+  try {
+    const tap = await tapSocket(page)
+    await page.goto('/')
+    // Its own chat name and product id: spec files run in name order, so
+    // strategy.spec.ts has created its "Strategy author" and captured
+    // browser-product in this server (a product id is unique database-wide).
+    await createChat(page, root, 'Feedback author', 'devs')
+    const panel = await openStrategy(page, root)
+    // Capture a strategy and bring its first revision into review.
+    await panel.getByLabel('Product id').fill('feedback-product')
+    await panel.getByLabel('Product title').fill('Feedback Product')
+    await panel.getByLabel('Initial purpose').fill('Serve the walkthrough')
+    await panel.getByTestId('capture-create').click()
+    await expect(panel.getByTestId('strategy-status')).toContainText('No approved revision yet')
+    await panel.getByTestId('strategy-sub-draft').click()
+    const editor = panel.getByTestId('strategy-draft-editor')
+    await editor.getByLabel('Purpose').fill('Direction A: supervised delivery')
+    await editor.getByTestId('draft-save').click()
+    await expect(editor.getByTestId('draft-error')).toHaveCount(0)
+    await page.getByTestId('strategy-submit').click()
+    await page.getByTestId('strategy-sub-history').click()
+    const article = page.getByTestId('product-strategy').locator('article[data-revision="1"]')
+    await expect(article.getByTestId('revision-status-1')).toContainText('In review')
+    await article.getByRole('button').first().click()
+    const withdraw = article.getByTestId('withdraw-revision-1')
+    await expect(withdraw).toHaveText('Withdraw')
+
+    // The server commits and answers with its pushes and the result; every strategy frame is held after the click.
+    tap.holdWhile(frame => frame.type.startsWith('strategy-'))
+    await withdraw.click()
+    await expect(withdraw).toHaveText('Withdrawing…')
+    await expect(withdraw).toBeDisabled()
+    await expect(withdraw).toHaveAttribute('aria-busy', 'true')
+    expect(tap.withdraws()).toHaveLength(1)
+    await page.screenshot({ path: info.outputPath('withdraw-pending.png') })
+    tap.release()
+    await expect(article.getByTestId('revision-status-1')).toContainText('Withdrawn')
+    // A withdrawn revision has no Withdraw control, and nothing was sent twice.
+    await expect(withdraw).toHaveCount(0)
+    expect(tap.withdraws()).toHaveLength(1)
+    await page.screenshot({ path: info.outputPath('withdraw-withdrawn.png') })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

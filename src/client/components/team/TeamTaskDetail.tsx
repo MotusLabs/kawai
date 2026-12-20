@@ -17,17 +17,27 @@
 // Messages view draws — named participants, killed ones marked `(gone)` —
 // with a link into that message's thread. Task *participants* below keep the
 // older label, per the design's directory scope note.
+// While its own request awaits the result, an action control reads "Working…"
+// (team-pending-feedback D8); the detail's other controls only disable. The
+// Reassign confirm and Retry assignment send the assign action under a pending
+// value of their own and stay mounted until its result while the task stays
+// selected: a success closes the choice panel, a refusal leaves it with its
+// confirm idle (A2). The detail's local command state (the assign form with its
+// armed key, the choice panel and its choice, the request the confirm or Retry
+// sent, the note draft) belongs to one (team, selected task): a selection move
+// remounts the body empty, and the pending entry stays in the store, per team,
+// keeping every control disabled until the result.
 import { useEffect, useState } from 'react'
 import type { Session, SendClientMessage } from '@shared/types'
 import { TASK_STATUSES, type TaskStatus } from '@shared/teamTasks'
-import { useTeamTaskStore, type TaskAction, type TaskView } from '../../stores/teamTaskStore'
+import { taskActionPending, useTeamTaskStore, type TaskAction, type TaskView } from '../../stores/teamTaskStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import MessageRow from './MessageRow'
 import { TaskPreviewView, TaskTargetSelect, type AssignTargetKind } from './taskAssignFields'
 import { useTeamGroups } from '../chat/useTeamGroups'
 import { assignmentLabel } from './assignmentLabel'
 import { actorLabel, journalAuthorLabel, sessionLabel } from './teamTaskLabels'
-import TaskDirectionEditor, { type TaskActFn } from './TaskDirectionEditor'
+import TaskDirectionEditor from './TaskDirectionEditor'
 import TaskPublicationHandoffPanel from './TaskPublicationHandoffPanel'
 import TaskPublications from './TaskPublications'
 import TaskContractView from './TaskContractView'
@@ -37,6 +47,7 @@ import TaskReleaseDialog from './TaskReleaseDialog'
 import { TaskWorkerPicker } from './TaskWorkerPicker'
 import { copyTextExact } from '../../utils/copyText'
 import { newClientId } from '../../utils/clientId'
+import PendingButton from './PendingButton'
 
 interface DetailAssignForm {
   kind: AssignTargetKind
@@ -52,6 +63,12 @@ interface DetailAssignForm {
 }
 
 const emptyAssignForm = (): DetailAssignForm => ({ kind: '', id: '', worker: '', instruction: '', requestKey: null, preview: false })
+
+/** The assign request a Reassign confirm or Retry assignment sent: its id and the control's own pending value. */
+interface AssignRequest {
+  id: string
+  origin: 'assign:retry' | 'assign:reassign'
+}
 
 /** The section that starts collapsed once a team's Tasks tab first opens. */
 const DEFAULT_COLLAPSED = ['Revision history']
@@ -74,7 +91,7 @@ function Section({ teamPath, name, children }: { teamPath: string; name: string;
   </section>
 }
 
-export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessage, connected, sessions, onBack, onNavigate, onOpenThread, onOpenSession, onOpenMailbox }: {
+interface TeamTaskDetailProps {
   teamPath: string; projectPath: string; view: TaskView; sendMessage: SendClientMessage; connected: boolean; sessions: Session[]
   /** Leave the detail for the list; the Team page also clears its URL. */
   onBack?: () => void
@@ -86,7 +103,19 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
   onOpenSession?: (sessionId: string) => void
   /** Open the team mailbox (an uncertain revision notice is resolved there). */
   onOpenMailbox?: () => void
-}) {
+}
+
+/**
+ * The body is keyed by the team and the selected task, so every selection move
+ * (parent and subtask links, list, board and sheet) remounts it empty: its
+ * local command state never renders on or sends for another task
+ * (team-pending-feedback A2).
+ */
+export default function TeamTaskDetail(props: TeamTaskDetailProps) {
+  return <TaskDetailBody key={JSON.stringify([props.teamPath, props.view.selectedTaskId])} {...props} />
+}
+
+function TaskDetailBody({ teamPath, projectPath, view, sendMessage, connected, sessions, onBack, onNavigate, onOpenThread, onOpenSession, onOpenMailbox }: TeamTaskDetailProps) {
   const detail = view.detail
   const task = detail?.task
   const { groups } = useTeamGroups(connected, projectPath)
@@ -94,6 +123,12 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
   const [form, setForm] = useState<DetailAssignForm>(emptyAssignForm)
   const [choice, setChoice] = useState<'notify' | 'stop'>('notify')
   const [choosing, setChoosing] = useState(false)
+  // The assign request the Reassign confirm or Retry assignment last sent.
+  const [assignRequest, setAssignRequest] = useState<AssignRequest | null>(null)
+  // The choice panel stays mounted until the confirm's result: a success closes it; a refusal keeps it.
+  useEffect(() => {
+    if (assignRequest?.origin === 'assign:reassign' && view.assignResult?.requestId === assignRequest.id && view.assignResult.error === null) setChoosing(false)
+  }, [assignRequest, view.assignResult])
   // Seed the default collapsed sections once per team (the marker stays, so
   // later opens never re-collapse a section the user expanded).
   const collapsedSections = useTeamWorkspaceStore(state => state.views[teamPath]?.tabs.tasks.collapsedSections) ?? []
@@ -112,14 +147,21 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
     return <div><button className="btn mb-3" onClick={back}>All tasks</button><p role="status">Loading task…</p></div>
   }
   const disabled = !connected || Object.keys(view.pending).length > 0
-  const act: TaskActFn = (action: TaskAction, message, command) => {
+  // The control that sent a request reads the pending label; the rest only disable (team-pending-feedback D8).
+  const working = (action: TaskAction) => taskActionPending(view, action)
+  /** Sends one task action and names its request id, so a control can follow its own request to the result. */
+  const act = (action: TaskAction, message: Record<string, unknown>, command?: { slot: string; payload: string }): string => {
     const requestId = newClientId()
     const store = useTeamTaskStore.getState()
     // Publish and notify carry the armed command key (task-revision-publication D2/D4).
     const requestKey = command ? store.command(teamPath, command.slot, command.payload, requestId) : undefined
     store.begin(teamPath, requestId, action)
     sendMessage({ teamPath, requestId, taskId: task.id, ...message, ...(requestKey ? { requestKey } : {}) } as Parameters<SendClientMessage>[0])
+    return requestId
   }
+  /** The Reassign confirm's or Retry assignment's last request is still awaiting its result. */
+  const assignSent = (origin: AssignRequest['origin']): boolean =>
+    assignRequest?.origin === origin && view.pending[assignRequest.id] !== undefined
   const closed = task.status === 'done' || task.status === 'cancelled'
   const statusLabel = (status: TaskStatus) => (status === 'open' && closed ? 'Reopen' : `Mark ${status}`)
   const outstanding = task.assignment
@@ -139,19 +181,23 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
       ...(groupWorker ? { worker: groupWorker } : {}),
     })
   }
-  /** Dispatch: over an outstanding assignment the choice is explicit (D7). */
-  const sendAssign = (handling?: 'notify' | 'stop') => {
+  /**
+   * Dispatch: over an outstanding assignment the choice is explicit (D7).
+   * `origin` is the sending control's own pending value (team-pending-feedback A2).
+   */
+  const sendAssign = (origin: AssignRequest['origin'] | 'assign' = 'assign', handling?: 'notify' | 'stop') => {
     if (form.kind === '' || !form.id) return
     const payload = JSON.stringify([form.kind, form.id, groupWorker, form.instruction])
     // Reuse the key while the form still asks for the same dispatch; an edit
     // is a new intent (the refused one wrote nothing, so re-keying is safe).
     const requestKey = form.requestKey && form.sent === payload ? form.requestKey : newClientId()
     setForm(current => ({ ...current, requestKey, sent: payload }))
-    act('assign', {
+    const requestId = act(origin, {
       type: 'team-task-assign', requestKey,
       target: { kind: form.kind, id: form.id }, instruction: form.instruction,
       ...(handling ? { handling } : {}), ...(groupWorker ? { worker: groupWorker } : {}),
     })
+    if (origin !== 'assign') setAssignRequest({ id: requestId, origin })
   }
   const assignDisabled = !connected || disabled || form.kind === '' || !form.id || !form.instruction.trim()
 
@@ -188,10 +234,13 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
           <div className="flex gap-2">
             <button type="button" className="btn text-chat-meta" disabled={assignDisabled || Object.keys(view.previewPending).length > 0}
               onClick={previewAssign} data-testid="task-detail-preview-button">Preview</button>
-            <button type="button" className="btn btn-primary" disabled={assignDisabled}
-              onClick={() => (outstanding ? setChoosing(true) : sendAssign())} data-testid="task-assign-send">Assign / send task</button>
-            {form.requestKey && view.error && !outstanding && <button type="button" className="btn text-chat-meta" disabled={assignDisabled}
-              onClick={() => sendAssign()} data-testid="task-retry-assign">Retry assignment</button>}
+            <PendingButton className="btn btn-primary" disabled={assignDisabled} state={working('assign') ? 'pending' : 'idle'}
+              onClick={() => (outstanding ? setChoosing(true) : sendAssign())} label="Assign / send task" pendingLabel="Working…"
+              testId="task-assign-send" />
+            {/* Data that stops offering Retry — a detail push showing an outstanding assignment — removes it, busy or not (D1 C20). */}
+            {form.requestKey && !outstanding && (view.error !== null || assignSent('assign:retry')) && <PendingButton className="btn text-chat-meta" disabled={assignDisabled}
+              state={assignSent('assign:retry') ? 'pending' : 'idle'} onClick={() => sendAssign('assign:retry')} label="Retry assignment" pendingLabel="Working…"
+              testId="task-retry-assign" />}
           </div>
         </div>
         {form.preview && view.preview && <TaskPreviewView preview={view.preview} />}
@@ -203,9 +252,11 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
         <label className="block text-chat-meta"><input type="radio" checked={choice === 'stop'} onChange={() => setChoice('stop')} />
           Stop — also cancel the instruction while it is still queued</label>
         <div className="mt-2 flex gap-2">
-          <button type="button" className="btn btn-primary" disabled={disabled} onClick={() => { setChoosing(false); sendAssign(choice) }}
-            data-testid="task-reassign-confirm">Reassign ({choice})</button>
-          <button type="button" className="btn" onClick={() => setChoosing(false)}>Cancel</button>
+          <PendingButton className="btn btn-primary" disabled={disabled} onClick={() => sendAssign('assign:reassign', choice)}
+            state={assignSent('assign:reassign') ? 'pending' : 'idle'} label={`Reassign (${choice})`} pendingLabel="Working…" testId="task-reassign-confirm" />
+          {/* The choice stays until the confirm's result: Cancel waits with it. */}
+          <button type="button" className="btn" disabled={assignSent('assign:reassign')}
+            onClick={() => { if (!assignSent('assign:reassign')) { setChoosing(false); setAssignRequest(null) } }}>Cancel</button>
         </div>
       </div>}
       {detail.assignments.length > 0 && <details className="mt-2 text-chat-meta" data-testid="task-assignment-history">
@@ -265,7 +316,9 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
     <Section teamPath={teamPath} name="Status">
       <div className="mt-1 flex flex-wrap gap-2">
         {TASK_STATUSES.filter(status => status !== task.status && !(status === 'done' && detail.executionOwned === true)).map(status =>
-          <button key={status} className="btn text-chat-meta" disabled={disabled} onClick={() => act('status', { type: 'team-task-status', status })}>{statusLabel(status)}</button>)}
+          <PendingButton key={status} className="btn text-chat-meta" disabled={disabled}
+            onClick={() => act(`status:${status}`, { type: 'team-task-status', status })}
+            state={working(`status:${status}`) ? 'pending' : 'idle'} label={statusLabel(status)} pendingLabel="Working…" />)}
       </div>
     </Section>
 
@@ -281,7 +334,8 @@ export default function TeamTaskDetail({ teamPath, projectPath, view, sendMessag
         setNote('')
       }}>
         <input className="input flex-1 text-chat-body" aria-label="Journal note" placeholder="Add a note" value={note} disabled={!connected} onChange={event => setNote(event.target.value)} />
-        <button className="btn" disabled={disabled || !note.trim()}>Add note</button>
+        <PendingButton type="submit" className="btn" disabled={disabled || !note.trim()}
+          state={working('note') ? 'pending' : 'idle'} label="Add note" pendingLabel="Working…" />
       </form>
     </Section>
 

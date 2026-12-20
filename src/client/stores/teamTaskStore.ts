@@ -10,14 +10,27 @@
 // here too, per armed slot: reused while the payload is unchanged — a resend
 // after a reconnect replays — and cleared when the server answers success, so
 // a later Retry notification is a new command.
+// A control reads its own pending entry by its action: the value is the action
+// it sent (team-pending-feedback D8), so the one control that sent the request
+// shows the pending label while the view's other controls only disable.
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { SessionDirectoryEntry } from '@shared/team'
-import type { HumanTaskDetail, TaskDispatchPreview, TaskTargetOptions, TeamTaskSummary } from '@shared/teamTasks'
+import type { HumanTaskDetail, TaskDispatchPreview, TaskStatus, TaskTargetOptions, TeamTaskSummary } from '@shared/teamTasks'
 import type { TeamCapacityAnswer } from '@shared/teamCapacity'
 import { newClientId } from '../utils/clientId'
 
-export type TaskAction = 'create' | 'create-assign' | 'assign' | 'draft' | 'publish' | 'notify' | 'note' | 'status' | 'handoff' | 'accept' | 'release' | 'recheck' | 'decide-dispute'
+/**
+ * A status change names its status (`status:<status>`), so only the pressed status button reads the pending label (team-pending-feedback D8).
+ * The assign action names its sender the same way: `assign` is the detail's **Assign / send task**;
+ * `assign:retry` and `assign:reassign` are its Retry assignment and Reassign confirm, and `assign:flow` is the
+ * create-and-assign form's dispatch leg, which no control reads.
+ */
+export type TaskAction = 'create' | 'create-assign' | 'assign' | `assign:${'retry' | 'reassign' | 'flow'}` | 'draft' | 'publish' | 'notify' | 'note' | 'status' | `status:${TaskStatus}`
+  | 'handoff' | 'accept' | 'release' | 'recheck' | 'decide-dispute'
+
+/** Whether an action is the assign action, whichever control sent it. */
+const isAssign = (action: TaskAction | undefined): boolean => action === 'assign' || action?.startsWith('assign:') === true
 
 /** An armed publish or notify command: its key and the payload it names. */
 export interface ArmedCommand {
@@ -98,6 +111,12 @@ export interface TaskView {
   pending: Record<string, TaskAction>
   /** The last refused action's message, until the next action or selection. */
   error: string | null
+  /**
+   * The result last applied for an assign request, by its request id; a control
+   * kept mounted until its result reads its own. Optional: a hand-built view
+   * (another slice's test) needs no field of this one.
+   */
+  assignResult?: { requestId: string; error: string | null } | null
   /** The create/assign form draft; survives refusals and reconnects. */
   draft: TaskFormDraft
   /** The armed create intent with its request key; null when idle/complete. */
@@ -116,9 +135,16 @@ export interface TaskView {
   commandRequests: Record<string, string>
 }
 
+/** Whether a request sent with this action awaits its result: the control that sent it reads the pending label (team-pending-feedback D8). */
+export function taskActionPending(view: Pick<TaskView, 'pending'> | undefined, action: TaskAction): boolean {
+  if (!view) return false
+  for (const value of Object.values(view.pending)) if (value === action) return true
+  return false
+}
+
 export const closedTaskView = (): TaskView => ({
   open: false, loading: false, tasks: [], selectedTaskId: null, detail: null, directory: [], pending: {}, error: null,
-  draft: emptyDraft(), flow: null, preview: null, previewPending: {}, targets: null, targetsLoading: false, capacity: null,
+  assignResult: null, draft: emptyDraft(), flow: null, preview: null, previewPending: {}, targets: null, targetsLoading: false, capacity: null,
   commands: {}, commandRequests: {},
 })
 
@@ -313,21 +339,23 @@ export const useTeamTaskStore = create<TaskState>(set => ({
       if (!message.error) delete commands[slot]
       state = { ...state, views: { ...state.views, [message.teamPath]: { ...view, commands, commandRequests } } }
     }
+    // An assign result stays on the view by its request id (team-pending-feedback A2).
+    const assignResult = isAssign(action) ? { assignResult: { requestId: message.requestId, error: message.error ?? null } } : {}
     if (message.error) {
       // A refused assign keeps the flow armed for Retry assignment; any
       // refusal keeps the draft exactly as entered.
-      const flow = action === 'assign' && view.flow ? { ...view.flow, assignFailed: true } : view.flow
-      return update(state, message.teamPath, { pending, error: message.error, flow })
+      const flow = isAssign(action) && view.flow ? { ...view.flow, assignFailed: true } : view.flow
+      return update(state, message.teamPath, { pending, error: message.error, flow, ...assignResult })
     }
-    if (action === 'assign') {
+    if (isAssign(action)) {
       // The dispatch leg completed the whole intent (or a detail-side assign
       // succeeded): clear the form and open the task.
       if (view.flow) return update(state, message.teamPath, {
         pending, error: null, draft: emptyDraft(), flow: null, preview: null,
         selectedTaskId: view.flow.taskId ?? view.selectedTaskId,
-        detail: view.flow.taskId ? null : view.detail,
+        detail: view.flow.taskId ? null : view.detail, ...assignResult,
       })
-      return update(state, message.teamPath, { pending, error: null, preview: null })
+      return update(state, message.teamPath, { pending, error: null, preview: null, ...assignResult })
     }
     if ((action === 'create' || action === 'create-assign') && message.task) {
       // A create-and-assign flow keeps the form until its assign leg lands;

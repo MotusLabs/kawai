@@ -7,7 +7,7 @@
 // @reads: docs/**, openspec/**
 import { beforeEach, describe, expect, test } from 'bun:test'
 import {
-  useTeamPlanWorkspaceStore, documentKey,
+  useTeamPlanWorkspaceStore, documentKey, workspacePending,
 } from '../stores/teamPlanWorkspaceStore'
 import type { WorkspaceSnapshot } from '@shared/planWorkspace'
 
@@ -133,20 +133,24 @@ describe('pushes', () => {
 })
 
 describe('commands', () => {
-  test('a result settles its request; a refusal names the error; unknown requests are dropped', () => {
-    useTeamPlanWorkspaceStore.getState().open('/repo', 'p1')
-    useTeamPlanWorkspaceStore.getState().begin('/repo', 'r1', 'ref-add')
-    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.pending.r1).toBe('ref-add')
+  test('a result settles its request; a refusal names the error and the command that earned it; unknown requests are dropped', () => {
+    const store = useTeamPlanWorkspaceStore.getState()
+    store.open('/repo', 'p1')
+    store.begin('/repo', 'r1', 'ref-add')
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.pending).toEqual({ r1: { command: 'ref-add', target: null } })
     useTeamPlanWorkspaceStore.getState().applyResult({
-      type: 'team-plan-workspace-result', teamPath: '/repo', requestId: 'r1', removedRefId: 'x', replayed: false,
+      type: 'team-plan-workspace-result', teamPath: '/repo', requestId: 'r1', replayed: false,
     })
-    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.pending.r1).toBeUndefined()
-    useTeamPlanWorkspaceStore.getState().begin('/repo', 'r2', 'bind')
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.pending).toEqual({})
+    // A Remove names the reference it removes: the pending value carries it (table P row P10).
+    store.begin('/repo', 'r2', 'ref-remove', 'x')
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.pending).toEqual({ r2: { command: 'ref-remove', target: 'x' } })
     useTeamPlanWorkspaceStore.getState().applyResult({
-      type: 'team-plan-workspace-result', teamPath: '/repo', requestId: 'r2', error: 'Session not found in this team: nope',
+      type: 'team-plan-workspace-result', teamPath: '/repo', requestId: 'r2', error: 'Reference not found: nope',
     })
     expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.error).toContain('not found')
-    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.pending.r2).toBeUndefined()
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.errorCommand).toBe('ref-remove')
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.pending).toEqual({})
     // A late duplicate settles nothing.
     useTeamPlanWorkspaceStore.getState().applyResult({
       type: 'team-plan-workspace-result', teamPath: '/repo', requestId: 'ghost', error: 'late',
@@ -156,9 +160,74 @@ describe('commands', () => {
 
   test('reconnect clears pending commands without inventing results', () => {
     useTeamPlanWorkspaceStore.getState().open('/repo', 'p1')
-    useTeamPlanWorkspaceStore.getState().begin('/repo', 'r1', 'ref-remove')
+    useTeamPlanWorkspaceStore.getState().begin('/repo', 'r1', 'ref-remove', 'x')
     useTeamPlanWorkspaceStore.getState().reconnected('/repo')
     expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.pending).toEqual({})
+  })
+
+  test('the Add form arms one command id on open, reuses it for an unchanged payload, and mints one after an edit or a reopen', () => {
+    const store = useTeamPlanWorkspaceStore.getState()
+    store.open('/repo', 'p1')
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.refAdd).toBeNull()
+    store.armRefAdd('/repo')
+    const armed = useTeamPlanWorkspaceStore.getState().views['/repo']?.refAdd
+    expect(armed).toMatchObject({ payload: null, requestId: null })
+    const first = useTeamPlanWorkspaceStore.getState().refAddCommand('/repo', '{"label":"a"}', 'r1')
+    expect({ first, armed: armed?.commandId }).toEqual({ first: armed!.commandId, armed: armed!.commandId })
+    // The same payload again (a retry after a refusal) reuses the id.
+    const again = useTeamPlanWorkspaceStore.getState().refAddCommand('/repo', '{"label":"a"}', 'r2')
+    expect(again).toBe(armed!.commandId)
+    // An edit is a new command: the server refuses a reused id whose payload differs.
+    const edited = useTeamPlanWorkspaceStore.getState().refAddCommand('/repo', '{"label":"b"}', 'r3')
+    expect(edited).not.toBe(armed!.commandId)
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.refAdd).toEqual({ commandId: edited, payload: '{"label":"b"}', requestId: 'r3' })
+    // A reopen arms a command of its own, and takes the form's own refusal with it.
+    useTeamPlanWorkspaceStore.getState().begin('/repo', 'r4', 'ref-add')
+    useTeamPlanWorkspaceStore.getState().applyResult({ type: 'team-plan-workspace-result', teamPath: '/repo', requestId: 'r4', error: 'Nope' })
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.errorCommand).toBe('ref-add')
+    useTeamPlanWorkspaceStore.getState().disarmRefAdd('/repo')
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']).toMatchObject({ refAdd: null, error: null, errorCommand: null })
+    store.armRefAdd('/repo')
+    const reopened = useTeamPlanWorkspaceStore.getState().views['/repo']?.refAdd
+    expect(reopened).toMatchObject({ payload: null, requestId: null })
+    expect(reopened!.commandId).not.toBe(armed!.commandId)
+    expect(reopened!.commandId).not.toBe(edited)
+    // Another command's refusal is not the form's: closing the form leaves it.
+    useTeamPlanWorkspaceStore.getState().begin('/repo', 'r5', 'ref-remove', 'x')
+    useTeamPlanWorkspaceStore.getState().applyResult({ type: 'team-plan-workspace-result', teamPath: '/repo', requestId: 'r5', error: 'Gone' })
+    useTeamPlanWorkspaceStore.getState().disarmRefAdd('/repo')
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']).toMatchObject({ refAdd: null, error: 'Gone', errorCommand: 'ref-remove' })
+  })
+
+  test('a successful Add retires the armed command; one sent from a form closed meanwhile leaves the reopened form its own', () => {
+    const store = useTeamPlanWorkspaceStore.getState()
+    store.open('/repo', 'p1')
+    store.armRefAdd('/repo')
+    const first = useTeamPlanWorkspaceStore.getState().refAddCommand('/repo', '{"label":"a"}', 'r1')
+    store.begin('/repo', 'r1', 'ref-add')
+    // The form closes while its Add is in flight, then opens again.
+    store.disarmRefAdd('/repo')
+    store.armRefAdd('/repo')
+    const second = useTeamPlanWorkspaceStore.getState().views['/repo']?.refAdd?.commandId
+    store.applyResult({ type: 'team-plan-workspace-result', teamPath: '/repo', requestId: 'r1', replayed: false })
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.refAdd?.commandId).toBe(second)
+    // The reopened form's own Add succeeds: its armed command goes.
+    useTeamPlanWorkspaceStore.getState().refAddCommand('/repo', '{"label":"b"}', 'r2')
+    store.begin('/repo', 'r2', 'ref-add')
+    store.applyResult({ type: 'team-plan-workspace-result', teamPath: '/repo', requestId: 'r2', replayed: false })
+    expect(useTeamPlanWorkspaceStore.getState().views['/repo']?.refAdd).toBeNull()
+    expect(first).not.toBe(second)
+  })
+
+  test('workspacePending reads only the command asked for — for Remove, only the request naming that reference', () => {
+    const store = useTeamPlanWorkspaceStore.getState()
+    store.open('/repo', 'p1')
+    store.begin('/repo', 'r1', 'ref-add')
+    store.begin('/repo', 'r2', 'ref-remove', 'x')
+    const view = useTeamPlanWorkspaceStore.getState().views['/repo']!
+    expect({
+      add: workspacePending(view, 'ref-add'), removeX: workspacePending(view, 'ref-remove', 'x'), removeY: workspacePending(view, 'ref-remove', 'y'),
+    }).toEqual({ add: true, removeX: true, removeY: false })
   })
 })
 
