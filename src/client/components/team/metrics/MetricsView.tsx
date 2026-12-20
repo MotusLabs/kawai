@@ -4,7 +4,11 @@
 // memory-file name, collapsed families, and open drill-downs are per-team
 // tab state in `teamWorkspaceStore`. The view owns its subscription: one
 // open per window and slice (a cached server read), Refresh recomputes, and
-// close ends it. Every control disables while disconnected. The report
+// close ends it. Refresh is keyed (team-pending-feedback D10): it reads
+// "Refreshing…" until its own `process-metrics-refresh-result` arrives, never
+// until a snapshot (the server also pushes unsolicited ones), shows a refusal
+// inline, and a dropped connection releases it without one. Every control
+// disables while disconnected. The report
 // sections (D6) sit above the families; a location naming a report
 // (`metrics/<window>/<report id>`) shows that report in their place. Incident
 // advice (process-quota-history-and-incident-advice D6) leads the families;
@@ -21,8 +25,9 @@ import {
   COVERAGE_CAVEAT, METRIC_FAMILIES, METRIC_WINDOWS, PLAN_CAPABILITIES, SLICE_KINDS, isMetricWindow,
   type MetricFamily as Family, type MetricId, type MetricSlice, type MetricValue, type MetricWindow, type PlanCapabilities,
 } from '@shared/processMetrics'
-import { useMetricsStore, type MetricsView as MetricsViewData } from '../../../stores/metricsStore'
+import { idleRefresh, useMetricsStore, type MetricsView as MetricsViewData } from '../../../stores/metricsStore'
 import { emptyTabViewState, useTeamWorkspaceStore } from '../../../stores/teamWorkspaceStore'
+import PendingButton from '../PendingButton'
 import ToolDrill,{ToolMeasurement} from './ToolDrill'
 import Bottlenecks from './Bottlenecks'
 import MetricFamily from './MetricFamily'
@@ -114,13 +119,18 @@ export default function MetricsView({
 
   const refresh = () => {
     if (!chosen) return
+    // The keyed wait begins first: a second activation while one is pending sends nothing (D10).
+    const requestId = useMetricsStore.getState().beginRefresh(teamPath)
+    if (requestId === null) return
     useMetricsStore.getState().request(teamPath, { window: chosen, slice })
-    sendMessage({ type: 'process-metrics-refresh', teamPath, window: chosen, slice, ...(advice ? { advice } : {}) })
+    sendMessage({ type: 'process-metrics-refresh', teamPath, window: chosen, slice, requestId, ...(advice ? { advice } : {}) })
   }
   const setSlice = (kind: string) => useTeamWorkspaceStore.getState().setFilters(teamPath, 'metrics', { slice: kind || undefined })
   const applyFile = () => useTeamWorkspaceStore.getState().setFilters(teamPath, 'metrics', { sliceFile: fileDraft.trim() || undefined })
 
   const snapshot = view?.metrics ?? null
+  // Refresh reads its own keyed wait (D10), never the shared `loading`, which any matching snapshot clears.
+  const pendingRefresh = view?.refresh ?? idleRefresh()
   const byId = useMemo(
     () => new Map<MetricId, MetricValue>((snapshot?.metrics ?? []).map(metric => [metric.id, metric])),
     [snapshot],
@@ -152,7 +162,9 @@ export default function MetricsView({
           onChange={event => setFileDraft(event.target.value)} />
         <button type="submit" className="btn text-sm" disabled={!connected}>Apply</button>
       </form>}
-      <button type="button" className="btn text-sm" disabled={!connected || !chosen} data-testid="metrics-refresh" onClick={refresh}>Refresh</button>
+      <PendingButton state={pendingRefresh.state} label="Refresh" pendingLabel="Refreshing…" className="btn text-sm" testId="metrics-refresh"
+        disabled={!connected || !chosen} onClick={refresh} />
+      {pendingRefresh.error && <p role="alert" className="text-chat-meta text-chat-danger" data-testid="metrics-refresh-error">{pendingRefresh.error}</p>}
       <span className="text-chat-meta text-secondary" data-testid="metrics-computed-at">
         {view?.loading ? 'Loading…' : snapshot ? `Computed ${new Date(snapshot.computedAt).toLocaleString()}` : ''}
       </span>

@@ -90,7 +90,7 @@ test('a linked target outside the newest list is requested with the open and the
   expect(useMetricsStore.getState().revealedAdvice).toEqual({})
   expect(metricsSent()).toHaveLength(1)
   act(() => { find(renderer, 'metrics-refresh')[0]!.props.onClick() })
-  expect(metricsSent().at(-1)).toEqual({ type: 'process-metrics-refresh', teamPath: '/repo', window: '7d', slice: null, advice: 'rec-old' })
+  expect(metricsSent().at(-1)).toEqual({ type: 'process-metrics-refresh', teamPath: '/repo', window: '7d', slice: null, advice: 'rec-old', requestId: expect.any(String) })
 })
 
 test('without an advice link the open asks for nothing extra', () => {

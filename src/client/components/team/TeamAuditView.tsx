@@ -7,14 +7,19 @@
 // re-requests its first page, so a new call appears without a reload.
 // Read-only beyond Acknowledge (D10) on a violation row: the dialog arms
 // one command id when it opens and keeps it while its payload is unchanged,
-// so a resend after a lost result replays. Every control disables while
-// disconnected. Gone sessions arrive named (`Name (gone)`) and render as
-// plain text; only live or archived sessions open a chat.
+// so a resend after a lost result replays. While an acknowledge waits, the
+// dialog that sent it stays: its confirm reads "Acknowledging…" (D8), and
+// Cancel, the note, every Acknowledge opener and Apply filters (it would
+// drop the page, and the dialog with it) disable until the result.
+// Every control disables while disconnected. Gone sessions arrive named
+// (`Name (gone)`) and render as plain text; only live or archived sessions
+// open a chat.
 import { useEffect, useRef, useState } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import type { OutboundAuditFilters, OutboundAuditRow, OutboundVerdict } from '@shared/outbound'
-import { useTeamAuditStore, type AuditView } from '../../stores/teamAuditStore'
+import { acknowledgePending, useTeamAuditStore, type AuditView } from '../../stores/teamAuditStore'
 import { openParticipantChat } from '../chat/openParticipant'
+import PendingButton from './PendingButton'
 import { localDayOf, localDayStart, toDisplayDay } from '../../utils/localDate'
 
 const VERDICT_LABELS: Record<string, string> = {
@@ -34,6 +39,13 @@ const OUTCOME_LABELS: Record<string, string> = {
 }
 export const outcomeLabel = (state: string): string => OUTCOME_LABELS[state] ?? state
 
+// Page and more request ids are unique for the page's whole life, not per
+// mount: the tab left and reopened, or two team keys' tabs, would otherwise
+// mint the same `audit-page-N`, and once a team-key merge routes both keys'
+// replies to one view, the reply to the view that lost its page would settle
+// the winner's request of the same id.
+let requestSeq = 0
+
 export default function TeamAuditView({ teamPath, view, sendMessage, connected, connectionEpoch, onSelectedCall }: {
   teamPath: string
   view: AuditView
@@ -44,7 +56,6 @@ export default function TeamAuditView({ teamPath, view, sendMessage, connected, 
   /** The host names the selection in its URL; Apply clears it (N1). */
   onSelectedCall?: (callId: string | null) => void
 }) {
-  const requestSeq = useRef(0)
   // The latest sender, so a new function identity from the host neither
   // closes the subscription nor re-requests a page.
   const send = useRef(sendMessage)
@@ -54,7 +65,7 @@ export default function TeamAuditView({ teamPath, view, sendMessage, connected, 
   // Apply clears the selection, so its request — and every later one —
   // carries no callId until a link selects a call again.
   const request = (filters: OutboundAuditFilters, callId?: string) => {
-    const requestId = `audit-page-${++requestSeq.current}`
+    const requestId = `audit-page-${++requestSeq}`
     useTeamAuditStore.getState().begin(teamPath, requestId, 'page')
     send.current({ type: 'team-audit-open', teamPath, requestId, filters, ...(callId !== undefined ? { callId } : {}) })
   }
@@ -88,7 +99,7 @@ export default function TeamAuditView({ teamPath, view, sendMessage, connected, 
 
   const loadMore = () => {
     if (view.cursor === null) return
-    const requestId = `audit-more-${++requestSeq.current}`
+    const requestId = `audit-more-${++requestSeq}`
     useTeamAuditStore.getState().begin(teamPath, requestId, 'more')
     send.current({ type: 'team-audit-more', teamPath, requestId, filters: view.filters, cursor: view.cursor })
   }
@@ -117,9 +128,8 @@ export default function TeamAuditView({ teamPath, view, sendMessage, connected, 
       {view.rows !== null && view.rows.length === 0 && <p className="px-3 py-2 text-secondary">No recorded sends match.</p>}
     </div>
     {view.cursor !== null && <div className="border-t border-border p-3">
-      <button type="button" className="btn" data-testid="audit-load-more" disabled={!connected || view.loadingMore} onClick={loadMore}>
-        {view.loadingMore ? 'Loading…' : 'Load more'}
-      </button>
+      <PendingButton className="btn" testId="audit-load-more" disabled={!connected} onClick={loadMore}
+        state={view.loadingMore ? 'pending' : 'idle'} label="Load more" pendingLabel="Loading…" />
     </div>}
     <BackupFooter view={view} />
   </div>
@@ -135,7 +145,12 @@ function AuditFilters({ teamPath, view, connected, onSelectionCleared }: {
 }) {
   const [draft, setDraft] = useState<OutboundAuditFilters>(view.filters)
   const rules = Object.keys(view.counts?.allowedPerRule ?? {})
+  // An acknowledge waits (team-pending-feedback D1): Apply would drop the page, and with it the
+  // dialog that sent it, so it stays disabled until the result. The inputs stay editable: a
+  // draft is no request.
+  const acknowledging = useTeamAuditStore(state => acknowledgePending(state.views[teamPath]))
   const apply = () => {
+    if (acknowledgePending(useTeamAuditStore.getState().views[teamPath])) return
     useTeamAuditStore.getState().setFilters(teamPath, draft)
     onSelectionCleared()
   }
@@ -183,7 +198,7 @@ function AuditFilters({ teamPath, view, connected, onSelectionCleared }: {
         value={draft.to ? toDisplayDay(draft.to) : ''}
         onChange={event => setDraft({ ...draft, to: event.target.value === '' ? undefined : localDayStart(event.target.value, 1) })} />
     </label>
-    <button type="button" className="btn" data-testid="audit-apply-filters" disabled={!connected} onClick={apply}>Apply filters</button>
+    <button type="button" className="btn" data-testid="audit-apply-filters" disabled={!connected || acknowledging} onClick={apply}>Apply filters</button>
   </div>
 }
 
@@ -207,20 +222,30 @@ function AuditRow({ row, teamPath, connected, sendMessage, selected }: {
   // command — the dialog closes, so a second click cannot write a second
   // acknowledgement.
   const command = useTeamAuditStore(state => state.views[teamPath]?.command ?? null)
+  // An acknowledge waiting in this view (team-pending-feedback D8): the row
+  // whose dialog sent it reads "Acknowledging…"; every control that could
+  // replace or drop its command — another row's opener, Cancel — disables
+  // until the result, and a handler asked anyway does nothing.
+  const acknowledging = useTeamAuditStore(state => acknowledgePending(state.views[teamPath]))
+  const ownAckPending = useTeamAuditStore(state => acknowledgePending(state.views[teamPath], row.id))
   const dialogOpen = useRef(false)
   dialogOpen.current = dialog
   useEffect(() => {
     if (dialogOpen.current && command === null) setDialog(false)
   }, [command])
   const openDialog = () => {
+    if (acknowledgePending(useTeamAuditStore.getState().views[teamPath])) return
     useTeamAuditStore.getState().arm(teamPath)
     setDialog(true)
   }
   const closeDialog = () => {
+    if (acknowledgePending(useTeamAuditStore.getState().views[teamPath])) return
     useTeamAuditStore.getState().disarm(teamPath)
     setDialog(false)
   }
   const confirm = () => {
+    // A second activation while an acknowledge waits sends nothing.
+    if (acknowledgePending(useTeamAuditStore.getState().views[teamPath])) return
     const requestId = `audit-ack-${Math.random().toString(36).slice(2)}`
     const trimmed = note.trim()
     const commandId = useTeamAuditStore.getState().command(teamPath, JSON.stringify({ callId: row.id, note: trimmed }), requestId)
@@ -248,7 +273,7 @@ function AuditRow({ row, teamPath, connected, sendMessage, selected }: {
         : <span data-testid="audit-session">{row.session.name}</span>}
       <span className="text-chat-meta text-secondary" data-testid="audit-outcome">{outcomeLabel(row.outcome.state)}</span>
       {row.verdict === 'violation' && <button type="button" className="btn ml-auto text-sm" data-testid="audit-acknowledge"
-        disabled={!connected} onClick={openDialog}>Acknowledge</button>}
+        disabled={!connected || acknowledging} onClick={openDialog}>Acknowledge</button>}
     </div>
     <p className="mt-1 text-chat-meta text-secondary">{meta} · {row.cwd}</p>
     <p className="mt-1 break-all font-mono text-chat-meta">
@@ -263,13 +288,14 @@ function AuditRow({ row, teamPath, connected, sendMessage, selected }: {
     {row.outcome.detail !== undefined && <p className="mt-1 break-all text-chat-meta text-secondary" data-testid="audit-outcome-detail">{row.outcome.detail}</p>}
     {dialog && <div className="mt-2 border border-border p-2" data-testid="audit-ack-dialog" role="dialog" aria-label="Acknowledge violation">
       <p className="text-chat-meta">Acknowledge {row.rule} to {row.destination} through this call. Rows and verdicts stay; a later violation raises the item again.</p>
-      <textarea aria-label="Acknowledgement note" className="input mt-1" rows={2} value={note} disabled={!connected}
+      <textarea aria-label="Acknowledgement note" className="input mt-1" rows={2} value={note} disabled={!connected || acknowledging}
         placeholder="Optional note (at most 300 characters)" maxLength={300}
         onChange={event => setNote(event.target.value)} />
       <div className="mt-1 flex gap-2">
-        <button type="button" className="btn btn-primary" data-testid="audit-ack-confirm"
-          disabled={!connected || command?.refused === true} onClick={confirm}>Acknowledge</button>
-        <button type="button" className="btn" onClick={closeDialog}>Cancel</button>
+        {/* Another row's dialog may already be open when this row's acknowledge waits: it disables, without the label. */}
+        <PendingButton className="btn btn-primary" testId="audit-ack-confirm" disabled={!connected || acknowledging || command?.refused === true}
+          state={ownAckPending ? 'pending' : 'idle'} label="Acknowledge" pendingLabel="Acknowledging…" onClick={confirm} />
+        <button type="button" className="btn" disabled={acknowledging} onClick={closeDialog}>Cancel</button>
       </div>
       {command?.refused === true && <p role="alert" className="mt-1 text-chat-meta text-chat-danger">
         The command was refused — close and reopen this dialog to try again.

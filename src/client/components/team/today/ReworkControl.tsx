@@ -11,7 +11,8 @@
 // router settles it, so a Send collapsed while pending still settles. It
 // reads "Sending…" while any of its requests is pending (two only after a
 // team key move merged two keys' Sends), then the shown outcome: a refusal,
-// else "Note sent."; typing a new note retires the sent requests.
+// else "Note sent."; typing a new note retires the sent requests. Let it
+// continue reads "Continuing…" while its acknowledgement waits (D8).
 import { useEffect, useState } from 'react'
 import type { TeamTaskRow } from '@shared/teamWorkspace'
 import type { SendClientMessage } from '@shared/types'
@@ -65,8 +66,9 @@ export default function ReworkControl({ teamPath, row, connected, sendMessage }:
         testId="today-rework-send" disabled={!connected || !recipient || note.trim() === ''} onClick={send} />
       <button type="button" className="btn text-sm" data-testid="today-rework-take-over" disabled={agentId === null}
         onClick={() => { if (agentId !== null) openParticipantChat(agentId) }}>Take over in chat</button>
-      <button type="button" className="btn text-sm" data-testid="today-rework-continue" disabled={!connected || ack?.pending === true}
-        onClick={() => useTeamReworkStore.getState().acknowledge(sendMessage, teamPath, row.id, row.reworkRounds ?? 0, note)}>Let it continue</button>
+      <PendingButton className="btn text-sm" testId="today-rework-continue" disabled={!connected}
+        state={ack?.pending === true ? 'pending' : 'idle'} label="Let it continue" pendingLabel="Continuing…"
+        onClick={() => useTeamReworkStore.getState().acknowledge(sendMessage, teamPath, row.id, row.reworkRounds ?? 0, note)} />
     </div>
     <Refusal text={(view?.state === 'refused' ? view.error : null) ?? ack?.error ?? null} />
   </div>

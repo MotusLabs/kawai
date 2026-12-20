@@ -116,23 +116,32 @@ test('filters commit as one page request; Load more sends the cursor; the footer
 })
 
 test('acknowledge arms one command id and reuses it while the payload is unchanged', () => {
-  const { sent, byId, allBy } = openWith()
+  const { sent, byId, allBy, rerender } = openWith()
   act(() => byId('audit-acknowledge').props.onClick())
   // Re-render so the row reads the armed command.
   const armed = useTeamAuditStore.getState().views['/repo']!.command!.commandId
   const dialog = allBy('audit-ack-dialog')[0]!
-  const confirm = dialog.findAll(node => node.props['data-testid'] === 'audit-ack-confirm')[0]!
-  act(() => confirm.props.onClick())
+  const confirm = () => dialog.findAll(node => node.props['data-testid'] === 'audit-ack-confirm')[0]!
+  act(() => confirm().props.onClick())
   expect(sent.at(-1)).toMatchObject({ type: 'team-audit-acknowledge', teamPath: '/repo', callId: 'obc-new', commandId: armed })
-  // The same payload resends under the same command id (a lost result replays).
+  // A send waits for its result: Confirm and Cancel disable meanwhile
+  // (team-pending-feedback D8).
+  expect(confirm().props.disabled).toBe(true)
+  expect(dialog.findAll(node => node.type === 'button' && textOf(node) === 'Cancel')[0]!.props.disabled).toBe(true)
+  // The same payload resends under the same command id (a lost result replays):
+  // the reconnect that lost the result releases the wait.
+  const lostResult = () => { act(() => useTeamAuditStore.getState().reconnected('/repo')); rerender() }
+  lostResult()
+  expect(confirm().props.disabled).toBe(false)
   const sentLength = sent.length
-  act(() => confirm.props.onClick())
+  act(() => confirm().props.onClick())
   expect(sent.length).toBe(sentLength + 1)
   expect(sent.at(-1)).toMatchObject({ commandId: armed })
   // A different note re-mints.
   const noteField = dialog.findAll(node => node.props['aria-label'] === 'Acknowledgement note')[0]!
+  lostResult()
   act(() => noteField.props.onChange({ target: { value: 'noted' } }))
-  act(() => confirm.props.onClick())
+  act(() => confirm().props.onClick())
   expect((sent.at(-1) as { commandId: string }).commandId).not.toBe(armed)
 })
 

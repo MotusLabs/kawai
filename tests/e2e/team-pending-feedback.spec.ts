@@ -14,7 +14,13 @@
 // - ReworkControl Send: a double click on a task stuck in rework sends one
 //   frame with a `commandId`, reads "Sending…" while the result is held and
 //   "Note sent." after it, and the team holds exactly one message with the
-//   note.
+//   note;
+// - Metrics Refresh (team-pending-feedback 6.3, D10): a double click sends
+//   one frame with a `requestId` and reads "Refreshing…" while its result
+//   is held, though its own snapshot already landed;
+// - audit Acknowledge (6.3, D8): a double click on a seeded violation's
+//   confirm sends one frame, reads "Acknowledging…" while the result is held
+//   with Cancel and the note disabled, and the dialog closes at it.
 // The page's WebSocket goes through `page.routeWebSocket`, which counts the
 // client's frames and holds server frames when a case asks. The dead letter
 // carries a future `deliverAt`, so a retry requeues it as scheduled and it
@@ -70,6 +76,7 @@ const seedDead = (team: string, dev: string, body: string) => store(`
 /** The page's socket, with the client's frames counted and chosen server frames held until released. */
 async function tapSocket(page: Page) {
   const sent: ClientMessage[] = []
+  const received: ServerMessage[] = []
   const held: Array<() => void> = []
   let hold: (frame: ServerMessage) => boolean = () => false
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
@@ -79,7 +86,9 @@ async function tapSocket(page: Page) {
       server.send(message)
     })
     server.onMessage(message => {
-      if (typeof message === 'string' && hold(JSON.parse(message) as ServerMessage)) { held.push(() => socket.send(message)); return }
+      if (typeof message !== 'string') return
+      if (hold(JSON.parse(message) as ServerMessage)) { held.push(() => socket.send(message)); return }
+      received.push(JSON.parse(message) as ServerMessage)
       socket.send(message)
     })
   })
@@ -87,6 +96,8 @@ async function tapSocket(page: Page) {
     retries: () => sent.filter(frame => frame.type === 'team-mailbox-retry'),
     withdraws: () => sent.filter(frame => frame.type === 'strategy-withdraw'),
     frames: (type: ClientMessage['type']) => sent.filter(frame => frame.type === type),
+    // The server's frames that reached the page on arrival; a held one counts never.
+    landed: (type: ServerMessage['type']) => received.filter(frame => frame.type === type),
     holdWhile: (predicate: (frame: ServerMessage) => boolean) => { hold = predicate },
     release: () => { hold = () => false; for (const send of held.splice(0)) send() },
   }
@@ -477,5 +488,118 @@ test('OW5 routing reload: a held Reload routing rules is enabled again after the
     await expect(reload).toHaveText('Reload routing rules')
     await expect(reloading).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('routing-released.png') })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+/**
+ * Seed one recorded violation by `session` on the isolated database, so the
+ * Audit tab offers Acknowledge on its row.
+ */
+function seedViolation(root: string, session: string): string {
+  const dbPath = process.env.KAWAI_DB_PATH!
+  if (!dbPath.startsWith(process.env.E2E_TMUX_TMPDIR!)) throw new Error('Refuse seeding a non-isolated database')
+  return JSON.parse(execFileSync('bun', ['-e', `
+    import { Database } from 'bun:sqlite';
+    import { OutboundStore } from './src/server/outbound/store';
+    import { resolveTeam } from './src/server/team/teamIdentity';
+    import { retryOnSqliteBusy } from './src/server/__tests__/sqliteBusyRetry';
+    const [file, input] = JSON.parse(await Bun.stdin.text());
+    const { teamId } = await resolveTeam(input.root);
+    const db = new Database(file); db.exec('PRAGMA busy_timeout = 5000');
+    const store = new OutboundStore(db);
+    const id = 'obc-' + crypto.randomUUID();
+    const out = await retryOnSqliteBusy(() => db.transaction(() => {
+      store.insertCall({ id, teamId, sessionId: input.session, spawnId: 'seed', tool: 'Bash', toolUseId: 'seed-' + id,
+        command: 'gh issue create -R other/repo --title x', truncated: false, rule: 'gh-write', verdict: 'violation',
+        destination: 'github:other/repo', matches: '[]', classifierVersion: 3, cwd: input.root, createdAt: new Date().toISOString() });
+      return id;
+    }).immediate());
+    console.log(JSON.stringify(out)); db.close();
+  `], { cwd: process.cwd(), input: JSON.stringify([dbPath, { root, session }]), encoding: 'utf8' }))
+}
+
+test('Metrics Refresh: a double click sends one keyed frame and reads "Refreshing…" while its result is held, though its snapshot landed', async ({ page }, info) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kawai-pending-refresh-')))
+  mkdirSync(join(root, '.kawai/groups'), { recursive: true })
+  writeFileSync(join(root, '.kawai/groups/devs.md'), '---\nlabel: Developers\n---\nBuild features')
+  try {
+    const tap = await tapSocket(page)
+    await page.goto('/')
+    await createChat(page, root, 'Refresh developer', 'devs')
+    await page.evaluate(team => { window.location.hash = `#/team/${encodeURIComponent(team)}/metrics/7d` }, root)
+    const controls = page.getByTestId('metrics-controls')
+    const refresh = controls.getByTestId('metrics-refresh')
+    const computed = controls.getByTestId('metrics-computed-at')
+    await expect(page.getByTestId('metrics-view')).toBeVisible()
+    // The tab's own open answered first: its snapshot landed and the shared loading flag is clear before the case starts.
+    await expect.poll(() => tap.landed('process-metrics-snapshot').length).toBeGreaterThan(0)
+    await expect(computed).not.toContainText('Loading')
+    await expect(refresh).toHaveText('Refresh')
+    const opened = tap.landed('process-metrics-snapshot').length
+
+    // The result is held; its snapshot is not. A double click sends one keyed frame.
+    tap.holdWhile(frame => frame.type === 'process-metrics-refresh-result')
+    await refresh.dblclick()
+    await expect(refresh).toHaveText('Refreshing…')
+    await expect(refresh).toBeDisabled()
+    await expect(refresh).toHaveAttribute('aria-busy', 'true')
+    const frames = tap.frames('process-metrics-refresh') as Array<{ requestId?: string }>
+    expect(frames).toHaveLength(1)
+    expect(frames[0]!.requestId).toEqual(expect.any(String))
+    // The refresh's own snapshot reached the page (the shared flag cleared), its result is still held, and Refresh keeps its label.
+    await expect.poll(() => tap.landed('process-metrics-snapshot').length).toBeGreaterThan(opened)
+    expect(tap.landed('process-metrics-refresh-result')).toHaveLength(0)
+    await expect(computed).not.toContainText('Loading')
+    await expect(refresh).toHaveText('Refreshing…')
+    await expect(refresh).toBeDisabled()
+    await expect(refresh).toHaveAttribute('aria-busy', 'true')
+    await page.screenshot({ path: info.outputPath('metrics-refresh-pending.png') })
+
+    // Its result releases it: idle again, no refusal, and still the one frame.
+    tap.release()
+    await expect(refresh).toHaveText('Refresh')
+    await expect(refresh).toBeEnabled()
+    await expect(refresh).not.toHaveAttribute('aria-busy', 'true')
+    await expect(controls.getByRole('alert')).toHaveCount(0)
+    expect(tap.frames('process-metrics-refresh')).toHaveLength(1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('audit Acknowledge: the confirm reads "Acknowledging…" while its result is held, with Cancel disabled, and the dialog closes at it', async ({ page }, info) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kawai-pending-ack-')))
+  mkdirSync(join(root, '.kawai/groups'), { recursive: true })
+  writeFileSync(join(root, '.kawai/groups/devs.md'), '---\nlabel: Developers\n---\nBuild features')
+  try {
+    const tap = await tapSocket(page)
+    await page.goto('/')
+    const dev = await createChat(page, root, 'Acknowledge developer', 'devs')
+    seedViolation(root, dev)
+    await page.evaluate(team => { window.location.hash = `#/team/${encodeURIComponent(team)}/audit` }, root)
+    const rows = page.locator('[data-testid^="audit-row-"]')
+    await expect(rows).toHaveCount(1, { timeout: 30_000 })
+    const counts = page.getByTestId('audit-counts')
+    await expect(counts).toContainText('Unacknowledged 1')
+
+    // The result is held: one acknowledge frame, the confirm busy, and the dialog's other controls disabled.
+    tap.holdWhile(frame => frame.type === 'team-audit-result')
+    await page.getByTestId('audit-acknowledge').click()
+    const dialog = page.getByTestId('audit-ack-dialog')
+    await expect(dialog).toBeVisible()
+    await dialog.getByLabel('Acknowledgement note').fill('known fork, fine for now')
+    const confirm = dialog.getByTestId('audit-ack-confirm')
+    await confirm.dblclick()
+    await expect(confirm).toHaveText('Acknowledging…')
+    await expect(confirm).toBeDisabled()
+    await expect(confirm).toHaveAttribute('aria-busy', 'true')
+    await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+    await expect(dialog.getByLabel('Acknowledgement note')).toBeDisabled()
+    expect(tap.frames('team-audit-acknowledge')).toHaveLength(1)
+    await page.screenshot({ path: info.outputPath('audit-acknowledge-pending.png') })
+
+    // Its success retires the command: the dialog closes and the count follows.
+    tap.release()
+    await expect(page.getByTestId('audit-ack-dialog')).toHaveCount(0)
+    await expect(counts).toContainText('Unacknowledged 0')
+    expect(tap.frames('team-audit-acknowledge')).toHaveLength(1)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

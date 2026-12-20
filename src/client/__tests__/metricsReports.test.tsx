@@ -116,18 +116,29 @@ afterEach(() => {
   resetTeamLocationForTests()
 })
 
-test('command keys are reused for one payload, re-minted after a change, retired on success; close clears waiting', () => {
+test('command keys are reused for one payload, re-minted after a change, retired on success; close keeps a waiting one and a dropped connection releases it', () => {
   const store = useMetricsStore.getState()
   store.request('/repo', { window: '7d', slice: null })
   const first = store.arm('/repo', 'decide:p', { decision: 'accepted', reason: null })
   expect(store.arm('/repo', 'decide:p', { decision: 'accepted', reason: null })).toBe(first)
   const second = store.arm('/repo', 'decide:p', { decision: 'rejected', reason: null })
   expect(second).not.toBe(first)
+  // The first is still owed: the re-mint leads and it waits beside (team-pending-feedback D1), so its own result retires it alone.
+  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toMatchObject({ commandId: second, busy: true, also: [{ commandId: first, busy: true }] })
   result(second, { error: 'No.' })
+  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toMatchObject({ commandId: first, busy: true, also: [{ commandId: second, busy: false, error: 'No.' }] })
+  result(first)
   expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toMatchObject({ busy: false, error: 'No.' })
   expect(store.arm('/repo', 'decide:p', { decision: 'rejected', reason: null })).toBe(second)
+  // A waiting command outlives the view's close (team-pending-feedback D1): only its result or a
+  // dropped connection releases it, and a released one keeps its key so a resend replays.
   store.close('/repo')
-  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']!.busy).toBe(false)
+  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toMatchObject({ commandId: second, busy: true })
+  store.dropPendingCommands()
+  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toEqual({
+    commandId: second, payload: JSON.stringify({ decision: 'rejected', reason: null }), busy: false, error: null,
+  })
+  expect(store.arm('/repo', 'decide:p', { decision: 'rejected', reason: null })).toBe(second)
   result(second)
   expect(useMetricsStore.getState().views['/repo']!.commands).toEqual({})
 })
@@ -162,7 +173,10 @@ test('a report\'s detail decides with a reason under one key; a refusal shows an
   act(() => { button(pending, 'Accept').props.onClick() })
   const [decide] = commands()
   expect(decide).toMatchObject({ type: 'process-proposal-decide', teamPath: '/repo', proposalId: 'p-new', decision: 'accepted', reason: 'Worth a try.' })
-  expect(button(card(page, 'p-new'), 'Accept').props.disabled).toBe(true)
+  // Accept alone reads its pending label; Reject keeps its own and disables
+  // (team-pending-feedback D8).
+  expect(button(card(page, 'p-new'), 'Working…').props['aria-busy']).toBe('true')
+  expect(button(card(page, 'p-new'), 'Reject').props.disabled).toBe(true)
   result(decide!.commandId, { error: 'Proposal p-new was already rejected; a decision is final.' })
   expect(textOf(card(page, 'p-new').findByProps({ role: 'alert' }))).toContain('already rejected')
   act(() => { button(card(page, 'p-new'), 'Accept').props.onClick() })

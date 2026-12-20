@@ -4,12 +4,14 @@
 // asking again. Priority defaults to normal; choosing urgent is an interrupt,
 // and the explanation of what that means is on the control, not in a tooltip.
 // Refusals render inline and the whole form disables while disconnected.
+// Send reads "Sending…" while its own send waits (team-pending-feedback D8).
 import { useState } from 'react'
 import type { SendClientMessage } from '@shared/types'
 import type { LiveParticipant } from '@shared/participants'
 import type { SessionDirectoryEntry } from '@shared/team'
 import { useTeamMessageStore, type MessageView } from '../../stores/teamMessageStore'
 import ParticipantName from '../chat/ParticipantName'
+import PendingButton from './PendingButton'
 import { newClientId } from '../../utils/clientId'
 
 export interface RecipientOption {
@@ -115,9 +117,8 @@ export default function TeamMessageComposer({ teamPath, mode, groups = [], sessi
       once any pending approval resolves, or goes to the first idle member of a group.
     </p>
     {view.error && <p role="alert" className="text-chat-meta text-chat-danger" data-testid="composer-error">{view.error}</p>}
-    <button className="btn btn-primary self-start" disabled={sendDisabled}>
-      {pending ? 'Sending…' : mode.kind === 'reply' ? 'Send reply' : 'Send message'}
-    </button>
+    <PendingButton type="submit" className="btn btn-primary self-start" disabled={sendDisabled}
+      state={pending ? 'pending' : 'idle'} label={mode.kind === 'reply' ? 'Send reply' : 'Send message'} pendingLabel="Sending…" />
     {!connected && <p role="status" className="text-chat-meta text-secondary">Disconnected — reconnect to send.</p>}
   </form>
 }

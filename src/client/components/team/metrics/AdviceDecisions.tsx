@@ -6,12 +6,14 @@
 // Approval, implementation, and observed outcome are separate: accepting
 // records a decision only; the human applies the change elsewhere and links
 // it here; the outcome shows in later assessments. Commands arm keys in the
-// metrics store; a refusal stays on the panel.
+// metrics store; a refusal stays on the panel, and the control that sent the
+// waiting command reads "Working…" while its siblings disable (D8).
 import { useState } from 'react'
 import { ADVICE_DECISIONS, INTERVENTION_TARGETS, type AdviceDecisionKind, type InterventionTarget, type ProcessRecommendationDetail,
   type RecommendationWorkflow } from '@shared/processRecommendations'
 import type { SendClientMessage } from '@shared/types'
-import { useMetricsStore } from '../../../stores/metricsStore'
+import { slotPending, useMetricsStore } from '../../../stores/metricsStore'
+import PendingButton from '../PendingButton'
 import { timeLabel } from './reportLabels'
 
 const DECISION_LABELS: Record<AdviceDecisionKind, string> = { accepted: 'Accept', rejected: 'Reject', deferred: 'Defer' }
@@ -35,12 +37,12 @@ export default function AdviceDecisions({ teamPath, recommendation, workflow, se
   const decide = (decision: AdviceDecisionKind) => {
     if (!current) return
     const payload = { assessmentVersion: current.version, decision, reason: reason.trim() || null }
-    const commandId = useMetricsStore.getState().arm(teamPath, `advice:${recommendation.id}`, payload)
+    const commandId = useMetricsStore.getState().arm(teamPath, `advice:${recommendation.id}`, payload, decision)
     sendMessage({ type: 'process-advice-decide', teamPath, recommendationId: recommendation.id, ...payload, commandId })
   }
   const link = () => {
     const payload = { decisionId: workflow?.current?.id ?? null, targetKind, targetId: targetId.trim() }
-    const commandId = useMetricsStore.getState().arm(teamPath, `intervention:${recommendation.id}`, payload)
+    const commandId = useMetricsStore.getState().arm(teamPath, `intervention:${recommendation.id}`, payload, 'link')
     sendMessage({ type: 'process-intervention-link', teamPath, recommendationId: recommendation.id, ...payload, commandId })
   }
 
@@ -60,8 +62,9 @@ export default function AdviceDecisions({ teamPath, recommendation, workflow, se
     {current && <div className="flex flex-wrap items-center gap-1">
       <input value={reason} disabled={disabled} placeholder="Reason (optional)" aria-label="Decision reason"
         className="border border-border bg-base px-1 text-sm" onChange={event => setReason(event.target.value)} />
-      {ADVICE_DECISIONS.map(decision => <button key={decision} type="button" className="btn text-sm" disabled={disabled}
-        data-testid={`advice-decide-${decision}`} onClick={() => decide(decision)}>{DECISION_LABELS[decision]} v{current.version}</button>)}
+      {ADVICE_DECISIONS.map(decision => <PendingButton key={decision} className="btn text-sm" disabled={disabled}
+        state={slotPending(decideSlot, decision) ? 'pending' : 'idle'} label={`${DECISION_LABELS[decision]} v${current.version}`} pendingLabel="Working…"
+        testId={`advice-decide-${decision}`} onClick={() => decide(decision)} />)}
     </div>}
     {decideSlot?.error && <p role="alert" className="text-chat-meta text-chat-danger" data-testid="advice-decide-error">{decideSlot.error}</p>}
     {workflow && workflow.decisions.length > 0 && <ul className="text-chat-meta text-secondary" data-testid="advice-decision-history">
@@ -76,7 +79,8 @@ export default function AdviceDecisions({ teamPath, recommendation, workflow, se
       </select>
       <input value={targetId} disabled={disabled} placeholder="Record id" aria-label="Intervention record id"
         className="border border-border bg-base px-1 text-sm" onChange={event => setTargetId(event.target.value)} />
-      <button type="submit" className="btn text-sm" disabled={disabled || !targetId.trim()} data-testid="advice-link">Link intervention</button>
+      <PendingButton type="submit" className="btn text-sm" disabled={disabled || !targetId.trim()} testId="advice-link"
+        state={slotPending(linkSlot, 'link') ? 'pending' : 'idle'} label="Link intervention" pendingLabel="Working…" />
     </form>
     {linkSlot?.error && <p role="alert" className="text-chat-meta text-chat-danger" data-testid="advice-link-error">{linkSlot.error}</p>}
     {workflow && workflow.interventions.length > 0 && <ul className="text-chat-meta" data-testid="advice-interventions">
