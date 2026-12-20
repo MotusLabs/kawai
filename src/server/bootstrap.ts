@@ -213,7 +213,11 @@ export function startServer(): void {
       workspaceCoordinatorInstance.getSnapshot()?.repositories.map(repository => repository.commonDir) ?? [],
     ...(chatFixtureEnabled ? { queryFactory: fixtureQueryFactory, authCheck: () => true, ...fixtureExecutableOptions() } : {}),
   })
+  // The manager builds its process workflow without starting it: the digest
+  // scheduler's startup catch-up republishes through chatConnections, once
+  // per team that gets a digest, so it starts on the line after that exists.
   const chatConnections = new ChatConnections(chatSessionManager, chatWireLogs, message => broadcast(message))
+  chatSessionManager.startProcessWorkflow()
   // Restore persisted rows before checking whether the development fixture exists.
   void hub.afterChatRestoration(registry, chatSessionManager).then(() => {
     if (!chatFixtureEnabled || registry.getAll().some(session => session.name === 'Chat fixture')) return

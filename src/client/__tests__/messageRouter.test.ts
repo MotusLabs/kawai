@@ -377,8 +377,10 @@ describe('team messages routing after extraction', () => {
   test('a snapshot opens the view, pushes and threads fold in, and a result settles the composer', () => {
     const route = createMessageRouter(makeDeps().deps)
     useTeamMessageStore.getState().open('chat-1')
+    // The view's open is keyed (D7b); the snapshot echoes its id.
+    const requestId = useTeamMessageStore.getState().beginOpen('chat-1')
     route({
-      type: 'team-messages-snapshot', teamPath: 'chat-1', teamId: 'team', filters: {},
+      type: 'team-messages-snapshot', teamPath: 'chat-1', teamId: 'team', filters: {}, requestId,
       messages: [row('m-1')], nextCursor: null,
       directory: [{ sessionId: 'chat-2', name: 'Dev', group: 'leads' }], tasks: [], threadSizes: {},
     })

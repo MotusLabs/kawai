@@ -536,6 +536,8 @@ export type ServerMessage =
       tasks: { id: string; title: string }[]
       /** Whole-thread message counts for the threads on this page (team-workspace-pages D7). */
       threadSizes: Record<string, number>
+      /** The answered open's `requestId`, when it carried one (team-pending-feedback D7b). */
+      requestId?: string
     }
   // Carries the team directory like the snapshot, so a text search names a
   // participant recorded since the last snapshot (team-workspace-pages D7).
@@ -971,6 +973,11 @@ export type ClientMessage =
       teamPath: string
       filters?: MessageQueryFilters
       cursor?: MessageCursor
+      /**
+       * Echoed on the answering snapshot, or on the unknown-team `error`
+       * (team-pending-feedback D7b); a superseded or closed open is never answered.
+       */
+      requestId?: string
     }
   | { type: 'team-messages-close'; teamPath: string }
   | { type: 'team-thread-open'; teamPath: string; threadId: string }

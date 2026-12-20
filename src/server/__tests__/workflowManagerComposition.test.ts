@@ -1,8 +1,9 @@
 // Checkpoint 2 (process-workflow-observability D3/D5, invariant I4): the
 // process workflow through a real ChatSessionManager and ChatConnections, two
 // manager lifetimes over one database, with the system clock set by the test.
-// The manager's compose hook starts the digest scheduler (startup catch-up)
-// and stops it at shutdown (the heartbeat); the router delivers the human's
+// The manager's start method starts the digest scheduler (startup catch-up)
+// once `boot` has its router, as bootstrap does after chatConnections exists,
+// and shutdown stops it (the heartbeat); the router delivers the human's
 // workflow commands to the metrics handler; the Metrics subscription carries
 // the digests; the team's agents get the read-only workflow tool. Table D
 // rows DG-8, DG-1 and DG-4 run here end to end, UTC 09:00 (the default).
@@ -49,6 +50,8 @@ async function boot(repo: string, published: string[]) {
   })
   await manager.whenRestored()
   router.current = new ChatConnections(manager)
+  // Bootstrap's order: the catch-up runs once the router its republish reaches exists.
+  manager.startProcessWorkflow()
   return router.current
 }
 
