@@ -123,7 +123,11 @@ test('command keys are reused for one payload, re-minted after a change, retired
   expect(store.arm('/repo', 'decide:p', { decision: 'accepted', reason: null })).toBe(first)
   const second = store.arm('/repo', 'decide:p', { decision: 'rejected', reason: null })
   expect(second).not.toBe(first)
+  // The first is still owed: the re-mint leads and it waits beside (team-pending-feedback D1), so its own result retires it alone.
+  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toMatchObject({ commandId: second, busy: true, also: [{ commandId: first, busy: true }] })
   result(second, { error: 'No.' })
+  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toMatchObject({ commandId: first, busy: true, also: [{ commandId: second, busy: false, error: 'No.' }] })
+  result(first)
   expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toMatchObject({ busy: false, error: 'No.' })
   expect(store.arm('/repo', 'decide:p', { decision: 'rejected', reason: null })).toBe(second)
   // A waiting command outlives the view's close (team-pending-feedback D1): only its result or a

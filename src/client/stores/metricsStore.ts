@@ -33,7 +33,11 @@
 // key keeps that view's data and adds the moved view's still-owed waits —
 // the Refresh and the busy slot records — beside its own (`also`): each
 // settles on its own result, and the control reads pending until the last
-// one does, then shows the refusal that settled last.
+// one does, then shows the refusal that settled last. A slot record whose
+// outcome is unknown — waiting, or released by a dropped connection — keeps
+// its id until its own result wherever the move put it, and a resend of its
+// payload replays it from behind another record's refusal too; only a
+// payload the slot does not hold re-mints the id and takes the slot alone.
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { ToolStreakEntry, MetricSlice, MetricWindow, ProcessMetrics } from '@shared/processMetrics'
@@ -107,7 +111,7 @@ export interface ProposalCommand {
   error: string | null
   /** The control that armed the slot for this request (D8); alone it reads "Working…" while busy. */
   origin?: string
-  /** Commands another team key's view had in flight when it moved onto this one: each settles on its own result. */
+  /** The slot's other records: another team key's commands it took over, or ones a resend found beside its own; each settles on its own result. */
   also?: ProposalCommand[]
 }
 
@@ -120,14 +124,16 @@ export const slotPending = (slot: ProposalCommand | undefined, origin: string): 
 
 /**
  * The slot for `held`, the view's own commands first: the first still owed
- * leads and the others follow in `also`; with none owed the refusal that
- * settled last (the first) leads alone; with nothing left, undefined.
+ * leads and every other record follows in `also` — one whose outcome is
+ * unknown (released by a dropped connection) or one refused keeps its id
+ * there until a resend replays it; with nothing held, undefined. With none
+ * owed the refusal that settled last (the first) leads.
  */
 const packCommands = (held: ProposalCommand[]): ProposalCommand | undefined => {
   const [lead, ...rest] = [...held.filter(command => command.busy), ...held.filter(command => !command.busy)]
   if (!lead) return undefined
   const { also: _nested, ...own } = lead
-  return own.busy && rest.length > 0 ? { ...own, also: rest } : own
+  return rest.length > 0 ? { ...own, also: rest } : own
 }
 /** The slot once the command `commandId` settles: gone on success, a refusal otherwise. */
 const settleCommands = (held: ProposalCommand[], commandId: string, error: string | null): ProposalCommand | undefined => {
@@ -177,19 +183,24 @@ const mergeWaits = (kept: RefreshEntry, moved: RefreshEntry): RefreshEntry => {
   return owed.length === 0 ? kept : packWaits([...waitsOf(kept).filter(wait => wait.state === 'pending'), ...owed])
 }
 /**
- * The existing view's slots with the moved view's still-owed commands beside
- * them. A moved command takes its slot as a new click would: the existing
- * slot's earlier refusal leaves it and does not return after the result. A
- * command a dropped connection released stays, with the id a resend replays.
+ * The existing view's slots with the moved view's records beside them. A
+ * moved wait takes the slot as a new click would: the existing slot's
+ * earlier refusal leaves it and does not return after the result. A command
+ * a dropped connection released travels too, with the id a resend replays;
+ * while only such a one joins, the existing slot stays as it is — a refusal
+ * is presentation, and no wait took the slot. A refusal the moved view had
+ * shown does not travel (it described data that is dropped).
  */
 const mergeCommands = (kept: Record<string, ProposalCommand>, moved: Record<string, ProposalCommand>): Record<string, ProposalCommand> => {
   const commands = { ...kept }
   for (const [slot, command] of Object.entries(moved)) {
-    const owed = commandsOf(command).filter(record => record.busy)
-    if (owed.length === 0) continue
-    // What the existing slot keeps: its owed commands, and a released command's id for a resend.
-    const staying = commandsOf(kept[slot]).filter(record => record.busy || record.error === null)
-    commands[slot] = packCommands([...staying, ...owed])!
+    const traveling = commandsOf(command).filter(record => record.busy || record.error === null)
+    if (traveling.length === 0) continue
+    // What the existing slot keeps beside a moved wait: its owed commands, and a released command's id for a resend.
+    const staying = traveling.some(record => record.busy)
+      ? commandsOf(kept[slot]).filter(record => record.busy || record.error === null)
+      : commandsOf(kept[slot])
+    commands[slot] = packCommands([...staying, ...traveling])!
   }
   return commands
 }
@@ -219,7 +230,7 @@ interface MetricsState {
   close: (teamKey: string) => void
   /**
    * Move a view to the chat's new team key. Onto a view already under the new key, that view
-   * keeps its data and the moved view's still-owed waits join its own.
+   * keeps its data and the moved view's still-owed waits join its own, released commands too.
    */
   rekey: (from: string, to: string) => void
   requestToolPage:(teamKey:string,cursor:string|null)=>Extract<import('@shared/metricsMessages').MetricsClientMessage,{type:'process-tool-drill-page'}>|null
@@ -276,8 +287,9 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
       views[to] = moved
       return { views }
     }
-    // The moved view's still-owed waits (the keyed Refresh, busy slot records) travel; each
-    // settles on its own result (team-pending-feedback D1).
+    // The moved view's still-owed waits (the keyed Refresh, busy slot records) travel, and so
+    // does a command a drop released, with the id a resend replays; each settles on its own
+    // result (team-pending-feedback D1).
     return { views: { ...views, [to]: {
       ...kept, refresh: mergeWaits(kept.refresh, moved.refresh), commands: mergeCommands(kept.commands, moved.commands),
     } } }
@@ -309,16 +321,27 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
   }),
   arm: (teamKey, slot, payload, origin) => {
     const serialized = JSON.stringify(payload)
-    const view = get().views[teamKey] ?? closedMetricsView()
-    const current = view.commands[slot]
-    const commandId = current && current.payload === serialized ? current.commandId : mintCommandId()
+    // The slot armed for this payload. The record that already holds it — wherever a team-key
+    // move put it, behind another record's refusal too — is reused, and one whose outcome is
+    // unknown before a refused one with the same payload; every other record stays beside it.
+    // A payload the slot does not hold is a re-mint: a new id leads, the released and refused
+    // records leave, and a record still owed stays.
+    const armSlot = (view: MetricsView): ProposalCommand => {
+      const held = commandsOf(view.commands[slot])
+      const same = held.filter(command => command.payload === serialized)
+      const matched = same.find(command => command.busy || command.error === null) ?? same[0]
+      const armed: ProposalCommand = {
+        commandId: matched?.commandId ?? mintCommandId(), payload: serialized, busy: true, error: null, ...(origin === undefined ? {} : { origin }),
+      }
+      const beside = matched ? held.filter(command => command !== matched) : held.filter(command => command.busy)
+      return packCommands([armed, ...beside])!
+    }
+    const armed = armSlot(get().views[teamKey] ?? closedMetricsView())
     set(state => {
       const latest = state.views[teamKey] ?? closedMetricsView()
-      return { views: { ...state.views, [teamKey]: {
-        ...latest, commands: { ...latest.commands, [slot]: { commandId, payload: serialized, busy: true, error: null, ...(origin === undefined ? {} : { origin }) } },
-      } } }
+      return { views: { ...state.views, [teamKey]: { ...latest, commands: { ...latest.commands, [slot]: armed } } } }
     })
-    return commandId
+    return armed.commandId
   },
   applyResult: message => set(state => {
     const view = state.views[message.teamPath]
