@@ -116,7 +116,7 @@ afterEach(() => {
   resetTeamLocationForTests()
 })
 
-test('command keys are reused for one payload, re-minted after a change, retired on success; close clears waiting', () => {
+test('command keys are reused for one payload, re-minted after a change, retired on success; close keeps a waiting one and a dropped connection releases it', () => {
   const store = useMetricsStore.getState()
   store.request('/repo', { window: '7d', slice: null })
   const first = store.arm('/repo', 'decide:p', { decision: 'accepted', reason: null })
@@ -126,8 +126,15 @@ test('command keys are reused for one payload, re-minted after a change, retired
   result(second, { error: 'No.' })
   expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toMatchObject({ busy: false, error: 'No.' })
   expect(store.arm('/repo', 'decide:p', { decision: 'rejected', reason: null })).toBe(second)
+  // A waiting command outlives the view's close (team-pending-feedback D1): only its result or a
+  // dropped connection releases it, and a released one keeps its key so a resend replays.
   store.close('/repo')
-  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']!.busy).toBe(false)
+  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toMatchObject({ commandId: second, busy: true })
+  store.dropPendingCommands()
+  expect(useMetricsStore.getState().views['/repo']!.commands['decide:p']).toEqual({
+    commandId: second, payload: JSON.stringify({ decision: 'rejected', reason: null }), busy: false, error: null,
+  })
+  expect(store.arm('/repo', 'decide:p', { decision: 'rejected', reason: null })).toBe(second)
   result(second)
   expect(useMetricsStore.getState().views['/repo']!.commands).toEqual({})
 })

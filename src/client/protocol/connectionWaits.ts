@@ -9,7 +9,9 @@
 // a held success stays until the reconnect's data), and the Threads
 // composer's sends and Load more pages (D7a: their results never arrive),
 // and the Metrics tab's keyed Refresh (team-pending-feedback D10: back to
-// idle with no alert, since its result never arrives).
+// idle with no alert, since its result never arrives) and its waiting
+// proposal and workflow commands (team-pending-feedback D1: released, not
+// busy and with no refusal, keeping their command id so a resend replays).
 import type { ConnectionStatus } from '../stores/sessionStore'
 import { useChatStore } from '../stores/chatStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
@@ -26,4 +28,5 @@ export function releaseStrandedWaits(status: ConnectionStatus): void {
   useTeamCommandStore.getState().dropPending()
   useTeamMessageStore.getState().dropPending()
   useMetricsStore.getState().dropPendingRefresh()
+  useMetricsStore.getState().dropPendingCommands()
 }

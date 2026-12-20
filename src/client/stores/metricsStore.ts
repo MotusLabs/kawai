@@ -8,9 +8,12 @@
 // proposal commands (team-process-metrics D6): each action slot (`decide:<id>`
 // or `link:<id>`) arms one command key, reused while its payload is unchanged
 // (a resend after a lost result replays), re-minted after a payload change,
-// and retired on success; a refusal stays on the slot. Closing the view (its
-// cleanup runs on every reconnect) clears waiting slots, so a lost result
-// never leaves a card busy. A report outside the snapshot, opened by id,
+// and retired on success; a refusal stays on the slot. A waiting slot's
+// guard lives here, not in its control (team-pending-feedback D1): it
+// survives the view's close (its cleanup runs on every resubscription), a
+// team-key move and any unmount of the control, until its result; a dropped
+// connection releases it (`dropPendingCommands`), keeping the id so a resend
+// replays. A report outside the snapshot, opened by id,
 // lands in `opened` (null when the team has none) and is dropped on close.
 // Incident recommendations ride the snapshot whole (read-only advice); an
 // attention item's advice link names the one to open in `revealedAdvice`, a
@@ -26,6 +29,11 @@
 // Refresh has an entry of its own (`refresh`, D10): it is pending until the
 // `process-metrics-refresh-result` carrying its id arrives, never until a
 // snapshot (the server also pushes unsolicited ones) or the shared `loading`.
+// A team-key move (`rekey`) onto a view that already exists under the new
+// key keeps that view's data and adds the moved view's still-owed waits —
+// the Refresh and the busy slot records — beside its own (`also`): each
+// settles on its own result, and the control reads pending until the last
+// one does, then shows the refusal that settled last.
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { ToolStreakEntry, MetricSlice, MetricWindow, ProcessMetrics } from '@shared/processMetrics'
@@ -47,11 +55,20 @@ export interface ToolDrillView {
   error:string|null
 }
 
-/** The view's keyed Refresh (team-pending-feedback D10): pending from its click until the result carrying its id. */
+/** One keyed Refresh wait (team-pending-feedback D10): pending from its click until the result carrying its id. */
+export interface RefreshWait {
+  requestId: string
+  state: 'pending' | 'refused'
+  error: string | null
+}
+
+/** The view's keyed Refresh: the wait its control reads, alone unless a team-key move brought another beside it. */
 export interface RefreshEntry {
   requestId: string | null
   state: 'idle' | 'pending' | 'refused'
   error: string | null
+  /** Waits another team key's view owed when it moved onto this one: each settles on its own result. */
+  also?: RefreshWait[]
 }
 
 export const idleRefresh = (): RefreshEntry => ({ requestId: null, state: 'idle', error: null })
@@ -90,10 +107,84 @@ export interface ProposalCommand {
   error: string | null
   /** The control that armed the slot for this request (D8); alone it reads "Working…" while busy. */
   origin?: string
+  /** Commands another team key's view had in flight when it moved onto this one: each settles on its own result. */
+  also?: ProposalCommand[]
 }
 
+/** Every command the slot holds, its own first. */
+export const commandsOf = (slot: ProposalCommand | undefined): ProposalCommand[] => slot === undefined ? [] : [slot, ...(slot.also ?? [])]
+
 /** True while the command the control `origin` sent on its slot waits for its result. */
-export const slotPending = (slot: ProposalCommand | undefined, origin: string): boolean => slot?.busy === true && slot.origin === origin
+export const slotPending = (slot: ProposalCommand | undefined, origin: string): boolean =>
+  commandsOf(slot).some(command => command.busy && command.origin === origin)
+
+/**
+ * The slot for `held`, the view's own commands first: the first still owed
+ * leads and the others follow in `also`; with none owed the refusal that
+ * settled last (the first) leads alone; with nothing left, undefined.
+ */
+const packCommands = (held: ProposalCommand[]): ProposalCommand | undefined => {
+  const [lead, ...rest] = [...held.filter(command => command.busy), ...held.filter(command => !command.busy)]
+  if (!lead) return undefined
+  const { also: _nested, ...own } = lead
+  return own.busy && rest.length > 0 ? { ...own, also: rest } : own
+}
+/** The slot once the command `commandId` settles: gone on success, a refusal otherwise. */
+const settleCommands = (held: ProposalCommand[], commandId: string, error: string | null): ProposalCommand | undefined => {
+  const settled = held.find(command => command.commandId === commandId)!
+  const others = held.filter(command => command.commandId !== commandId)
+  return packCommands([
+    ...others.filter(command => command.busy),
+    ...(error === null ? [] : [{ ...settled, busy: false, error }]),
+    ...others.filter(command => !command.busy),
+  ])
+}
+/** A dropped connection: each owed command is released, keeping its id so a resend replays; a refusal stays. */
+const releasedSlot = (slot: ProposalCommand): ProposalCommand =>
+  packCommands(commandsOf(slot).map(command => command.busy ? { ...command, busy: false, error: null } : command))!
+
+/** Every wait the entry holds, its own first. */
+const waitsOf = (refresh: RefreshEntry): RefreshWait[] => refresh.state === 'idle' ? [] : [
+  { requestId: refresh.requestId!, state: refresh.state, error: refresh.error }, ...(refresh.also ?? []),
+]
+/**
+ * The entry for `waits`, its own first: the first still owed leads and the
+ * others follow in `also`; with none owed the refusal that settled last (the
+ * first) leads alone; with nothing left the entry is idle.
+ */
+const packWaits = (waits: RefreshWait[]): RefreshEntry => {
+  const [lead, ...rest] = [...waits.filter(wait => wait.state === 'pending'), ...waits.filter(wait => wait.state === 'refused')]
+  if (!lead) return idleRefresh()
+  return lead.state === 'pending' && rest.length > 0 ? { ...lead, also: rest } : { ...lead }
+}
+/** The entry once the pending wait `requestId` settles: gone on success, a refusal otherwise; null when no pending wait carries the id. */
+const settleWaits = (held: RefreshWait[], requestId: string, refusal: RefreshWait | null): RefreshEntry | null => {
+  if (!held.some(wait => wait.state === 'pending' && wait.requestId === requestId)) return null
+  const others = held.filter(wait => wait.requestId !== requestId)
+  return packWaits([
+    ...others.filter(wait => wait.state === 'pending'),
+    ...(refusal === null ? [] : [refusal]),
+    ...others.filter(wait => wait.state === 'refused'),
+  ])
+}
+// A team-key move onto an existing view: the existing view keeps its data, and
+// the moved view's still-owed waits are added beside its own, existing first.
+// A refusal the moved view had shown does not travel (it described data that
+// is dropped). A moved wait takes the entry as a new click would: the
+// existing view's earlier refusal does not return.
+const mergeWaits = (kept: RefreshEntry, moved: RefreshEntry): RefreshEntry => {
+  const owed = waitsOf(moved).filter(wait => wait.state === 'pending')
+  return owed.length === 0 ? kept : packWaits([...waitsOf(kept).filter(wait => wait.state === 'pending'), ...owed])
+}
+/** The existing view's slots with the moved view's still-owed commands beside them. */
+const mergeCommands = (kept: Record<string, ProposalCommand>, moved: Record<string, ProposalCommand>): Record<string, ProposalCommand> => {
+  const commands = { ...kept }
+  for (const [slot, command] of Object.entries(moved)) {
+    const owed = commandsOf(command).filter(record => record.busy)
+    if (owed.length > 0) commands[slot] = packCommands([...commandsOf(kept[slot]), ...owed])!
+  }
+  return commands
+}
 
 export const closedMetricsView = (): MetricsView => ({
   open: false, loading: false, requested: null, metrics: null, reports: [], freshness: [], unproposed: [], recommendations: [], workflow: null, commands: {}, opened: {},
@@ -116,8 +207,12 @@ interface MetricsState {
   clearRevealedAdvice: (teamKey: string) => void
   /** The tab asked for a window and slice (an open or a refresh). */
   request: (teamKey: string, request: MetricsRequest) => void
+  /** The view's subscription ended: closed and no longer loading; its commands keep their guards. */
   close: (teamKey: string) => void
-  /** Move a view to the chat's new team key; a view already under the new key wins. */
+  /**
+   * Move a view to the chat's new team key. Onto a view already under the new key, that view
+   * keeps its data and the moved view's still-owed waits join its own.
+   */
   rekey: (from: string, to: string) => void
   requestToolPage:(teamKey:string,cursor:string|null)=>Extract<import('@shared/metricsMessages').MetricsClientMessage,{type:'process-tool-drill-page'}>|null
   applyToolPage:(message:Extract<ServerMessage,{type:'process-tool-drill-page'}>)=>void
@@ -127,10 +222,12 @@ interface MetricsState {
   applyResult: (message: Extract<ServerMessage, { type: 'process-proposal-result' }>) => void
   /** Begin the view's keyed Refresh: the request id its frame carries, or null while one is pending (nothing to send). */
   beginRefresh: (teamKey: string) => string | null
-  /** Settle the view's keyed Refresh from the result carrying its id (D10); a result for any other id changes nothing. */
+  /** Settle the view's keyed Refresh from the result carrying one of its waits' ids (D10); a result for any other id changes nothing. */
   applyRefreshResult: (message: Extract<ServerMessage, { type: 'process-metrics-refresh-result' }>) => void
   /** The connection dropped (releaseStrandedWaits): every pending Refresh returns to idle; a refusal is kept. */
   dropPendingRefresh: () => void
+  /** The connection dropped (releaseStrandedWaits): every waiting command is released, not busy and with no refusal, keeping its id. */
+  dropPendingCommands: () => void
   applyReport: (message: Extract<ServerMessage, { type: 'process-report-detail' }>) => void
   /** Drop a report opened by id (the view closed it). */
   forgetReport: (teamKey: string, reportId: string) => void
@@ -156,16 +253,26 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
   close: teamKey => set(state => {
     const view = state.views[teamKey]
     if (!view?.open) return state
-    const commands = Object.fromEntries(Object.entries(view.commands).map(([slot, command]) => [slot, { ...command, busy: false }]))
-    return { views: { ...state.views, [teamKey]: { ...view, open: false, loading: false, commands,toolDrill:undefined } } }
+    // The commands stay as they are (team-pending-feedback D1): a waiting one is released by its
+    // result or by a dropped connection, never by the view's own resubscription.
+    return { views: { ...state.views, [teamKey]: { ...view, open: false, loading: false, toolDrill: undefined } } }
   }),
   rekey: (from, to) => set(state => {
-    const view = state.views[from]
-    if (!view || from === to) return state
+    const moved = state.views[from]
+    if (!moved || from === to) return state
     const views = { ...state.views }
     delete views[from]
-    if (!views[to]) views[to] = view
-    return { views }
+    const kept = views[to]
+    // No view under the new key: this one moves whole.
+    if (!kept) {
+      views[to] = moved
+      return { views }
+    }
+    // The moved view's still-owed waits (the keyed Refresh, busy slot records) travel; each
+    // settles on its own result (team-pending-feedback D1).
+    return { views: { ...views, [to]: {
+      ...kept, refresh: mergeWaits(kept.refresh, moved.refresh), commands: mergeCommands(kept.commands, moved.commands),
+    } } }
   }),
   requestToolPage:(teamKey,cursor)=>{
     const view=get().views[teamKey]
@@ -207,11 +314,13 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
   },
   applyResult: message => set(state => {
     const view = state.views[message.teamPath]
-    const slot = view && Object.keys(view.commands).find(key => view.commands[key]!.commandId === message.commandId)
+    // The slot holding this command, wherever a team-key move put it.
+    const slot = view && Object.keys(view.commands).find(key => commandsOf(view.commands[key]).some(command => command.commandId === message.commandId))
     if (!view || !slot) return state
     const commands = { ...view.commands }
-    if (message.error) commands[slot] = { ...commands[slot]!, busy: false, error: message.error }
-    else delete commands[slot]
+    const settled = settleCommands(commandsOf(commands[slot]), message.commandId, message.error ? message.error : null)
+    if (settled === undefined) delete commands[slot]
+    else commands[slot] = settled
     return { views: { ...state.views, [message.teamPath]: { ...view, commands } } }
   }),
   beginRefresh: teamKey => {
@@ -227,18 +336,31 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
   },
   applyRefreshResult: message => set(state => {
     const view = state.views[message.teamPath]
-    // Only the waiting request's own result settles it; a later or foreign id changes nothing.
-    if (!view || view.refresh.state !== 'pending' || view.refresh.requestId !== message.requestId) return state
-    const refresh: RefreshEntry = message.ok || message.superseded === true
-      ? idleRefresh()
-      : { requestId: message.requestId, state: 'refused', error: message.error }
-    return { views: { ...state.views, [message.teamPath]: { ...view, refresh } } }
+    if (!view) return state
+    // Only a waiting request's own result settles it; a later or foreign id changes nothing.
+    const settled = settleWaits(waitsOf(view.refresh), message.requestId, message.ok || message.superseded === true
+      ? null
+      : { requestId: message.requestId, state: 'refused', error: message.error })
+    if (settled === null) return state
+    return { views: { ...state.views, [message.teamPath]: { ...view, refresh: settled } } }
   }),
   dropPendingRefresh: () => set(state => {
     const waiting = Object.keys(state.views).filter(teamKey => state.views[teamKey]!.refresh.state === 'pending')
     if (waiting.length === 0) return state
     const views = { ...state.views }
+    // A wait brought by a team-key move goes with it; a refusal shown before stays (it is not pending).
     for (const teamKey of waiting) views[teamKey] = { ...views[teamKey]!, refresh: idleRefresh() }
+    return { views }
+  }),
+  dropPendingCommands: () => set(state => {
+    const owing = Object.keys(state.views).filter(teamKey => Object.values(state.views[teamKey]!.commands).some(command => command.busy))
+    if (owing.length === 0) return state
+    const views = { ...state.views }
+    for (const teamKey of owing) {
+      const commands: Record<string, ProposalCommand> = {}
+      for (const [slot, command] of Object.entries(views[teamKey]!.commands)) commands[slot] = releasedSlot(command)
+      views[teamKey] = { ...views[teamKey]!, commands }
+    }
     return { views }
   }),
   applyReport: message => set(state => {

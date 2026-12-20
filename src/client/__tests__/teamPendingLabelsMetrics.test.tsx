@@ -8,7 +8,9 @@
 // label; each reads its plain label once the slot clears. The Team page's
 // real host (`TeamWorkspaceView`) is mounted on a report and on the Metrics
 // tab, and every server frame goes through the real protocol router
-// (`createMessageRouter`, hazard M1).
+// (`createMessageRouter`, hazard M1). The fixtures and the host are the
+// slice's shared ones (`support/pendingMetricsFixtures.ts`,
+// `support/pendingMetricsHost.tsx`).
 //
 // Table P, row P4 (design.md D8), verbatim:
 // | P4 | Metrics commands (`metricsStore.arm`; `metrics/AdviceDecisions.tsx`, `metrics/Experiments.tsx`) | the slot's `busy` | "Working…" |
@@ -19,152 +21,28 @@
 // longer offers its action, else it keeps "Working…"; its slot stays busy
 // until the result, and every remaining control stays disabled meanwhile.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
-import type { ClientMessage, SendClientMessage, Session } from '@shared/types'
-import type { ProcessAssessment, ProcessExperiment, ProcessRecommendationDetail, WorkflowSnapshot } from '@shared/processRecommendations'
-import type { ProcessProposal, ProcessReport, VersionChange } from '@shared/processReports'
-import TeamWorkspaceView from '../components/team/TeamWorkspaceView'
-import { resetTeamLocationForTests, useTeamLocationStore } from '../hooks/useTeamLocation'
+import type { WorkflowSnapshot } from '@shared/processRecommendations'
+import type { ProcessReport } from '@shared/processReports'
 import { useMetricsStore } from '../stores/metricsStore'
-import { useSessionStore } from '../stores/sessionStore'
-import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
-import type { TeamLocation } from '../utils/teamLocation'
-import { snapshotFrame, windowMetrics } from './support/pendingMetricsSnapshot'
-import { buttonState, createRouterHarness, textOf } from './support/teamCommandHarness'
+import { snapshotFrame } from './support/pendingMetricsSnapshot'
+import { AT, TEAM, accepted, change, experiment, incident, proposal, report, workflow } from './support/pendingMetricsFixtures'
+import {
+  WORKING, WORKING_LABEL, alerts, answer, byTestId, button, card, click, commands, expectWorking, find, mount, pendingRouter, plain,
+  restorePendingPage, resetPendingPage, submit, typeInto,
+} from './support/pendingMetricsHost'
+import { buttonState, textOf } from './support/teamCommandHarness'
 
-type Command = { type: keyof typeof RESULT_KIND; commandId: string }
-/** The `kind` the server's `process-proposal-result` carries for each command (`metricsConnections.ts`, the workflow handlers). */
-const RESULT_KIND = {
-  'process-proposal-decide': 'decide', 'process-proposal-link': 'link', 'process-advice-decide': 'advice-decide',
-  'process-intervention-link': 'intervention-link', 'process-workflow-settings': 'workflow-settings', 'process-experiment': 'experiment',
-} as const
+const P4 = WORKING_LABEL
+const REPORT = { teamKey: TEAM, tab: 'insights', window: '7d', id: 'r-1' } as const
+const METRICS = { teamKey: TEAM, tab: 'insights', window: '7d' } as const
 
-/** design.md table P, row P4: every metrics command reads the same pending label. */
-const P4 = 'Working…'
-const WORKING = { label: P4, disabled: true, busy: true }
-const plain = (label: string, disabled = false) => ({ label, disabled, busy: false })
-
-const TEAM = '/repo'
-const AT = '2026-12-19T10:00:00.000Z'
-const sent: ClientMessage[] = []
-const send: SendClientMessage = message => { sent.push(message) }
-let h: ReturnType<typeof createRouterHarness>
-let page: TestRenderer.ReactTestRenderer | null = null
-
-const REPORT: TeamLocation = { teamKey: TEAM, tab: 'insights', window: '7d', id: 'r-1' }
-const METRICS: TeamLocation = { teamKey: TEAM, tab: 'insights', window: '7d' }
-
-/** The Team page's real host on `location`; the Metrics tab asks for its snapshot itself. */
-const mount = (location: TeamLocation) => {
-  useTeamLocationStore.setState({ location })
-  act(() => { page = TestRenderer.create(<TeamWorkspaceView teamKey={TEAM} location={location} sendMessage={send} connected connectionEpoch={0} />) })
-}
-const find = (testid: string): ReactTestInstance[] => page!.root.findAll(node => node.props['data-testid'] === testid && typeof node.type === 'string')
-const byTestId = (testid: string): ReactTestInstance => find(testid)[0]!
-const card = (id: string): ReactTestInstance => page!.root.find(node => node.props['data-proposal'] === id && typeof node.type === 'string')
-const button = (scope: ReactTestInstance, label: string): ReactTestInstance => scope.find(node => node.type === 'button' && textOf(node) === label)
-const click = (node: ReactTestInstance) => act(() => { node.props.onClick() })
-/** The form a submit control sits in: the nearest ancestor with an `onSubmit` (the control's own parent is its `PendingButton`). */
-const formOf = (node: ReactTestInstance): ReactTestInstance => {
-  for (let above = node.parent; above; above = above.parent) if (typeof above.props.onSubmit === 'function') return above
-  throw new Error('no form above the control')
-}
-/** A `PendingButton type="submit"` is armed by its form's submit, as in the DOM. */
-const submit = (node: ReactTestInstance) => act(() => { formOf(node).props.onSubmit({ preventDefault: () => {} }) })
-const typeInto = (scope: ReactTestInstance, label: string, value: string) =>
-  act(() => { scope.find(node => node.props['aria-label'] === label).props.onChange({ target: { value } }) })
-const alerts = (scope: ReactTestInstance): string[] => scope.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf)
-/** The metrics commands the page sent (the report and view frames are no commands). */
-const commands = () => sent.filter(next => next.type in RESULT_KIND) as Command[]
-const lastCommand = (): Command => commands().at(-1)!
-/** The server's answer to the newest command, with its own kind, through the real router. */
-const answer = (error?: string) => {
-  const { commandId, type } = lastCommand()
-  return h.push({ type: 'process-proposal-result', teamPath: TEAM, commandId, kind: RESULT_KIND[type], ...(error === undefined ? {} : { error }) })
-}
-/** The control that armed the busy slot: alone it reads the pending label. */
-const expectWorking = (scope: ReactTestInstance, label?: string) =>
-  expect(buttonState(button(scope, label ?? WORKING.label)), label).toEqual(WORKING)
-
-const originalFetch = globalThis.fetch
+let h: ReturnType<typeof pendingRouter>
 
 beforeEach(() => {
-  h = createRouterHarness()
-  sent.length = 0
-  page = null
-  // The real host is mounted: nothing reaches the network.
-  globalThis.fetch = (async () => Response.json({ groups: [], errors: [] })) as unknown as typeof fetch
-  useSessionStore.setState({ sessions: [{ id: 'chat-1', name: 'lead', projectPath: TEAM, status: 'waiting', kind: 'chat' } as unknown as Session], hasLoaded: true })
-  useTeamWorkspaceStore.setState({ views: {} })
-  useMetricsStore.setState({ views: {}, revealedAdvice: {}, pinnedAdvice: {} })
-  resetTeamLocationForTests()
+  resetPendingPage()
+  h = pendingRouter()
 })
-afterEach(() => {
-  globalThis.fetch = originalFetch
-  if (page) act(() => page!.unmount())
-  useMetricsStore.setState({ views: {}, revealedAdvice: {}, pinnedAdvice: {} })
-  useTeamWorkspaceStore.setState({ views: {} })
-  useSessionStore.setState({ sessions: [], hasLoaded: false })
-  resetTeamLocationForTests()
-})
-
-// ---- fixtures: one report with three proposals, and the process workflow ------------------------
-
-const change = (startId: string, hash: string, previousHash = 'aaaaaaaaaaaa'): VersionChange => ({
-  targetKind: 'group', target: 'reviewers', startId, sessionId: 'chat-rev', at: '2026-10-15T10:00:00.000Z', hash, previousHash,
-})
-const proposal = (id: string, extra: Partial<ProcessProposal> = {}): ProcessProposal => ({
-  id, reportId: 'r-1', kind: 'change', targetKind: 'group', target: 'reviewers', edit: 'Ask for tests first.', rationale: 'Fail rate rose.',
-  expected: [{ metric: 'finding_fail_rate', direction: 'down' }], revertToHash: null, decision: null, link: null, linkHistory: [],
-  sharedWith: [], candidates: [], ...extra,
-})
-const accepted = { decision: 'accepted' as const, reason: null, targetHashAtDecision: 'aaaaaaaaaaaa', decidedAt: '2026-10-14T10:00:00.000Z' }
-const humanLink = { changeStartId: 's-b', changeHash: 'bbbbbbbbbbbb', changeAt: '2026-10-15T10:00:00.000Z', actor: { kind: 'agent' as const, sessionId: 'chat-1' }, at: '2026-10-15T11:00:00.000Z' }
-const report: ProcessReport = {
-  id: 'r-1', teamId: `${TEAM}/.git`, authorSession: 'chat-1', window: '7d',
-  periodStart: '2026-10-09T12:00:00.000Z', periodEnd: '2026-10-16T12:00:00.000Z', summary: 'Review fail rate rose; ask reviewers for tests first.',
-  snapshot: windowMetrics(TEAM, AT), createdAt: '2026-10-16T12:00:00.000Z',
-  proposals: [
-    proposal('p-new'),
-    proposal('p-open', { decision: accepted, candidates: [change('s-b', 'bbbbbbbbbbbb'), change('s-c', 'cccccccccccc')] }),
-    proposal('p-done', {
-      decision: accepted, link: humanLink, candidates: [change('s-b', 'bbbbbbbbbbbb'), change('s-c', 'cccccccccccc')],
-      linkHistory: [{ action: 'link', changeStartId: 's-b', changeHash: 'bbbbbbbbbbbb', changeAt: humanLink.changeAt, actor: humanLink.actor, at: humanLink.at }],
-    }),
-  ],
-}
-
-const assessment = (version: number): ProcessAssessment => ({
-  id: `asm-${version}`, recommendationId: 'rec-1', version, evaluatorVersion: 'test', evidenceHash: `h${version}`,
-  state: version === 1 ? 'new' : 'revised', cutoff: '2026-06-01T12:00:00.000Z', createdAt: '2026-06-01T12:00:01.000Z', evidence: [],
-  advice: {
-    choice: version === 1 ? 'wait' : 'switch', provisional: true, summary: 'Advice.', facts: [], assumptions: [], unknowns: [], alternatives: [],
-    comparison: { wait: { until: null, basis: 'unknown' }, switchCosts: { handoff: 'unknown', contextRebuild: 'unknown', execution: 'unknown', rework: 'unknown' }, savingsMs: null },
-    sample: { comparisons: 0, threshold: 10, small: true },
-  },
-})
-const incident: ProcessRecommendationDetail = {
-  id: 'rec-1', teamId: `${TEAM}/.git`, kind: 'quota', episodeKey: 'e', sessionId: null, taskId: null, groupId: null, profileId: 'glm', providerId: 'zai',
-  attentionId: null, cutoff: '2026-06-01T12:00:00.000Z', snapshotBasis: 'incident', createdAt: '2026-06-01T12:00:00.000Z',
-  current: assessment(2), versions: 2, assessments: [assessment(1), assessment(2)],
-}
-
-const experiment: ProcessExperiment = {
-  id: 'exp-1', teamId: `${TEAM}/.git`, version: 1, state: 'recorded', recommendationId: null, recordedAt: '2026-06-03T09:00:00.000Z', history: [], members: [],
-  definition: { title: 'Lower threshold', kind: 'compaction', hypothesis: 'Sooner.', baseline: { label: 'current', settings: {} },
-    treatment: { label: 'lower', settings: {} }, scope: { groups: ['devs'], taskIds: [] }, objective: 'acceptance-time',
-    guardrails: { maxTokensPerAcceptedTask: null, minFirstPassYield: null }, stopping: { maxDays: null, minAcceptedPerArm: 10 } },
-  outcome: { observational: true, verdict: 'undetermined', reason: 'Undetermined: each arm needs 10 accepted tasks.',
-    confounded: ['t-9'], arms: (['baseline', 'treatment'] as const).map(arm => ({ arm, accepted: 3, acceptanceHoursP50: 4, tokensPerAcceptedTask: null,
-      firstPassYield: null, fixIterations: null, reopened: 0, unfinished: 0, unfinishedAgeHoursMax: null })) },
-}
-const workflow: WorkflowSnapshot = {
-  settings: { teamId: `${TEAM}/.git`, timeZone: 'UTC', localTime: '09:00', cadence: 'daily', usageRetentionDays: 90, detailRetentionDays: 14, version: 0, updatedAt: null },
-  digests: [], digestFreshness: { latestId: null, latestAt: null, ageHours: null }, misses: [],
-  workflows: [{ recommendationId: 'rec-1', actionKey: 'switch:', current: null, decisions: [], interventions: [] }],
-  experiments: [experiment],
-  compaction: { measured: false, compactions: 0, medianPostTokens: null, thresholds: [], advice: 'No post-compaction size was observed.' },
-}
+afterEach(() => { restorePendingPage() })
 
 // ---- the proposal card -----------------------------------------------------------------------
 
