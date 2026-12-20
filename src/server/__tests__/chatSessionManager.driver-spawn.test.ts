@@ -4,10 +4,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { ChatWireFrame } from '../../shared/chat'
 import { initDatabase, type SessionDatabase } from '../db'
 import { SessionRegistry } from '../SessionRegistry'
 import { ChatWireLogs } from '../chat/ChatWireLogs'
 import { anyDirectory, FakeHandle, managedManager, closeDispatchers, fakeQueryFactory, createHarness, flush, waitForCondition, installManagerCleanup, spawned } from './helpers/chatSessionManagerHarness'
+import { HARNESS_WAIT_MS } from './helpers/harnessWait'
 
 installManagerCleanup()
 
@@ -183,19 +185,54 @@ describe('ChatSessionManager', () => {
       const script = `require('fs').writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ pid: process.pid, token: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null })); setInterval(() => {}, 1000)`
       // The SDK's proposed env is ignored: the session's launch env reaches the child.
       const child = spawn!({ command: process.execPath, args: ['-e', script], cwd: tempDir, env: {}, signal: new AbortController().signal })
-      await waitForCondition(() => fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').length > 0)
+      // A real child's start is outside this test's control: a host load
+      // burst can hold it past the 2 s default (CI failed it there), so the
+      // wait lasts for the test's own.
+      await waitForCondition(() => fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').length > 0, HARNESS_WAIT_MS)
       const { pid, token } = JSON.parse(fs.readFileSync(marker, 'utf8')) as { pid: number; token: string | null }
       expect(token).toBe('test-oauth-token')
       expect(child.exitCode).toBeNull()
       expect(running(pid)).toBe(true)
 
+      if (wireLogs) {
+        // The session's log is on disk before the kill, so the wait below
+        // sees the deletion of a file that existed: readPage reads what it
+        // flushed, and this page holds the spawn frame of the child this
+        // loop started, matched by its pid (an empty page would not do).
+        // The first flush creates the directory on a timer and the fs pool:
+        // a poll ahead of it reads an absence that is no deletion's doing
+        // (CI read ENOENT here).
+        const page = await wireLogs.readPage(sessionId, { limit: 10 })
+        expect(page.frames.some((frame) => isSpawnFrameOf(frame, pid))).toBe(true)
+      }
       manager.kill(sessionId)
       expect(await manager.retiredSettled()).toEqual([])
       // The retirement join covers the owned child's exit: no polling for it.
       expect(running(pid)).toBe(false)
-      if (capture) await waitForCondition(() => !fs.readdirSync(wireDir).some((name) => name.startsWith(sessionId)))
+      if (capture) await waitForCondition(() => !wireFilesLeft(wireDir, sessionId), HARNESS_WAIT_MS)
       else expect(fs.existsSync(wireDir)).toBe(false)
     }
+  })
+
+  // W4-waits A2: CI read ENOENT from the wire wait's readdirSync once. The
+  // predicate behind that wait, on each state the directory can be in.
+  test('the wire wait counts a removed wire directory as no files left and throws on any other read failure', () => {
+    const wireDir = path.join(tempDir, 'chat-wire')
+    const sessionId = 'chat-removed'
+    expect(wireFilesLeft(wireDir, sessionId)).toBe(false)
+    fs.mkdirSync(wireDir)
+    fs.writeFileSync(path.join(wireDir, `${sessionId}.jsonl`), '{"seq":1}\n')
+    fs.writeFileSync(path.join(wireDir, 'chat-other.jsonl'), '{"seq":1}\n')
+    expect(wireFilesLeft(wireDir, sessionId)).toBe(true)
+    // Another session's log alone is not this session's.
+    fs.rmSync(path.join(wireDir, `${sessionId}.jsonl`))
+    expect(wireFilesLeft(wireDir, sessionId)).toBe(false)
+    // Removed together with its files.
+    fs.rmSync(wireDir, { recursive: true })
+    expect(wireFilesLeft(wireDir, sessionId)).toBe(false)
+    // A file where the directory should be is a read failure, not an empty log.
+    fs.writeFileSync(wireDir, '')
+    expect(() => wireFilesLeft(wireDir, sessionId)).toThrow('ENOTDIR')
   })
 
   test('create registers a chat session and persists a row', async () => {
@@ -278,4 +315,29 @@ function running(pid: number): boolean {
   } catch {
     return false
   }
+}
+
+/** A lifecycle frame of the spawn of the process with this pid: the frame
+ * the owned spawner records first, for the child it just started. */
+function isSpawnFrameOf(frame: ChatWireFrame, pid: number): boolean {
+  if (frame.dir !== 'lifecycle') return false
+  const event = JSON.parse(frame.raw) as { event?: unknown; pid?: unknown }
+  return event.event === 'spawn' && event.pid === pid
+}
+
+/**
+ * Whether a wire log file of `sessionId` is still under `dir`. A directory
+ * that is gone holds none: no production path removes it, so its absence is
+ * no file left behind rather than a failed read. Any other failure to read
+ * the directory is thrown.
+ */
+function wireFilesLeft(dir: string, sessionId: string): boolean {
+  let names: string[]
+  try {
+    names = fs.readdirSync(dir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+  return names.some((name) => name.startsWith(sessionId))
 }
