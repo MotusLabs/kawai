@@ -58,7 +58,6 @@ const saveWith = (zone: string): Command => {
   return command
 }
 const recordEither = (which: 'A' | 'B') => recordWith(which === 'A' ? A.title : B.title)
-const saveEither = (which: 'A' | 'B') => saveWith(which === 'A' ? A.zone : B.zone)
 /** The connection drops and returns: every owed command is released, keeping its id. */
 const released = () => { status('disconnected'); status('connected') }
 /** The main checkout's Metrics view with the workflow snapshot shown, its settings form ready. */
