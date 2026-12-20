@@ -186,8 +186,8 @@ describe('ChatSessionManager', () => {
       // The SDK's proposed env is ignored: the session's launch env reaches the child.
       const child = spawn!({ command: process.execPath, args: ['-e', script], cwd: tempDir, env: {}, signal: new AbortController().signal })
       // A real child's start is outside this test's control: a host load
-      // burst can hold it past the 2 s default (CI failed it there), so the
-      // wait lasts for the test's own.
+      // burst can hold it past the 2 s default (runs on the dev host failed
+      // it there under load), so the wait lasts for the test's own.
       await waitForCondition(() => fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').length > 0, HARNESS_WAIT_MS)
       const { pid, token } = JSON.parse(fs.readFileSync(marker, 'utf8')) as { pid: number; token: string | null }
       expect(token).toBe('test-oauth-token')
@@ -214,7 +214,7 @@ describe('ChatSessionManager', () => {
     }
   })
 
-  // W4-waits A2: CI read ENOENT from the wire wait's readdirSync once. The
+  // W4-waits A2: CI read ENOENT from the wire wait's readdirSync, twice. The
   // predicate behind that wait, on each state the directory can be in.
   test('the wire wait counts a removed wire directory as no files left and throws on any other read failure', () => {
     const wireDir = path.join(tempDir, 'chat-wire')

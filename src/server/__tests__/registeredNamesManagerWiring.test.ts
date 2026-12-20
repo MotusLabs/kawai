@@ -180,9 +180,9 @@ describe('registered names through the real manager wiring', () => {
       await trigger()
       // The child's whole run (boot, names, replay, exit) is outside this
       // test's control: a host load burst can hold it past the 4 s default
-      // (CI failed it there), so the wait lasts for the test's own. Its bound
-      // is no product deadline; the reads below still assert what the child
-      // received.
+      // (a full check on the dev host failed it there under load), so the
+      // wait lasts for the test's own. Its bound is no product deadline; the
+      // reads below still assert what the child received.
       await until(() => anyExits() >= run, HARNESS_WAIT_MS)
       return fs.readFileSync(namesFile, 'utf8').split('\n')
     }

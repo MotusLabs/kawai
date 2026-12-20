@@ -116,9 +116,9 @@ describe('terminal stop (A3)', () => {
     f.transport.start()
     void f.transport.request('ask', { method: 'tool', id: 'srv-abort' }).catch(() => {})
     // The handler's entry is a boot and a handshake round trip of the real
-    // child: a host load burst can hold it past the 3 s default (CI failed it
-    // there), so the wait lasts for the test's own. The stop's own account is
-    // unchanged.
+    // child: a host load burst can hold it past the 3 s default (a full
+    // check on the dev host failed it there under load), so the wait lasts
+    // for the test's own. The stop's own account is unchanged.
     await until(() => entered, HARNESS_WAIT_MS)
     expect((await f.transport.stop()).state).toBe('exited')
   })
