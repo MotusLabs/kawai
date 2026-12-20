@@ -274,7 +274,7 @@ test('F1 class: Acknowledge pending with the Audit tab shown; the connection dro
 // @covers: team-command-feedback › A lost connection releases pending controls › Reconnect releases a pending control
 test('F1 class: Acknowledge pending with the Audit tab left; the connection drops and returns → back on the tab, every Acknowledge is enabled, not busy, and no refusal shows', () => {
   openAudit()
-  const ack = acknowledge('v1')
+  acknowledge('v1')
   expect(buttonState(opener('v2')).disabled).toBe(true)
   go(elsewhere)
   status('disconnected')
