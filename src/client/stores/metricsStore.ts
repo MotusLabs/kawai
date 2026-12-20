@@ -176,12 +176,20 @@ const mergeWaits = (kept: RefreshEntry, moved: RefreshEntry): RefreshEntry => {
   const owed = waitsOf(moved).filter(wait => wait.state === 'pending')
   return owed.length === 0 ? kept : packWaits([...waitsOf(kept).filter(wait => wait.state === 'pending'), ...owed])
 }
-/** The existing view's slots with the moved view's still-owed commands beside them. */
+/**
+ * The existing view's slots with the moved view's still-owed commands beside
+ * them. A moved command takes its slot as a new click would: the existing
+ * slot's earlier refusal leaves it and does not return after the result. A
+ * command a dropped connection released stays, with the id a resend replays.
+ */
 const mergeCommands = (kept: Record<string, ProposalCommand>, moved: Record<string, ProposalCommand>): Record<string, ProposalCommand> => {
   const commands = { ...kept }
   for (const [slot, command] of Object.entries(moved)) {
     const owed = commandsOf(command).filter(record => record.busy)
-    if (owed.length > 0) commands[slot] = packCommands([...commandsOf(kept[slot]), ...owed])!
+    if (owed.length === 0) continue
+    // What the existing slot keeps: its owed commands, and a released command's id for a resend.
+    const staying = commandsOf(kept[slot]).filter(record => record.busy || record.error === null)
+    commands[slot] = packCommands([...staying, ...owed])!
   }
   return commands
 }

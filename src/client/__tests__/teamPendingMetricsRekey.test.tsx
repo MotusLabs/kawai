@@ -4,15 +4,16 @@
 // path moves to the main checkout's key, and the page follows. The waits it
 // holds — the keyed Refresh and the busy command slots — move with it, also
 // onto a view that already exists under the new key, and settle only on their
-// own result, which names the key the request was sent under (the router
-// sends it to the moved view), or on a lost connection (A3, I1). With a wait
-// on both keys each keeps its own: Refresh and a slot read pending until the
-// last one settles, and a refusal shows then — the one that settled last. A
-// wait that already settled is not settled again: a result arriving twice
-// settles nothing, and the other wait stays owed. The
+// own result, which names the key the request was sent under (the router's
+// team-key alias sends it to the merged view), or on a lost connection
+// (A3, I1). With a wait on both keys each keeps its own: Refresh and a slot
+// read pending until the last one settles, and a refusal shows then — the
+// one that settled last. A wait that already settled is not settled again: a
+// result arriving twice settles nothing, and the other wait stays owed. The
 // view under the new key keeps its own data; a refusal the moved view had
 // already shown does not travel, and the new key's own earlier refusal yields
-// to a moved wait, as it would to a new click. The page's real host is
+// to a moved wait, as it would to a new click (a command a lost connection
+// released stays, with the id a resend replays). The page's real host is
 // mounted and the migration runs through its real entry
 // (`support/pendingMetricsHost.tsx`): a workspace snapshot naming the
 // repository moves every view, as in the app; every frame goes through the
@@ -379,6 +380,65 @@ test('F2: Save refused under the worktree key; the discovery rekeys the page ont
   // A new Save at the main checkout is a new command.
   saveWith('Europe/Berlin')
   expect(lastCommand()!.commandId).not.toBe(command.commandId)
+})
+
+/** Save settled at the main checkout (`after`), then Save pending under the worktree key; the discovery then merges the views. */
+function settledThenMoved(after: (main: Command) => void): Commands {
+  visitMain()
+  go(MAIN)
+  const main = saveWith('Europe/Berlin')
+  after(main)
+  go(elsewhere)
+  openWorktree()
+  const worktree = saveWith('Europe/Berlin')
+  discover()
+  expectMoved()
+  return { main, worktree }
+}
+
+test("F2: Save refused at the main checkout and pending under the worktree key; the discovery merges the views → Save waits, and the main checkout's earlier refusal does not return after the result", () => {
+  const ids = settledThenMoved(main => {
+    reply(main, E1)
+    expect(saveAlerts()).toEqual([E1])
+  })
+  // The moved command took the slot, as a new click would have: the main checkout's refusal left it.
+  expect(metricsView()!.commands.settings).toMatchObject({ commandId: ids.worktree.commandId, busy: true, origin: 'save' })
+  expect(metricsView()!.commands.settings!.also).toBeUndefined()
+  expectWorking(byTestId('workflow-settings'))
+  expect(saveAlerts()).toEqual([])
+  reply(ids.worktree, undefined, WORKTREE)
+  expect(buttonState(save())).toEqual(plain('Save'))
+  expect(saveAlerts()).toEqual([])
+  expect(metricsView()!.commands.settings).toBeUndefined()
+})
+
+test("F2: Save refused at the main checkout and pending under the worktree key; the discovery merges the views; the worktree key's is refused E2 → E2 alone shows under the form", () => {
+  const ids = settledThenMoved(main => {
+    reply(main, E1)
+    expect(saveAlerts()).toEqual([E1])
+  })
+  reply(ids.worktree, E2, WORKTREE)
+  expect(buttonState(save())).toEqual(plain('Save'))
+  expect(saveAlerts()).toEqual([E2])
+  expect(metricsView()!.commands.settings).toMatchObject({ commandId: ids.worktree.commandId, busy: false, error: E2 })
+  expect(metricsView()!.commands.settings!.also).toBeUndefined()
+})
+
+test("F2: Save released at the main checkout by a lost connection and pending under the worktree key; the discovery merges the views; the worktree key's is answered ok → Save is enabled with no refusal, and a new Save replays the main checkout's command id", () => {
+  const ids = settledThenMoved(() => {
+    status('disconnected')
+    status('connected')
+    expect(buttonState(save())).toEqual(plain('Save'))
+    expect(saveAlerts()).toEqual([])
+  })
+  expectWorking(byTestId('workflow-settings'))
+  expect(saveAlerts()).toEqual([])
+  reply(ids.worktree, undefined, WORKTREE)
+  expect(buttonState(save())).toEqual(plain('Save'))
+  expect(saveAlerts()).toEqual([])
+  // The main checkout's released command stays in the slot with its id, so a resend replays it.
+  expect(metricsView()!.commands.settings).toMatchObject({ commandId: ids.main.commandId, busy: false, error: null })
+  expect(saveWith('Europe/Berlin').commandId).toBe(ids.main.commandId)
 })
 
 // @covers: team-command-feedback › A lost connection releases pending controls › Reconnect releases a pending control
