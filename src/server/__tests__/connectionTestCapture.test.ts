@@ -35,8 +35,7 @@ beforeEach(() => {
   project = fs.mkdtempSync(path.join(os.tmpdir(), 'kawai-ct-capture-project-'))
   process.env.HOME = home
   fs.mkdirSync(path.join(home, '.kawai'))
-  cli = path.join(home, 'claude')
-  fs.writeFileSync(cli, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.resolve(import.meta.dir, 'fixtures/fakeRelayCli.ts'))} "$@"\n`, { mode: 0o755 })
+  writeCli()
   fs.writeFileSync(path.join(home, '.kawai', 'providers.json'), JSON.stringify({
     relay: { label: 'Relay', authTokenEnv: 'RELAY_TOKEN', headers: { 'x-bf-vk': 'RELAY_VK' }, env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:1' }, models: { 'relay-a': { model: 'relay-model-1' } } },
   }))
@@ -49,6 +48,23 @@ afterEach(() => {
   fs.rmSync(project, { recursive: true, force: true })
 })
 
+/** The fake CLI: an `sh` wrapper that execs the fixture. With `first` the
+ * wrapper writes those raw bytes to its stdout before the exec, so they are
+ * on the pipe as soon as the process starts. The fixture's own writes wait
+ * for a Bun start, which a host load burst can hold past the 1,500 ms budgets
+ * below: the product times a budget from the run's start, before the spawn,
+ * so the partial line those rows capture is written here instead, where load
+ * cannot move it past the deadline the row is about. */
+function writeCli(first?: Buffer): void {
+  // A single-quoted `sh` literal holds any byte but the quote itself; a NUL cannot be written.
+  if (first && (first.includes(0) || first.includes(0x27))) throw new Error('the first write cannot hold a NUL or a quote')
+  cli = path.join(home, 'claude')
+  const exec = `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.resolve(import.meta.dir, 'fixtures/fakeRelayCli.ts'))} "$@"\n`
+  // The first write goes in as bytes, around it the script as text.
+  const script = first ? Buffer.concat([Buffer.from("#!/bin/sh\nprintf '%s' '"), first, Buffer.from(`'\n${exec}`)]) : `#!/bin/sh\n${exec}`
+  fs.writeFileSync(cli, script, { mode: 0o755 })
+}
+
 type Step = { out: string } | { err: string } | { sleep: number } | { helperHoldsStderr: true } | { hang: true }
 const hex = (text: string | Buffer) => Buffer.from(text).toString('hex')
 const out = (text: string | Buffer): Step => ({ out: hex(text) })
@@ -56,8 +72,9 @@ const err = (text: string | Buffer): Step => ({ err: hex(text) })
 const pause: Step = { sleep: 150 }
 const RESULT = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'OK' })
 
-async function run(steps: Step[], budgetMs = 20_000): Promise<{ output: string | undefined; class: string | undefined; text: string }> {
+async function run(steps: Step[], budgetMs = 20_000, first?: Buffer): Promise<{ output: string | undefined; class: string | undefined; text: string }> {
   process.env.FAKE_CLI_SCRIPT = JSON.stringify(steps)
+  writeCli(first)
   const spawnInput = async (profileId: string, projectPath: string): Promise<ClaudeSpawnInput> => ({
     claudeProfileId: profileId,
     projectPath,
@@ -119,8 +136,11 @@ describe('F1 the connection test releases output only where capture shows it saf
     expect(onStderr.text).not.toContain('Q7z')
   })
 
+  // Each timeout row: the partial line is the wrapper's first write and the
+  // CLI hangs after it, so the budget (the behavior under test, at its own
+  // value) always ends between the two.
   test('a timeout that stops capture mid-value withholds the value prefix; class timeout', async () => {
-    const result = await run([out(`partial ${TOKEN.slice(0, 6)}`), { hang: true }], 1_500)
+    const result = await run([{ hang: true }], 1_500, Buffer.from(`partial ${TOKEN.slice(0, 6)}`))
     expect(result).toMatchObject({ class: 'timeout', output: `partial ${REDACTED}` })
     expect(leaks(result.text, [TOKEN])).toEqual([])
   })
@@ -131,11 +151,26 @@ describe('F1 the connection test releases output only where capture shows it saf
     store.RELAY_TOKEN = 'QTOKzqxjлSynthTail'
     const bytes = Buffer.from(`partial ${store.RELAY_TOKEN}`)
     const at = bytes.indexOf(Buffer.from('л'))
-    const before = await run([out(bytes.subarray(0, at)), { hang: true }], 1_500)
-    const inside = await run([out(bytes.subarray(0, at + 1)), { hang: true }], 1_500)
+    const before = await run([{ hang: true }], 1_500, bytes.subarray(0, at))
+    const inside = await run([{ hang: true }], 1_500, bytes.subarray(0, at + 1))
     expect(before).toMatchObject({ class: 'timeout', output: `partial ${REDACTED}` })
     expect(inside).toMatchObject({ class: 'timeout', output: `partial ${REDACTED}` })
     expect(leaks(inside.text, [store.RELAY_TOKEN])).toEqual([])
+  })
+
+  // The rows above hand the wrapper a cut byte: the cut must reach the pipe.
+  test('a first write lands in the wrapper as the given bytes; a quote or a NUL in it is refused', () => {
+    const first = Buffer.concat([Buffer.from('partial '), Buffer.from([0xd0]), Buffer.from('\n')])
+    writeCli(first)
+    const script = fs.readFileSync(cli)
+    const head = Buffer.from("#!/bin/sh\nprintf '%s' '")
+    const close = script.indexOf(Buffer.from("'\nexec "))
+    expect(script.subarray(0, head.length).equals(head)).toBe(true)
+    expect(script.subarray(head.length, close).equals(first)).toBe(true)
+    // Still a script the product can run, whatever the umask leaves of the rest.
+    expect(fs.statSync(cli).mode & 0o100).toBe(0o100)
+    expect(() => writeCli(Buffer.from("a'b"))).toThrow('cannot hold a NUL or a quote')
+    expect(() => writeCli(Buffer.from([0]))).toThrow('cannot hold a NUL or a quote')
   })
 
   test('a clean end of file inside a multibyte character leaves the end undecided: the value prefix is withheld', async () => {
