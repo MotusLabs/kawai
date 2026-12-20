@@ -16,14 +16,16 @@ with a link to Promote.
 - Today gains an **Awaiting promotion** section, shown while the team has at
   least one open plan in that state. It lists each plan by title with a
   **Promote** button.
-- **Promote** opens the plan in the Plans area and focuses its **Promote to
-  <target>…** control in the Integration panel, through the plans store's
-  existing one-shot reveal. When that control is not rendered, focus falls back
-  to the plan title, as for every reveal.
+- **Promote** opens the plan in the Plans area and focuses its first enabled
+  **Promote to <target>…** control in the Integration panel, through the plans
+  store's existing one-shot reveal. When no such control is enabled (offline,
+  a promote request waiting, every owed branch's promotion running), focus
+  falls back to the plan title, as for every reveal.
 - The rows come from the plan list Today already subscribes to; a plan leaves
-  when its displayed state stops being Awaiting promotion (promoted, closed,
-  or a newer approved revision), and stays through a cancelled or failed
-  promotion. Only the shown team's plans appear.
+  when its displayed state stops being Awaiting promotion (nothing landed left
+  unpromoted on any branch, closed, or a newer approved revision), and stays
+  through a running, cancelled or failed promotion and through a promotion of
+  one branch while another still owes. Only the shown team's plans appear.
 - The phone layout of Today shows the same section.
 - No attention item, toast, rail count or server change.
 
@@ -43,7 +45,8 @@ None.
 - Client: `src/client/components/team/today/TodayView.tsx`,
   `today/PhoneToday.tsx`, a new `today/PromotionReminder.tsx`,
   `TeamPlansView.tsx` (the reveal target), and `PlanIntegrationPanel.tsx` with
-  `PlanPromoteDialog.tsx` (focusing the revealed Promote control).
+  `PlanPromoteDialog.tsx` (focusing the revealed Promote control), and a new
+  `promoteOpener.ts` (the one enabled-opener predicate both use).
 - Tests: Today, phone Today and Plans view unit tests, and the browser spec
   `tests/e2e/plan-integration.spec.ts`.
 - Docs: the Today bullet in `docs/architecture/team-page.md`.

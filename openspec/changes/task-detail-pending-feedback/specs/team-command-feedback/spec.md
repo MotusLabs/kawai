@@ -9,7 +9,7 @@ together with the correlated result frames and replay keys behind it.
 ## ADDED Requirements
 
 ### Requirement: A team-key move keeps the task view's waits
-When a team's task view moves to a key that already has one, every request either view sent SHALL stay owed until its own result or a dropped connection, and a command whose outcome is unknown SHALL keep its replay key for a resend of the same payload. The Tasks area shown under the moved key SHALL keep that view's selection and create form; otherwise the existing view's stay. A request from a form not kept SHALL disable the controls without a label and change no form.
+When a task view moves to a key that has one, every request either view sent SHALL stay owed until its result or a dropped connection, which releases it mounted or not. A key with an unknown outcome SHALL replay for a resend of the same payload; a succeeded key SHALL never replay. The view the Tasks area showed under the moved key, else the existing one, SHALL keep its selection and form; the other's create, assign and preview requests SHALL disable controls unlabelled, never writing that form.
 
 #### Scenario: A moved request keeps the controls disabled
 - **WHEN** a task request sent under the old key still waits and the view moves onto an existing view under the new key
@@ -23,6 +23,10 @@ When a team's task view moves to a key that already has one, every request eithe
 - **WHEN** after such a move the human publishes a different direction for the same task
 - **THEN** the request carries a new request key
 
+#### Scenario: A succeeded key is not replayed
+- **WHEN** a Retry notification lost its result, its resend under the same key succeeded, and the notice fails again so the human presses Retry notification
+- **THEN** the new request carries a new request key
+
 #### Scenario: The Tasks area on screen keeps its form
 - **WHEN** the Tasks area is shown under the old key with a typed create form and the view moves onto an existing view
 - **THEN** the form keeps every typed field and the same selection under the new key
@@ -35,8 +39,24 @@ When a team's task view moves to a key that already has one, every request eithe
 - **WHEN** a request sent from a form the merge did not keep is refused
 - **THEN** the refusal shows as the task view's alert and the kept form is unchanged
 
+#### Scenario: A detail assign from the other view leaves the create form
+- **WHEN** a detail Assign sent under the old key succeeds or is refused after the move, while the kept view holds a typed create form
+- **THEN** the create form, its request key and its retry state are unchanged
+
+#### Scenario: A resend of a dropped create replays its key
+- **WHEN** a create from a form the merge did not keep lost its result to a dropped connection, and the human creates the same task from the kept form
+- **THEN** the create request carries the dropped create's request key
+
+#### Scenario: A dropped connection releases an unmounted view's waits
+- **WHEN** an Accept result was sent from Today, the item was collapsed, and the connection drops and returns
+- **THEN** on expanding the item the task's controls are enabled with their plain labels
+
+#### Scenario: No assign leg is sent while disconnected
+- **WHEN** a create-and-assign form's create committed, its assign leg waits, and the connection drops
+- **THEN** no assign request is sent until the connection returns, and then one is sent under the form's request key
+
 ### Requirement: Task detail sections show their own request in flight
-In the task detail's Results, Findings, Release, Publications, publication handoff and direction editor sections, the control that sent a request SHALL read "Working…", disabled and with `aria-busy="true"`, until that request's result, whenever it renders, including on Today. Other task controls SHALL disable without the label, and a confirmation's Cancel or Close SHALL stay disabled while its own request waits.
+In the task detail's Results, Findings, Release, Publications, publication handoff and direction editor sections, the control that sent a request SHALL read "Working…", disabled and with `aria-busy="true"`, until that request's result, whenever it renders, including on Today. Other task controls SHALL disable without the label. A confirmation's input SHALL survive a collapse, and its Cancel or Close SHALL stay disabled while its own request waits.
 
 #### Scenario: Accept result shows its pending label
 - **WHEN** the human confirms Accept result on a result and the server has not answered
@@ -46,9 +66,17 @@ In the task detail's Results, Findings, Release, Publications, publication hando
 - **WHEN** the human chooses Uphold on a disputed finding and the server has not answered
 - **THEN** that Uphold reads "Working…" while its Reject and every other finding's decisions are disabled without the label
 
+#### Scenario: An equal finding id on another task does not read pending
+- **WHEN** task A's Uphold F1 waits and the human selects task B, which has its own disputed F1
+- **THEN** task B's Uphold F1 reads its plain label, disabled
+
 #### Scenario: A collapsed section shows the label again
 - **WHEN** a Notify request waits, the human collapses Publications and expands it again before the result
 - **THEN** that Notify reads "Working…" again
+
+#### Scenario: A confirmation keeps its reason across a collapse
+- **WHEN** the human confirms Accept result with a reason, then collapses and expands Results, or Today's item, before the result
+- **THEN** the confirmation is shown with the same reason and its confirm reads "Working…"
 
 #### Scenario: The result clears the label
 - **WHEN** the result for the pending request arrives, accepted or refused

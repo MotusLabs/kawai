@@ -28,21 +28,33 @@ task-f8f47477).
 ## What Changes
 
 - **Slice 1, the rekey merge.** A move onto an existing view merges the two
-  views. Every wait of both views stays owed until its own result: pending
-  requests and previews, the requests sent under armed command keys, and the
-  key of a command whose outcome is unknown, which a resend of the same
-  payload replays. The Tasks area shown under the moved key at the move
-  decides whose selection, detail and create form are kept; a request sent
-  from a form the merge does not keep waits on in the background, disabling
-  the view's controls without a label, and its result settles only its wait.
+  views. Every wait of both views stays owed until its own result:
+  - pending requests and previews;
+  - the requests sent under armed command keys;
+  - the key of a command whose outcome is unknown, which a resend of the same
+    payload replays, and the key of a create whose form the merge drops.
+
+  A key whose replay succeeded is retired, so a later press never replays it.
+  The Tasks area shown under the moved key at the move decides whose
+  selection, detail and create form are kept. A request that the kept
+  presentation did not send (a dropped form's create, the other view's detail
+  assign or preview) waits in the background: it disables the view's controls
+  without a label, and its result settles only its wait. Only the form's own
+  requests write the form; a detail Assign never does, which also fixes it
+  for a single view. The task store's waits release on a dropped connection
+  whether or not a view is mounted, and the create-and-assign leg waits for
+  the connection before it is sent.
 - **Slice 2, the child section labels.** Each control in the Results,
   Findings, Release, Publications, publication handoff and direction editor
   sections sends its request under its own pending value (its action and the
-  record it acts on), reads "Working…" with `aria-busy="true"` while that
+  record it acts on). It reads "Working…" with `aria-busy="true"` while that
   request waits, and settles on the correlated `team-task-result`. The other
-  task controls disable without the label, as today, and a confirmation's
-  Cancel or Close waits with its request. Today's acceptance control shows the
-  same labels, and releases its waits on a reconnect as the Tasks area does.
+  task controls disable without the label, as today. A confirmation keeps its
+  input and its sending control across a collapse: the Results
+  confirmations live in the task store per task, and the other four sections
+  keep their content mounted while collapsed. A confirmation's Cancel or
+  Close waits with its request. Today's acceptance control shows the same
+  labels and confirmations.
 - No server or protocol change: every human task action already answers with
   a `team-task-result` echoing its `requestId`.
 
@@ -62,9 +74,12 @@ None.
 ## Impact
 
 - Client: `src/client/stores/teamTaskStore.ts` (the merge, background waits,
-  per-request command records), `src/client/stores/teamViewMigration.ts` (the
-  shown-area flag), the six child section components and their host
-  `TeamTaskDetail.tsx`, and Today's `TodayDetailControls.tsx`.
+  per-request command and flow records, the disconnect release, Results
+  confirmations), `src/client/stores/teamViewMigration.ts` (the shown-area
+  flag), `src/client/protocol/connectionWaits.ts`, `TeamTasksView.tsx` (the
+  dispatch leg's connection guard and the create form's re-arm), the six child
+  section components and their host `TeamTaskDetail.tsx`, and Today's
+  `TodayDetailControls.tsx`.
 - Tests: store and migration unit tests, the child sections' UI tests, and a
   new browser spec `tests/e2e/task-detail-pending.spec.ts`.
 - Docs: `docs/architecture/team-page.md` ("Team command feedback") and the
