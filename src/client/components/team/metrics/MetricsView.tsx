@@ -7,8 +7,11 @@
 // close ends it. Refresh is keyed (team-pending-feedback D10): it reads
 // "Refreshing…" until its own `process-metrics-refresh-result` arrives, never
 // until a snapshot (the server also pushes unsolicited ones), shows a refusal
-// inline, and a dropped connection releases it without one. Every control
-// disables while disconnected. The report
+// inline, and a dropped connection releases it without one. The header's
+// "Loading…" and ToolDrill's guard read the shared `loading`, which lasts
+// until the view's newest request is answered: its snapshot, or the refusal
+// of the Refresh that made it. Every control disables while disconnected.
+// The report
 // sections (D6) sit above the families; a location naming a report
 // (`metrics/<window>/<report id>`) shows that report in their place. Incident
 // advice (process-quota-history-and-incident-advice D6) leads the families;
@@ -122,14 +125,15 @@ export default function MetricsView({
     // The keyed wait begins first: a second activation while one is pending sends nothing (D10).
     const requestId = useMetricsStore.getState().beginRefresh(teamPath)
     if (requestId === null) return
-    useMetricsStore.getState().request(teamPath, { window: chosen, slice })
+    // The Refresh makes the view's newest request, and the view keeps its id: a refusal answers that request too.
+    useMetricsStore.getState().request(teamPath, { window: chosen, slice }, requestId)
     sendMessage({ type: 'process-metrics-refresh', teamPath, window: chosen, slice, requestId, ...(advice ? { advice } : {}) })
   }
   const setSlice = (kind: string) => useTeamWorkspaceStore.getState().setFilters(teamPath, 'metrics', { slice: kind || undefined })
   const applyFile = () => useTeamWorkspaceStore.getState().setFilters(teamPath, 'metrics', { sliceFile: fileDraft.trim() || undefined })
 
   const snapshot = view?.metrics ?? null
-  // Refresh reads its own keyed wait (D10), never the shared `loading`, which any matching snapshot clears.
+  // Refresh reads its own keyed wait (D10), never the shared `loading`, which its request's snapshot clears, or the refusal of the Refresh that made it.
   const pendingRefresh = view?.refresh ?? idleRefresh()
   const byId = useMemo(
     () => new Map<MetricId, MetricValue>((snapshot?.metrics ?? []).map(metric => [metric.id, metric])),

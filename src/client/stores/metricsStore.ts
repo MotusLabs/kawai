@@ -29,6 +29,12 @@
 // Refresh has an entry of its own (`refresh`, D10): it is pending until the
 // `process-metrics-refresh-result` carrying its id arrives, never until a
 // snapshot (the server also pushes unsolicited ones) or the shared `loading`.
+// That flag belongs to the view's newest request: true from the request until
+// its answer, the snapshot for its window and slice or, when a keyed Refresh
+// made the request, that Refresh's refusal (the server sends no snapshot with
+// one). The view keeps which Refresh made its newest request (`requestedBy`);
+// an older request's refusal, and a wait a team-key move brought beside the
+// view's own, never end `loading`.
 // A team-key move (`rekey`) onto a view that already exists under the new
 // key keeps that view's data and adds the moved view's still-owed waits —
 // the Refresh and the busy slot records — beside its own (`also`): each
@@ -83,9 +89,11 @@ export interface MetricsView {
   open: boolean
   /** The keyed Refresh's wait; it outlives `close`, because its result always arrives (D10). */
   refresh: RefreshEntry
-  /** True from a request until its snapshot arrives. */
+  /** True from a request until its answer: its snapshot, or the refusal of the Refresh that made it. */
   loading: boolean
   requested: MetricsRequest | null
+  /** The keyed Refresh that made `requested`, when one did; null when the view's open made it. */
+  requestedBy: string | null
   /** The newest snapshot for `requested`; an earlier request's stays shown while loading. */
   metrics: ProcessMetrics | null
   /** The newest reports plus older ones with work left, with their proposals' derived state. */
@@ -206,7 +214,7 @@ const mergeCommands = (kept: Record<string, ProposalCommand>, moved: Record<stri
 }
 
 export const closedMetricsView = (): MetricsView => ({
-  open: false, loading: false, requested: null, metrics: null, reports: [], freshness: [], unproposed: [], recommendations: [], workflow: null, commands: {}, opened: {},
+  open: false, loading: false, requested: null, requestedBy: null, metrics: null, reports: [], freshness: [], unproposed: [], recommendations: [], workflow: null, commands: {}, opened: {},
   refresh: idleRefresh(),
 })
 
@@ -224,8 +232,8 @@ interface MetricsState {
   revealAdvice: (teamKey: string, recommendationId: string) => void
   /** The view opened it: the one-shot target is spent. */
   clearRevealedAdvice: (teamKey: string) => void
-  /** The tab asked for a window and slice (an open or a refresh). */
-  request: (teamKey: string, request: MetricsRequest) => void
+  /** The view asked for a window and slice: its open, or the keyed Refresh `by`, whose refusal answers it too. */
+  request: (teamKey: string, request: MetricsRequest, by?: string | null) => void
   /** The view's subscription ended: closed and no longer loading; its commands keep their guards. */
   close: (teamKey: string) => void
   /**
@@ -241,7 +249,10 @@ interface MetricsState {
   applyResult: (message: Extract<ServerMessage, { type: 'process-proposal-result' }>) => void
   /** Begin the view's keyed Refresh: the request id its frame carries, or null while one is pending (nothing to send). */
   beginRefresh: (teamKey: string) => string | null
-  /** Settle the view's keyed Refresh from the result carrying one of its waits' ids (D10); a result for any other id changes nothing. */
+  /**
+   * Settle the view's keyed Refresh from the result carrying one of its waits' ids (D10); a result for any other id
+   * changes nothing. A refusal also ends `loading` when its wait is the Refresh that made the view's newest request.
+   */
   applyRefreshResult: (message: Extract<ServerMessage, { type: 'process-metrics-refresh-result' }>) => void
   /** The connection dropped (releaseStrandedWaits): every pending Refresh returns to idle; a refusal is kept. */
   dropPendingRefresh: () => void
@@ -265,9 +276,9 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
     const { [teamKey]: _spent, ...rest } = state.revealedAdvice
     return { revealedAdvice: rest }
   }),
-  request: (teamKey, request) => set(state => {
+  request: (teamKey, request, by = null) => set(state => {
     const view = state.views[teamKey] ?? closedMetricsView()
-    return { views: { ...state.views, [teamKey]: { ...view, open: true, loading: true, requested: request,toolDrill:undefined } } }
+    return { views: { ...state.views, [teamKey]: { ...view, open: true, loading: true, requested: request, requestedBy: by,toolDrill:undefined } } }
   }),
   close: teamKey => set(state => {
     const view = state.views[teamKey]
@@ -369,11 +380,16 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
     const view = state.views[message.teamPath]
     if (!view) return state
     // Only a waiting request's own result settles it; a later or foreign id changes nothing.
-    const settled = settleWaits(waitsOf(view.refresh), message.requestId, message.ok || message.superseded === true
+    const refusal: RefreshWait | null = message.ok || message.superseded === true
       ? null
-      : { requestId: message.requestId, state: 'refused', error: message.error })
+      : { requestId: message.requestId, state: 'refused', error: message.error }
+    const settled = settleWaits(waitsOf(view.refresh), message.requestId, refusal)
     if (settled === null) return state
-    return { views: { ...state.views, [message.teamPath]: { ...view, refresh: settled } } }
+    // A refusal is also the answer to the request its Refresh made, since the server sends no snapshot with
+    // one: it ends the shared `loading` only when that request is the view's newest. A wait a later request
+    // left behind, or a team-key move brought beside the view's own, answers no request of this view.
+    const answered = refusal !== null && view.requestedBy === message.requestId
+    return { views: { ...state.views, [message.teamPath]: { ...view, refresh: settled, ...(answered ? { loading: false } : {}) } } }
   }),
   dropPendingRefresh: () => set(state => {
     const waiting = Object.keys(state.views).filter(teamKey => state.views[teamKey]!.refresh.state === 'pending')
