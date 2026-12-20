@@ -33,9 +33,11 @@ const message = (id: string, state: MessageState, extra: Partial<TeamMessage> = 
   parkedUntil: null, parkCount: 0, resumeMessageId: null, handoff: null, excludedProfile: null,
   ...extra,
 })
+/** The answer to the open the mounted view sent: the server echoes its id (D7b). */
 const snapshot = (messages: TeamMessage[]): Extract<ServerMessage, { type: 'team-messages-snapshot' }> => ({
   type: 'team-messages-snapshot', teamPath: 'dev', teamId: 'team', filters: {},
   messages, nextCursor: null, directory: [], tasks: [], threadSizes: {},
+  requestId: useTeamMessageStore.getState().views.dev?.openRequestId ?? undefined,
 })
 const textOf = (node: TestRenderer.ReactTestInstance | string): string =>
   typeof node === 'string' ? node : node.children.map(textOf).join('')

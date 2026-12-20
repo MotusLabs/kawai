@@ -33,7 +33,7 @@ import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
 import { mailboxCommandsFor } from '../components/team/MailboxActions'
 import { propertyCases } from '../../server/__tests__/helpers/propertyCases'
 import {
-  Renderings, TEAM, buttonKey, buttonState, createRouterHarness, deliveryFrame, deliveryItem, listFrame, mailboxSends, message,
+  Renderings, TEAM, openThreadsList, buttonKey, buttonState, createRouterHarness, deliveryFrame, deliveryItem, listFrame, mailboxSends, message,
   okResult, refusedResult, resetCommandStores, textOf, threadFrame, todayFrame, type ButtonState, type Rendering,
 } from './support/teamCommandHarness'
 
@@ -143,7 +143,7 @@ function setOpen(store: Store, key: Key, open: boolean): void {
   act(() => {
     if (store === 'mailbox') useTeamMailboxStore.getState()[open ? 'open' : 'close'](key)
     else if (store === 'messages') {
-      if (open) { useTeamMessageStore.getState().open(key); useTeamMessageStore.getState().select(key, 't-1') } else useTeamMessageStore.getState().close(key)
+      if (open) { openThreadsList(key); useTeamMessageStore.getState().select(key, 't-1') } else useTeamMessageStore.getState().close(key)
     } else if (open) useTeamWorkspaceDataStore.getState().open(key)
     else useTeamWorkspaceDataStore.setState(state => { const views = { ...state.views }; delete views[key]; return { views } })
   })

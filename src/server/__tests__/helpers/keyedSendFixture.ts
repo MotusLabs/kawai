@@ -12,7 +12,9 @@
 // - `prepares` counts the mailbox checks run, and `parent()` seeds a message
 //   to reply to;
 // - `rows()` reads every team_messages, team_message_events and
-//   team_message_commands row, so an oracle never watches only the ledger.
+//   team_message_commands row, so an oracle never watches only the ledger;
+// - `teamScopes` is the manager's own resolver object, so a test can hold
+//   team resolution by wrapping its `resolve` (keyed opens, D7b K10).
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -94,13 +96,15 @@ export async function keyedSendFixture(options: { memory?: boolean } = {}) {
   const feed = new MessageFeed(store, new MessageQuery(db))
   const team: TeamIdentity = await resolveTeam(project)
   const other: TeamIdentity = await resolveTeam(elsewhere)
+  const teamScopes = {
+    resolve: async (teamPath: string): Promise<TeamIdentity | undefined> =>
+      teamPath === project ? team : teamPath === elsewhere ? other : undefined,
+  }
   const manager = {
     has: (id: string) => records.has(id),
     whenRestored: () => Promise.resolve(),
     teams: { teamOf: (id: string) => (records.has(id) ? team : undefined) },
-    teamScopes: {
-      resolve: async (teamPath: string) => teamPath === project ? team : teamPath === elsewhere ? other : undefined,
-    },
+    teamScopes,
     mailbox, messages: feed,
     tasks: { store: tasks }, dispatcher: { notify: () => {} },
     directory: { list: () => [] },
@@ -165,7 +169,7 @@ export async function keyedSendFixture(options: { memory?: boolean } = {}) {
   }
 
   return {
-    dir, project, elsewhere, db, store, tasks, mailbox, feed, team, other, announce, connections, prepares,
+    dir, project, elsewhere, db, store, tasks, mailbox, feed, team, other, announce, connections, prepares, teamScopes,
     /** An agent message from session `dev` to the human, which the human may reply to. */
     parent: (body: string) => store.enqueue({
       teamId: team.teamId, toKind: 'human', toId: null, fromKind: 'agent', fromSession: 'dev', fromGroup: 'devs',
