@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { mock } from 'bun:test'
+import { refuseWithoutPrivateTmuxSocket } from './fixtureTmuxSocket'
 import type { Server, Serve } from 'bun'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ChatQueryFactory } from '../../chat/provider/claudeDriverTypes'
@@ -18,6 +19,9 @@ assert(root && path.basename(root).startsWith('kawai-bounded-chat-'))
 assert.equal(process.env.KAWAI_DB_PATH, path.join(root, 'chat.db'))
 assert.equal(process.env.CLAUDE_CONFIG_DIR, path.join(root, 'claude'))
 assert.equal(process.env.HOME, root)
+// Before any tmux call: the startup listing must ask tmux on this fixture's
+// own socket directory (runTmux passes this env through).
+refuseWithoutPrivateTmuxSocket(root)
 const project = path.join(root, 'project')
 const transcripts = path.join(root, 'claude', 'projects', 'fixture')
 mkdirSync(project, { recursive: true })

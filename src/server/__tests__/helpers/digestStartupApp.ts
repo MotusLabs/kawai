@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { mock } from 'bun:test'
+import { refuseWithoutPrivateTmuxSocket } from './fixtureTmuxSocket'
 import type { Serve, Server } from 'bun'
 import type { TerminalProxyOptions } from '../../terminal'
 
@@ -16,9 +17,11 @@ assert(root && path.basename(root).startsWith('kawai-digest-startup-'))
 const database = path.join(root, 'sessions.db')
 assert.equal(process.env.KAWAI_DB_PATH, database)
 assert.equal(process.env.HOME, root)
-// tmux commands go to a socket directory of this fixture's own, so the
-// startup listing reads no session of the host's tmux server.
-assert.equal(process.env.TMUX_TMPDIR, path.join(root, 'tmux'))
+// tmux commands go to a socket directory of this fixture's own (and no TMUX
+// override), so the startup listing reads no session of the host's tmux
+// server. Refuses before the first tmux call, before the base TMUX_TMPDIR
+// assertion did.
+refuseWithoutPrivateTmuxSocket(root)
 // The instant the scheduler last ran, before the downtime.
 const heartbeat = Number(process.env.KAWAI_DIGEST_STARTUP_HEARTBEAT)
 assert(Number.isFinite(heartbeat) && heartbeat > 0)
