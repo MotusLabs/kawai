@@ -9,9 +9,12 @@
 // a held success stays until the reconnect's data), and the Threads
 // composer's sends and Load more pages (D7a: their results never arrive),
 // and the Metrics tab's keyed Refresh (team-pending-feedback D10: back to
-// idle with no alert, since its result never arrives) and its waiting
-// proposal and workflow commands (team-pending-feedback D1: released, not
-// busy and with no refusal, keeping their command id so a resend replays).
+// idle with no alert, since its result never arrives), its waiting proposal
+// and workflow commands (team-pending-feedback D1: released, not busy and
+// with no refusal, keeping their command id so a resend replays), and the
+// Audit tab's requests (team-pending-feedback D1: a waiting acknowledge and
+// its pages stop waiting in every view, mounted or not; the armed dialog
+// command stays).
 import type { ConnectionStatus } from '../stores/sessionStore'
 import { useChatStore } from '../stores/chatStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
@@ -19,6 +22,7 @@ import { useTeamSetupStore } from '../stores/teamSetupStore'
 import { useTeamCommandStore } from '../stores/teamCommandStore'
 import { useTeamMessageStore } from '../stores/teamMessageStore'
 import { useMetricsStore } from '../stores/metricsStore'
+import { useTeamAuditStore } from '../stores/teamAuditStore'
 
 export function releaseStrandedWaits(status: ConnectionStatus): void {
   if (status === 'connected') return
@@ -29,4 +33,5 @@ export function releaseStrandedWaits(status: ConnectionStatus): void {
   useTeamMessageStore.getState().dropPending()
   useMetricsStore.getState().dropPendingRefresh()
   useMetricsStore.getState().dropPendingCommands()
+  useTeamAuditStore.getState().dropPending()
 }

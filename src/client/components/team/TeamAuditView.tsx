@@ -9,7 +9,8 @@
 // one command id when it opens and keeps it while its payload is unchanged,
 // so a resend after a lost result replays. While an acknowledge waits, the
 // dialog that sent it stays: its confirm reads "Acknowledging…" (D8), and
-// Cancel, the note and every Acknowledge opener disable until the result.
+// Cancel, the note, every Acknowledge opener and Apply filters (it would
+// drop the page, and the dialog with it) disable until the result.
 // Every control disables while disconnected. Gone sessions arrive named
 // (`Name (gone)`) and render as plain text; only live or archived sessions
 // open a chat.
@@ -138,7 +139,12 @@ function AuditFilters({ teamPath, view, connected, onSelectionCleared }: {
 }) {
   const [draft, setDraft] = useState<OutboundAuditFilters>(view.filters)
   const rules = Object.keys(view.counts?.allowedPerRule ?? {})
+  // An acknowledge waits (team-pending-feedback D1): Apply would drop the page, and with it the
+  // dialog that sent it, so it stays disabled until the result. The inputs stay editable: a
+  // draft is no request.
+  const acknowledging = useTeamAuditStore(state => acknowledgePending(state.views[teamPath]))
   const apply = () => {
+    if (acknowledgePending(useTeamAuditStore.getState().views[teamPath])) return
     useTeamAuditStore.getState().setFilters(teamPath, draft)
     onSelectionCleared()
   }
@@ -186,7 +192,7 @@ function AuditFilters({ teamPath, view, connected, onSelectionCleared }: {
         value={draft.to ? toDisplayDay(draft.to) : ''}
         onChange={event => setDraft({ ...draft, to: event.target.value === '' ? undefined : localDayStart(event.target.value, 1) })} />
     </label>
-    <button type="button" className="btn" data-testid="audit-apply-filters" disabled={!connected} onClick={apply}>Apply filters</button>
+    <button type="button" className="btn" data-testid="audit-apply-filters" disabled={!connected || acknowledging} onClick={apply}>Apply filters</button>
   </div>
 }
 
