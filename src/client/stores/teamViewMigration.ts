@@ -75,7 +75,9 @@ function rekeyTeamViews(from: string, to: string) {
   }
   useTeamPlanStore.getState().rekey(from, to)
   useMetricsStore.getState().rekey(from, to)
-  useTeamAuditStore.getState().rekey(from, to)
+  // The Audit tab read before the rewrite: shown under the old key, its view is the one on screen
+  // (`teamAuditStore.rekey`).
+  useTeamAuditStore.getState().rekey(from, to, location?.teamKey === from && location.tab === 'audit')
 }
 
 /** Move every team view whose key now maps elsewhere within its own team. */

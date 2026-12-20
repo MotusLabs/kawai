@@ -16,12 +16,15 @@
 // D1): it survives a team-key move until its own result, or a dropped
 // connection releases it (`dropPending`, in every view, mounted or not; the
 // armed command stays so a resend replays). A move onto a view already under
-// the new key keeps that view's page and filters, and the acknowledges still
-// owed under the moved key stay owed, each until its own result; the dialog
-// slot then belongs to the page that was shown (the moved view's, while it
-// holds an owed acknowledge). A result settles the request it names alone:
-// the dialog's own as before; another's (brought by a move) without touching
-// any dialog, its refusal shown on the view.
+// the new key (`rekey`) keeps the dialog bound to the request it sent. The
+// acknowledges still owed under the key that moved stay owed, each until its
+// own result, and the Audit tab shown before the move decides which view
+// wins: the moved view's, on screen and owing an acknowledge → its page,
+// filters, selection and dialog win, and the other view's acknowledges wait
+// on without a dialog; otherwise the view already under the new key keeps
+// its page, filters and dialog, as before. A result settles the request it
+// names alone: the dialog's own as before; another's without touching any
+// dialog, its refusal shown on the view.
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { OutboundAuditBackups, OutboundAuditCounts, OutboundAuditFilters, OutboundAuditRow } from '@shared/outbound'
@@ -73,8 +76,12 @@ interface AuditState {
   views: Record<string, AuditView>
   open: (teamKey: string) => void
   close: (teamKey: string) => void
-  /** Move a view to the chat's new team key; onto a view already under the new key, the acknowledges still owed come along. */
-  rekey: (from: string, to: string) => void
+  /**
+   * Move a view to the chat's new team key. Onto a view already under the new key, the
+   * acknowledges still owed come along; with `movedShown` (the moved view's Audit tab was on
+   * screen before the key was rewritten) and one owed, the moved view wins instead.
+   */
+  rekey: (from: string, to: string, movedShown?: boolean) => void
   select: (teamKey: string, callId: string | null) => void
   setFilters: (teamKey: string, filters: OutboundAuditFilters) => void
   /** The dialog opened: mint its command id (a reopened dialog is a new command). */
@@ -114,6 +121,10 @@ const released = (view: AuditView): Pick<AuditView, 'pending' | 'loadingMore'> &
   pending: {}, loadingMore: false, ...(view.rows === null ? { loading: true } : {}),
 })
 
+/** The acknowledges a view still owes, by request id: the only requests a team-key move carries between views. */
+const owedAcknowledges = (view: AuditView): Record<string, AuditAction> =>
+  Object.fromEntries(Object.entries(view.pending).filter(([, kind]) => kind === 'acknowledge'))
+
 /**
  * True while an acknowledge this view sent still waits for its result. With
  * `callId`, only when it is the one that row's dialog sent: the other rows'
@@ -139,7 +150,7 @@ export const useTeamAuditStore = create<AuditState>(set => ({
     delete views[teamKey]
     return { views }
   }),
-  rekey: (from, to) => set(state => {
+  rekey: (from, to, movedShown = false) => set(state => {
     const moved = state.views[from]
     if (!moved || from === to) return state
     const views = { ...state.views }
@@ -150,16 +161,21 @@ export const useTeamAuditStore = create<AuditState>(set => ({
       views[to] = moved
       return { views }
     }
-    // A view is there: it keeps its page and filters; the acknowledges still owed under the moved
-    // key stay owed, each until its own result (team-pending-feedback D1).
-    const owed = Object.entries(moved.pending).filter(([, kind]) => kind === 'acknowledge')
-    if (owed.length === 0) return { views }
-    // The Audit tab shown before the move was the moved view's, so its dialog is the mounted one:
-    // its slot takes over. The existing view's own acknowledge stays owed without a dialog.
-    views[to] = {
-      ...kept, pending: { ...kept.pending, ...Object.fromEntries(owed) },
-      command: moved.command, commandRequest: moved.commandRequest,
+    const owed = owedAcknowledges(moved)
+    if (Object.keys(owed).length === 0) return { views }
+    // The Audit tab on screen before the move was the moved view's, and its dialog waits: that
+    // view wins, with the page, filters, selection and request its dialog has. The existing
+    // view's own acknowledges stay owed without a dialog: a result for one closes nothing, and
+    // its refusal is the view's alert.
+    if (movedShown) {
+      views[to] = { ...moved, pending: { ...moved.pending, ...owedAcknowledges(kept) } }
+      return { views }
     }
+    // Otherwise the existing view keeps its page and filters; the acknowledges still owed under
+    // the moved key stay owed, each until its own result (team-pending-feedback D1). The Audit
+    // tab shown before the move was the existing view's, so its dialog is the mounted one: its
+    // slot stays, and the moved view's acknowledge waits on without a dialog.
+    views[to] = { ...kept, pending: { ...kept.pending, ...owed } }
     return { views }
   }),
   select: (teamKey, callId) => set(state => update(state, teamKey, {

@@ -39,6 +39,13 @@ const OUTCOME_LABELS: Record<string, string> = {
 }
 export const outcomeLabel = (state: string): string => OUTCOME_LABELS[state] ?? state
 
+// Page and more request ids are unique for the page's whole life, not per
+// mount: the tab left and reopened, or two team keys' tabs, would otherwise
+// mint the same `audit-page-N`, and once a team-key merge routes both keys'
+// replies to one view, the reply to the view that lost its page would settle
+// the winner's request of the same id.
+let requestSeq = 0
+
 export default function TeamAuditView({ teamPath, view, sendMessage, connected, connectionEpoch, onSelectedCall }: {
   teamPath: string
   view: AuditView
@@ -49,7 +56,6 @@ export default function TeamAuditView({ teamPath, view, sendMessage, connected, 
   /** The host names the selection in its URL; Apply clears it (N1). */
   onSelectedCall?: (callId: string | null) => void
 }) {
-  const requestSeq = useRef(0)
   // The latest sender, so a new function identity from the host neither
   // closes the subscription nor re-requests a page.
   const send = useRef(sendMessage)
@@ -59,7 +65,7 @@ export default function TeamAuditView({ teamPath, view, sendMessage, connected, 
   // Apply clears the selection, so its request — and every later one —
   // carries no callId until a link selects a call again.
   const request = (filters: OutboundAuditFilters, callId?: string) => {
-    const requestId = `audit-page-${++requestSeq.current}`
+    const requestId = `audit-page-${++requestSeq}`
     useTeamAuditStore.getState().begin(teamPath, requestId, 'page')
     send.current({ type: 'team-audit-open', teamPath, requestId, filters, ...(callId !== undefined ? { callId } : {}) })
   }
@@ -93,7 +99,7 @@ export default function TeamAuditView({ teamPath, view, sendMessage, connected, 
 
   const loadMore = () => {
     if (view.cursor === null) return
-    const requestId = `audit-more-${++requestSeq.current}`
+    const requestId = `audit-more-${++requestSeq}`
     useTeamAuditStore.getState().begin(teamPath, requestId, 'more')
     send.current({ type: 'team-audit-more', teamPath, requestId, filters: view.filters, cursor: view.cursor })
   }
