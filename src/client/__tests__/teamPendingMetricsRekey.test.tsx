@@ -7,7 +7,9 @@
 // own result, which names the key the request was sent under (the router
 // sends it to the moved view), or on a lost connection (A3, I1). With a wait
 // on both keys each keeps its own: Refresh and a slot read pending until the
-// last one settles, and a refusal shows then — the one that settled last. The
+// last one settles, and a refusal shows then — the one that settled last. A
+// wait that already settled is not settled again: a result arriving twice
+// settles nothing, and the other wait stays owed. The
 // view under the new key keeps its own data; a refusal the moved view had
 // already shown does not travel, and the new key's own earlier refusal yields
 // to a moved wait, as it would to a new click. The page's real host is
@@ -197,6 +199,30 @@ test("F2: Refresh waits at the main checkout and under the worktree key; the dis
   expect(settleBoth(refreshOnBothKeys(), step('worktree', refused(E2)), step('main', refused(E1)))).toEqual([E1])
 })
 
+// A wait that already settled is not settled again: its result, arriving twice, settles nothing, and the other wait stays owed.
+test("F2: Refresh waits at the main checkout and under the worktree key; the discovery merges the views; the worktree key's is answered ok and the same result arrives again → Refresh still waits, and the main checkout's own result alone ends it", () => {
+  const ids = refreshOnBothKeys()
+  refreshResult(ids.worktree, OK, WORKTREE)
+  expect(refreshState()).toEqual(REFRESHING)
+  refreshResult(ids.worktree, OK, WORKTREE)
+  expect(refreshState()).toEqual(REFRESHING)
+  expect(refreshAlerts()).toEqual([])
+  refreshResult(ids.main, OK)
+  expect(refreshState()).toEqual(REFRESH_IDLE)
+  expect(refreshAlerts()).toEqual([])
+})
+
+test("F2: Refresh waits at the main checkout and under the worktree key; the discovery merges the views; the worktree key's is refused E2 and the same refusal arrives again → Refresh still waits with no alert, and the main checkout's ok ends it with E2 inline", () => {
+  const ids = refreshOnBothKeys()
+  refreshResult(ids.worktree, refused(E2), WORKTREE)
+  refreshResult(ids.worktree, refused(E2), WORKTREE)
+  expect(refreshState()).toEqual(REFRESHING)
+  expect(refreshAlerts()).toEqual([])
+  refreshResult(ids.main, OK)
+  expect(refreshState()).toEqual(REFRESH_IDLE)
+  expect(refreshAlerts()).toEqual([E2])
+})
+
 // @covers: team-command-feedback › A lost connection releases pending controls › Reconnect releases a pending control
 test('F2: Refresh waits on both keys and the views are merged; the connection drops and returns → Refresh is enabled, not busy and shows no refusal', () => {
   const ids = refreshOnBothKeys()
@@ -323,6 +349,19 @@ test("F2: Save waits at the main checkout and under the worktree key; the discov
 })
 test("F2: Save waits at the main checkout and under the worktree key; the discovery merges the views; both are refused, the main checkout's last → E1 shows under the form", () => {
   expect(settleSlot(saveOnBothKeys(), slotStep('worktree', E2), slotStep('main', E1))).toEqual([E1])
+})
+
+// A command that already settled is not settled again: its result, arriving twice, settles nothing, and the other command stays owed.
+test("F2: Save waits at the main checkout and under the worktree key; the discovery merges the views; the worktree key's is answered ok and the same result arrives again → Save still waits, and the main checkout's own result alone opens the form", () => {
+  const ids = saveOnBothKeys()
+  reply(ids.worktree, undefined, WORKTREE)
+  expectWorking(byTestId('workflow-settings'))
+  reply(ids.worktree, undefined, WORKTREE)
+  expectWorking(byTestId('workflow-settings'))
+  expect(saveAlerts()).toEqual([])
+  reply(ids.main)
+  expect(buttonState(save())).toEqual(plain('Save'))
+  expect(saveAlerts()).toEqual([])
 })
 
 test('F2: Save refused under the worktree key; the discovery rekeys the page onto an existing main-checkout view → the form shows its own state: Save enabled with no refusal', () => {
