@@ -10,10 +10,6 @@ import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
 import type { AttentionItem } from '@shared/teamWorkspace'
 import type { PlanDetail } from '@shared/plans'
-import { normalizePlanContent } from '@shared/plans'
-import type { DecisionCard, PlanDecisionCardView } from '@shared/planDecisions'
-import type { PlanExecutionView } from '@shared/planExecution'
-import type { HumanTaskDetail, TaskResult, TeamTaskSummary } from '@shared/teamTasks'
 import TodayView from '../components/team/today/TodayView'
 import TeamTaskDetail from '../components/team/TeamTaskDetail'
 import { todayControlOf } from '../components/team/today/todayControlKind'
@@ -24,21 +20,15 @@ import { useTeamLocationStore, resetTeamLocationForTests } from '../hooks/useTea
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
 import { releaseStrandedWaits } from '../protocol/connectionWaits'
-import { createRouterHarness, resetCommandStores, workspaceSnapshot as snapshotOf } from './support/teamCommandHarness'
+import { buttonState, createRouterHarness, resetCommandStores, textOf, workspaceSnapshot as snapshotOf } from './support/teamCommandHarness'
 import type { TeamLocation } from '../utils/teamLocation'
 import { planSummary } from './planViewFixtures'
+import { approval, card, changeRow, flowGroup, flowTask, item, planDetail, question } from './support/todayControlFixtures'
 import { sectionResult } from './support/taskSectionFixtures'
 import { detail as taskViewDetail, M, resultFrame, view } from './support/teamTaskRekeyFixtures'
 import { fireEvent } from './support/taskFieldEvents'
 
 const TEAM = '/repo'
-const item = (id: string, extra: Partial<AttentionItem> = {}): AttentionItem => ({
-  id, kind: id.split(':')[0]!, cause: `cause of ${id}`, owner: { kind: 'session', id: 'dev-1', label: 'Dev one' },
-  impact: {}, nextAction: 'Act', link: { kind: 'chat', id: 'dev-1' }, requiresHuman: true, ...extra,
-})
-const approval = item('approval:dev-1:req-1', { detail: { kind: 'approval', sessionId: 'dev-1', requestId: 'req-1', tool: 'Bash', command: 'bun run check', truncated: false } })
-const question = item('question:dev-1:req-2', { detail: { kind: 'question', sessionId: 'dev-1', requestId: 'req-2',
-  questions: [{ question: 'Which library?', header: 'Library', multiSelect: false, options: [{ label: 'A' }, { label: 'B' }] }] } })
 
 let sent: ClientMessage[] = []
 let navigated: TeamLocation[] = []
@@ -87,7 +77,6 @@ const mount = (attention: AttentionItem[], connected = true) => {
 }
 const all = (testId: string) => renderer!.root.findAll(node => node.props['data-testid'] === testId && typeof node.type === 'string')
 const one = (testId: string) => all(testId)[0]!
-const textOf = (node: TestRenderer.ReactTestInstance | string): string => typeof node === 'string' ? node : node.children.map(textOf).join('')
 const expand = (itemId: string) => act(() => {
   renderer!.root.find(node => node.props['data-item-id'] === itemId && typeof node.type === 'string')
     .findAll(node => node.props['data-testid'] === 'attention-expand')[0]!.props.onClick()
@@ -217,6 +206,49 @@ test('PS24: an accepted reconnect snapshot closes Today’s released confirmatio
   expect(one('task-accept').props.disabled).toBe(true)
 })
 
+test('PS9: Today re-enables editing its sent reason after reconnect', () => {
+  const router = createRouterHarness()
+  const ui = mount([acceptance])
+  startAcceptance(router)
+  openAcceptance('X')
+  sendAcceptance(TEAM, 'X')
+  expand(acceptance.id)
+  ui.update([acceptance], false)
+  act(() => releaseStrandedWaits('disconnected'))
+  ui.update([acceptance], true)
+  startAcceptance(router)
+  expectAcceptance('X', false)
+  expect(reasonField().props.disabled).toBe(false)
+  fireEvent.change(reasonField(), { target: { value: 'Z' } })
+  expectAcceptance('Z', false)
+  expect(view().resultForms?.T?.accepting).toEqual({ resultId: 'R', reason: 'Z' })
+})
+
+test('Today C2 and C3 show their own pending labels and settle on the echoed request', async () => {
+  const router = createRouterHarness()
+  mount([acceptance])
+  startAcceptance(router)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  click('task-recheck')
+  const recheck = sent.findLast(message => message.type === 'team-task-recheck')!
+  expect(recheck).toMatchObject({ teamPath: TEAM, taskId: 'T', resultId: 'R' })
+  expect(buttonState(one('task-recheck'))).toEqual({ label: 'Working…', disabled: true, busy: true })
+  router.push(resultFrame(recheck.requestId))
+  expect(buttonState(one('task-recheck'))).toEqual({ label: 'Recheck', disabled: false, busy: false })
+  click('task-handoff-review')
+  const field = (label: string) => renderer!.root.find(node => typeof node.type === 'string' && node.props['aria-label'] === label)
+  fireEvent.change(field('Request review role'), { target: { value: 'devs' } })
+  fireEvent.change(field('Request review instructions'), { target: { value: 'Check the header' } })
+  click('task-handoff-send')
+  const handoff = sent.findLast(message => message.type === 'team-task-handoff')!
+  expect(handoff).toMatchObject({ teamPath: TEAM, taskId: 'T', kind: 'review', resultId: 'R', instructions: 'Check the header', target: { kind: 'group', id: 'devs' } })
+  expect(buttonState(one('task-handoff-send'))).toEqual({ label: 'Working…', disabled: true, busy: true })
+  expect(buttonState(one('task-recheck'))).toEqual({ label: 'Recheck', disabled: true, busy: false })
+  router.push(resultFrame(handoff.requestId, { error: 'Reviewer unavailable' }))
+  expect(textOf(one('today-refusal'))).toContain('Reviewer unavailable')
+  expect(buttonState(one('task-handoff-send'))).toEqual({ label: 'Send request review', disabled: false, busy: false })
+})
+
 describe('TD — Today inline controls', () => {
   // @covers: team-workspace › Today lists what needs the human and acts in place › Approve from Today
   test('TD1: Approve once sends chat-approval for the item\'s request with a clientRequestId; its correlated refusal renders inline; Deny sends deny', () => {
@@ -251,26 +283,6 @@ describe('TD — Today inline controls', () => {
     expect(textOf(one('today-refusal'))).toContain('req-2')
   })
 
-  const card = (over: Partial<DecisionCard> = {}): DecisionCard => ({
-    id: 'card-1', kind: 'question', teamId: 't', planId: 'plan-1', revision: 1, change: 'api', taskId: 'task-1',
-    question: 'Keep the v1 endpoint?', options: ['keep v1', 'drop v1'], context: 'Callers may still use it.',
-    askedBy: { session: 'dev-1', group: 'middle-devs', profile: 'glm' },
-    addressedTo: 'owner', addressedGroup: null, messageId: null, createdAt: '2026-10-14T00:00:00.000Z', ...over,
-  })
-  const changeRow = (state: string): PlanExecutionView['changes'][number] => ({
-    change: 'api', position: 0, state, step: null, waiting: null, stopReason: state === 'stopped' ? 'task-closed' : null, stopDetail: null,
-    taskId: 'task-1', worktree: '/w', branch: 'api', baselineCommit: 'b', prNumber: null, prUrl: null,
-    fixRounds: 0, generation: 1, passedAt: null, attempts: 1, attempt: null, instruction: null, latestRound: null, landing: null, effects: [],
-  } as PlanExecutionView['changes'][number])
-  const planDetail = (decisions: PlanDecisionCardView[], changes: PlanExecutionView['changes'] = []): PlanDetail => ({
-    plan: planSummary('plan-1', { state: 'in-progress', currentApprovedRevision: 1 }),
-    revisions: [{ revision: 1, status: 'approved', content: normalizePlanContent({ goal: 'Ship', changes: [{ change: 'api' }] }),
-      contentHash: 'hash-1', pin: null, author: { kind: 'agent', sessionId: 'lead' }, createdAt: '2026-10-14T00:00:00.000Z' }],
-    drafts: [], events: [], linkedTasks: [], progress: null, decisions,
-    executions: [{ id: 'exec-1', planId: 'plan-1', revision: 1, contentHash: 'h', reportId: 'r', inputHash: 'i', landingMode: 'direct',
-      baseBranch: 'master', baseCommit: 'abc', floor: { version: 1, map: {} }, maxParallel: 2, mergeMethod: 'merge',
-      state: 'running', outcome: null, stopReason: null, startedAt: '', finishedAt: null, changes } as unknown as PlanExecutionView],
-  })
   const applyPlan = (detail: PlanDetail) => act(() => {
     useTeamPlanStore.getState().applyDetail({ type: 'team-plan-detail', teamPath: TEAM, teamId: 't', detail } as never)
   })
@@ -291,25 +303,20 @@ describe('TD — Today inline controls', () => {
     expect(sent.at(-1)).toEqual({ type: 'team-plan-close', teamPath: TEAM, planId: 'plan-1' })
   })
 
-  const task = (): TeamTaskSummary => ({ id: 't1', teamId: 'team', title: 'Export', status: 'active', creator: { kind: 'human', sessionId: null },
-    parentId: null, worktree: '/repo-feat', openspecChange: null, revision: 2, direction: 'CSV export', acceptance: 'A CSV downloads',
-    createdAt: '', updatedAt: '', participants: [], assignment: null })
-  const result: TaskResult = { id: 'r1', taskId: 't1', summary: 'Result r1', commit: 'abc123', diff: null, worktree: '/repo-feat',
-    tests: [], limitations: null, taskRevision: 2, submittedBy: { kind: 'agent', sessionId: 'dev' }, supersedesResultId: null, supersededBy: null,
-    acceptedBy: null, acceptedAt: null, needsReevaluation: false, findings: [], createdAt: '2026-10-14T00:00:00.000Z' }
-  const taskDetail: HumanTaskDetail = { task: task(), revisions: [], journal: [], subtasks: [], assignments: [], messages: [], results: [result] }
-
   test('TD4: expanding opens the task detail; Accept result sends team-task-accept-result; a refusal renders inline', async () => {
     const acceptance = item('pending-acceptance:t1', { link: { kind: 'task', id: 't1' } })
     mount([acceptance])
     expand(acceptance.id)
     expect(sent).toContainEqual({ type: 'team-task-open', teamPath: TEAM, taskId: 't1' })
     await act(async () => {
-      useTeamTaskStore.getState().applyDetail({ type: 'team-task-detail', teamPath: TEAM, teamId: 'team', detail: taskDetail, directory: [] })
+      const detail = { ...taskViewDetail('t1'), results: [sectionResult('r1', 't1', { needsReevaluation: false })] }
+      useTeamTaskStore.getState().applyDetail({ type: 'team-task-detail', teamPath: TEAM, teamId: 'team', detail, directory: [] })
       await new Promise(resolve => setTimeout(resolve, 0))
     })
     act(() => { one('task-accept').props.onClick() })
     act(() => { one('task-accept-confirm-button').props.onClick() })
+    expect(textOf(acceptButton())).toBe('Working…')
+    expect(acceptButton().props).toMatchObject({ disabled: true, 'aria-busy': 'true' })
     const accept = commands()[0] as Extract<ClientMessage, { type: 'team-task-accept-result' }>
     expect(accept).toEqual({ type: 'team-task-accept-result', teamPath: TEAM, requestId: accept.requestId, taskId: 't1', resultId: 'r1' })
     act(() => { useTeamTaskStore.getState().applyResult({ type: 'team-task-result', teamPath: TEAM, requestId: accept.requestId, ok: false, error: 'Result is not outstanding' } as never) })
@@ -459,13 +466,8 @@ describe('AD3 and TY — Today composition', () => {
       useTeamPlanStore.getState().applySnapshot({ type: 'team-plans-snapshot', teamPath: TEAM, teamId: 't', plans: [
         planSummary('p-live', { title: 'Ship v2', state: 'in-progress' }), planSummary('p-draft', { title: 'Later', state: 'draft' })] })
     })
-    const task = { id: 't-1', title: 'Export', status: 'open', stage: 'implementing', accountable: null, groupId: null, worktree: null,
-      waitingReason: null, needsReevaluation: false, acknowledgement: null, nextAction: null, requiresHuman: false,
-      stageSince: '2026-10-14T00:00:00.000Z', reworkRounds: 0, planId: null, reworkStuck: false } as never
-    const group = { id: 'devs', label: 'Developers', members: [{ sessionId: 'dev-1', name: 'Dev one', spawned: true, profile: 'opus',
-      status: 'working', taskId: 't-1' }] } as never
     act(() => {
-      renderer = TestRenderer.create(<TodayView teamKey={TEAM} snapshot={{ ...snapshotOf([approval]), tasks: [task], members: [group] }}
+      renderer = TestRenderer.create(<TodayView teamKey={TEAM} snapshot={{ ...snapshotOf([approval]), tasks: [flowTask], members: [flowGroup] }}
         navigate={() => {}} sendMessage={message => { sent.push(message) }} connected connectionEpoch={0}
         sessions={[]} groups={['devs']} />)
     })
