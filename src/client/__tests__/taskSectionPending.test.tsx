@@ -140,6 +140,26 @@ const tableC: Row[] = [
     message: { type: 'team-task-draft', action: 'discard' } },
 ]
 
+test('PS11: each confirmation’s Cancel or Close waits only with its own send', async () => {
+  const rows = [
+    { id: 'C1', label: 'Cancel' }, { id: 'C3 review', label: 'Close' },
+    { id: 'C6', label: 'Cancel' }, { id: 'C11', label: 'Keep my draft' },
+  ]
+  for (const { id, label } of rows) {
+    resetTaskViews()
+    const row = tableC.find(candidate => candidate.id === id)!
+    const panel = await mount(sectionDetail('A', row.draftBase ? sectionDraft(row.draftBase) : null))
+    row.prepare?.(panel)
+    expectButton(panel.byLabel(label), label, false)
+    choose(row.control(panel))
+    const [sent] = panel.frames(row.message.type)
+    expectButton(panel.byLabel(label), label, true)
+    panel.result(resultFrame(sent!.requestId, { error: REFUSED }))
+    expectButton(panel.byLabel(label), label, false)
+    panel.unmount()
+  }
+})
+
 test('Table C × PS1–PS6: the sending control alone shows its pending label and settles on its own result', async () => {
   for (const row of tableC) {
     resetTaskViews()

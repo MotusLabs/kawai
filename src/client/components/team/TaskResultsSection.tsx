@@ -64,7 +64,7 @@ export default function TaskResultsSection({ detail, groups, sessions, connected
         <PendingButton className="btn btn-primary" testId="task-accept-confirm-button" disabled={disabled || (needsReason && !reason.trim())}
           state={pending ? 'pending' : 'idle'} label="Accept result" pendingLabel="Working…"
           onClick={() => act(action, { type: 'team-task-accept-result', resultId: result.id, ...(reason.trim() ? { reason: reason.trim() } : {}) })} />
-        <button type="button" className="btn" onClick={() => setAccepting(null)}>Cancel</button>
+        <button type="button" className="btn" disabled={pending} onClick={() => setAccepting(null)}>Cancel</button>
       </div>
     </div>
   }
@@ -85,7 +85,7 @@ export default function TaskResultsSection({ detail, groups, sessions, connected
             instructions: request.instructions.trim(), ...(request.expectedResponse.trim() ? { expectedResponse: request.expectedResponse.trim() } : {}),
             ...workerField(request),
           }, { slot: `handoff:${task.id}:${kind}`, payload: requestPayload(kind, resultId, request) })} />
-        <button type="button" className="btn" onClick={() => setHandoff(null)}>Close</button>
+        <button type="button" className="btn" disabled={pending} onClick={() => setHandoff(null)}>Close</button>
       </div>
     </div>
   }

@@ -98,6 +98,7 @@ const acceptance = item('pending-acceptance:T', { link: { kind: 'task', id: 'T' 
 const acceptanceDetail = { ...taskViewDetail('T'), results: [sectionResult('R', 'T')] }
 const reasonField = () => renderer!.root.find(node => node.type === 'input' && node.props['aria-label'] === 'Acceptance reason')
 const acceptButton = () => one('task-accept-confirm-button')
+const acceptCancel = () => one('task-accept-confirm').find(node => node.type === 'button' && textOf(node) === 'Cancel')
 const click = (id: string) => {
   expect(one(id).props.disabled).toBe(false)
   act(() => one(id).props.onClick())
@@ -170,6 +171,7 @@ test('PS16–PS18 and PS20: Today keeps the bound confirmation through team-key 
     const reason = row === 'moved bound' ? 'X' : 'Y'
     expectAcceptance(reason, moved !== null)
     expect(reasonField().props.disabled).toBe(moved !== null)
+    expect(acceptCancel().props.disabled).toBe(moved !== null)
     if (row === 'moved bound') fireEvent.change(reasonField(), { target: { value: 'Z' } })
     expectAcceptance(reason, moved !== null)
     expect(view().resultForms?.T?.accepting).toEqual({ resultId: 'R', reason })
@@ -179,6 +181,7 @@ test('PS16–PS18 and PS20: Today keeps the bound confirmation through team-key 
       expect(textOf(one('today-refusal'))).toContain('Try again')
       expect(view().pending).toEqual({ [moved]: 'accept:R' })
       expect(reasonField().props.disabled).toBe(false)
+      expect(acceptCancel().props.disabled).toBe(false)
       fireEvent.change(reasonField(), { target: { value: 'Z' } })
       expect(reasonField().props.value).toBe('Z')
       expect(textOf(acceptButton())).toBe('Accept result')

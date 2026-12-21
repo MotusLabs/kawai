@@ -82,7 +82,7 @@ export default function TaskReleaseDialog({ detail, groups, sessions, connected,
           ...(request.expectedResponse.trim() ? { expectedResponse: request.expectedResponse.trim() } : {}),
           ...workerField(request),
         }, { slot: action, payload: requestPayload('release', release.outstandingResultId ?? '', request) })} />
-      <button type="button" className="btn" onClick={() => setOpenedWith(null)}>Cancel</button>
+      <button type="button" className="btn" disabled={pending} onClick={() => { if (!pending) setOpenedWith(null) }}>Cancel</button>
     </div>
   </div>
 }

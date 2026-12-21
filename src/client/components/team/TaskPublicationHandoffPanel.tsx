@@ -79,7 +79,7 @@ function PendingHandoff({ task, handoff, base, draft, sessions, disabled, workin
       Your saved draft (based on revision {draft?.baseRevision}) will be replaced by the prepared revision.
       <PendingButton className="btn ml-2" testId="handoff-replace-yes" disabled={disabled}
         state={replacing ? 'pending' : 'idle'} label="Replace draft" pendingLabel="Working…" onClick={() => load(true)} />
-      <button type="button" className="btn ml-2" onClick={() => setReplaceFrom(null)}>Keep my draft</button>
+      <button type="button" className="btn ml-2" disabled={replacing} onClick={() => { if (!replacing) setReplaceFrom(null) }}>Keep my draft</button>
     </div>}
     <div className="flex flex-wrap gap-2">
       <input className="input text-chat-body" aria-label="Decline reason" placeholder="Why decline (required)" value={reason}
