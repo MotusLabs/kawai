@@ -15,7 +15,7 @@ import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import { useTeamTaskStore } from '../../stores/teamTaskStore'
 import { useTeamWorkspaceStore } from '../../stores/teamWorkspaceStore'
 import { clearTeamKeyAliases } from '../../utils/teamKeyAliases'
-import { K, M, detail, resetTaskViews, store } from './teamTaskRekeyFixtures'
+import { K, M, createFields, detail, originalAssignment, resetTaskViews, resultFrame, store, task } from './teamTaskRekeyFixtures'
 import { workspaceSnapshot } from './teamCommandHarness'
 
 export const CREATE = 'task-create-button'
@@ -120,6 +120,24 @@ export function offerWorkers(teamPath: string): void {
         ({ model: 'model', provider, cap: null, live: 0, cooldownUntil: null })) }],
     },
   })
+}
+
+export async function beginMountedAssignment(teamPath = K) {
+  store().open(teamPath)
+  store().setDraft(teamPath, { ...createFields, ...originalAssignment })
+  offerWorkers(teamPath)
+  const panel = await mountTasks(teamPath)
+  panel.click(CREATE_ASSIGN)
+  const [created] = panel.frames('team-task-create')
+  expect(panel.frames('team-task-create')).toHaveLength(1)
+  expect(created).toMatchObject({ teamPath, requestKey: expect.any(String), ...createFields })
+  panel.result(resultFrame(created!.requestId, { task: task('T') }, teamPath))
+  const expectedAssign = {
+    teamPath, requestKey: created!.requestKey, taskId: 'T',
+    target: { kind: 'group', id: 'G' }, worker: 'w1', instruction: 'I',
+  }
+  expect(panel.frames('team-task-assign')).toEqual([expect.objectContaining(expectedAssign)])
+  return { panel, expectedAssign }
 }
 
 const acceptanceItem: AttentionItem = {

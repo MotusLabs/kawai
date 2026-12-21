@@ -10,7 +10,8 @@ import {
   K, M, REFUSED, createFields, detail, editedAssignment, formState, originalAssignment, preview, publication, resetTaskViews, resultFrame, store, task, view,
 } from './support/teamTaskRekeyFixtures'
 import {
-  CREATE, CREATE_ASSIGN, PREVIEW, RETRY_ASSIGN, mountTasks, mountTodayAcceptance, offerWorkers, resetTaskHarness, setStatus, startTaskHarness, textOf,
+  CREATE, CREATE_ASSIGN, PREVIEW, RETRY_ASSIGN, beginMountedAssignment, mountTasks, mountTodayAcceptance, offerWorkers,
+  resetTaskHarness, setStatus, startTaskHarness, textOf,
 } from './support/teamTaskRekeyHarness'
 
 beforeEach(startTaskHarness)
@@ -29,24 +30,6 @@ function expectPlainCreate(panel: MountedTasks, disabled: boolean): void {
   expect(textOf(panel.button(CREATE))).toBe('Create task')
   expect(panel.button(CREATE).props.disabled).toBe(disabled)
   expect(panel.button(CREATE).props['aria-busy']).toBeUndefined()
-}
-
-async function beginMountedAssignment(teamPath = K) {
-  store().open(teamPath)
-  store().setDraft(teamPath, { ...createFields, ...originalAssignment })
-  offerWorkers(teamPath)
-  const panel = await mountTasks(teamPath)
-  panel.click(CREATE_ASSIGN)
-  const [created] = panel.frames('team-task-create')
-  expect(panel.frames('team-task-create')).toHaveLength(1)
-  expect(created).toMatchObject({ teamPath, requestKey: expect.any(String), ...createFields })
-  panel.result(resultFrame(created!.requestId, { task: task('T') }, teamPath))
-  const expectedAssign = {
-    teamPath, requestKey: created!.requestKey, taskId: 'T',
-    target: { kind: 'group', id: 'G' }, worker: 'w1', instruction: 'I',
-  }
-  expect(panel.frames('team-task-assign')).toEqual([expect.objectContaining(expectedAssign)])
-  return { panel, expectedAssign }
 }
 
 // @covers: team-command-feedback › A team-key move keeps the task view's waits › The Tasks area on screen keeps its form
@@ -318,6 +301,29 @@ test('RK43/RK45/RK46: first assign and unchanged retry share the create key, edi
     expect(panel.frames('team-task-assign'), row).toHaveLength(row === 'RK43' ? 3 : row === 'RK45' ? 2 : 1)
     panel.unmount()
   }
+})
+
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › An unchanged Create after a refusal reuses its key
+test('RK44: a refused Create resend preserves the released leg and its key', async () => {
+  store().open(K)
+  store().setDraft(K, createFields)
+  const panel = await mountTasks(K)
+  panel.create()
+  const [released] = panel.frames('team-task-create')
+  expect(released?.requestKey).toEqual(expect.any(String))
+  await setStatus('disconnected')
+  expect(view().pending).toEqual({})
+  await setStatus('connected')
+  panel.create()
+  const refused = panel.frames('team-task-create')[1]!
+  expect(refused.requestId).not.toBe(released!.requestId)
+  panel.result(resultFrame(refused.requestId, { error: REFUSED }))
+  expect(textOf(panel.renderer.root.find(node => node.type === 'p' && node.props.role === 'alert'))).toBe(REFUSED)
+  expect(view().flow?.legs).toEqual({ [released!.requestId]: 'create' })
+  expectPlainCreate(panel, false)
+  panel.create()
+  const expected = expect.objectContaining({ teamPath: K, ...createFields, requestKey: released!.requestKey })
+  expect(panel.frames('team-task-create')).toEqual([expected, expected, expected])
 })
 
 // @covers: team-command-feedback › A team-key move keeps the task view's waits › An unchanged Create after a refusal reuses its key
