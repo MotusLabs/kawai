@@ -56,7 +56,7 @@ export default function PlanIntegrationPanel({ teamPath, planId, views, executio
         : <ul className="mt-1">{view.candidates.map(candidate =>
           <CandidateRow key={candidate.id} candidate={candidate} promoted={candidate.state === 'landed' && candidate.seq <= view.promotedThroughSeq} />)}</ul>}
       {somethingToPromote(view) && !executionRunning && <div className="mt-2">
-        <PlanPromoteDialog teamPath={teamPath} planId={planId} view={view} connected={connected} onSend={onSend} />
+        <PlanPromoteDialog teamPath={teamPath} planId={planId} view={view} executionRunning={executionRunning} connected={connected} onSend={onSend} />
       </div>}
       {somethingToPromote(view) && executionRunning && <p className="mt-1 text-chat-meta text-secondary" data-testid="plan-promote-waits">Promote waits until the execution finishes.</p>}
       {view.promotions.length > 0 && <ul className="mt-2">

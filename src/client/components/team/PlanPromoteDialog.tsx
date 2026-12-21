@@ -4,19 +4,24 @@
 // entry, the head Promote would pin, the carried changes, and their outside
 // commits, flagged. Promote sends that head as `fromSha`; the payload names
 // it, so a changed head re-mints the command. A refusal (e.g. `no-execution`)
-// shows inline and turns Confirm off until the dialog is reopened.
+// shows inline and turns Confirm off until the dialog is reopened. The
+// opener enables by the one Promote predicate (`promoteOpenerEnabled`,
+// today-promotion-reminder D3), which the Plans view's reveal reads too.
 import { useEffect, useState } from 'react'
 import type { ClientMessage, SendClientMessage } from '@shared/types'
 import type { PlanIntegrationView } from '@shared/planIntegration'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
 import { newClientId } from '../../utils/clientId'
+import { promoteOpenerEnabled, promoteRequestWaiting } from './promoteOpener'
 
 const EMPTY: Array<{ name: string; message: string }> = []
 
-export default function PlanPromoteDialog({ teamPath, planId, view, connected, onSend }: {
+export default function PlanPromoteDialog({ teamPath, planId, view, executionRunning, connected, onSend }: {
   teamPath: string
   planId: string
   view: PlanIntegrationView
+  /** An execution of the plan runs: Promote waits for it (`no-execution`). */
+  executionRunning: boolean
   connected: boolean
   onSend: SendClientMessage
 }) {
@@ -24,7 +29,7 @@ export default function PlanPromoteDialog({ teamPath, planId, view, connected, o
   const slot = `promote:${planId}:${view.branch}`
   const previewKey = `${planId}:${view.branch}`
   const armed = useTeamPlanStore(state => state.views[teamPath]?.commands[slot])
-  const busy = useTeamPlanStore(state => Object.values(state.views[teamPath]?.pending ?? {}).includes('promote'))
+  const busy = useTeamPlanStore(state => promoteRequestWaiting(state.views[teamPath]))
   const preview = useTeamPlanStore(state => state.views[teamPath]?.promotionPreviews[previewKey])
   const error = useTeamPlanStore(state => state.views[teamPath]?.error ?? null)
   const failures = useTeamPlanStore(state => state.views[teamPath]?.failures) ?? EMPTY
@@ -82,7 +87,8 @@ export default function PlanPromoteDialog({ teamPath, planId, view, connected, o
   })()
 
   return <>
-    <button type="button" className="btn btn-primary" disabled={!connected || busy} onClick={openDialog} data-testid="plan-promote-open">Promote to {view.targetBranch}…</button>
+    <button type="button" className="btn btn-primary" disabled={!promoteOpenerEnabled(view, { connected, promoteBusy: busy, executionRunning })}
+      onClick={openDialog} data-testid="plan-promote-open">Promote to {view.targetBranch}…</button>
     {open && <div className="mt-2 border border-border p-2" data-testid="plan-promote-dialog">
       <p className="font-medium">Promote {view.branch} into {view.targetBranch}</p>
       <p className="text-chat-meta text-secondary">Merges with a merge commit through a pull request, after CI on the floor checks.</p>

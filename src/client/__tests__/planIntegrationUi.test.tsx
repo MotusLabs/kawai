@@ -11,6 +11,7 @@ import TestRenderer, { act } from 'react-test-renderer'
 import { createElement } from 'react'
 import PlanIntegrationPanel from '../components/team/PlanIntegrationPanel'
 import PlanExecutionSection from '../components/team/PlanExecutionSection'
+import { promoteOpenerEnabled, promoteRequestWaiting, type PromoteOpenerState } from '../components/team/promoteOpener'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
 import type { ClientMessage } from '@shared/types'
 import type { PlanDetail, PlanSummary } from '@shared/plans'
@@ -179,6 +180,42 @@ describe('PlanIntegrationPanel (8.2, D13)', () => {
     click('plan-promote-open')
     update(panel([integrationView()], { connected: false }))
     expect(byId('plan-promote-confirm')[0]!.props.disabled).toBe(true)
+  })
+})
+
+describe('the one enabled-opener predicate (today-promotion-reminder D3)', () => {
+  const IDLE: PromoteOpenerState = { connected: true, promoteBusy: false, executionRunning: false }
+  /** An opener with a landed change left to promote, and what each term alone does to it. */
+  const TERMS: ReadonlyArray<readonly [term: string, view: PlanIntegrationView, state: PromoteOpenerState, enabled: boolean]> = [
+    ['something to promote, no execution running, connected, no promote request waiting', integrationView(), IDLE, true],
+    ['nothing left to promote', integrationView({ promotedThroughSeq: 3 }), IDLE, false],
+    ["the branch's promotion runs", integrationView({ promotions: [promotion()] }), IDLE, false],
+    ['an execution of the plan runs', integrationView(), { ...IDLE, executionRunning: true }, false],
+    ['disconnected', integrationView(), { ...IDLE, connected: false }, false],
+    ['a promote request of the plan view waits', integrationView(), { ...IDLE, promoteBusy: true }, false],
+  ]
+
+  test('each term alone turns the opener off; only all four clear turn it on', () => {
+    for (const [term, view, state, enabled] of TERMS) expect(promoteOpenerEnabled(view, state), term).toBe(enabled)
+  })
+
+  test('the dialog disables its opener by it: while disconnected, and while the view has a promote request waiting — not for any other request', () => {
+    openStore()
+    render(panel([integrationView()], { connected: false }))
+    expect(byId('plan-promote-open')[0]!.props.disabled).toBe(true)
+    update(panel([integrationView()]))
+    expect(byId('plan-promote-open')[0]!.props.disabled).toBe(false)
+    // Another kind of request waiting on the view leaves the opener alone.
+    act(() => useTeamPlanStore.getState().begin(teamPath, 'req-stop', 'stop'))
+    expect(promoteRequestWaiting(useTeamPlanStore.getState().views[teamPath])).toBe(false)
+    expect(byId('plan-promote-open')[0]!.props.disabled).toBe(false)
+    act(() => useTeamPlanStore.getState().reconnected(teamPath))
+    // Confirm sends the view's promote request, which then waits: so does the opener.
+    click('plan-promote-open')
+    answer(requestOf('team-plan-promotion-preview'), { promotionPreview: { branch: 'wave/c', targetBranch: 'master', head: sha('3'), failures: [], throughSeq: 3, carried: [], outside: [] } })
+    click('plan-promote-confirm')
+    expect(promoteRequestWaiting(useTeamPlanStore.getState().views[teamPath])).toBe(true)
+    expect(byId('plan-promote-open')[0]!.props.disabled).toBe(true)
   })
 })
 
