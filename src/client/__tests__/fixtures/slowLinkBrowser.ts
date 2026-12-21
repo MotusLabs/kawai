@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { chromium, expect } from '@playwright/test'
 import type { ClientMessage, ServerMessage } from '@shared/types'
+import { fixtureTmuxSocketEnv } from '../../../server/__tests__/helpers/fixtureTmuxSocket'
 
 const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'kawai-slow-link-fixture-')))
 const teamPath = path.join(root, 'team')
@@ -17,6 +18,9 @@ const child = Bun.spawn([process.execPath, 'src/server/__tests__/helpers/slowLin
     CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'),
     KAWAI_STATIC_DIR: path.resolve('dist/client'), KAWAI_PROJECT_DIR: root, KAWAI_LOG_POLL_MS: '0',
     LOG_FILE: path.join(root, 'server.log'), HOSTNAME: '127.0.0.1', PORT: '4040', TMUX_SESSION: 'slow-link-fixture', NODE_ENV: 'test',
+    // The child refuses to start without its private tmux socket directory,
+    // and the startup listing must not read the host's tmux either way.
+    ...fixtureTmuxSocketEnv(root),
   },
   stdout: 'ignore', stderr: 'inherit',
   ipc(message) {

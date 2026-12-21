@@ -10,6 +10,7 @@ import {
   APPROVAL_INPUT, ARCHIVED_CHAT, BURST_INPUT, BURST_OUTPUT, BURST_SIZE, BURST_TEXT, BUSY_CHAT, COLD_CWD_CHAT, DEBUG_CHAT, ESCAPED_OUTPUT,
   INPUT_CHAT, LIVE_CHAT, LONG_INPUT, MISSING_CHAT, PAIRED_CHAT, REPLAY_OUTPUTS, SEARCH_TAIL, T12_CHAT, T2_OUTPUT, WORKSPACE_CHAT,
 } from './helpers/boundedChatFixtures'
+import { fixtureTmuxSocketEnv } from './helpers/fixtureTmuxSocket'
 
 type Message<K extends ServerMessage['type']> = Extract<ServerMessage, { type: K }>
 type ToolResult = Extract<ChatEvent, { type: 'tool_result' }>
@@ -34,6 +35,9 @@ beforeAll(async () => {
       KAWAI_PROJECT_DIR: root, PORT: '4040', HOSTNAME: '127.0.0.1',
       TMUX_SESSION: 'bounded-chat-fixture', TLS_CERT: '', TLS_KEY: '',
       NODE_ENV: 'test',
+      // The startup listing asks tmux over this env (runTmux → sanitizedTmuxEnv); keep it off the host socket,
+      // including any TMUX/TMUX_TMPDIR the suite process inherited.
+      ...fixtureTmuxSocketEnv(root),
     },
     stdout: 'ignore', stderr: 'pipe',
     ipc(message) {

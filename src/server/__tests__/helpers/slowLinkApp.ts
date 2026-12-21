@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { mock } from 'bun:test'
+import { refuseWithoutPrivateTmuxSocket } from './fixtureTmuxSocket'
 import type { Serve, Server } from 'bun'
 import type { TerminalProxyOptions } from '../../terminal'
 
@@ -14,6 +15,9 @@ const database = path.join(root, 'team.db')
 assert.equal(process.env.KAWAI_DB_PATH, database)
 assert.equal(process.env.HOME, root)
 assert.equal(process.env.KAWAI_PROJECT_DIR, root)
+// Before any tmux call: the startup listing must ask tmux on this fixture's
+// own socket directory (runTmux passes this env through).
+refuseWithoutPrivateTmuxSocket(root)
 const project = path.join(root, 'team')
 mkdirSync(project)
 const { cleanGitEnv } = await import('../../git/gitCommand')
