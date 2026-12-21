@@ -102,7 +102,7 @@ const handoffRows: Row[] = ([
 const tableC: Row[] = [
   { id: 'C1', control: accept, label: 'Accept result', action: 'accept:R1', peer: recheck, prepare: openAccept,
     message: { type: 'team-task-accept-result', resultId: 'R1', reason: 'Reason X' } },
-  { id: 'C2', control: recheck, label: 'Recheck', action: 'recheck:R1', peer: resultButton('R1', 'task-accept'),
+  { id: 'C2', control: recheck, label: 'Recheck', action: 'recheck:R1', peer: accept, prepare: openAccept,
     otherRecord: resultButton('R0', 'task-recheck'), message: { type: 'team-task-recheck', resultId: 'R1' } },
   ...handoffRows,
   { id: 'C4', control: uphold, label: 'Uphold F1', action: 'decide-dispute:A:F1:uphold', peer: reject,
@@ -123,7 +123,7 @@ const tableC: Row[] = [
   { id: 'C10', control: button('handoff-edit'), label: 'Edit before publishing', action: 'handoff-load:H-A',
     peer: button('handoff-publish'), message: { type: 'team-task-handoff-load-draft', handoffId: 'H-A', replace: false } },
   { id: 'C11', control: button('handoff-replace-yes'), label: 'Replace draft', action: 'handoff-replace:H-A', draftBase: 3,
-    peer: button('handoff-edit'), prepare: panel => panel.click('handoff-edit'),
+    peer: button('handoff-publish'), prepare: panel => panel.click('handoff-edit'),
     message: { type: 'team-task-handoff-load-draft', handoffId: 'H-A', replace: true } },
   { id: 'C12', control: button('handoff-decline'), label: 'Decline', action: 'handoff-decline:H-A',
     peer: button('handoff-publish'), prepare: panel => panel.change('Decline reason', 'Keep the original'),
@@ -140,6 +140,7 @@ const tableC: Row[] = [
     message: { type: 'team-task-draft', action: 'discard' } },
 ]
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › Cancel waits with its confirmation
 test('PS11: each confirmation’s Cancel or Close waits only with its own send', async () => {
   const rows = [
     { id: 'C1', label: 'Cancel' }, { id: 'C3 review', label: 'Close' },
@@ -160,6 +161,9 @@ test('PS11: each confirmation’s Cancel or Close waits only with its own send',
   }
 })
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › Accept result shows its pending label
+// @covers: team-command-feedback › Task detail sections show their own request in flight › One dispute decision reads pending
+// @covers: team-command-feedback › Task detail sections show their own request in flight › The result clears the label
 test('Table C × PS1–PS6: the sending control alone shows its pending label and settles on its own result', async () => {
   for (const row of tableC) {
     resetTaskViews()
@@ -174,6 +178,18 @@ test('Table C × PS1–PS6: the sending control alone shows its pending label an
       expect(node.props.disabled, row.id).toBe(false)
       return { locate, label: textOf(node) }
     })
+
+    // Drive a peer's real request while the tested control stays on screen.
+    // C6 is the only requesting control in Release.
+    const blockers = [crossSection, ...(row.id === 'C6' ? [] : [row.peer]), ...(row.otherRecord ? [row.otherRecord] : [])]
+    for (const locate of blockers) {
+      choose(locate(panel))
+      const ids = Object.keys(view().pending)
+      expect(ids, row.id).toHaveLength(1)
+      expectButton(row.control(panel), row.label, true)
+      panel.result(resultFrame(ids[0]!))
+      expectButton(row.control(panel), row.label, false)
+    }
 
     for (const error of [undefined, REFUSED]) {
       expectButton(row.control(panel), row.label, false)
@@ -203,6 +219,7 @@ test('Table C × PS1–PS6: the sending control alone shows its pending label an
   }
 })
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › An equal finding id on another task does not read pending
 test('PS12: task B’s F1 has plain decisions while task A’s Uphold F1 waits', async () => {
   const next = sectionDetail('B')
   const panel = await mount({ ...sectionDetail(), subtasks: [next.task] })
@@ -247,6 +264,7 @@ test('the replace question closes after its loaded draft and result arrive', asy
   expect(panel.buttons('handoff-replace-yes')).toHaveLength(0)
 })
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A collapsed section shows the label again
 test('PS7: Notify reads Working again after Publications is collapsed and expanded', async () => {
   const panel = await mount()
   choose(notify(panel))
@@ -257,8 +275,15 @@ test('PS7: Notify reads Working again after Publications is collapsed and expand
   expect(panel.buttons('task-notify').filter(visible)).toHaveLength(0)
   toggle(panel, 'Publications')
   expectButton(notify(panel), 'Working…', true, true)
-  panel.result(resultFrame(sent!.requestId))
-  expectButton(notify(panel), 'Notify', false)
+  // Leaving the view while collapsed also destroys component-local state.
+  toggle(panel, 'Publications')
+  panel.unmount()
+  const reopened = await mountTasks(K, 'A')
+  expect(reopened.buttons('task-notify').filter(visible)).toHaveLength(0)
+  toggle(reopened, 'Publications')
+  expectButton(notify(reopened), 'Working…', true, true)
+  reopened.result(resultFrame(sent!.requestId))
+  expectButton(notify(reopened), 'Notify', false)
 })
 
 test('PS8: Save draft shows its pending label only on the sending task after a selection round trip', async () => {
@@ -297,6 +322,7 @@ test('PS10: a detached wait disables the task controls without lighting the matc
   expectButton(notify(panel), 'Notify', false)
 })
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A confirmation keeps its reason across a collapse
 test('PS13: a pending acceptance retains its reason when Results remounts', async () => {
   const panel = await mount()
   openAccept(panel)
@@ -326,6 +352,7 @@ test('PS15: collapsed Release and Findings keep their inputs and the pending rel
   expectButton(panel.button('task-release-confirm-button'), 'Working…', true, true)
 })
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A sent reason cannot be edited while its request waits
 test('PS19: a change event cannot edit the sent acceptance reason', async () => {
   const panel = await mount()
   openAccept(panel)
@@ -378,6 +405,7 @@ test('PS21: a sent handoff and a sent release keep every role request field', as
   }
 })
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A refusal re-enables editing the sent input
 test('PS22: a refused accept makes the same confirmation editable again', async () => {
   const panel = await mount()
   openAccept(panel)

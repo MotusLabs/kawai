@@ -117,6 +117,7 @@ function expectAcceptance(reason: string, pending: boolean) {
   expect(acceptButton().props.disabled).toBe(pending)
 }
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A confirmation keeps its reason across a collapse
 test('PS14: Today’s acceptance retains its reason across an item collapse and shares it with Tasks', () => {
   const ui = mount([acceptance])
   startAcceptance()
@@ -135,6 +136,8 @@ test('PS14: Today’s acceptance retains its reason across an item collapse and 
   expectAcceptance('Reason X', true)
 })
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A sent confirmation keeps its input through a team-key move
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A sent reason cannot be edited while its request waits
 test('PS16–PS18 and PS20: Today keeps the bound confirmation through team-key collisions', () => {
   for (const row of ['moved bound', 'both bound', 'neither bound'] as const) {
     const router = createRouterHarness()
@@ -206,6 +209,7 @@ test('PS24: an accepted reconnect snapshot closes Today’s released confirmatio
   expect(one('task-accept').props.disabled).toBe(true)
 })
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A reconnect re-enables editing the sent input
 test('PS9: Today re-enables editing its sent reason after reconnect', () => {
   const router = createRouterHarness()
   const ui = mount([acceptance])

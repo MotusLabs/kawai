@@ -23,6 +23,9 @@ async function collapseAndExpand(toggle: Locator, control: Locator) {
   await expectWorking(control)
 }
 
+// @covers: team-command-feedback › Task detail sections show their own request in flight › Accept result shows its pending label
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A collapsed section shows the label again
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A confirmation keeps its reason across a collapse
 test('W4: Save draft, Notify and Accept show their own pending state through the real task view', async ({ page }) => {
   const root = await pagingTeam('kawai-task-detail-pending-')
   try {
