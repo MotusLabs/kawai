@@ -29,10 +29,19 @@ describe('taskOutputFile', () => {
     // Relative paths and traversal never read.
     expect(isTaskOutputFile('tasks/b1.output', 'b1')).toBe(false)
     expect(isTaskOutputFile(path.join(dir, 'tasks', '..', '..', 'b1.output'), 'b1')).toBe(false)
-    // Outside the OS temp dir (a plausible-looking absolute path).
-    expect(isTaskOutputFile('/var/tmp/claude-1000/proj/sess/tasks/b1.output', 'b1')).toBe(
-      os.tmpdir().startsWith('/var/tmp')
+    // Outside the OS temp dir (a plausible-looking absolute path): a
+    // uniquely named sibling of the temp root, so the case holds for any
+    // TMPDIR other than /.
+    const realTmp = fs.realpathSync(os.tmpdir())
+    const notTmp = path.join(
+      path.dirname(realTmp),
+      `kawai-not-tmp-${Math.random().toString(36).slice(2, 10)}`,
+      'proj',
+      'sess',
+      'tasks',
+      'b1.output'
     )
+    expect(isTaskOutputFile(notTmp, 'b1')).toBe(false)
   })
 
   test('reads the whole short file', () => {
