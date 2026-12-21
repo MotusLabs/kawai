@@ -229,16 +229,24 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
   // under the same key, so the server replays instead of duplicating).
   useEffect(() => {
     if (!flow || flow.mode !== 'create-and-assign' || !flow.taskId || flow.assignFailed || busy) return
-    const payload = { kind: draft.targetKind as 'group' | 'session', id: draft.targetId }
-    useTeamTaskStore.getState().flowSendAssign(teamPath, { targetKind: payload.kind, targetId: payload.id, worker: groupWorker, instruction: draft.instruction })
+    const tasks = useTeamTaskStore.getState()
+    const current = tasks.views[teamPath]
+    // StrictMode can repeat a render's effect after its first send, and a
+    // move can replace the view before the effect runs.
+    if (current?.flow !== flow || Object.keys(current.pending).length > 0) return
+    const payload = flow.sentPayload ?? {
+      targetKind: draft.targetKind as 'group' | 'session', targetId: draft.targetId, worker: groupWorker, instruction: draft.instruction,
+    }
     const requestId = newClientId()
     // `assign:flow` is this leg's own pending value: the task detail's Assign reads `assign` alone.
-    useTeamTaskStore.getState().begin(teamPath, requestId, 'assign:flow')
+    tasks.begin(teamPath, requestId, 'assign:flow')
+    tasks.flowSendAssign(teamPath, payload)
     sendMessage({
       type: 'team-task-assign', teamPath, requestId, taskId: flow.taskId, requestKey: flow.requestKey,
-      target: payload, instruction: draft.instruction, ...(groupWorker ? { worker: groupWorker } : {}),
+      target: { kind: payload.targetKind, id: payload.targetId },
+      instruction: payload.instruction, ...(payload.worker ? { worker: payload.worker } : {}),
     })
-  }, [flow?.taskId, flow?.assignFailed, busy]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [busy, draft.targetKind, draft.targetId, draft.instruction, flow, groupWorker, sendMessage, teamPath])
   const retryAssign = () => {
     if (!flow?.taskId) return
     useTeamTaskStore.getState().retryAssign(teamPath)

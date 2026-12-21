@@ -61,6 +61,7 @@ test('store: snapshots replace rows, closed views ignore pushes, results select 
   store.applySnapshot({ type: 'team-tasks-snapshot', teamPath: 'dev', teamId: 'team', tasks: [summary('a'), summary('b')] })
   store.applySnapshot({ type: 'team-tasks-snapshot', teamPath: 'dev', teamId: 'team', tasks: [summary('b')] })
   expect(useTeamTaskStore.getState().views.dev).toMatchObject({ loading: false, tasks: [{ id: 'b' }] })
+  store.armFlow('dev', 'create')
   store.begin('dev', 'r1', 'create')
   store.applyResult({ type: 'team-task-result', teamPath: 'dev', requestId: 'r1', task: summary('new') })
   expect(useTeamTaskStore.getState().views.dev).toMatchObject({ selectedTaskId: 'new', pending: {}, error: null })
