@@ -77,6 +77,8 @@ beforeEach(() => {
   jest.useFakeTimers()
   useSessionStore.setState({ connectionStatus: 'connected' })
   useTeamPlanStore.getState().open('/repo', 'plan-1')
+  // A Promote link's reveal (A5) is not another test's to consume.
+  useTeamPlanStore.setState({ reveal: null })
 })
 afterEach(() => {
   for (const renderer of mounted.splice(0)) act(() => renderer.unmount())
@@ -292,6 +294,8 @@ test('phone Today lists the plans awaiting promotion after the attention lists, 
   // N1: each link is a 44 px target.
   for (const link of links) expect(String(link.props.className).split(/\s+/)).toEqual(expect.arrayContaining(['min-h-[44px]', 'min-w-[44px]']))
   act(() => links[1]!.props.onClick())
+  // The same action as the desktop's (D3): the `plan-promote` reveal, then the plan in the Plans area.
+  expect(useTeamPlanStore.getState().reveal).toEqual({ teamKey: '/repo', planId: 'v3', anchor: 'plan-promote' })
   expect(navigated).toEqual([{ teamKey: '/repo', tab: 'plans', id: 'v3' }])
   // Today commands nothing (X2): the Plans area owns the promotion.
   expect(sent).toEqual([])

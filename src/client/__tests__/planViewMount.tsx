@@ -1,4 +1,5 @@
-// The Plans view's test mount (teamPlansView.test.tsx): renders TeamPlansView
+// The Plans view's test mount (teamPlansView.test.tsx, teamPlansList.test.tsx):
+// renders TeamPlansView
 // over the plan store's view of a team, records what it sends and focuses, and
 // tears every mounted renderer down with `unmountPlanViews`.
 import TestRenderer, { act } from 'react-test-renderer'

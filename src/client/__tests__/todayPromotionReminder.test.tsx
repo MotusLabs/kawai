@@ -8,7 +8,8 @@
 // asserts the invariant I1 — Today lists exactly the frame's awaiting plans
 // of the shown team, in list order — and L14 reads the attention queue, the
 // toast manager, the rail counts and the wire. The phone layout's rows are
-// phoneToday.test.tsx's; the Promote link's target is teamPlansView.test.tsx's.
+// phoneToday.test.tsx's; where the Promote link's reveal lands is
+// teamPlansView.test.tsx's (its table R).
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage, ServerMessage } from '@shared/types'
@@ -271,18 +272,21 @@ test('L10, L11: no plan awaiting, or no list yet, shows no section', () => { run
 test('L13: another team\'s plans are not listed', () => run('L13'))
 test('L14: the reminder adds no attention item, toast, rail count, server message or plan-state change', () => run('L14'))
 
-test('Promote opens the plan in the Plans area and commands nothing; disconnected, the last list stays and Promote still opens it', () => {
+test('Promote asks for the plan\'s plan-promote reveal and opens the plan in the Plans area, commanding nothing; disconnected, the last list stays and Promote still opens it', () => {
   const view = mountToday(TEAM)
   // L12's list: a and b await promotion.
   createRouterHarness().push(listFrame(SCRIPTS.L12![0]![0]!))
   const commands = () => view.sent.filter(message => !message.type.endsWith('-open') && !message.type.endsWith('-close'))
   act(() => view.promote('b').props.onClick())
+  // D3: the reveal names the plan and its enabled Promote opener; the Plans view consumes it.
+  expect(useTeamPlanStore.getState().reveal).toEqual({ teamKey: TEAM, planId: 'b', anchor: 'plan-promote' })
   expect(view.navigated).toEqual([{ teamKey: TEAM, tab: 'plans', id: 'b' }])
   // Today commands nothing (X2): the Plans area owns the promotion.
   expect(commands()).toEqual([])
   view.drop()
   expect(read(view.renderer).rows.map(row => row.title)).toEqual(['Plan a', 'Plan b'])
   act(() => view.promote('a').props.onClick())
+  expect(useTeamPlanStore.getState().reveal).toEqual({ teamKey: TEAM, planId: 'a', anchor: 'plan-promote' })
   expect(view.navigated.at(-1)).toEqual({ teamKey: TEAM, tab: 'plans', id: 'a' })
   expect(commands()).toEqual([])
 })

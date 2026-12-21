@@ -2,7 +2,7 @@
 // oracles"): table T (T1–T5), copied verbatim and checked at the function
 // level — the plan ids listed, in order, and `closedCount` — and the seeded
 // property P1 (200 cases; a local run executes the first 50 of the same
-// stream). The table's message column is the view's (teamPlansView.test.tsx).
+// stream). The table's message column is the view's (teamPlansList.test.tsx).
 import { test } from 'bun:test'
 import type { PlanDisplayState, PlanSummary } from '@shared/plans'
 import { filterPlanList } from '../components/team/planListFilter'
