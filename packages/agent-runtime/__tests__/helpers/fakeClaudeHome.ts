@@ -8,6 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFil
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LaunchConfiguration } from '../../src/options.js'
+import { trackTempRoot } from './tempRootCleanup.js'
 
 const FAKE = join(import.meta.dir, '..', 'fixtures', 'fakeClaude.ts')
 
@@ -29,6 +30,7 @@ function lines(log: string): Array<Record<string, unknown>> {
 
 export function fakeClaudeHome(): FakeClaudeHome {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-runtime-claude-')))
+  trackTempRoot(root)
   const bin = join(root, 'bin')
   for (const dir of [bin, join(root, 'home'), join(root, 'cache'), join(root, 'tmp'), join(root, 'work')]) mkdirSync(dir)
   const wrapper = join(bin, 'claude')

@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { createCodexDriver } from '../../src/codex/index.js'
 import { createCodexDriverWith } from '../../src/codex/driver.js'
 import { inProcessSpawn } from './inProcessCodex.js'
+import { trackTempRoot } from './tempRootCleanup.js'
 import { spawnOwned, type OwnedProcess, type OwnedSpawnRequest } from '../../src/process/ownedProcess.js'
 import type { CodexAgentDriver, DriverState, ProcessEndReport, ResumeCheckpoint, TurnResult } from '../../src/contract.js'
 import type { AgentRuntimeError } from '../../src/errors.js'
@@ -39,6 +40,7 @@ export interface CodexRoot {
 /** A fresh isolated root; `home` may be shared to resume across drivers. */
 export function codexRoot(home?: string): CodexRoot {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-runtime-codex-driver-')))
+  trackTempRoot(root)
   for (const dir of ['home', 'cache', 'tmp', 'bin', 'work']) mkdirSync(join(root, dir))
   const codexHome = home ?? join(root, 'home')
   const wrapper = join(root, 'bin', 'codex')
