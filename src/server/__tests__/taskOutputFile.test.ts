@@ -20,6 +20,19 @@ describe('taskOutputFile', () => {
   const taskFile = (taskId: string, name = `${taskId}.output`) =>
     path.join(dir, 'tasks', name)
 
+  // A plausible-looking absolute .../tasks/b1.output path outside the
+  // given temp root: its sibling named `<root>-not-tmp`, which can never
+  // equal the root or sit under it for any TMPDIR other than /.
+  const outsideTempPath = (realTmp: string) =>
+    path.join(
+      path.dirname(realTmp),
+      `${path.basename(realTmp)}-not-tmp`,
+      'proj',
+      'sess',
+      'tasks',
+      'b1.output'
+    )
+
   test('accepts only the recorded CLI layout for this task', () => {
     expect(isTaskOutputFile(taskFile('b1'), 'b1')).toBe(true)
     // Another task's file, a wrong name, a missing tasks/ dir.
@@ -29,19 +42,44 @@ describe('taskOutputFile', () => {
     // Relative paths and traversal never read.
     expect(isTaskOutputFile('tasks/b1.output', 'b1')).toBe(false)
     expect(isTaskOutputFile(path.join(dir, 'tasks', '..', '..', 'b1.output'), 'b1')).toBe(false)
-    // Outside the OS temp dir (a plausible-looking absolute path): a
-    // uniquely named sibling of the temp root, so the case holds for any
-    // TMPDIR other than /.
-    const realTmp = fs.realpathSync(os.tmpdir())
-    const notTmp = path.join(
-      path.dirname(realTmp),
-      `kawai-not-tmp-${Math.random().toString(36).slice(2, 10)}`,
-      'proj',
-      'sess',
-      'tasks',
-      'b1.output'
-    )
-    expect(isTaskOutputFile(notTmp, 'b1')).toBe(false)
+    // Outside the OS temp dir (a plausible-looking absolute path), for
+    // any TMPDIR other than /.
+    expect(isTaskOutputFile(outsideTempPath(fs.realpathSync(os.tmpdir())), 'b1')).toBe(false)
+  })
+
+  test('stays outside temp roots whose name a random sibling could hit', () => {
+    // The earlier construction drew the sibling's suffix from Math.random:
+    // with TMPDIR pointing at a real directory named kawai-not-tmp-i and
+    // Math.random() -> 0.5 (toString(36).slice(2, 10) -> 'i'), the
+    // "outside" path landed inside the temp root. These rows pin TMPDIR to
+    // real directories under the original temp root and require the
+    // helper's path to stay outside each, whatever Math.random returns.
+    const originalTmpdir = process.env.TMPDIR
+    const originalRandom = Math.random
+    const root = fs.realpathSync(os.tmpdir())
+    const rows = ['kawai-not-tmp-i', 'plain', 'plain-not-tmp']
+    try {
+      for (const name of rows) {
+        const rowDir = path.join(root, name)
+        fs.mkdirSync(rowDir, { recursive: true })
+        process.env.TMPDIR = rowDir
+        Math.random = () => 0.5
+        try {
+          const realTmp = fs.realpathSync(os.tmpdir())
+          expect(realTmp).toBe(rowDir)
+          const candidate = outsideTempPath(realTmp)
+          const inside = candidate === realTmp || candidate.startsWith(`${realTmp}${path.sep}`)
+          expect(inside).toBe(false)
+          expect(isTaskOutputFile(candidate, 'b1')).toBe(false)
+        } finally {
+          Math.random = originalRandom
+          if (originalTmpdir === undefined) delete process.env.TMPDIR
+          else process.env.TMPDIR = originalTmpdir
+        }
+      }
+    } finally {
+      for (const name of rows) fs.rmSync(path.join(root, name), { recursive: true, force: true })
+    }
   })
 
   test('reads the whole short file', () => {
