@@ -15,7 +15,8 @@
 // with no refusal, keeping their command id so a resend replays), and the
 // Audit tab's requests (team-pending-feedback D1: a waiting acknowledge and
 // its pages stop waiting in every view, mounted or not; the armed dialog
-// command stays).
+// command stays), and Tasks (task-detail-pending-feedback D6: the actions
+// and previews release in every view, keeping command keys and the current flow).
 import type { ConnectionStatus } from '../stores/sessionStore'
 import { useChatStore } from '../stores/chatStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
@@ -25,6 +26,7 @@ import { useTeamMessageStore } from '../stores/teamMessageStore'
 import { useTeamMailboxStore } from '../stores/teamMailboxStore'
 import { useMetricsStore } from '../stores/metricsStore'
 import { useTeamAuditStore } from '../stores/teamAuditStore'
+import { useTeamTaskStore } from '../stores/teamTaskStore'
 
 export function releaseStrandedWaits(status: ConnectionStatus): void {
   if (status === 'connected') return
@@ -37,4 +39,5 @@ export function releaseStrandedWaits(status: ConnectionStatus): void {
   useMetricsStore.getState().dropPendingRefresh()
   useMetricsStore.getState().dropPendingCommands()
   useTeamAuditStore.getState().dropPending()
+  useTeamTaskStore.getState().dropPending()
 }

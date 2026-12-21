@@ -1,5 +1,6 @@
 // Store oracles for task-detail-pending-feedback, design table RK.
 import { beforeEach, expect, test } from 'bun:test'
+import { releaseStrandedWaits } from '../protocol/connectionWaits'
 import { emptyDraft, taskActionPending, type TaskAction, type TaskCreateFlow } from '../stores/teamTaskStore'
 import {
   K, M, REFUSED, createFields, createPayload, detail, editedAssignment, formState, originalAssignment, preview,
@@ -413,5 +414,41 @@ test('RK41 and RK43/RK45: the assign leg replays its payload and re-keys an edit
     store().begin(K, 'retry', 'assign:flow')
     reply('retry')
     expect(view(), id).toMatchObject({ flow: null, draft: emptyDraft(), selectedTaskId: 'T' })
+  }
+})
+
+const releaseRows = [
+  { id: 'RK23', action: 'publish', kind: 'collision' },
+  { id: 'RK32', action: 'accept', kind: 'unmounted' },
+  { id: 'RK33', action: null, kind: 'preview' },
+  { id: 'RK34', action: 'assign:flow', kind: 'assignment' },
+] as const
+
+test('RK23 and RK32–RK34: release clears all waits and keeps the current replay records', () => {
+  for (const { id, action, kind } of releaseRows) {
+    resetTaskViews()
+    store().open(K)
+    if (kind === 'collision' || kind === 'preview') {
+      store().open(M)
+      store().beginPreview(M, 'p')
+      if (kind === 'collision') {
+        armCreate(M, 'create', 'c')
+        store().command(K, PUBLISH, 'X', 'r')
+        store().armFlow(K, 'create')
+      }
+      store().rekey(M, K)
+    }
+    if (kind === 'assignment') {
+      armCreate(K, 'create-and-assign', 'c')
+      store().applyResult(resultFrame('c', { task: task('T') }))
+      store().flowSendAssign(K, originalAssignment)
+    }
+    if (action) store().begin(K, 'r', action)
+    const { flow, commandRequests } = view()
+    releaseStrandedWaits('disconnected')
+    const { pending, previewPending, detached } = view()
+    expect([pending, previewPending, detached], id).toEqual([{}, {}, {}])
+    expect(view().flow, id).toBe(flow)
+    expect(view().commandRequests, id).toBe(commandRequests)
   }
 })

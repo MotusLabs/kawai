@@ -202,6 +202,8 @@ interface TaskState {
    * reuses the armed key the same way.
    */
   reconnected: (teamKey: string) => void
+  /** Release waits anywhere the socket could have stranded them; keep their replay records. */
+  dropPending: () => void
   beginPreview: (teamKey: string, requestId: string) => void
   applyPreviewResult: (message: Extract<ServerMessage, { type: 'team-task-preview-result' }>) => void
   beginTargets: (teamKey: string) => void
@@ -398,6 +400,14 @@ export const useTeamTaskStore = create<TaskState>(set => ({
     const view = state.views[teamKey]
     if (!view?.open || Object.keys(view.pending).length === 0) return state
     return { views: { ...state.views, [teamKey]: { ...view, pending: {} } } }
+  }),
+  dropPending: () => set(state => {
+    const waiting = Object.entries(state.views).filter(([, view]) =>
+      Object.keys(view.pending).length || Object.keys(view.previewPending).length || Object.keys(view.detached ?? {}).length)
+    if (waiting.length === 0) return state
+    const views = { ...state.views }
+    for (const [teamKey, view] of waiting) views[teamKey] = { ...view, pending: {}, previewPending: {}, detached: {} }
+    return { views }
   }),
   beginTargets: teamKey => set(state => update(state, teamKey, { targetsLoading: true })),
   applyTargetsResult: message => set(state => {

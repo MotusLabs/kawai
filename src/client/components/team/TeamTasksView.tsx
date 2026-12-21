@@ -228,7 +228,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
   // create leg committed (and re-sent after a reconnect or a cleared retry
   // under the same key, so the server replays instead of duplicating).
   useEffect(() => {
-    if (!flow || flow.mode !== 'create-and-assign' || !flow.taskId || flow.assignFailed || busy) return
+    if (!connected || !flow || flow.mode !== 'create-and-assign' || !flow.taskId || flow.assignFailed || busy) return
     const tasks = useTeamTaskStore.getState()
     const current = tasks.views[teamPath]
     // StrictMode can repeat a render's effect after its first send, and a
@@ -246,7 +246,7 @@ export default function TeamTasksView({ teamPath, projectPath, view, rows, waiti
       target: { kind: payload.targetKind, id: payload.targetId },
       instruction: payload.instruction, ...(payload.worker ? { worker: payload.worker } : {}),
     })
-  }, [busy, draft.targetKind, draft.targetId, draft.instruction, flow, groupWorker, sendMessage, teamPath])
+  }, [busy, connected, draft.targetKind, draft.targetId, draft.instruction, flow, groupWorker, sendMessage, teamPath])
   const retryAssign = () => {
     if (!flow?.taskId) return
     useTeamTaskStore.getState().retryAssign(teamPath)

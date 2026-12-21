@@ -1,24 +1,30 @@
-// Task-detail-pending-feedback W1: exercise the merged task view and the
-// mounted form's real Create and dispatch paths, observing client frames.
+// Task-detail-pending-feedback W1–W3: the merged Tasks view, client frames,
+// and the app's reconnect release with Tasks or Today on screen.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ClientMessage, SendClientMessage } from '@shared/types'
+import type { AttentionItem } from '@shared/teamWorkspace'
 import TeamTasksView from '../components/team/TeamTasksView'
+import TodayView from '../components/team/today/TodayView'
 import { resetTeamLocationForTests, useTeamLocationStore } from '../hooks/useTeamLocation'
+import { releaseStrandedWaits } from '../protocol/connectionWaits'
 import { handleTeamMessage } from '../protocol/teamMessages'
 import type { MessageRouterDeps } from '../protocol/types'
 import { useSessionStore, type ConnectionStatus } from '../stores/sessionStore'
+import { useTeamPlanStore } from '../stores/teamPlanStore'
 import { useTeamTaskStore } from '../stores/teamTaskStore'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
 import {
-  K, M, REFUSED, createFields, editedAssignment, originalAssignment, resetTaskViews, resultFrame, store, task, view, type TaskResultFrame,
+  K, M, REFUSED, createFields, detail, editedAssignment, originalAssignment, resetTaskViews, resultFrame, store, task, view, type TaskResultFrame,
 } from './support/teamTaskRekeyFixtures'
+import { workspaceSnapshot } from './support/teamCommandHarness'
 
 const CREATE = 'task-create-button'
 const CREATE_ASSIGN = 'task-create-assign-button'
 const RETRY_ASSIGN = 'task-retry-assign'
+const PREVIEW = 'task-assign-preview-button'
 const routerDeps = {} as MessageRouterDeps // The task message handler reads only its frame.
 const renderers = new Set<TestRenderer.ReactTestRenderer>()
 const textOf = (node: ReactTestInstance | string): string =>
@@ -42,13 +48,15 @@ afterEach(() => {
   clearTeamKeyAliases()
   resetTeamLocationForTests()
   useTeamWorkspaceStore.setState({ views: {} })
+  useTeamPlanStore.setState({ views: {} })
 })
 
 function Tasks({ sendMessage }: { sendMessage: SendClientMessage }) {
   const teamPath = useTeamLocationStore(state => state.location?.teamKey ?? K)
   const taskView = useTeamTaskStore(state => state.views[teamPath])
   const connected = useSessionStore(state => state.connectionStatus === 'connected')
-  return taskView && <TeamTasksView {...{ teamPath, sendMessage, connected }} projectPath={teamPath} view={taskView} />
+  const connectionEpoch = useSessionStore(state => state.connectionEpoch)
+  return taskView && <TeamTasksView {...{ teamPath, sendMessage, connected, connectionEpoch }} projectPath={teamPath} view={taskView} />
 }
 
 async function mountTasks(teamPath: string) {
@@ -95,7 +103,9 @@ async function mountTasks(teamPath: string) {
 
 async function setStatus(status: ConnectionStatus): Promise<void> {
   await act(async () => {
-    useSessionStore.getState().setConnectionState(status, null, status === 'connected' ? 2 : 1)
+    const sessions = useSessionStore.getState()
+    sessions.setConnectionState(status, null, sessions.connectionEpoch + Number(status === 'connected'))
+    releaseStrandedWaits(status)
   })
 }
 
@@ -184,4 +194,118 @@ test('RK35: after a real key move and reconnect, Create never sends the discarde
     expect(panel.sent.some(frame => 'requestKey' in frame && frame.requestKey === dropped!.requestKey)).toBe(false)
     panel.unmount()
   }
+})
+
+test('RK23/RK33: the socket drop releases merged waits and re-enables Preview', async () => {
+  const unmounted = '/unmounted'
+  store().open(M)
+  store().setDraft(M, { ...createFields, targetKind: 'group', targetId: 'G' })
+  store().open(K)
+  store().setDraft(K, { title: 'Kept draft', direction: 'Kept direction', targetKind: 'group', targetId: 'G' })
+  store().armFlow(K, 'create')
+  const panel = await mountTasks(M)
+  panel.click(PREVIEW)
+  const [p] = panel.frames('team-task-preview')
+  expect(p).toMatchObject({ teamPath: M, target: { kind: 'group', id: 'G' } })
+  panel.create()
+  const [c] = panel.frames('team-task-create')
+  expect(c).toMatchObject({ teamPath: M, ...createFields })
+  await panel.navigate(K)
+  act(() => {
+    store().command(K, 'publish:B', 'Direction B', 'r')
+    store().begin(K, 'r', 'publish')
+    store().open(unmounted)
+    store().beginPreview(unmounted, 'hidden-preview')
+    store().begin(unmounted, 'hidden-note', 'note')
+    rekeyTeamViewsForTests(M, K)
+  })
+  expect(view().pending).toEqual({ r: 'publish', [c!.requestId]: 'create' })
+  expect(view().previewPending).toEqual({ [p!.requestId]: true })
+  expect(view().detached).toEqual({ [c!.requestId]: true, [p!.requestId]: true })
+  expect(panel.button(PREVIEW).props.disabled).toBe(true)
+  const { commands, flow, commandRequests } = view()
+  await setStatus('disconnected')
+  for (const key of [K, unmounted]) {
+    const { pending, previewPending, detached } = view(key)
+    expect([pending, previewPending, detached]).toEqual([{}, {}, {}])
+  }
+  expect(view().flow).toBe(flow)
+  expect(view().commands).toBe(commands)
+  expect(view().commandRequests).toBe(commandRequests)
+  await setStatus('connected')
+  expect(textOf(panel.button(PREVIEW))).toBe('Preview dispatch')
+  expect(panel.button(PREVIEW).props.disabled).toBe(false)
+  expect(panel.button(CREATE).props.disabled).toBe(false)
+})
+
+const acceptanceItem: AttentionItem = {
+  id: 'pending-acceptance:T', kind: 'pending-acceptance', cause: 'Awaiting acceptance', owner: { kind: 'human', id: null, label: 'Human' },
+  impact: {}, nextAction: 'Accept result', requiresHuman: true, link: { kind: 'task', id: 'T' },
+}
+const acceptanceSnapshot = workspaceSnapshot([acceptanceItem])
+
+function Today({ sendMessage }: { sendMessage: SendClientMessage }) {
+  const connected = useSessionStore(state => state.connectionStatus === 'connected')
+  const connectionEpoch = useSessionStore(state => state.connectionEpoch)
+  return <TodayView teamKey={K} snapshot={acceptanceSnapshot} navigate={() => {}} sessions={[]} groups={[]}
+    {...{ sendMessage, connected, connectionEpoch }} />
+}
+
+test('RK32: Today’s Accept result wait releases even while the item is collapsed', async () => {
+  store().open(K, 'T')
+  store().applyDetail({
+    type: 'team-task-detail', teamPath: K, teamId: 'team', directory: [], detail: {
+      ...detail('T'), results: [{
+        id: 'R', taskId: 'T', commit: 'abc123', summary: 'Task result', diff: null, worktree: null, tests: [], limitations: null,
+        taskRevision: 3, submittedBy: { kind: 'agent', sessionId: 'dev' }, supersedesResultId: null, supersededBy: null,
+        acceptedBy: null, acceptedAt: null, needsReevaluation: false, findings: [], createdAt: '2026-10-14T00:00:00.000Z',
+      }],
+    },
+  })
+  const sent: ClientMessage[] = []
+  let renderer!: TestRenderer.ReactTestRenderer
+  act(() => { renderer = TestRenderer.create(<Today sendMessage={message => { sent.push(message) }} />) })
+  renderers.add(renderer)
+  const button = (id: string) => renderer.root.find(node => node.type === 'button' && node.props['data-testid'] === id)
+  const click = async (id: string) => {
+    await act(async () => button(id).props.onClick())
+  }
+  await click('attention-expand')
+  expect(sent).toContainEqual({ type: 'team-task-open', teamPath: K, taskId: 'T' })
+  await click('task-accept')
+  await click('task-accept-confirm-button')
+  const accepts = sent.filter(frame => frame.type === 'team-task-accept-result')
+  expect(accepts).toEqual([expect.objectContaining({ teamPath: K, taskId: 'T', resultId: 'R', requestId: expect.any(String) })])
+  expect(button('task-accept-confirm-button').props.disabled).toBe(true)
+  await click('attention-expand')
+  expect(renderer.root.findAllByProps({ 'data-testid': 'today-acceptance' })).toHaveLength(0)
+  expect(view().pending).toEqual({ [accepts[0]!.requestId]: 'accept' })
+  await setStatus('disconnected')
+  await setStatus('connected')
+  await click('attention-expand')
+  expect(view().pending).toEqual({})
+  for (const [id, label] of [['task-accept', 'Accept result'], ['task-recheck', 'Recheck']] as const) {
+    expect(textOf(button(id))).toBe(label)
+    expect(button(id).props.disabled).toBe(false)
+    expect(button(id).props['aria-busy']).toBeUndefined()
+  }
+})
+
+test('RK34: the mounted form waits for a connection before resending the assign leg', async () => {
+  const { panel, expectedAssign } = await beginMountedAssignment()
+  const [first] = panel.frames('team-task-assign')
+  expect(view().pending).toEqual({ [first!.requestId]: 'assign:flow' })
+  const flow = view().flow
+  panel.sent.length = 0
+  for (const status of ['disconnected', 'reconnecting'] as const) {
+    await setStatus(status)
+    expect(view().flow).toBe(flow)
+    expect(view().pending).toEqual({})
+    expect(panel.frames('team-task-assign')).toEqual([])
+    expect(panel.button(RETRY_ASSIGN).props.disabled).toBe(true)
+  }
+  await setStatus('connected')
+  expect(panel.frames('team-task-create')).toEqual([])
+  expect(panel.frames('team-task-assign')).toEqual([expect.objectContaining(expectedAssign)])
+  expect(panel.frames('team-task-assign')[0]!.requestId).not.toBe(first!.requestId)
 })
