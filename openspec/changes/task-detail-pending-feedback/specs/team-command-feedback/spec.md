@@ -72,7 +72,7 @@ When a task view moves to a key that has one, every request either view sent SHA
 - **THEN** the retry carries a new request key with the changed assignment
 
 #### Scenario: A lost assignment replays its own payload
-- **WHEN** a create-and-assign's create committed, its assign request was sent, the human then changed the worker or instruction, and the assign result was lost to a dropped connection
+- **WHEN** a create-and-assign's create committed from the mounted Tasks form, its flow stays the current flow of that form throughout, its assign request was sent, the human then changed the worker or instruction, and the assign result was lost to a dropped connection
 - **THEN** after reconnecting no create request is sent, and one assign request carries the original request key, target, worker and instruction
 
 #### Scenario: The kept view's own detail assign shows its result

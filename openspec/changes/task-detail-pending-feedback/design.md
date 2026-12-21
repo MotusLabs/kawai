@@ -571,6 +571,7 @@ RK36, RK42 and RK48–RK51 are removed with detached-flow adoption.
 | RK45 (F9) | one view, no move; committed create-and-assign flow (key a, task T); assign s1 (G, w1, I) refused E | the human presses Retry assignment with unchanged fields | the retry's `team-task-assign` carries key a with G, w1, I (K(c)) |
 | RK46 (F9) | one view, no move; create-and-assign flow, key a; create c ok (task T) | the dispatch effect runs | exactly one `team-task-assign` frame: key a, task T, the form's target, worker and instruction (K(b)) |
 | RK47 (F9) | one view, no move; create c (payload X, key a) refused E | the human presses Create again with X unchanged | outbound `team-task-create` carries key a and X (K2) |
+| RK52 (F13) | not shown; both forms typed; M's create-and-assign create c (key a, task T) committed and M's assign s1 (G, w1, I) was sent; while s1's reply is held the human edits M's worker to w2; then the move (M's flow discarded, s1 detached); s1's reply is lost to a drop and the connection returns | the dispatch effect runs, and the view stays mounted afterwards | zero `team-task-assign` frames carrying key a, at the reconnect or later; K's flow and draft unchanged (K5) |
 
 Unreachable: a view under `from` with `open: false` (no production caller of
 `close`; `open` always sets `open: true`); a request id in both views (client
@@ -647,7 +648,8 @@ to a disabled field. Each of PS19–PS24 cites, in brackets, the base line
 
 ### Production wiring
 
-- W1: RK7, RK11–RK13, RK15, RK24–RK25, RK35, RK37, RK40, RK41 and RK43–RK47
+- W1: RK7, RK11–RK13, RK15, RK24–RK25, RK35, RK37, RK40, RK41, RK43–RK47
+  and RK52
   run with `TeamTasksView` mounted (under the new key, through the real
   `rekeyTeamViewsForTests` with `useTeamLocationStore` set, for the rows that
   move the key), asserting rendered buttons and
