@@ -12,6 +12,15 @@
 // exiting child must never throw into a test, a hook, or the exit path
 // itself (r1 A3). Exits that skip all of these paths — SIGKILL, a runner
 // timeout kill — are out of scope (r1 X4).
+//
+// Scope limit (r4 A1/X5): this covers the runs that give each test file
+// its own module registry — the runner (`bun run test`, whose --parallel
+// implies --isolate) and a bare single-file `bun test`. A bare `bun test`
+// over several files in one process WITHOUT --isolate loads this module
+// once, so the afterAll runs for the first importing file only and later
+// files' roots remain (probed on bun 1.4.5: the shared two-file run leaks
+// the later file's root). Covering that shared mode would need a test
+// preload or caller edits, both excluded (r4 I2, X5).
 import { rmSync } from 'node:fs'
 import { afterAll } from 'bun:test'
 
