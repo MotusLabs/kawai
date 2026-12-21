@@ -38,6 +38,14 @@ export interface ArmedCommand {
   payload: string
 }
 
+interface CommandRequest extends ArmedCommand {
+  slot: string
+  seq: number
+}
+
+// Sends are ordered across team keys so their records can be compared after a move.
+let commandSequence = 0
+
 /** The create/assign form, kept across failures and reconnects (5.3). */
 export interface TaskFormDraft {
   title: string
@@ -109,6 +117,8 @@ export interface TaskView {
   directory: SessionDirectoryEntry[]
   /** Actions awaiting their `team-task-result`, by request id. */
   pending: Record<string, TaskAction>
+  /** Background waits still owed by a presentation the merge did not keep. */
+  detached?: Record<string, true>
   /** The last refused action's message, until the next action or selection. */
   error: string | null
   /**
@@ -131,14 +141,14 @@ export interface TaskView {
   capacity: TeamCapacityAnswer | null
   /** Armed publish/notify commands by slot (`publish:<task>`, `notify:<task>:<revision>`); kept across reconnects. */
   commands: Record<string, ArmedCommand>
-  /** Which slot each pending publish/notify request was sent under, by request id. */
-  commandRequests: Record<string, string>
+  /** Command sends whose outcome is still unknown, by request id. */
+  commandRequests: Record<string, CommandRequest>
 }
 
 /** Whether a request sent with this action awaits its result: the control that sent it reads the pending label (team-pending-feedback D8). */
-export function taskActionPending(view: Pick<TaskView, 'pending'> | undefined, action: TaskAction): boolean {
+export function taskActionPending(view: Pick<TaskView, 'pending' | 'detached'> | undefined, action: TaskAction): boolean {
   if (!view) return false
-  for (const value of Object.values(view.pending)) if (value === action) return true
+  for (const [id, value] of Object.entries(view.pending)) if (value === action && !view.detached?.[id]) return true
   return false
 }
 
@@ -161,8 +171,8 @@ interface TaskState {
   select: (teamKey: string, taskId: string | null) => void
   begin: (teamKey: string, requestId: string, action: TaskAction) => void
   /**
-   * The command key for a slot: the armed one while the payload is the same
-   * (a resend replays), else a fresh one. Records the request it goes out with.
+   * The latest unknown key for this slot and payload, then its matching armed
+   * key, then a fresh one. Records the request it goes out with.
    */
   command: (teamKey: string, slot: string, payload: string, requestId: string) => string
   setDraft: (teamKey: string, patch: Partial<TaskFormDraft>) => void
@@ -198,6 +208,19 @@ const update = (state: TaskState, teamKey: string, patch: Partial<TaskView>) => 
   return { views: { ...state.views, [teamKey]: { ...view, ...patch } } }
 }
 
+/** Only a success retires the key, including every released alias of it. */
+function settleCommand(view: TaskView, request: CommandRequest, requestId: string, succeeded: boolean): Partial<TaskView> {
+  const commandRequests = { ...view.commandRequests }
+  delete commandRequests[requestId]
+  if (!succeeded) return { commandRequests }
+  for (const [id, entry] of Object.entries(commandRequests)) {
+    if (entry.requestKey === request.requestKey) delete commandRequests[id]
+  }
+  const commands = { ...view.commands }
+  if (commands[request.slot]?.requestKey === request.requestKey) delete commands[request.slot]
+  return { commands, commandRequests }
+}
+
 export const useTeamTaskStore = create<TaskState>(set => ({
   views: {},
   open: (teamKey, taskId) => set(state => {
@@ -229,18 +252,32 @@ export const useTeamTaskStore = create<TaskState>(set => ({
     pending: { ...state.views[teamKey]?.pending, [requestId]: action }, error: null,
   })),
   command: (teamKey, slot, payload, requestId) => {
-    let requestKey: string = newClientId()
+    let requestKey: string | undefined
     set(state => {
       const view = state.views[teamKey]
       if (!view?.open) return state
-      const armed = view.commands[slot]
-      if (armed && armed.payload === payload) requestKey = armed.requestKey
-      return { views: { ...state.views, [teamKey]: { ...view,
+      const commandRequests = { ...view.commandRequests }
+      let latest: CommandRequest | undefined
+      for (const entry of Object.values(commandRequests)) {
+        if (entry.slot === slot && entry.payload === payload && (!latest || latest.seq < entry.seq)) latest = entry
+      }
+      const lead = view.commands[slot]
+      requestKey = latest?.requestKey ?? (lead?.payload === payload ? lead.requestKey : undefined)
+      if (requestKey === undefined) {
+        requestKey = newClientId()
+        // An unmatched arm supersedes released requests in this slot, but
+        // every request still awaiting its result keeps its own record.
+        for (const [id, entry] of Object.entries(commandRequests)) {
+          if (entry.slot === slot && view.pending[id] === undefined) delete commandRequests[id]
+        }
+      }
+      commandRequests[requestId] = { slot, requestKey, payload, seq: ++commandSequence }
+      return update(state, teamKey, {
         commands: { ...view.commands, [slot]: { requestKey, payload } },
-        commandRequests: { ...view.commandRequests, [requestId]: slot },
-      } } }
+        commandRequests,
+      })
     })
-    return requestKey
+    return requestKey ?? newClientId()
   },
   setDraft: (teamKey, patch) => set(state => {
     const view = state.views[teamKey]
@@ -278,9 +315,14 @@ export const useTeamTaskStore = create<TaskState>(set => ({
   }),
   applyPreviewResult: message => set(state => {
     const view = state.views[message.teamPath]
-    if (!view?.open) return state
+    if (!view?.open || !view.previewPending[message.requestId]) return state
     const previewPending = { ...view.previewPending }
     delete previewPending[message.requestId]
+    if (view.detached?.[message.requestId]) {
+      const detached = { ...view.detached }
+      delete detached[message.requestId]
+      return update(state, message.teamPath, { previewPending, detached })
+    }
     return { views: { ...state.views, [message.teamPath]: { ...view, previewPending,
       preview: message.error || message.preview === undefined ? null : message.preview,
       error: message.error ?? view.error,
@@ -327,17 +369,17 @@ export const useTeamTaskStore = create<TaskState>(set => ({
   applyResult: message => set(state => {
     const view = state.views[message.teamPath]
     if (!view?.open) return state
+    const { requestId, error, teamPath } = message
+    const action = view.pending[requestId]
+    const command = view.commandRequests[requestId]
+    if (action === undefined && !command) return state
     const pending = { ...view.pending }
-    const action = pending[message.requestId]
-    delete pending[message.requestId]
-    // A command that landed is done: the next press is a new intent.
-    const slot = view.commandRequests[message.requestId]
-    if (slot !== undefined) {
-      const commandRequests = { ...view.commandRequests }
-      delete commandRequests[message.requestId]
-      const commands = { ...view.commands }
-      if (!message.error) delete commands[slot]
-      state = { ...state, views: { ...state.views, [message.teamPath]: { ...view, commands, commandRequests } } }
+    delete pending[requestId]
+    const settled = { pending, ...(command && settleCommand(view, command, requestId, error === undefined)) }
+    if (view.detached?.[requestId]) {
+      const detached = { ...view.detached }
+      delete detached[requestId]
+      return update(state, teamPath, { ...settled, detached, error: error ?? view.error })
     }
     // An assign result stays on the view by its request id (team-pending-feedback A2).
     const assignResult = isAssign(action) ? { assignResult: { requestId: message.requestId, error: message.error ?? null } } : {}
@@ -345,26 +387,26 @@ export const useTeamTaskStore = create<TaskState>(set => ({
       // A refused assign keeps the flow armed for Retry assignment; any
       // refusal keeps the draft exactly as entered.
       const flow = isAssign(action) && view.flow ? { ...view.flow, assignFailed: true } : view.flow
-      return update(state, message.teamPath, { pending, error: message.error, flow, ...assignResult })
+      return update(state, teamPath, { ...settled, error, flow, ...assignResult })
     }
     if (isAssign(action)) {
       // The dispatch leg completed the whole intent (or a detail-side assign
       // succeeded): clear the form and open the task.
       if (view.flow) return update(state, message.teamPath, {
-        pending, error: null, draft: emptyDraft(), flow: null, preview: null,
+        ...settled, error: null, draft: emptyDraft(), flow: null, preview: null,
         selectedTaskId: view.flow.taskId ?? view.selectedTaskId,
         detail: view.flow.taskId ? null : view.detail, ...assignResult,
       })
-      return update(state, message.teamPath, { pending, error: null, preview: null, ...assignResult })
+      return update(state, teamPath, { ...settled, error: null, preview: null, ...assignResult })
     }
     if ((action === 'create' || action === 'create-assign') && message.task) {
       // A create-and-assign flow keeps the form until its assign leg lands;
       // its create leg only records the committed task for the retry.
       if (view.flow && action === 'create-assign') {
-        return update(state, message.teamPath, { pending, error: null, flow: { ...view.flow, taskId: message.task.id } })
+        return update(state, teamPath, { ...settled, error: null, flow: { ...view.flow, taskId: message.task.id } })
       }
-      return update(state, message.teamPath, { pending, error: null, draft: emptyDraft(), flow: null, preview: null, selectedTaskId: message.task.id, detail: null })
+      return update(state, teamPath, { ...settled, error: null, draft: emptyDraft(), flow: null, preview: null, selectedTaskId: message.task.id, detail: null })
     }
-    return update(state, message.teamPath, { pending, error: null })
+    return update(state, teamPath, { ...settled, error: null })
   }),
 }))
