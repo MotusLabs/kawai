@@ -12,7 +12,11 @@
 // holder of a group whose base goes away after the prune's listing; the
 // server-side guard is checked directly on the same socket, for group names
 // holding format and glob characters too, as exact literal patterns that no
-// near-miss group or base matches (T7, T8, I3, review F5).
+// near-miss group or base matches (T7, T8, I3, review F5). beforeAll starts
+// the private server with `exit-empty` off and keeps it alive for the whole
+// file, so an emptying kill (each reset loop before a new setup) never
+// leaves the next command to reach the socket while the server is shutting
+// down (A3).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -69,6 +73,15 @@ if (!tmuxAvailable) {
       // process.env, so every tmux call below lands on the private socket.
       process.env.TMUX_TMPDIR = tmuxTmpDir
       config.tmuxSessionOverridden = false
+      // Keep the private server alive for the whole file: tmux's exit-empty
+      // default would end it whenever a reset (an emptying kill loop) removes
+      // the last session, and the next command could then reach the socket
+      // while that server is still shutting down ("server exited
+      // unexpectedly", the flake the A3 test reproduces). One client call
+      // starts the server and turns the option off before any session
+      // exists; afterAll's kill-server still ends it.
+      tmux('start-server', ';', 'set-option', '-s', 'exit-empty', 'off')
+      expect(tmux('show-options', '-s', 'exit-empty')).toBe('exit-empty off')
     })
 
     afterAll(() => {
@@ -317,6 +330,26 @@ if (!tmuxAvailable) {
       tmux('if-shell', '-F', '-t', viewerId, wsPruneGuard(viewerId, base, base, prefixes)!, `kill-session -t '${viewerId}'`)
       expect(sessions()).toEqual([base, 'peer'].sort())
       expect(tmux('list-windows', '-t', baseId, '-F', '#{window_name}')).toBe('owned-window')
+    })
+
+    // Regression test for the "server exited unexpectedly" flake: an emptying
+    // kill (each reset loop before a new setup) removes the last session, and
+    // tmux's exit-empty default then ends the server, so the next command can
+    // reach the socket while that server is still shutting down. The
+    // invariant: the same private server must serve the command that follows
+    // an emptying kill (beforeAll keeps it alive with exit-empty off). With
+    // that fix removed this test fails on every run: the server exits and the
+    // next new-session lands on a different server's pid, or fails with
+    // "server exited unexpectedly".
+    test('A3: the private server keeps its pid across an emptying kill and the next new-session', () => {
+      tmux('new-session', '-d', '-s', 'a3-holder', '-n', 'pid-probe', 'sleep 600')
+      const pidBefore = tmux('display-message', '-p', '-t', '=a3-holder:', '#{pid}')
+      expect(pidBefore).toMatch(/^\d+$/)
+      for (const name of sessions()) tmux('kill-session', '-t', `=${name}`)
+      tmux('new-session', '-d', '-s', 'a3-next', '-n', 'after-reset', 'sleep 600')
+      const pidAfter = tmux('display-message', '-p', '-t', '=a3-next:', '#{pid}')
+      expect(pidAfter).toBe(pidBefore)
+      tmux('kill-session', '-t', '=a3-next')
     })
   })
 }
