@@ -58,9 +58,12 @@ describe('taskOutputFile', () => {
     const originalRandom = Math.random
     const root = fs.realpathSync(os.tmpdir())
     const rows = ['kawai-not-tmp-i', 'plain', 'plain-not-tmp']
+    // One fresh parent keeps the fixed row basenames from colliding with
+    // another run's directories under the shared temp root.
+    const rowsParent = fs.mkdtempSync(path.join(root, 'taskOutputFile-rows-'))
     try {
       for (const name of rows) {
-        const rowDir = path.join(root, name)
+        const rowDir = path.join(rowsParent, name)
         fs.mkdirSync(rowDir, { recursive: true })
         process.env.TMPDIR = rowDir
         Math.random = () => 0.5
@@ -78,7 +81,7 @@ describe('taskOutputFile', () => {
         }
       }
     } finally {
-      for (const name of rows) fs.rmSync(path.join(root, name), { recursive: true, force: true })
+      fs.rmSync(rowsParent, { recursive: true, force: true })
     }
   })
 
