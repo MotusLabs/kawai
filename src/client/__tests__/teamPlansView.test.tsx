@@ -7,7 +7,8 @@
 // mounted views (W2): Today over its loaded list, its Promote link clicked, then the Plans view mounted
 // at the location it navigated to (support/promoteRevealMount.tsx). Focus is read from
 // `document.activeElement` through a focus document (support/focusDocument.ts), which refuses a disabled
-// control and hands the focus back to the body when the focused element leaves the tree.
+// control and hands the focus back to the body when the focused element leaves the tree. Rows R10–R13
+// cover a plan whose detail was never loaded.
 // The detail's mount is planViewMount.tsx.
 import { afterEach, expect, test } from 'bun:test'
 import { act } from 'react-test-renderer'
@@ -269,12 +270,37 @@ const TABLE_R: ReadonlyArray<readonly [id: string, detail: string, focus: string
   ['R7', 'as R1, but a `promote` request of the plan view waits', 'the plan title'],
   ['R8', "two branches: the first's promotion runs, the second has something to promote", "the second branch's opener"],
   ['R9', 'two branches: the first has nothing to promote, the second has', "the second branch's opener"],
+  ['R10 (F11)', 'none: the plan was never opened, the list was loaded, then the connection dropped before Promote', 'the plan title from the list summary, above "Loading plan…"; the reveal still pending'],
+  ['R11 (F11)', 'R10, then the connection returns and the detail loads with one branch that has something to promote', "that branch's opener (the reveal applies once)"],
+  ['R12 (F11)', "R10, then the detail loads with the only owed branch's promotion running", 'the plan title (the same element; focus not on the body)'],
+  ['R13 (F11)', 'none (never opened), connected; the detail loads as in R1', 'the title while loading, then the R1 opener'],
 ]
 const rowOf = (id: string) => TABLE_R.find(row => row[0] === id)!
 
 type Mount = ReturnType<typeof promoteRevealMount>
-/** A row's end: its Plans area, and the branch whose opener its scenario leaves in focus — null for the title. */
-type Outcome = { area: ReturnType<Mount['plans']>; opener: string | null }
+/** A row's end: its Plans area; the branch whose opener its scenario leaves in focus (null: the plan title); and `waiting` while no detail has loaded to consume its reveal (R10). */
+type Outcome = { area: ReturnType<Mount['plans']>; opener: string | null; waiting?: true }
+
+/** The loading state of a plan never opened (F11): its title from the list summary is focused, "Loading plan…" under it, and no detail yet. Returns the focused node. */
+function loadingTitle(area: ReturnType<Mount['plans']>, h: Mount) {
+  const held = h.focusedElement(area)
+  expect(held.props.id, 'the plan title is focused while loading').toBe('plan-title')
+  expect(textOf(held), 'the title from the list summary').toBe(TITLE)
+  expect(area.byId('plan-detail'), 'no detail yet').toHaveLength(0)
+  expect(textOf(held.parent!), 'the title above "Loading plan…"').toBe(`← All plans${TITLE}Loading plan…`)
+  return h.focus.activeElement
+}
+
+/** R12 as its row reads (the socket still down) and once the connection returned first: with no opener to land on, the same heading keeps the focus. */
+const r12 = (reconnected: boolean) => (h: Mount): Outcome => {
+  const area = h.opened(false)
+  const before = loadingTitle(area, h)
+  if (reconnected) area.connection(true)
+  area.detail([branch('b1', 'promoting')])
+  expect(h.focus.activeElement, 'the same heading keeps the focus').toBe(before)
+  expect(h.focus.focused, 'nothing takes the focus again').toEqual(['plan-title'])
+  return { area, opener: null }
+}
 
 /** Each row's path to the moment its detail column describes. */
 const SCENARIOS: Record<string, (h: Mount) => Outcome> = {
@@ -301,8 +327,7 @@ const SCENARIOS: Record<string, (h: Mount) => Outcome> = {
     const first = h.plans({ id: 'p' })
     first.detail([branch('b1')])
     h.leave(first.renderer)
-    h.arrive(false)
-    const area = h.plans({ id: 'p', connected: false })
+    const area = h.opened(false)
     // The cached detail renders its opener, disabled; nothing goes out.
     expect(area.byId('plan-promote-open')[0]!.props.disabled).toBe(true)
     expect(area.sent).toEqual([])
@@ -325,19 +350,42 @@ const SCENARIOS: Record<string, (h: Mount) => Outcome> = {
   },
   R8: h => { const area = h.opened(); area.detail([branch('b1', 'promoting'), branch('b2')]); return { area, opener: 'b2' } },
   R9: h => { const area = h.opened(); area.detail([branch('b1', 'promoted'), branch('b2')]); return { area, opener: 'b2' } },
+  'R10 (F11)': h => {
+    const area = h.opened(false)
+    loadingTitle(area, h)
+    // Nothing goes out on a dropped socket, so no detail arrives: the reveal waits.
+    expect(area.sent).toEqual([])
+    return { area, opener: null, waiting: true }
+  },
+  'R11 (F11)': h => {
+    const area = h.opened(false)
+    loadingTitle(area, h)
+    area.connection(true)
+    area.detail([branch('b1')])
+    expect(h.focus.focused, 'the reveal applies once the detail loads').toEqual(['plan-title', 'plan-promote-open'])
+    return { area, opener: 'b1' }
+  },
+  'R12 (F11)': r12(false),
+  'R13 (F11)': h => {
+    const area = h.opened()
+    loadingTitle(area, h)
+    area.detail([branch('b1')])
+    expect(h.focus.focused, 'the title while loading, then the opener').toEqual(['plan-title', 'plan-promote-open'])
+    return { area, opener: 'b1' }
+  },
 }
 
 /** Run one row: its scenario, then its focus column read off `document.activeElement` — the element mounted, enabled, and the one the column names. */
-function run(id: string) {
+function run(id: string, scenario: (h: Mount) => Outcome = SCENARIOS[id]!) {
   const h = promoteRevealMount()
   try {
-    const { area, opener } = SCENARIOS[id]!(h)
+    const { area, opener, waiting } = scenario(h)
     const column = rowOf(id)[2]
     const held = h.focusedElement(area)
     if (opener === null) {
       expect(held.props.id, `${id}: the plan title is focused`).toBe('plan-title')
       expect(textOf(held)).toBe(TITLE)
-      expect(column).toBe(id === 'R5' ? 'focus unchanged (one-shot)' : 'the plan title')
+      expect(column).toContain(id === 'R5' ? 'focus unchanged (one-shot)' : 'the plan title')
     } else {
       expect(held.props['data-testid'], `${id}: the Promote opener is focused`).toBe('plan-promote-open')
       expect(textOf(held)).toBe('Promote to master…')
@@ -348,8 +396,10 @@ function run(id: string) {
       // It scrolled into view within the pane.
       expect(h.focus.scrolled).toContain('plan-promote-open')
     }
-    // I2: consumed, once.
-    expect(useTeamPlanStore.getState().reveal, `${id}: the reveal is consumed`).toBeNull()
+    // I2: consumed, once — unless no detail has loaded to consume it (R10).
+    const reveal = useTeamPlanStore.getState().reveal
+    if (waiting) expect(reveal, `${id}: the reveal still waits`).toEqual({ teamKey: TEAM, planId: 'p', anchor: 'plan-promote' })
+    else expect(reveal, `${id}: the reveal is consumed`).toBeNull()
     // A4, on the way in: the link asked for the plan's `plan-promote` reveal and made one history entry, to the plan in the Plans area.
     expect(h.arrivals).toHaveLength(1)
     expect(h.arrivals[0]).toEqual({ reveal: { teamKey: TEAM, planId: 'p', anchor: 'plan-promote' }, navigated: [{ teamKey: TEAM, tab: 'plans', id: 'p' }] })
@@ -376,4 +426,21 @@ test('R6, R7: a disabled opener is never focused; the title takes the focus inst
 
 test('R8, R9: the first branch with something to promote takes the focus, whichever branch it is', () => {
   for (const id of ['R8', 'R9']) run(id)
+})
+
+test('R10: a plan never opened shows its title from the list while loading, and the reveal waits', () => {
+  run('R10 (F11)')
+})
+
+test('R11: once the connection returns and the detail loads, the waiting reveal applies — once', () => {
+  run('R11 (F11)')
+})
+
+test('R12: a detail that loads with no opener to land on leaves the same title focused, on a dropped socket and once it returned', () => {
+  run('R12 (F11)')
+  run('R12 (F11)', r12(true))
+})
+
+test('R13: connected and never opened, the title takes the focus while loading, then the opener', () => {
+  run('R13 (F11)')
 })

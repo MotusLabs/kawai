@@ -19,7 +19,9 @@
 // plan's detail lists its holds after the Execution section
 // (`PlanHoldsSection`, revision-control D14). A reveal asked by Today's
 // Promote link (today-promotion-reminder D3) lands on the plan's first
-// enabled Promote opener, else on its title.
+// enabled Promote opener, else on its title. While the detail loads, that
+// title is the plan's own, from its list summary, on the heading the loaded
+// detail shows (design D3, "Detail not loaded").
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { scrollWithinContainer } from '../../utils/scrollWithinContainer'
 import type { SendClientMessage, ServerMessage, Session } from '@shared/types'
@@ -109,7 +111,7 @@ export default function TeamPlansView({ teamPath, view, sendMessage, subscribe, 
     </div>}
     <div className="min-h-0 flex-1 overflow-y-auto p-3" data-plan-scroll-container>
       {selected
-        ? <PlanDetailPane teamPath={teamPath} planId={selected} detail={view.detail} validation={view.detailValidation} onCaptureStrategy={onCaptureStrategy} sessions={sessions} sendMessage={sendMessage}
+        ? <PlanDetailPane teamPath={teamPath} planId={selected} detail={view.detail} summary={view.plans?.find(plan => plan.id === selected) ?? null} validation={view.detailValidation} onCaptureStrategy={onCaptureStrategy} sessions={sessions} sendMessage={sendMessage}
           subscribe={subscribe} onOpenNewSession={onOpenNewSession}
           connected={connected} connectionEpoch={connectionEpoch} busy={busy} onBack={() => select(null)} onOpenTask={onOpenTask} promoteBusy={promoteBusy}
           impact={view.detailImpact ?? view.impact[selected] ?? null} onOpenImpactReview={onOpenImpactReview} />
@@ -212,10 +214,12 @@ function PlanList({ teamPath, plans, loading, onSelect, impact, onOpenImpactRevi
   </>
 }
 
-function PlanDetailPane({ teamPath, planId, detail, sessions, sendMessage, subscribe, onOpenNewSession, connected, connectionEpoch, busy, promoteBusy, onBack, onOpenTask, impact, onOpenImpactReview, validation, onCaptureStrategy }: {
+function PlanDetailPane({ teamPath, planId, detail, summary, sessions, sendMessage, subscribe, onOpenNewSession, connected, connectionEpoch, busy, promoteBusy, onBack, onOpenTask, impact, onOpenImpactReview, validation, onCaptureStrategy }: {
   teamPath: string
   planId: string
   detail: PlanDetail | null
+  /** The selected plan's list summary; its title heads the loading state (today-promotion-reminder D3). */
+  summary: PlanSummary | null
   sessions: Session[]
   sendMessage: SendClientMessage
   subscribe?: (listener: (message: ServerMessage) => void) => () => void
@@ -255,10 +259,20 @@ function PlanDetailPane({ teamPath, planId, detail, sessions, sendMessage, subsc
   // Moving into a plan moves focus to its title, so keyboard and screen-reader users land in the detail.
   // A pending reveal whose rendered target wins instead: the child effects scroll and focus the row or
   // card first, and exactly one element ends focused — the revealed target when the detail renders it,
-  // else the title (plan-supervision D15).
+  // else the title (plan-supervision D15). While the detail loads, the title
+  // from the plan's list summary takes the focus on entry, and the reveal
+  // waits for the detail (today-promotion-reminder D3). A plan missing from
+  // its list has no title until its detail: nothing focuses, as before.
+  const loadingTitle = loaded ? null : summary?.title ?? null
   const enteredPlan = useRef<string | null>(null)
   useEffect(() => {
-    if (!loaded) return
+    if (!loaded) {
+      if (loadingTitle === null || enteredPlan.current === planId) return
+      enteredPlan.current = planId
+      scrollWithinContainer(heading.current, 'start')
+      heading.current?.focus({ preventScroll: true })
+      return
+    }
     const entering = enteredPlan.current !== planId
     enteredPlan.current = planId
     // Consuming a reveal changes its anchor back to null. That transition
@@ -267,14 +281,19 @@ function PlanDetailPane({ teamPath, planId, detail, sessions, sendMessage, subsc
       scrollWithinContainer(heading.current, 'start')
       heading.current?.focus({ preventScroll: true })
     }
-  }, [loaded, planId, revealAnchor])
+  }, [loaded, planId, revealAnchor, loadingTitle])
   useEffect(() => {
     if (loaded && reveal && reveal.teamKey === teamPath && reveal.planId === planId) {
       useTeamPlanStore.getState().consumeReveal(teamPath)
     }
   }, [loaded, reveal, teamPath, planId])
   const back = <button type="button" className="btn text-chat-meta" data-testid="plan-back" onClick={onBack}>← All plans</button>
-  if (!detail || !loaded) return <div>{back}<p role="status" className="mt-2 text-chat-meta text-secondary">Loading plan…</p></div>
+  // One heading element across the loading and loaded states — the same type at the same
+  // position — so the focus keeps it when the detail arrives.
+  const titleOf = (title: string) => <h3 id="plan-title" ref={heading} tabIndex={-1} className="mt-2 text-lg font-medium">{title}</h3>
+  if (!detail || !loaded) return loadingTitle === null
+    ? <div>{back}<p role="status" className="mt-2 text-chat-meta text-secondary">Loading plan…</p></div>
+    : <article aria-labelledby="plan-title">{back}{titleOf(loadingTitle)}<p role="status" className="mt-2 text-chat-meta text-secondary">Loading plan…</p></article>
   const { plan } = detail
   // Cards with a change render inline in that change's execution row (D15); the
   // Decisions list takes the rest — cards without a change, every card when no
@@ -287,7 +306,7 @@ function PlanDetailPane({ teamPath, planId, detail, sessions, sendMessage, subsc
   const shown = approved ?? detail.revisions.filter(revision => revision.status === 'in_review').at(-1) ?? null
   return <article data-testid="plan-detail" aria-labelledby="plan-title">
     {back}
-    <h3 id="plan-title" ref={heading} tabIndex={-1} className="mt-2 text-lg font-medium">{plan.title}</h3>
+    {titleOf(plan.title)}
     <p className="text-chat-meta text-secondary" data-testid="plan-detail-state">
       {PLAN_STATE_LABELS[plan.state]} · created by {planActorLabel(plan.creator, sessions)} · owner Human
       {approved ? ` · approved revision ${approved.revision}` : ' · no approved revision'}
