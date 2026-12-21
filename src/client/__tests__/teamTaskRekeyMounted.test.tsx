@@ -7,7 +7,7 @@ import { useTeamLocationStore } from '../hooks/useTeamLocation'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
 import {
-  K, M, REFUSED, createFields, detail, editedAssignment, formState, originalAssignment, preview, resetTaskViews, resultFrame, store, task, view,
+  K, M, REFUSED, createFields, detail, editedAssignment, formState, originalAssignment, preview, publication, resetTaskViews, resultFrame, store, task, view,
 } from './support/teamTaskRekeyFixtures'
 import {
   CREATE, CREATE_ASSIGN, PREVIEW, RETRY_ASSIGN, mountTasks, mountTodayAcceptance, offerWorkers, resetTaskHarness, setStatus, startTaskHarness, textOf,
@@ -127,15 +127,6 @@ test('RK15/RK19: Publish carries the released key and payload through the move',
   expect(changed.requestKey).not.toBe(first.requestKey)
   expect(panel.frames('team-task-publish')).toHaveLength(3)
 })
-
-function publication(noticeState: RevisionRecipient['noticeState']): HumanTaskDetail['publications'] {
-  return [{
-    revision: 3, previousRevision: 2, author: { kind: 'human', sessionId: null },
-    rationale: 'Ready', notify: true, publishedAt: '2026-10-14T00:00:00.000Z',
-    recipients: [{ assignmentId: 'A', sessionId: 'dev', noticeState, noticeMessageId: null,
-      reason: null, deliveredRevision: null, acknowledgedRevision: null }],
-  }]
-}
 
 test('RK27: a successful Retry notification retires the key that its resend used', async () => {
   showDetail(M, 'T', { publications: publication('failed') })
@@ -455,4 +446,29 @@ test('RK34: the mounted form waits for a connection before resending the assign 
   expect(panel.frames('team-task-create')).toEqual([])
   expect(panel.frames('team-task-assign')).toEqual([expect.objectContaining(expectedAssign)])
   expect(panel.frames('team-task-assign')[0]!.requestId).not.toBe(first!.requestId)
+})
+
+test('RK22: the router settles the old-key result on the merged Tasks view', async () => {
+  for (const [first, last] of [[K, M], [M, K]] as const) {
+    resetTaskViews()
+    clearTeamKeyAliases()
+    store().open(M)
+    store().open(K)
+    store().setDraft(K, keptFields)
+    store().begin(M, 'moved-note', 'note')
+    store().begin(K, 'kept-status', 'status:active')
+    const panel = await mountTasks(K)
+    act(() => rekeyTeamViewsForTests(M, K))
+    expect(store().views[M]).toBeUndefined()
+    expectPlainCreate(panel, true)
+    const id = (teamPath: string) => teamPath === M ? 'moved-note' : 'kept-status'
+    panel.result(resultFrame(id(first), {}, first))
+    expect(Object.keys(view().pending)).toEqual([id(last)])
+    expectPlainCreate(panel, true)
+    panel.result(resultFrame(id(last), {}, last))
+    expect(view().pending).toEqual({})
+    expectPlainCreate(panel, false)
+    expect(panel.frames('team-task-create')).toEqual([])
+    panel.unmount()
+  }
 })

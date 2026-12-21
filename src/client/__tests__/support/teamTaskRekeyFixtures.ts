@@ -1,4 +1,4 @@
-import type { HumanTaskDetail, TaskDispatchPreview, TeamTaskSummary } from '@shared/teamTasks'
+import type { HumanTaskDetail, RevisionRecipient, TaskDispatchPreview, TaskPublication, TeamTaskSummary } from '@shared/teamTasks'
 import type { ServerMessage } from '@shared/types'
 import { useTeamTaskStore, type TaskCreatePayload, type TaskView } from '../../stores/teamTaskStore'
 
@@ -20,6 +20,12 @@ export const preview = (id: string): TaskDispatchPreview => ({
   target: { kind: 'group', id }, worktree: null, role: id, profile: null, approval: 'manual',
   sessionWorktree: null, idleMembers: [], spawn: { allowed: false, profile: null, blockedBy: null }, warning: null,
 })
+export const publication = (noticeState: RevisionRecipient['noticeState']): TaskPublication[] => [{
+  revision: 3, previousRevision: 2, author: { kind: 'human', sessionId: null },
+  rationale: 'Ready', notify: true, publishedAt: '2026-10-14T00:00:00.000Z',
+  recipients: [{ assignmentId: 'A', sessionId: 'dev', noticeState, noticeMessageId: null,
+    reason: null, deliveredRevision: null, acknowledgedRevision: null }],
+}]
 
 export type TaskResultFrame = Extract<ServerMessage, { type: 'team-task-result' }>
 export const resultFrame = (requestId: string, fields: Omit<Partial<TaskResultFrame>, 'type' | 'teamPath' | 'requestId'> = {}, teamPath = K): TaskResultFrame =>

@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { resetTeamLocationForTests, useTeamLocationStore } from '../hooks/useTeamLocation'
 import { releaseStrandedWaits } from '../protocol/connectionWaits'
+import { handleTeamMessage } from '../protocol/teamMessages'
+import type { MessageRouterDeps } from '../protocol/types'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { emptyDraft, taskActionPending, type TaskAction, type TaskCreateFlow } from '../stores/teamTaskStore'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
@@ -256,6 +258,23 @@ test('RK3–RK6: each task wait keeps the controls disabled until its own result
       expect(view().pending, id).toEqual(pending)
       expect(taskActionPending(view(), 'note'), id).toBe(pending.r !== undefined)
     }
+  }
+})
+
+test('RK22: an old-key reply follows its moved view while the old key is absent', () => {
+  for (const recreated of [false, true]) {
+    resetTaskViews()
+    store().open(M)
+    store().open(K)
+    store().begin(M, 'r', 'note')
+    move()
+    if (recreated) {
+      store().open(M)
+      store().begin(M, 'new', 'status:active')
+    }
+    handleTeamMessage(resultFrame(recreated ? 'new' : 'r', {}, M), {} as MessageRouterDeps)
+    expect(view().pending).toEqual(recreated ? { r: 'note' } : {})
+    if (recreated) expect(view(M).pending).toEqual({})
   }
 })
 
