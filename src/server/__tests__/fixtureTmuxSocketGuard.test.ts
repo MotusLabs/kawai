@@ -7,10 +7,11 @@
 // first on PATH: the shim logs each call's tmux env and args and execs the
 // real tmux only when the call's TMUX_TMPDIR is the fixture's private directory
 // and its TMUX is empty, so any other call is logged and refused.
-// The third pins the shim's refusal itself (tmux prefers a nonempty TMUX socket
-// path over TMUX_TMPDIR). The fourth proves each child script ends before its
-// first tmux call when its env lacks the private TMUX_TMPDIR or carries a
-// nonempty TMUX — whichever launcher started it.
+// The third pins the shim's refusal itself: tmux prefers a nonempty TMUX socket
+// path over TMUX_TMPDIR, and a foreign TMUX_TMPDIR must be refused even with an
+// empty TMUX, where only the directory-equality gate stands. The fourth proves
+// each child script ends before its first tmux call when its env lacks the
+// private TMUX_TMPDIR or carries a nonempty TMUX — whichever launcher started it.
 // @reads: src/server/__tests__/helpers/slowLinkApp.ts, src/server/__tests__/helpers/boundedChatApp.ts, src/server/__tests__/helpers/digestStartupApp.ts, src/server/bootstrap.ts, src/server/__tests__/helpers/fixtureTmuxSocket.ts
 import { afterAll, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -72,14 +73,15 @@ exit 1
 `
 
 /** Write the recording shim into `<root>/tmux-shim/tmux` and resolve the real
- * tmux binary the shim may forward to. */
-function writeShim(root: string): { shim: string; realTmux: string } {
+ * tmux binary the shim may forward to; an explicit `real` (a sentinel) is
+ * forwarded to instead when the case must never reach the real tmux. */
+function writeShim(root: string, real?: string): { shim: string; realTmux: string } {
   const shimDir = path.join(root, 'tmux-shim')
   mkdirSync(shimDir)
   const shim = path.join(shimDir, 'tmux')
   writeFileSync(shim, SHIM)
   chmodSync(shim, 0o755)
-  const realTmux = Bun.which('tmux')
+  const realTmux = real ?? Bun.which('tmux')
   expect(realTmux, 'the real tmux binary the shim forwards to').toBeString()
   return { shim, realTmux: realTmux! }
 }
@@ -169,6 +171,44 @@ test('the recording shim refuses a call whose TMUX is a nonempty scratch path an
       [socketEnv.TMUX_TMPDIR, scratch, 'has-session', '-t', '=guarded'],
       [socketEnv.TMUX_TMPDIR, '', 'has-session', '-t', '=guarded'],
     ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// F3 (findings-59d75c8c on result-7ea431f1): no earlier case reached the
+// directory-equality gate — every committed case either matched
+// KAWAI_TMUX_SHIM_SOCKET_DIR or carried a nonempty TMUX — so a shim with the
+// equality test removed passed the whole file. This case makes only that gate
+// decide: a foreign TMUX_TMPDIR with an empty TMUX must be logged and refused,
+// and a sentinel (never the real tmux) is the only forward target.
+test('the recording shim refuses a foreign TMUX_TMPDIR even with an empty TMUX', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'kawai-fixture-tmux-shim-'))
+  try {
+    // Scratch dirs A and B are both nonempty and different; TMUX is empty.
+    const socketDir = path.join(root, 'scratch-a')
+    const foreignTmpdir = path.join(root, 'scratch-b')
+    mkdirSync(socketDir)
+    mkdirSync(foreignTmpdir)
+    const marker = path.join(root, 'sentinel-ran')
+    const sentinel = path.join(root, 'sentinel-tmux')
+    writeFileSync(sentinel, '#!/bin/sh\n: > "$KAWAI_TMUX_SENTINEL_MARKER"\n')
+    chmodSync(sentinel, 0o755)
+    const { shim } = writeShim(root, sentinel)
+    const shimLog = path.join(root, 'tmux-calls.log')
+    const refused = Bun.spawnSync([shim, 'has-session', '-t', '=guarded'], {
+      env: {
+        PATH: process.env.PATH!, KAWAI_TMUX_SHIM_LOG: shimLog,
+        KAWAI_TMUX_SHIM_SOCKET_DIR: socketDir, KAWAI_TMUX_SHIM_REAL: sentinel,
+        KAWAI_TMUX_SENTINEL_MARKER: marker, TMUX_TMPDIR: foreignTmpdir, TMUX: '',
+      },
+      stdout: 'ignore', stderr: 'pipe',
+    })
+    expect(refused.exitCode, 'a foreign TMUX_TMPDIR must be refused even with an empty TMUX').not.toBe(0)
+    expect(refused.stderr.toString(), 'a shim refusal prints nothing').toBe('')
+    const calls = readFileSync(shimLog, 'utf8').split('\n').filter(line => line.length > 0).map(line => line.split('\u001f'))
+    expect(calls).toEqual([[foreignTmpdir, '', 'has-session', '-t', '=guarded']])
+    expect(existsSync(marker), 'the sentinel must never run').toBe(false)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
