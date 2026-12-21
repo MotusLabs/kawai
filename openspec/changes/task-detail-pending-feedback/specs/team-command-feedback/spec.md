@@ -60,8 +60,12 @@ When a task view moves to a key that has one, every request either view sent SHA
 - **THEN** no assign request is sent, also after a reconnect, and the task is listed unassigned
 
 #### Scenario: An unchanged Create after a refusal reuses its key
-- **WHEN** a create is refused and the human presses Create again without changing the form
+- **WHEN** a create is refused, no create of the same fields from a form the merge did not keep lost its result, and the human presses Create again without changing the form
 - **THEN** the create request carries the same request key and the same fields
+
+#### Scenario: A lost create's key wins over a refused one
+- **WHEN** the kept form's create was refused, a create from a form the merge did not keep lost its result to a dropped connection, and the human presses Create on the kept form with the lost create's fields, changed or not
+- **THEN** the create request carries the lost create's request key and no new key is minted
 
 #### Scenario: An unchanged retry after a refused assignment reuses the key
 - **WHEN** a create-and-assign's assign leg is refused and the human presses Retry assignment without changing the target, worker or instruction
