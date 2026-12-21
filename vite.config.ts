@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'node:path'
 import { shouldSuppressProxyLog } from './src/shared/devProxyErrors'
+import { SERVICE_WORKER_NAVIGATION_DENYLIST } from './src/shared/serviceWorkerNavigation'
 import { devHttpsOptions } from './scripts/lib/devTls'
 
 // Backend restarts and browser reloads tear down proxied sockets mid-write.
@@ -63,7 +64,7 @@ export default defineConfig(({ mode }) => {
           // The main client chunk passed the default 2 MiB cap; allow 3 MiB so it still precaches.
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/ws(?:\/|$)/],
+          navigateFallbackDenylist: [...SERVICE_WORKER_NAVIGATION_DENYLIST],
         },
       }),
     ],
