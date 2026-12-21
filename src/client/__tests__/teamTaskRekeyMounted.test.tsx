@@ -49,6 +49,7 @@ async function beginMountedAssignment(teamPath = K) {
   return { panel, expectedAssign }
 }
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › The Tasks area on screen keeps its form
 test('RK7: the Tasks location on screen keeps its selection and typed create form', async () => {
   showDetail(M, 'A')
   showDetail(K, 'B')
@@ -69,6 +70,8 @@ test('RK7: the Tasks location on screen keeps its selection and typed create for
   })])
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A background create settles without touching the form
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A background refusal shows on the view
 test('RK11–RK13: a dropped create stays a plain disabled button and settles only its own wait', async () => {
   for (const outcome of ['waiting', 'success', 'refused'] as const) {
     resetTaskViews()
@@ -102,6 +105,9 @@ test('RK11–RK13: a dropped create stays a plain disabled button and settles on
   }
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A resend after the move replays the key
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A changed payload after the move mints a new key
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A key with an unknown outcome replays with its sent payload
 test('RK15/RK19: Publish carries the released key and payload through the move', async () => {
   showDetail(M, 'T')
   showDetail(K, 'T')
@@ -128,6 +134,7 @@ test('RK15/RK19: Publish carries the released key and payload through the move',
   expect(panel.frames('team-task-publish')).toHaveLength(3)
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A succeeded key is not replayed
 test('RK27: a successful Retry notification retires the key that its resend used', async () => {
   showDetail(M, 'T', { publications: publication('failed') })
   showDetail(K, 'T', { publications: publication('failed') })
@@ -168,6 +175,8 @@ const assignmentRows = [
   { id: 'RK37', sender: K, result: {} },
 ]
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A detail assign from the other view leaves the create form
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › The kept view's own detail assign shows its result
 test('RK24/RK25/RK37: detail Assign results follow the presentation that sent them', async () => {
   for (const { id, sender, result } of assignmentRows) {
     resetTaskViews()
@@ -214,6 +223,7 @@ test('RK24/RK25/RK37: detail Assign results follow the presentation that sent th
   }
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A lost assignment replays its own payload
 test('RK41: the mounted dispatch effect replays the sent assignment after reconnect', async () => {
   const { panel, expectedAssign } = await beginMountedAssignment()
   panel.change('Assignment worker', editedAssignment.worker)
@@ -230,6 +240,7 @@ test('RK41: the mounted dispatch effect replays the sent assignment after reconn
   expect(panel.frames('team-task-assign')).toEqual([expect.objectContaining(expectedAssign)])
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A create from a form the merge dropped sends no assign
 test('RK40/RK52: a discarded create-and-assign flow never dispatches after the move', async () => {
   for (const { id, committed } of [{ id: 'RK40', committed: false }, { id: 'RK52', committed: true }]) {
     resetTaskViews()
@@ -277,6 +288,9 @@ test('RK40/RK52: a discarded create-and-assign flow never dispatches after the m
   }
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A committed create hands its key to the first assign
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › An unchanged retry after a refused assignment reuses the key
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A changed retry after a refused assignment takes a new key
 test('RK43/RK45/RK46: first assign and unchanged retry share the create key, edited retry re-keys', async () => {
   for (const row of ['RK43', 'RK45', 'RK46']) {
     resetTaskViews()
@@ -306,6 +320,7 @@ test('RK43/RK45/RK46: first assign and unchanged retry share the create key, edi
   }
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › An unchanged Create after a refusal reuses its key
 test('RK47: an unchanged Create after refusal sends the same key and fields', async () => {
   store().open(K)
   store().setDraft(K, createFields)
@@ -320,6 +335,7 @@ test('RK47: an unchanged Create after refusal sends the same key and fields', as
   expect(panel.frames('team-task-create')[1]).toMatchObject({ teamPath: K, ...createFields, requestKey: first!.requestKey })
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A dropped form's create key is never sent again
 test('RK35: after a real key move and reconnect, Create never sends the discarded flow’s key', async () => {
   for (const keptRefused of [false, true]) {
     resetTaskViews()
@@ -406,6 +422,7 @@ test('RK23/RK33: the socket drop releases merged waits and re-enables Preview', 
   expect(panel.button(CREATE).props.disabled).toBe(false)
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A dropped connection releases an unmounted view's waits
 test('RK32: Today’s Accept result wait releases even while the item is collapsed', async () => {
   const { sent, button, click, acceptanceIsMounted } = mountTodayAcceptance()
   await click('attention-expand')
@@ -429,6 +446,7 @@ test('RK32: Today’s Accept result wait releases even while the item is collaps
   }
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › No assign leg is sent while disconnected
 test('RK34: the mounted form waits for a connection before resending the assign leg', async () => {
   const { panel, expectedAssign } = await beginMountedAssignment()
   const [first] = panel.frames('team-task-assign')
@@ -448,6 +466,7 @@ test('RK34: the mounted form waits for a connection before resending the assign 
   expect(panel.frames('team-task-assign')[0]!.requestId).not.toBe(first!.requestId)
 })
 
+// @covers: team-command-feedback › A team-key move keeps the task view's waits › A moved request keeps the controls disabled
 test('RK22: the router settles the old-key result on the merged Tasks view', async () => {
   for (const [first, last] of [[K, M], [M, K]] as const) {
     resetTaskViews()
