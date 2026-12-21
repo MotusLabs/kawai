@@ -37,7 +37,6 @@ test('a harness wait lasts until the deadline of its test less a reserve, counte
   // began just before has the whole span left, less the time the clock moved
   // in between.
   const began = Date.now()
-  const before = Date.now()
   const left = testTimeLeftMs(began)
   const after = Date.now()
   expect(left).toBeLessThanOrEqual(19_000)
