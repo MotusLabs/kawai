@@ -9,7 +9,7 @@ import { initDatabase, type SessionDatabase } from '../db'
 import { SessionRegistry } from '../SessionRegistry'
 import { ChatWireLogs } from '../chat/ChatWireLogs'
 import { anyDirectory, FakeHandle, managedManager, closeDispatchers, fakeQueryFactory, createHarness, flush, waitForCondition, installManagerCleanup, spawned } from './helpers/chatSessionManagerHarness'
-import { HARNESS_WAIT_MS } from './helpers/harnessWait'
+import { HARNESS_WAIT_MS, testTimeLeftMs } from './helpers/harnessWait'
 
 installManagerCleanup()
 
@@ -162,6 +162,9 @@ describe('ChatSessionManager', () => {
   // capture nothing records, the child still gets the session env, and kill
   // ends the child it spawned.
   test('with or without wire logs the SDK spawns through the owned spawner, and kill ends its child', async () => {
+    // The start of this test: the marker wait below lasts until the deadline
+    // of this test, counted from here (testTimeLeftMs).
+    const testStartedAt = Date.now()
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-oauth-token'
     const wireDir = path.join(tempDir, 'chat-wire')
     for (const capture of [false, true]) {
@@ -187,8 +190,11 @@ describe('ChatSessionManager', () => {
       const child = spawn!({ command: process.execPath, args: ['-e', script], cwd: tempDir, env: {}, signal: new AbortController().signal })
       // A real child's start is outside this test's control: a host load
       // burst can hold it past the 2 s default (runs on the dev host failed
-      // it there under load), so the wait lasts for the test's own.
-      await waitForCondition(() => fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').length > 0, HARNESS_WAIT_MS)
+      // it there under load). The wait lasts until the deadline of this test
+      // less a reserve, counted from the test's start: the second child's
+      // wait begins about a second in, and a fixed span counted from the
+      // start of polling would end while the test still had time (review F1).
+      await waitForCondition(() => fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').length > 0, testTimeLeftMs(testStartedAt))
       const { pid, token } = JSON.parse(fs.readFileSync(marker, 'utf8')) as { pid: number; token: string | null }
       expect(token).toBe('test-oauth-token')
       expect(child.exitCode).toBeNull()
