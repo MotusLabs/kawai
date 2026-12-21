@@ -1,6 +1,6 @@
 // Store oracles for task-detail-pending-feedback, design table RK.
 import { beforeEach, expect, test } from 'bun:test'
-import { emptyDraft, useTeamTaskStore, type TaskAction, type TaskCreateFlow } from '../stores/teamTaskStore'
+import { emptyDraft, taskActionPending, type TaskAction, type TaskCreateFlow } from '../stores/teamTaskStore'
 import {
   K, M, REFUSED, createFields, createPayload, detail, editedAssignment, formState, originalAssignment, preview,
   reply, resetTaskViews, resultFrame, store, task, view,
@@ -31,7 +31,7 @@ const commandRows: CommandRow[] = [
   { id: 'RK15', before: [[M, 'a', 'X', 'released']], lead: 'a',
     after: [['send', 'again', 'X', 'a']] },
   { id: 'RK16', before: [[M, 'a', 'X', 'owed'], [K, 'b', 'Y', 'refused']], lead: 'a',
-    after: [['lead', 'a'], ['send', 'again', 'Y', null], ['entries', 'a', 'again']] },
+    after: [['send', 'again', 'Y', null], ['entries', 'a', 'again']] },
   { id: 'RK17', before: [[M, 'a', 'X', 'released'], [K, 'b', 'Y', 'owed']], lead: 'b',
     after: [['result', 'b', 'ok'], ['send', 'again', 'X', 'a']] },
   { id: 'RK18', before: [[M, 'a', 'X', 'released'], [K, 'b', 'Y', 'released']], lead: 'b',
@@ -49,7 +49,7 @@ const commandRows: CommandRow[] = [
   { id: 'RK29', before: [[M, 'a', 'X', 'released'], [K, 'b', 'X', 'released']], lead: 'b',
     after: [['send', 'again', 'X', 'b'], ['result', 'again', 'ok'], ['entries', 'a'], ['send', 'later', 'X', 'a']] },
   { id: 'RK30', before: [[M, 'a', 'X', 'released'], [K, 'b', 'X', 'refused']], lead: 'b',
-    after: [['lead', 'b'], ['send', 'again', 'X', 'a']] },
+    after: [['send', 'again', 'X', 'a']] },
   { id: 'RK31', before: [[K, 'b', 'X', 'refused']], lead: 'b',
     after: [['entries'], ['send', 'again', 'X', 'b']] },
 ]
@@ -69,17 +69,8 @@ function arrangeCommands(row: CommandRow, slot: string): Record<string, string> 
     if (state === 'released') store().reconnected(teamPath)
     if (state === 'refused') reply(id, REFUSED, teamPath)
   }
-  const moved = store().views[M]
-  if (moved) {
-    // Exercise result and resend rules on the records they will receive from a collision.
-    const kept = view()
-    useTeamTaskStore.setState({ views: { [K]: {
-      ...kept,
-      pending: { ...moved.pending, ...kept.pending },
-      commands: { [slot]: { requestKey: keys[row.lead]!, payload: row.before.find(([, id]) => id === row.lead)![2] } },
-      commandRequests: { ...moved.commandRequests, ...kept.commandRequests },
-    } } })
-  }
+  store().rekey(M, K)
+  expect(view().commands[slot]?.requestKey, row.id).toBe(keys[row.lead])
   return keys
 }
 
@@ -125,26 +116,18 @@ function sendCurrentCreate(teamPath: string, requestId: string): void {
   store().begin(teamPath, requestId, view(teamPath).flow?.mode === 'create-and-assign' ? 'create-assign' : 'create')
 }
 
-function present(teamPath: string, id: string): void {
+function present(teamPath: string, id: string, withForm = true): void {
   store().open(teamPath, id)
-  store().applyDetail({ type: 'team-task-detail', teamPath, teamId: 'team', detail: detail(id), directory: [] })
-  store().setDraft(teamPath, { title: `Draft ${id}`, direction: `Typed direction ${id}` })
-  store().armFlow(teamPath, 'create')
+  store().applyDetail({ type: 'team-task-detail', teamPath, teamId: 'team', detail: detail(id),
+    directory: [{ sessionId: `session-${id}`, name: id, group: null }] })
+  if (withForm) {
+    store().setDraft(teamPath, { title: `Draft ${id}`, direction: `Typed direction ${id}` })
+    store().armFlow(teamPath, 'create')
+  }
   store().beginPreview(teamPath, `preview-${id}`)
   store().applyPreviewResult({ type: 'team-task-preview-result', teamPath, requestId: `preview-${id}`, preview: preview(id) })
   store().begin(teamPath, `prior-${id}`, 'assign:retry')
-  reply(`prior-${id}`, 'Earlier detail assign error', teamPath)
-}
-
-// Result rows also run during the ownership commit, before rekey composes
-// the input. The collision fixture supplies exactly the background ids.
-function arrangeResultCollision(shown: boolean, detachedIds: string[]): void {
-  const moved = view(M)
-  const kept = view()
-  useTeamTaskStore.setState({ views: { [K]: {
-    ...(shown ? moved : kept), pending: { ...moved.pending, ...kept.pending },
-    detached: Object.fromEntries(detachedIds.map(id => [id, true])),
-  } } })
+  reply(`prior-${id}`, `Earlier refusal ${id}`, teamPath)
 }
 
 interface OwnershipRow {
@@ -175,7 +158,10 @@ test('RK24–RK26, RK37–RK38 and RK40: only the owning request updates the for
     }
     present(K, 'B')
     if (row.kept) store().begin(K, 'k', row.kept)
-    if (row.dropped) arrangeResultCollision(row.shown ?? false, row.dropped)
+    if (row.dropped) {
+      store().rekey(M, K, row.shown)
+      expect(Object.keys(view().detached ?? {}), row.id).toEqual(row.dropped)
+    }
     for (const [id, outcome, writesAssignResult] of row.results) {
       const before = view()
       const error = outcome === 'refused' ? REFUSED : undefined
@@ -200,13 +186,155 @@ test('RK35: a lost create cannot supply the kept form’s key', () => {
     store().setDraft(K, { title: 'Typed kept form', direction: 'Kept direction' })
     const keptKey = keptRefused ? armCreate(K, 'create', 'k') : undefined
     if (keptKey) reply('k', REFUSED)
-    arrangeResultCollision(false, ['m'])
+    store().rekey(M, K)
     expect(view().pending).toEqual({ m: 'create' })
     expect(view().flow?.requestKey).toBe(keptKey)
     store().reconnected(K)
     store().setDraft(K, createFields)
     expect(view().flow?.requestKey).toBe(keptKey)
     expect(view().flow?.requestKey).not.toBe(droppedKey)
+  }
+})
+
+const wholeViewRows = [
+  { id: 'RK1', to: K, fromExists: true, moves: true },
+  { id: 'RK2 same key', to: M, fromExists: true, moves: false },
+  { id: 'RK2 missing source', to: K, fromExists: false, moves: false },
+]
+
+test('RK1–RK2: a move without a second view keeps base behavior', () => {
+  for (const { id, to, fromExists, moves } of wholeViewRows) {
+    resetTaskViews()
+    if (fromExists) {
+      present(M, 'A')
+      sendCommand(M, PUBLISH, 'X', 'r')
+      store().beginPreview(M, 'p')
+    } else present(K, 'B')
+    const before = store().views
+    store().rekey(M, to, true)
+    if (moves) {
+      expect(view(to), id).toBe(before[M]!)
+      expect(store().views[M], id).toBeUndefined()
+    } else expect(store().views, id).toBe(before)
+  }
+})
+
+const waitRows = [
+  { id: 'RK3', keptOwes: false, results: [] },
+  { id: 'RK4', keptOwes: false, results: ['r'] },
+  { id: 'RK5', keptOwes: true, results: ['k'] },
+  { id: 'RK6', keptOwes: true, results: ['k', 'r'] },
+]
+
+test('RK3–RK6: each task wait keeps the controls disabled until its own result', () => {
+  for (const { id, keptOwes, results } of waitRows) {
+    resetTaskViews()
+    store().open(M)
+    store().open(K)
+    store().begin(M, 'r', 'note')
+    if (keptOwes) store().begin(K, 'k', 'status:active')
+    store().rekey(M, K)
+    const pending: Record<string, TaskAction> = keptOwes ? { r: 'note', k: 'status:active' } : { r: 'note' }
+    expect(view().pending, id).toEqual(pending)
+    expect(taskActionPending(view(), 'note'), id).toBe(true)
+    for (const requestId of results) {
+      reply(requestId)
+      delete pending[requestId]
+      expect(view().pending, id).toEqual(pending)
+      expect(taskActionPending(view(), 'note'), id).toBe(pending.r !== undefined)
+    }
+  }
+})
+
+const presentationRows = [
+  { id: 'RK7', shown: true, empty: null, presentation: M, form: M },
+  { id: 'RK8', shown: false, empty: null, presentation: K, form: K },
+  { id: 'RK9', shown: true, empty: M, presentation: M, form: K },
+  { id: 'RK10', shown: false, empty: K, presentation: K, form: M },
+]
+
+test('RK7–RK10: the presentation follows the screen and a typed form survives an empty one', () => {
+  for (const { id, shown, empty, presentation, form } of presentationRows) {
+    resetTaskViews()
+    present(M, 'A', empty !== M)
+    present(K, 'B', empty !== K)
+    if (id === 'RK10') armCreate(M, 'create', 'c')
+    store().applySnapshot({ type: 'team-tasks-snapshot', teamPath: K, teamId: 'team', tasks: [task('T')] })
+    store().applyTargetsResult({ type: 'team-task-targets-result', teamPath: K, requestId: 'targets', targets: { worktrees: [{ root: K }], changes: [] } })
+    store().applyCapacityResult({ type: 'team-task-capacity-result', teamPath: K, requestId: 'capacity',
+      capacity: { computedAt: 'kept', groups: [], providers: [] } })
+    const shownView = view(presentation)
+    const { draft, flow } = view(form)
+    const { tasks, loading, targets, targetsLoading, capacity } = view()
+    store().rekey(M, K, shown)
+    expect(view(), id).toMatchObject({
+      ...formState(shownView), draft, flow, directory: shownView.directory, error: shownView.error,
+      tasks, loading, targets, targetsLoading, capacity,
+    })
+    if (id === 'RK10') {
+      expect(view().detached?.c, id).toBeUndefined()
+      expect(taskActionPending(view(), 'create'), id).toBe(true)
+      store().applyResult(resultFrame('c', { task: task('T') }))
+      expect(view(), id).toMatchObject({ draft: emptyDraft(), flow: null, selectedTaskId: 'T', pending: {} })
+    }
+  }
+})
+
+test('RK52: a dropped flow’s sent assignment stays a background wait without a replay key', () => {
+  store().open(M)
+  const droppedKey = armCreate(M, 'create-and-assign', 'c')
+  store().applyResult(resultFrame('c', { task: task('T') }, M))
+  store().flowSendAssign(M, originalAssignment)
+  store().begin(M, 's1', 'assign:flow')
+  store().setDraft(M, editedAssignment)
+  present(K, 'B')
+  const kept = formState(view())
+  store().rekey(M, K)
+  expect(view()).toMatchObject({ pending: { s1: 'assign:flow' }, detached: { s1: true } })
+  store().reconnected(K)
+  expect(formState(view())).toEqual(kept)
+  expect(view().flow?.requestKey).not.toBe(droppedKey)
+})
+
+const backgroundRows = [
+  { id: 'RK11', result: 'none' },
+  { id: 'RK12', result: 'success' },
+  { id: 'RK13', result: 'refusal' },
+  { id: 'RK14', result: 'preview' },
+]
+
+test('RK11–RK14: background requests keep their waits without taking the kept form', () => {
+  for (const { id, result } of backgroundRows) {
+    resetTaskViews()
+    present(M, 'A')
+    present(K, 'B')
+    if (result === 'preview') {
+      store().beginPreview(M, 'p')
+      store().beginPreview(K, 'q')
+    } else armCreate(M, 'create', 'c')
+    const kept = view()
+    const droppedKey = view(M).flow!.requestKey
+    store().rekey(M, K)
+    expect(view().flow?.requestKey, id).not.toBe(droppedKey)
+    if (result === 'preview') {
+      expect(view().detached, id).toEqual({ p: true })
+      expect(view().previewPending, id).toEqual({ p: true, q: true })
+      store().applyPreviewResult({ type: 'team-task-preview-result', teamPath: K, requestId: 'p', preview: preview('losing reply') })
+      expect(view(), id).toMatchObject({ previewPending: { q: true }, preview: kept.preview, error: kept.error })
+      store().applyPreviewResult({ type: 'team-task-preview-result', teamPath: K, requestId: 'q', preview: preview('winner reply') })
+      expect(view().previewPending, id).toEqual({})
+      expect(view().preview, id).toEqual(preview('winner reply'))
+    } else {
+      expect(view().detached, id).toEqual({ c: true })
+      expect(view().pending, id).toEqual({ c: 'create' })
+      expect(taskActionPending(view(), 'create'), id).toBe(false)
+      if (result === 'none') continue
+      store().applyResult(resultFrame('c', result === 'refusal' ? { error: REFUSED } : { task: task('T') }))
+      expect(view().pending, id).toEqual({})
+      expect(formState(view()), id).toEqual(formState(kept))
+      expect(view().error, id).toBe(result === 'refusal' ? REFUSED : kept.error)
+    }
+    expect(view().detached, id).toEqual({})
   }
 })
 

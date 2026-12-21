@@ -174,9 +174,10 @@ interface TaskState {
   /**
    * Move a view to the chat's new team key (team-workspace-pages D2): a key
    * changes when workspace discovery first places the chat in a repository.
-   * A view already open under the new key wins; the old one is dropped.
+   * On collision, both views' waits survive. The shown Tasks view supplies
+   * the presentation when it moves.
    */
-  rekey: (from: string, to: string) => void
+  rekey: (from: string, to: string, movedShown?: boolean) => void
   select: (teamKey: string, taskId: string | null) => void
   begin: (teamKey: string, requestId: string, action: TaskAction) => void
   /**
@@ -230,6 +231,41 @@ function settleCommand(view: TaskView, request: CommandRequest, requestId: strin
   return { commands, commandRequests }
 }
 
+const owedKeys = (view: TaskView): Set<string> => new Set(
+  Object.entries(view.commandRequests).flatMap(([id, entry]) => view.pending[id] === undefined ? [] : [entry.requestKey]),
+)
+
+function mergeTaskViews(moved: TaskView, kept: TaskView, movedShown: boolean): TaskView {
+  const winner = movedShown ? moved : kept
+  const other = movedShown ? kept : moved
+  const form = winner.flow === null && Object.values(winner.draft).every(value => value === '') ? other : winner
+  const droppedForm = form === winner ? other : winner
+  const detached = { ...moved.detached, ...kept.detached }
+  for (const id of Object.keys(droppedForm.flow?.legs ?? {})) {
+    if (droppedForm.pending[id] !== undefined) detached[id] = true
+  }
+  for (const [id, action] of Object.entries(other.pending)) {
+    if (isDetailAssign(action)) detached[id] = true
+  }
+  for (const id of Object.keys(other.previewPending)) detached[id] = true
+
+  const movedOwed = owedKeys(moved)
+  const keptOwed = owedKeys(kept)
+  const commands = { ...kept.commands }
+  for (const [slot, command] of Object.entries(moved.commands)) {
+    const lead = kept.commands[slot]
+    if (!lead || (movedOwed.has(command.requestKey) && !keptOwed.has(lead.requestKey))) commands[slot] = command
+  }
+
+  return {
+    ...kept, selectedTaskId: winner.selectedTaskId, detail: winner.detail, directory: winner.directory,
+    preview: winner.preview, error: winner.error, assignResult: winner.assignResult,
+    draft: form.draft, flow: form.flow,
+    pending: { ...moved.pending, ...kept.pending }, previewPending: { ...moved.previewPending, ...kept.previewPending },
+    detached, commands, commandRequests: { ...moved.commandRequests, ...kept.commandRequests },
+  }
+}
+
 export const useTeamTaskStore = create<TaskState>(set => ({
   views: {},
   open: (teamKey, taskId) => set(state => {
@@ -240,12 +276,13 @@ export const useTeamTaskStore = create<TaskState>(set => ({
       detail: view.detail?.task.id === selectedTaskId ? view.detail : null,
     } } }
   }),
-  rekey: (from, to) => set(state => {
+  rekey: (from, to, movedShown = false) => set(state => {
     const view = state.views[from]
     if (!view || from === to) return state
     const views = { ...state.views }
     delete views[from]
-    if (!views[to]) views[to] = view
+    const kept = views[to]
+    views[to] = kept ? mergeTaskViews(view, kept, movedShown) : view
     return { views }
   }),
   close: teamKey => set(state => {
