@@ -52,8 +52,16 @@ When a task view moves to a key that has one, every request either view sent SHA
 - **THEN** the request carries the original request key and the same payload
 
 #### Scenario: A committed create hands its key to the first assign
-- **WHEN** the create leg of a create-and-assign succeeds
+- **WHEN** the create leg of a create-and-assign sent from the Tasks form on screen succeeds, and that form is still the current one
 - **THEN** exactly one assign request is sent, carrying the create's request key
+
+#### Scenario: A create from a form the merge dropped sends no assign
+- **WHEN** a create-and-assign's create succeeds after the merge dropped its form, before any assign was sent
+- **THEN** no assign request is sent, also after a reconnect, and the task is listed unassigned
+
+#### Scenario: An unchanged Create after a refusal reuses its key
+- **WHEN** a create is refused and the human presses Create again without changing the form
+- **THEN** the create request carries the same request key and the same fields
 
 #### Scenario: An unchanged retry after a refused assignment reuses the key
 - **WHEN** a create-and-assign's assign leg is refused and the human presses Retry assignment without changing the target, worker or instruction
@@ -117,6 +125,10 @@ In the task detail's Results, Findings, Release, Publications, publication hando
 #### Scenario: A refusal re-enables editing the sent input
 - **WHEN** the Accept result request is refused and the human changes the reason
 - **THEN** the reason field accepts the change
+
+#### Scenario: A reconnect re-enables editing the sent input
+- **WHEN** Accept result was sent with reason X, its reply was lost to a dropped connection, and after reconnecting the result is still offered for acceptance
+- **THEN** the Accept confirmation is enabled and the reason field accepts a change
 
 #### Scenario: The result clears the label
 - **WHEN** the result for the pending request arrives, accepted or refused
