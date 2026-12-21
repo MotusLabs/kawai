@@ -6,8 +6,8 @@ import type { ClientMessage, ServerMessage } from '@shared/types'
 import type { HumanTaskDetail } from '@shared/teamTasks'
 import { useTeamTaskStore, type TaskAction } from '../stores/teamTaskStore'
 import { K, REFUSED, resetTaskViews, resultFrame, store, task, view } from './support/teamTaskRekeyFixtures'
-import { mountTasks, resetTaskHarness, startTaskHarness, textOf } from './support/teamTaskRekeyHarness'
-import { sectionDetail, sectionDraft } from './support/taskSectionFixtures'
+import { mountTasks, offerWorkers, resetTaskHarness, startTaskHarness, textOf } from './support/teamTaskRekeyHarness'
+import { sectionDetail, sectionDraft, sectionResult } from './support/taskSectionFixtures'
 import { fireEvent } from './support/taskFieldEvents'
 
 beforeEach(startTaskHarness)
@@ -208,6 +208,7 @@ test('a saved rebase keeps unsaved text and follows the confirmed base and linea
   expectButton(panel.button('task-rebase-draft'), 'Working…', true, true)
   panel.result(resultFrame(sent!.requestId))
   expect(panel.buttons('task-rebase-draft')).toHaveLength(0)
+  expect(panel.renderer.root.findAllByProps({ 'data-testid': 'task-draft-stale' })).toHaveLength(0)
   expect(panel.field('Draft direction').props.value).toBe('Edited direction')
   panel.click('task-publish')
   expect(panel.frames('team-task-publish')).toMatchObject([{ baseRevision: 3, direction: 'Edited direction', fromDraft: true }])
@@ -315,4 +316,103 @@ test('PS19: a change event cannot edit the sent acceptance reason', async () => 
   expect(panel.field('Acceptance reason').props.value).toBe('Reason X')
   expect(view().resultForms?.A?.accepting).toEqual({ resultId: 'R1', reason: 'Reason X' })
   expectButton(accept(panel), 'Working…', true, true)
+})
+
+test('PS21: a sent handoff and a sent release keep every role request field', async () => {
+  const rows = [
+    { label: 'Request review', opener: 'task-handoff-review', send: 'task-handoff-send', type: 'team-task-handoff',
+      payload: { kind: 'review', resultId: 'R1', target: { kind: 'group', id: 'G' } } },
+    { label: 'Review', opener: 'task-release', send: 'task-release-confirm-button', type: 'team-task-release', payload: { target: 'G' } },
+  ] as const
+  for (const row of rows) {
+    resetTaskViews()
+    const panel = await mount()
+    act(() => offerWorkers(K))
+    openRoleRequest(panel, row.opener, row.label, 'Instructions H')
+    panel.change(`${row.label} worker`, 'w1/model')
+    panel.change(`${row.label} expected response`, 'Response H')
+    panel.click(row.send)
+    const [sent] = panel.frames(row.type)
+    expect(sent).toMatchObject({ ...row.payload, taskId: 'A', instructions: 'Instructions H', expectedResponse: 'Response H', worker: 'w1/model' })
+    for (const [field, sentValue, edited] of [
+      ['role', 'G', ''], ['worker', 'w1/model', 'w2/model'],
+      ['instructions', 'Instructions H', 'Instructions Z'], ['expected response', 'Response H', 'Response Z'],
+    ]) {
+      const label = `${row.label} ${field}`
+      expect(panel.field(label).props.disabled).toBe(true)
+      fireEvent.change(panel.field(label), { target: { value: edited! } })
+      expect(panel.field(label).props.value).toBe(sentValue)
+    }
+    if (row.type === 'team-task-handoff') {
+      // Even a call to the disabled opener must leave the sent kind in the store.
+      act(() => panel.button('task-handoff-qa').props.onClick())
+      expect(view().resultForms?.A?.handoff).toMatchObject({
+        kind: 'review', resultId: 'R1', request: { target: 'G', worker: 'w1/model', instructions: 'Instructions H', expectedResponse: 'Response H' },
+      })
+    }
+    expectButton(panel.button(row.send), 'Working…', true, true)
+    panel.result(resultFrame(sent!.requestId, { error: REFUSED }))
+    panel.change(`${row.label} instructions`, 'Instructions Z')
+    expect(panel.field(`${row.label} instructions`).props.value).toBe('Instructions Z')
+    panel.unmount()
+  }
+})
+
+test('PS22: a refused accept makes the same confirmation editable again', async () => {
+  const panel = await mount()
+  openAccept(panel)
+  choose(accept(panel))
+  const [sent] = panel.frames('team-task-accept-result')
+  expect(sent).toMatchObject({ reason: 'Reason X', resultId: 'R1' })
+  panel.result(resultFrame(sent!.requestId, { error: REFUSED }))
+  expect(panel.renderer.root.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf)).toEqual([REFUSED])
+  expect(panel.field('Acceptance reason').props.disabled).toBe(false)
+  fireEvent.change(panel.field('Acceptance reason'), { target: { value: 'Reason Z' } })
+  expect(panel.field('Acceptance reason').props.value).toBe('Reason Z')
+  expect(view().resultForms?.A?.accepting).toEqual({ resultId: 'R1', reason: 'Reason Z' })
+  expect(view().pending).toEqual({})
+  expectButton(accept(panel), 'Accept result', false)
+})
+
+test('PS23: a pending handoff belongs to its result and a new result opens a fresh form', async () => {
+  const panel = await mount()
+  openRoleRequest(panel, 'task-handoff-review', 'Request review', 'Instructions H')
+  panel.click('task-handoff-send')
+  const [sent] = panel.frames('team-task-handoff')
+  expect(sent).toMatchObject({ kind: 'review', resultId: 'R1', instructions: 'Instructions H' })
+  panel.result(detailFrame({ ...sectionDetail(), results: [
+    sectionResult('R2', 'A', { supersedesResultId: 'R1' }), sectionResult('R1', 'A', { supersededBy: 'R2' }),
+  ] }))
+  const reviewR2 = resultButton('R2', 'task-handoff-review')
+  expectButton(reviewR2(panel), 'Request review', true)
+  expect(panel.renderer.root.findAllByProps({ 'data-testid': 'task-handoff-form' })).toHaveLength(0)
+  expect(view().pending).toEqual({ [sent!.requestId]: 'handoff:review:R1' })
+  expect(view().resultForms?.A?.handoff).toMatchObject({ resultId: 'R1', request: { instructions: 'Instructions H' } })
+  panel.result(resultFrame(sent!.requestId, { error: REFUSED }))
+  choose(reviewR2(panel))
+  expect(panel.field('Request review instructions').props.value).toBe('')
+  expect(panel.field('Request review instructions').props.disabled).toBe(false)
+  expect(view().resultForms?.A?.handoff).toMatchObject({ resultId: 'R2', request: { instructions: '' } })
+})
+
+test('mounted dispute, decline and direction inputs ignore edits to their sent values', async () => {
+  const panel = await mount()
+  const cases = [
+    { control: uphold, fields: [['Rationale for F1', 'Dispute rationale']], type: 'team-task-decide-dispute' },
+    { control: button('handoff-decline'), fields: [['Decline reason', 'Decline rationale']], type: 'team-task-handoff-decline' },
+    { control: save, fields: [['Draft direction', 'Edited direction'], ['Draft acceptance criteria', 'Criterion'], ['Rationale', 'Justification'],
+      ['Draft implementation contract', 'Contract text']], type: 'team-task-draft' },
+  ] as const
+  for (const { control, fields, type } of cases) {
+    for (const [field, original] of fields) panel.change(field, original)
+    choose(control(panel))
+    const sent = panel.frames(type).at(-1)!
+    for (const [field, original] of fields) {
+      expect(panel.field(field).props.disabled).toBe(true)
+      fireEvent.change(panel.field(field), { target: { value: 'Attempted change' } })
+      expect(panel.field(field).props.value).toBe(original)
+    }
+    panel.result(resultFrame(sent.requestId, { error: REFUSED }))
+    for (const [field] of fields) expect(panel.field(field).props.disabled).toBe(false)
+  }
 })

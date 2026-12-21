@@ -44,6 +44,7 @@ function PendingHandoff({ task, handoff, base, draft, sessions, disabled, workin
   const replaceAction = `handoff-replace:${handoff.id}` as const
   const declineAction = `handoff-decline:${handoff.id}` as const
   const replacing = working(replaceAction)
+  const declining = working(declineAction)
   // Loading the prepared revision gives the draft a new lineage. A refusal keeps the question open.
   const replaced = replaceFrom !== null && draft?.handoffId === handoff.id && (draft.lineageId ?? null) !== replaceFrom.lineageId
   useEffect(() => { if (replaced && !replacing) setReplaceFrom(null) }, [replaced, replacing])
@@ -82,9 +83,9 @@ function PendingHandoff({ task, handoff, base, draft, sessions, disabled, workin
     </div>}
     <div className="flex flex-wrap gap-2">
       <input className="input text-chat-body" aria-label="Decline reason" placeholder="Why decline (required)" value={reason}
-        disabled={disabled} onChange={event => setReason(event.target.value)} />
+        disabled={disabled} onChange={event => { if (!declining) setReason(event.target.value) }} />
       <PendingButton testId="handoff-decline" disabled={disabled || !reason.trim()}
-        state={working(declineAction) ? 'pending' : 'idle'} label="Decline" pendingLabel="Working…"
+        state={declining ? 'pending' : 'idle'} label="Decline" pendingLabel="Working…"
         onClick={() => act(declineAction, { type: 'team-task-handoff-decline', handoffId: handoff.id, reason: reason.trim() },
           { slot: declineAction, payload: reason.trim() })} />
     </div>

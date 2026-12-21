@@ -28,15 +28,17 @@ type FindingActions = { taskId: string; disabled: boolean; working: TaskWorkingF
 
 function DisputeDecision({ taskId, row, disabled, working, act }: FindingActions & { row: LedgerRow }) {
   const [rationale, setRationale] = useState('')
+  const actions = (['uphold', 'reject'] as const).map(decision => {
+    const action: TaskAction = `decide-dispute:${taskId}:${row.id}:${decision}`
+    return { decision, action, pending: working(action) }
+  })
+  const frozen = actions.some(({ pending }) => pending)
   return <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="finding-decision">
     <input className="input text-chat-body" aria-label={`Rationale for ${row.id}`} placeholder="Rationale (required)"
-      value={rationale} disabled={disabled} onChange={event => setRationale(event.target.value)} />
-    {(['uphold', 'reject'] as const).map(decision => {
-      const action: TaskAction = `decide-dispute:${taskId}:${row.id}:${decision}`
-      return <PendingButton key={decision} testId={`task-${decision}-dispute`} disabled={disabled || !rationale.trim()}
-        state={working(action) ? 'pending' : 'idle'} label={`${decision === 'uphold' ? 'Uphold' : 'Reject'} ${row.id}`} pendingLabel="Working…"
-        onClick={() => act(action, { type: 'team-task-decide-dispute', findingId: row.id, decision, rationale: rationale.trim() })} />
-    })}
+      value={rationale} disabled={disabled} onChange={event => { if (!frozen) setRationale(event.target.value) }} />
+    {actions.map(({ decision, action, pending }) => <PendingButton key={decision} testId={`task-${decision}-dispute`} disabled={disabled || !rationale.trim()}
+      state={pending ? 'pending' : 'idle'} label={`${decision === 'uphold' ? 'Uphold' : 'Reject'} ${row.id}`} pendingLabel="Working…"
+      onClick={() => act(action, { type: 'team-task-decide-dispute', findingId: row.id, decision, rationale: rationale.trim() })} />)}
   </div>
 }
 

@@ -12,6 +12,7 @@ import type { Session } from '@shared/types'
 import type { HumanTaskDetail, TaskHandoffKind, TaskResult } from '@shared/teamTasks'
 import { TASK_HANDOFF_KINDS } from '@shared/teamTasks'
 import { useTeamTaskStore, type AcceptResultForm, type ResultHandoffForm } from '../../stores/teamTaskStore'
+import { resultHandoffAction } from '../../stores/taskViewMerge'
 import type { TaskActFn, TaskWorkingFn } from './TaskDirectionEditor'
 import PendingButton from './PendingButton'
 import TaskResultCard from './TaskResultCard'
@@ -56,7 +57,8 @@ export default function TaskResultsSection({ detail, groups, sessions, connected
         {openChildren.map(child => <p key={child.id}>· {child.title} ({child.status})</p>)}
       </div>}
       {result.needsReevaluation && <p className="text-chat-meta text-chat-danger">This result was submitted at revision {result.taskRevision}; the task is at revision {task.revision}.</p>}
-      {needsReason && <input className="input mt-1 text-chat-body" aria-label="Acceptance reason" placeholder="Reason (required)"
+      {(needsReason || reason !== '') && <input className="input mt-1 text-chat-body" aria-label="Acceptance reason"
+        placeholder={needsReason ? 'Reason (required)' : 'Reason'}
         value={reason} disabled={!connected || pending} onChange={event => setAccepting({ resultId: result.id, reason: event.target.value })} />}
       <div className="mt-2 flex gap-2">
         <PendingButton className="btn btn-primary" testId="task-accept-confirm-button" disabled={disabled || (needsReason && !reason.trim())}
@@ -67,19 +69,22 @@ export default function TaskResultsSection({ detail, groups, sessions, connected
     </div>
   }
 
-  const handoffForm = (result: TaskResult, entry: ResultHandoffForm) => {
-    const { kind, request } = entry
+  const handoffForm = (entry: ResultHandoffForm) => {
+    const { kind, request, resultId } = entry
+    const action = resultHandoffAction(entry)
+    const pending = working(action)
     return <div className="mt-2 border border-border p-2" data-testid="task-handoff-form" data-kind={kind}>
-      <p className="font-medium">{HANDOFF_ACTIONS[kind]} — result {result.id}</p>
-      <RoleRequestFields value={request} onChange={next => setHandoff({ ...entry, request: next })} groups={groups} disabled={!connected} label={HANDOFF_ACTIONS[kind]} host={host} connected={connected} />
+      <p className="font-medium">{HANDOFF_ACTIONS[kind]} — result {resultId}</p>
+      <RoleRequestFields value={request} onChange={next => setHandoff({ ...entry, request: next })} groups={groups}
+        disabled={!connected || pending} label={HANDOFF_ACTIONS[kind]} host={host} connected={connected} />
       <div className="mt-2 flex gap-2">
         <PendingButton className="btn btn-primary" testId="task-handoff-send" disabled={disabled || !requestReady(request)}
-          state={working(`handoff:${kind}:${result.id}`) ? 'pending' : 'idle'} label={`Send ${HANDOFF_ACTIONS[kind].toLowerCase()}`} pendingLabel="Working…"
-          onClick={() => act(`handoff:${kind}:${result.id}`, {
-            type: 'team-task-handoff', kind, resultId: result.id, target: { kind: 'group', id: request.target },
+          state={pending ? 'pending' : 'idle'} label={`Send ${HANDOFF_ACTIONS[kind].toLowerCase()}`} pendingLabel="Working…"
+          onClick={() => act(action, {
+            type: 'team-task-handoff', kind, resultId, target: { kind: 'group', id: request.target },
             instructions: request.instructions.trim(), ...(request.expectedResponse.trim() ? { expectedResponse: request.expectedResponse.trim() } : {}),
             ...workerField(request),
-          }, { slot: `handoff:${task.id}:${kind}`, payload: requestPayload(kind, result.id, request) })} />
+          }, { slot: `handoff:${task.id}:${kind}`, payload: requestPayload(kind, resultId, request) })} />
         <button type="button" className="btn" onClick={() => setHandoff(null)}>Close</button>
       </div>
     </div>
@@ -107,11 +112,13 @@ export default function TaskResultsSection({ detail, groups, sessions, connected
         {result.supersededBy === null && TASK_HANDOFF_KINDS.map(kind => <button key={kind} type="button" className="btn text-chat-meta"
           data-testid={`task-handoff-${kind}`} disabled={disabled}
           onClick={() => {
-            if (handoff?.kind !== kind) setHandoff({ kind, request: emptyRoleRequest(roleFor(kind)), openedOver: task.assignment?.id ?? null })
+            if (handoff?.resultId !== result.id || handoff.kind !== kind) {
+              setHandoff({ resultId: result.id, kind, request: emptyRoleRequest(roleFor(kind)), openedOver: task.assignment?.id ?? null })
+            }
           }}>{HANDOFF_ACTIONS[kind]}</button>)}
       </div>
       {!ownedByExecution && accepting?.resultId === result.id && acceptConfirm(result, accepting.reason)}
-      {result.supersededBy === null && handoff && handoffForm(result, handoff)}
+      {result.supersededBy === null && handoff?.resultId === result.id && handoffForm(handoff)}
     </TaskResultCard>)}
   </div>
 }

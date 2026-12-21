@@ -30,13 +30,16 @@ export default function TaskReleaseDialog({ detail, groups, sessions, connected,
 }) {
   const release = detail.release
   const action = `release:${detail.task.id}` as const
+  const pending = working(action)
   /** Open, with the members it listed when opened; null while closed. */
   const [openedWith, setOpenedWith] = useState<string[] | null>(null)
   const [request, setRequest] = useState<RoleRequest>(() => emptyRoleRequest())
   // The groups load after mount: default the role to reviewers once they do, unless one was chosen.
   useEffect(() => {
-    if (groups.some(group => group.id === 'reviewers')) setRequest(current => (current.target ? current : { ...current, target: 'reviewers' }))
-  }, [groups])
+    if (!pending && groups.some(group => group.id === 'reviewers')) {
+      setRequest(current => (current.target ? current : { ...current, target: 'reviewers' }))
+    }
+  }, [groups, pending])
   // Released: none of the listed members remains (a reviewer spawned into the freed worktree is not one of them).
   const current = release?.members.map(member => member.sessionId) ?? []
   const released = openedWith !== null && openedWith.length > 0 && !openedWith.some(id => current.includes(id))
@@ -69,10 +72,11 @@ export default function TaskReleaseDialog({ detail, groups, sessions, connected,
       A review of this result is already {liveReview.state}{liveReview.claimedBy ? ` by ${sessionLabel(liveReview.claimedBy, sessions)}` : ''}
       {liveReview.workerChoice ? ` (worker ${liveReview.workerChoice})` : ''}. It stays live: a review naming another worker is
       dispatched beside it, so two reviews can run.</p>}
-    <RoleRequestFields value={request} onChange={setRequest} groups={groups} disabled={!connected} label="Review" host={host} connected={connected} />
+    <RoleRequestFields value={request} onChange={next => { if (!pending) setRequest(next) }} groups={groups}
+      disabled={!connected || pending} label="Review" host={host} connected={connected} />
     <div className="mt-2 flex gap-2">
       <PendingButton className="btn btn-primary" testId="task-release-confirm-button" disabled={disabled || !requestReady(request)}
-        state={working(action) ? 'pending' : 'idle'} label="Release and hand off" pendingLabel="Working…"
+        state={pending ? 'pending' : 'idle'} label="Release and hand off" pendingLabel="Working…"
         onClick={() => act(action, {
           type: 'team-task-release', target: request.target, instructions: request.instructions.trim(),
           ...(request.expectedResponse.trim() ? { expectedResponse: request.expectedResponse.trim() } : {}),

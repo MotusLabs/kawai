@@ -20,7 +20,9 @@ import type { HumanTaskDetail, TaskDispatchPreview, TaskHandoffKind, TaskStatus,
 import type { TeamCapacityAnswer } from '@shared/teamCapacity'
 import type { RoleRequest } from '../components/team/TaskHandoffForm'
 import { newClientId } from '../utils/clientId'
-import { isDetailAssign, mergeTaskViews, withResultForms } from './taskViewMerge'
+import { isDetailAssign, landedResultForms, mergeTaskViews, resultHandoffAction, taskActionPending, withResultForms } from './taskViewMerge'
+
+export { taskActionPending } from './taskViewMerge'
 
 /**
  * A status change names its status (`status:<status>`), so only the pressed status button reads the pending label (team-pending-feedback D8).
@@ -123,6 +125,7 @@ export interface AcceptResultForm {
 }
 
 export interface ResultHandoffForm {
+  resultId: string
   kind: TaskHandoffKind
   request: RoleRequest
   /** The assignment already present when this form was opened. */
@@ -174,13 +177,6 @@ export interface TaskView {
   commands: Record<string, ArmedCommand>
   /** Command sends whose outcome is still unknown, by request id. */
   commandRequests: Record<string, CommandRequest>
-}
-
-/** Whether a request sent with this action awaits its result: the control that sent it reads the pending label (team-pending-feedback D8). */
-export function taskActionPending(view: Pick<TaskView, 'pending' | 'detached'> | undefined, action: TaskAction): boolean {
-  if (!view) return false
-  for (const [id, value] of Object.entries(view.pending)) if (value === action && !view.detached?.[id]) return true
-  return false
 }
 
 export const closedTaskView = (): TaskView => ({
@@ -255,21 +251,6 @@ function settleCommand(view: TaskView, request: CommandRequest, requestId: strin
   const commands = { ...view.commands }
   if (commands[request.slot]?.requestKey === request.requestKey) delete commands[request.slot]
   return { commands, commandRequests }
-}
-
-/** An authoritative detail closes a landed confirmation once its wait has settled. */
-function landedResultForms(view: TaskView, detail: HumanTaskDetail | null, pending = view.pending): Partial<TaskView> {
-  if (!detail) return {}
-  const { id, assignment } = detail.task
-  const forms = view.resultForms?.[id]
-  if (!forms) return {}
-  const { accepting, handoff } = forms
-  const accepted = accepting && !taskActionPending({ pending, detached: view.detached }, `accept:${accepting.resultId}`) &&
-    detail.results?.some(result => result.id === accepting.resultId && result.acceptedAt !== null)
-  const handedOff = handoff && assignment && assignment.id !== handoff.openedOver && assignment.handoffKind === handoff.kind
-  return accepted || handedOff
-    ? withResultForms(view, id, { accepting: accepted ? null : accepting, handoff: handedOff ? null : handoff })
-    : {}
 }
 
 export const useTeamTaskStore = create<TaskState>(set => ({
@@ -349,7 +330,10 @@ export const useTeamTaskStore = create<TaskState>(set => ({
   }),
   setResultHandoff: (teamKey, taskId, handoff) => set(state => {
     const view = state.views[teamKey]
-    return view?.open ? update(state, teamKey, withResultForms(view, taskId, { handoff })) : state
+    if (!view?.open) return state
+    const current = view.resultForms?.[taskId]?.handoff
+    if (current && taskActionPending(view, resultHandoffAction(current))) return state
+    return update(state, teamKey, withResultForms(view, taskId, { handoff }))
   }),
   armFlow: (teamKey, mode) => set(state => {
     const view = state.views[teamKey]
