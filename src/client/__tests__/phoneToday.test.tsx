@@ -9,6 +9,8 @@ import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
 import type { AttentionItem } from '@shared/teamWorkspace'
 import type { DecisionCard, PlanDecisionCardView } from '@shared/planDecisions'
+import type { PlanSummary } from '@shared/plans'
+import type { TeamLocation } from '../utils/teamLocation'
 import PhoneToday, { pausedPlans, phoneSections } from '../components/team/today/PhoneToday'
 import PendingAnswerBar from '../components/team/today/PendingAnswerBar'
 import { useSessionStore } from '../stores/sessionStore'
@@ -50,11 +52,13 @@ function applyCards(cards: PlanDecisionCardView[]) {
   useTeamPlanStore.getState().applyDetail({ type: 'team-plan-detail', teamPath: '/repo', teamId: 't',
     detail: planDetail(planSummary('plan-1', { title: 'Ship v2', state: 'in-progress', currentApprovedRevision: 1 }), { decisions: cards }) })
 }
-function mountToday() {
+const navigated: TeamLocation[] = []
+function mountToday(plans: PlanSummary[] = [planSummary('plan-1', { title: 'Ship v2' })]) {
   let renderer!: TestRenderer.ReactTestRenderer
   act(() => {
-    renderer = TestRenderer.create(<PhoneToday teamKey="/repo" items={items} loaded plans={[planSummary('plan-1', { title: 'Ship v2' })]}
-      renderControl={entry => <p data-testid="control">{entry.id}</p>} connected connectionEpoch={0} sendMessage={message => sent.push(message)} />)
+    renderer = TestRenderer.create(<PhoneToday teamKey="/repo" items={items} loaded plans={plans}
+      navigate={location => { navigated.push(location) }} renderControl={entry => <p data-testid="control">{entry.id}</p>}
+      connected connectionEpoch={0} sendMessage={message => sent.push(message)} />)
   })
   act(() => applyCards([openCard('card-1'), openCard('card-2')]))
   mounted.push(renderer)
@@ -69,9 +73,12 @@ const send = (renderer: TestRenderer.ReactTestRenderer) => act(() => { byId(rend
 
 beforeEach(() => {
   sent.length = 0
+  navigated.length = 0
   jest.useFakeTimers()
   useSessionStore.setState({ connectionStatus: 'connected' })
   useTeamPlanStore.getState().open('/repo', 'plan-1')
+  // A Promote link's reveal (A5) is not another test's to consume.
+  useTeamPlanStore.setState({ reveal: null })
 })
 afterEach(() => {
   for (const renderer of mounted.splice(0)) act(() => renderer.unmount())
@@ -265,4 +272,37 @@ test('N1: an expanded phone item mounts its control inside the 44 px target cont
   expect(containers).toHaveLength(1)
   expect(String(containers[0]!.props.className).split(/\s+/)).toContain('phone-targets')
   expect(textOf(containers[0]!.findByProps({ 'data-testid': 'control' }))).toBe('pending-acceptance:t-1')
+})
+
+// A5 (today-promotion-reminder): phone Today shows the same Awaiting promotion rows as the desktop, after its attention lists, with the same Promote action.
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A plan awaiting promotion is listed
+test('phone Today lists the plans awaiting promotion after the attention lists, each titled with a Promote link that opens its plan', () => {
+  const owed = (id: string) => planSummary(id, { title: `Ship ${id}`, state: 'awaiting-promotion', currentApprovedRevision: 1 })
+  const plans = [planSummary('run', { title: 'Billing', state: 'in-progress' }), owed('v2'), planSummary('draft', { title: 'Legacy' }), owed('v3')]
+  const element = (plans: PlanSummary[] | null) => <PhoneToday teamKey="/repo" items={items} loaded plans={plans}
+    navigate={location => navigated.push(location)} renderControl={entry => <p data-testid="control">{entry.id}</p>}
+    connected connectionEpoch={0} sendMessage={message => sent.push(message)} />
+  let renderer!: TestRenderer.ReactTestRenderer
+  act(() => { renderer = TestRenderer.create(element(plans)) })
+  mounted.push(renderer)
+  const sections = () => renderer.root.findAll(node => node.type === 'section').map(node => String(node.props['data-testid']))
+  // After the attention lists.
+  expect(sections().slice(sections().indexOf('phone-other'))).toEqual(['phone-other', 'today-awaiting-promotion'])
+  const rows = byId(renderer, 'today-awaiting-promotion')[0]!.findAll(node => node.type === 'li')
+  expect(rows.map(textOf)).toEqual(['Ship v2Promote', 'Ship v3Promote'])
+  const links = rows.map(row => row.findByType('button'))
+  expect(links.map(link => [link.props['aria-label'], link.props['data-testid']])).toEqual([['Promote Ship v2', 'today-promote'], ['Promote Ship v3', 'today-promote']])
+  // N1: each link is a 44 px target.
+  for (const link of links) expect(String(link.props.className).split(/\s+/)).toEqual(expect.arrayContaining(['min-h-[44px]', 'min-w-[44px]']))
+  act(() => links[1]!.props.onClick())
+  // The same action as the desktop's (D3): the `plan-promote` reveal, then the plan in the Plans area.
+  expect(useTeamPlanStore.getState().reveal).toEqual({ teamKey: '/repo', planId: 'v3', anchor: 'plan-promote' })
+  expect(navigated).toEqual([{ teamKey: '/repo', tab: 'plans', id: 'v3' }])
+  // Today commands nothing (X2): the Plans area owns the promotion.
+  expect(sent).toEqual([])
+  // No plan awaiting, or no list yet: no section.
+  for (const without of [[plans[0]!, plans[2]!], null]) {
+    act(() => { renderer.update(element(without)) })
+    expect(byId(renderer, 'today-awaiting-promotion')).toHaveLength(0)
+  }
 })

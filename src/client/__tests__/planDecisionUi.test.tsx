@@ -397,16 +397,16 @@ test('a card attention link opens the plan scrolled to and focused on the decisi
 
 test('a reveal pending while the detail loads takes the scroll and focus once the detail arrives, and the title does not retake them', () => {
   useTeamPlanStore.getState().requestReveal('/repo', 'plan-1', 'plan-change-api')
-  // The detail has not arrived: the loading view has no row and nothing focuses.
+  // The detail has not arrived: the loading view has no row; its title, from the list summary, focuses.
   const ui = mount(decisionsFixture(), { deferDetail: true })
   expect(ui.scrolledNodes).toEqual([])
-  expect(ui.focusedNodes).toEqual([])
+  expect(ui.focusedNodes).toEqual(['plan-title'])
   // The detail arrives and `loaded` flips: the row scrolls and focuses, and
   // the title-focus effect that runs in the same commit yields to it.
   act(() => useTeamPlanStore.getState().applyDetail({ type: 'team-plan-detail', teamPath: '/repo', teamId: 't', detail: detail(decisionsFixture()) }))
   ui.rerender()
   expect(ui.scrolledNodes).toEqual([['plan-change-api', { block: 'center' }]])
-  expect(ui.focusedNodes).toEqual(['plan-change-api'])
+  expect(ui.focusedNodes).toEqual(['plan-title', 'plan-change-api'])
   expect(useTeamPlanStore.getState().reveal).toBeNull()
 })
 
@@ -429,16 +429,17 @@ test('a reveal for another plan scrolls and focuses its row when the selection c
   act(() => useTeamPlanStore.getState().applySnapshot({ type: 'team-plans-snapshot', teamPath: '/repo', teamId: 't', plans: [...(view.plans ?? []), planTwo.plan] }))
   // The link names plan-2; the host requests the reveal, then selects it.
   // A detail for an unselected plan is refused (applyDetail), so the switch
-  // renders the loading view first and plan-2's detail arrives after — the
-  // planId change and the loaded flip must not hand focus back to the title.
+  // renders the loading view first — plan-2's own title, from its list
+  // summary, takes the focus — and its detail arrives after: the loaded flip
+  // must not hand focus back to that title.
   act(() => useTeamPlanStore.getState().requestReveal('/repo', 'plan-2', 'plan-change-api'))
   act(() => useTeamPlanStore.getState().select('/repo', 'plan-2'))
   ui.rerender()
-  expect(ui.focusedNodes).toEqual(['plan-title'])
+  expect(ui.focusedNodes).toEqual(['plan-title', 'plan-title'])
   act(() => useTeamPlanStore.getState().applyDetail({ type: 'team-plan-detail', teamPath: '/repo', teamId: 't', detail: planTwo }))
   ui.rerender()
   expect(ui.scrolledNodes).toEqual([['plan-change-api', { block: 'center' }]])
-  expect(ui.focusedNodes).toEqual(['plan-title', 'plan-change-api'])
+  expect(ui.focusedNodes).toEqual(['plan-title', 'plan-title', 'plan-change-api'])
   expect(useTeamPlanStore.getState().reveal).toBeNull()
 })
 
@@ -465,14 +466,14 @@ test('a card the detail cannot render yet (no revision shown) leaves the focus o
   expect(useTeamPlanStore.getState().reveal).toEqual({ teamKey: '/repo', planId: 'plan-1', anchor: 'decision-card-card-1' })
   // The plan has no revision to show, so no Execution or Decisions section
   // renders and the card is nowhere in the tree: nothing can take the
-  // scroll, and the title keeps the focus.
+  // scroll: the reveal names the title focused on entry, and it keeps it.
   const ui = mount(decisionsFixture(), { deferDetail: true })
   const bare = detail(decisionsFixture())
   bare.revisions = []
   act(() => useTeamPlanStore.getState().applyDetail({ type: 'team-plan-detail', teamPath: '/repo', teamId: 't', detail: bare }))
   ui.rerender()
   expect(ui.scrolledNodes).toEqual([])
-  expect(ui.focusedNodes).toEqual(['plan-title'])
+  expect(ui.focusedNodes).toEqual(['plan-title', 'plan-title'])
   expect(useTeamPlanStore.getState().reveal).toBeNull()
 })
 

@@ -10,9 +10,12 @@
 // a real merge commit onto master — until its row reads merged and the
 // candidate is marked promoted. Between the landing and the merge the plan
 // shows Awaiting promotion — in its detail and its list row, listed with
-// closed plans hidden — and its Complete dialog requires a reason; after the
-// merge both read Completed, the row once closed plans are shown
-// (plan-completes-on-promotion V7). The implementer's result and the reviewer's
+// closed plans hidden — and its Complete dialog requires a reason. Today
+// lists it under Awaiting promotion, and that section's Promote link opens
+// the plan on its focused Promote to <target>… opener
+// (today-promotion-reminder W3). After the merge both read Completed, the
+// row once closed plans are shown (plan-completes-on-promotion V7), and
+// Today's section is gone. The implementer's result and the reviewer's
 // findings arrive through the agent tool path against the same database.
 // Local execution requires the fixture webServer
 // (KAWAI_CHAT_FIXTURE=1); CI runs it — never run test:e2e against a
@@ -23,7 +26,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { initPlanRepository, validateUntilReady } from './fixtures/planWalkthrough'
-import { ensureSessions } from './support/teamAreas'
+import { ensureSessions, openToday } from './support/teamAreas'
 
 test.skip(process.env.KAWAI_CHAT_FIXTURE !== '1', 'Requires development chat fixture')
 
@@ -175,6 +178,9 @@ function submitRound(root: string, mode: 'result' | 'findings', implementer: str
 }
 
 // @covers: integration-landing › Landing on the integration branch is acceptance, not delivery › The plan awaits promotion
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A plan awaiting promotion is listed
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote opens the plan's Promote control
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A promoted plan leaves the list
 test('a change lands on the integration branch and Promote merges it into master', async ({ page }, info) => {
   test.setTimeout(150_000)
   const root = mkdtempSync(join(tmpdir(), 'kawai-integration-run-'))
@@ -245,8 +251,22 @@ test('a change lands on the integration branch and Promote merges it into master
     await expect(listRow.getByTestId('plan-state')).toHaveText('Awaiting promotion')
     await expect(panel.getByTestId('plans-show-closed')).not.toBeChecked()
     await page.screenshot({ path: info.outputPath('plan-list-awaiting-promotion.png') })
-    await listRow.click()
-    await expect(panel.getByRole('heading', { name: 'Integration walkthrough' })).toBeFocused()
+    // Today's reminder (today-promotion-reminder W3): over the loaded plan
+    // list the plan is listed by title under Awaiting promotion, and its
+    // Promote link opens the plan on its enabled Promote to <target>… opener,
+    // which has the focus.
+    await openToday(page, root)
+    await expect(page.getByTestId('today-plans')).not.toContainText('Loading plans…')
+    const reminder = page.getByTestId('today-awaiting-promotion')
+    await expect(reminder.getByRole('heading', { name: 'Awaiting promotion' })).toBeVisible()
+    await expect(reminder).toContainText('Integration walkthrough')
+    await page.screenshot({ path: info.outputPath('today-awaiting-promotion.png') })
+    await reminder.getByRole('button', { name: 'Promote Integration walkthrough', exact: true }).click()
+    await expect(panel.getByRole('heading', { name: 'Integration walkthrough' })).toBeVisible()
+    const opener = page.getByTestId('plan-promote-open')
+    await expect(opener).toBeFocused()
+    await expect(opener).toBeEnabled()
+    await expect(opener).toHaveText('Promote to master…')
 
     // Promote: the dialog pins the head and lists the carried change.
     await integration.getByTestId('plan-promote-open').click()
@@ -275,5 +295,10 @@ test('a change lands on the integration branch and Promote merges it into master
     await panel.getByTestId('plans-show-closed').check()
     await expect(listRow.getByTestId('plan-state')).toHaveText('Completed')
     await page.screenshot({ path: info.outputPath('plan-list-completed.png') })
+    // The promoted plan left Today's reminder: over the loaded list nothing
+    // awaits promotion, so the section is gone.
+    await openToday(page, root)
+    await expect(page.getByTestId('today-plans')).not.toContainText('Loading plans…')
+    await expect(page.getByTestId('today-awaiting-promotion')).toHaveCount(0)
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(origin, { recursive: true, force: true }) }
 })

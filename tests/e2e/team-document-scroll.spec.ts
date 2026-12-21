@@ -63,6 +63,8 @@ async function prepare(page: Page) {
   await fixture.openChat(page)
   await page.getByTestId('workspace-flow-region').evaluate(el => { el.scrollTop = 900 })
   await fixture.team(page, 'plans', fixture.planId)
+  // The list summary can focus the title before the plan detail arrives.
+  await expect(page.getByTestId('plan-detail')).toBeVisible()
   await expect(page.locator('#plan-title')).toBeFocused()
 }
 
@@ -126,6 +128,7 @@ const checks: Record<typeof scrollOracles[number][0], (page: Page) => Promise<vo
     await expect(card(page)).toHaveCount(0)
     await toToday(page)
     await action(page, 'card').click()
+    await expect(page.getByTestId('plan-detail')).toBeVisible()
     await expect(page.locator('#plan-title')).toBeFocused()
     expect(await pane(page).evaluate(el => el.scrollTop)).toBeLessThan(60)
     await page.getByTestId('plan-back').focus()
@@ -167,6 +170,7 @@ const checks: Record<typeof scrollOracles[number][0], (page: Page) => Promise<vo
     await fixture.openChat(page)
     await fixture.team(page)
     await page.getByTestId('plan-list').getByRole('button', { name: /Scroll regression plan/ }).click()
+    await expect(page.getByTestId('plan-detail')).toBeVisible()
     await expect(page.locator('#plan-title')).toBeFocused()
     const title = (await page.locator('#plan-title').boundingBox())!
     const outer = (await pane(page).boundingBox())!

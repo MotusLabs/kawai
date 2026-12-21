@@ -2,11 +2,12 @@
 // snapshot's human-required items, filterable by kind, each expanding in
 // place to the control that owns its action (`todayControlOf`, rows
 // TD1–TD10) — and Waiting on agents, folded; then the task flow strip, plans
-// in flight (the plan list store), agents now (the snapshot's members), and
-// the last 24 hours (the morning summary's buckets as counts that open their
-// items; a runtime-only bucket states its bound). The queue keeps its
-// identity, focus, and toast rules (the toasts live in the workspace data
-// store); Today adds no command of its own.
+// awaiting promotion (`PromotionReminder`: the plan list store's, each with a
+// Promote link), plans in flight (the plan list store), agents now (the
+// snapshot's members), and the last 24 hours (the morning summary's buckets
+// as counts that open their items; a runtime-only bucket states its bound).
+// The queue keeps its identity, focus, and toast rules (the toasts live in
+// the workspace data store); Today adds no command of its own.
 // Below 768 px (`narrow`, D9) Today renders as the phone inbox (PhoneToday)
 // with the same controls.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -21,6 +22,7 @@ import { AcceptanceControl, DecisionControl, PlanExecutionControl } from './Toda
 import { ApprovalControl, DeliveryControl, QuestionControl } from './TodayInlineControls'
 import ReworkControl from './ReworkControl'
 import PhoneToday from './PhoneToday'
+import PromotionReminder from './PromotionReminder'
 import TasksFlowStrip from '../flow/TasksFlowStrip'
 import { planIdOf, todayControlOf } from './todayControlKind'
 
@@ -133,7 +135,7 @@ export default function TodayView({ teamKey, snapshot, navigate, sendMessage, co
     }
   }
 
-  if (narrow) return <PhoneToday teamKey={teamKey} items={items} loaded={snapshot !== null} plans={plans} renderControl={renderControl}
+  if (narrow) return <PhoneToday teamKey={teamKey} items={items} loaded={snapshot !== null} plans={plans} navigate={navigate} renderControl={renderControl}
     connected={connected} connectionEpoch={connectionEpoch} sendMessage={sendMessage} />
   const inFlight = (plans ?? []).filter(plan => plan.state === 'in-progress')
   const agents = (snapshot?.members ?? []).flatMap(group => group.members.map(member => ({ group, member })))
@@ -147,6 +149,7 @@ export default function TodayView({ teamKey, snapshot, navigate, sendMessage, co
     {snapshot && <TasksFlowStrip teamPath={teamKey} rows={snapshot.tasks} mode="today" connected={connected} sendMessage={sendMessage}
       onOpenTask={openTask} onOpenTasks={() => navigate({ teamKey, tab: 'tasks' })} />}
     <div className="grid gap-3 lg:grid-cols-2">
+      <PromotionReminder teamKey={teamKey} plans={plans} navigate={navigate} />
       <Section title="Plans in flight" testId="today-plans">
         {plans === null ? <p role="status" className="text-sm text-team-text-2">Loading plans…</p>
           : inFlight.length === 0 ? <p className="text-sm text-team-text-2">No plan is in progress.</p>

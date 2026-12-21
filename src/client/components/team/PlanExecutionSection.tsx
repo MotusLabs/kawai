@@ -11,7 +11,9 @@
 // revision… opens `PlanApplyRevisionDialog` (plan-revision-apply D6), and
 // the revisions the run held list beneath its state, seq 1 (Start's record)
 // first, each Apply with its rationale and its per-change publication rows.
-// Every control disables while disconnected.
+// Today's Promote link lands on a branch's enabled Promote opener
+// (today-promotion-reminder D3): the reveal anchor reaches
+// `PlanIntegrationPanel`. Every control disables while disconnected.
 import { Fragment } from 'react'
 import type { SendClientMessage, Session } from '@shared/types'
 import type { PlanDetail, PlanSummary } from '@shared/plans'
@@ -24,6 +26,7 @@ import PlanExecutionStopDialog from './PlanExecutionStopDialog'
 import PlanDecisionCard from './PlanDecisionCard'
 import PlanPauseSection from './PlanPauseSection'
 import PlanApplyRevisionDialog from './PlanApplyRevisionDialog'
+import { hasRunningExecution } from './promoteOpener'
 
 /** The execution's revision history (plan-revision-apply D4, D6); nothing from a server that sends none. */
 function RevisionHistory({ revisions }: { revisions: ExecutionRevisionView[] }) {
@@ -54,12 +57,12 @@ export default function PlanExecutionSection({ teamPath, plan, detail, connected
   onOpenTask?: (taskId: string) => void
   sessions?: Session[]
   busy?: boolean
-  /** The attention link's scroll target, when it names this detail's change or card (plan-supervision D15). */
+  /** The attention link's scroll target, when it names this detail's change or card (plan-supervision D15); or the `plan-promote` reveal (today-promotion-reminder D3). */
   revealAnchor?: string | null
 }) {
-  const executions = detail.executions ?? []
-  const newest = executions[0] ?? null
-  const running = newest !== null && newest.state === 'running'
+  const newest = detail.executions?.[0] ?? null
+  // One reading of "an execution of the plan runs", shared with the Promote reveal.
+  const running = hasRunningExecution(detail)
   const integration = detail.integration ?? []
   const promoted = promotedChanges(integration)
   const decisions = detail.decisions ?? []
@@ -109,6 +112,6 @@ export default function PlanExecutionSection({ teamPath, plan, detail, connected
           <PlanExecutionStartDialog teamPath={teamPath} planId={plan.id} revision={approved.revision} contentHash={approved.contentHash} connected={connected} onSend={onSend} />
         </div>}
       </div>}
-    <PlanIntegrationPanel teamPath={teamPath} planId={plan.id} views={integration} executionRunning={running} connected={connected} onSend={onSend} />
+    <PlanIntegrationPanel teamPath={teamPath} planId={plan.id} views={integration} executionRunning={running} connected={connected} onSend={onSend} revealAnchor={revealAnchor} />
   </section>
 }

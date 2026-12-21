@@ -4,33 +4,55 @@
 // entry, the head Promote would pin, the carried changes, and their outside
 // commits, flagged. Promote sends that head as `fromSha`; the payload names
 // it, so a changed head re-mints the command. A refusal (e.g. `no-execution`)
-// shows inline and turns Confirm off until the dialog is reopened.
-import { useEffect, useState } from 'react'
+// shows inline and turns Confirm off until the dialog is reopened. The
+// opener enables by the one Promote predicate (`promoteOpenerEnabled`,
+// today-promotion-reminder D3), which the Plans view's reveal reads too: a
+// `plan-promote` reveal lands on the opener, once per reveal, and only while
+// it is enabled.
+import { useEffect, useRef, useState } from 'react'
 import type { ClientMessage, SendClientMessage } from '@shared/types'
 import type { PlanIntegrationView } from '@shared/planIntegration'
 import { useTeamPlanStore } from '../../stores/teamPlanStore'
+import { scrollWithinContainer } from '../../utils/scrollWithinContainer'
 import { newClientId } from '../../utils/clientId'
+import { promoteOpenerEnabled, promoteRequestWaiting } from './promoteOpener'
 
 const EMPTY: Array<{ name: string; message: string }> = []
 
-export default function PlanPromoteDialog({ teamPath, planId, view, connected, onSend }: {
+export default function PlanPromoteDialog({ teamPath, planId, view, executionRunning, connected, revealed, onSend }: {
   teamPath: string
   planId: string
   view: PlanIntegrationView
+  /** An execution of the plan runs: Promote waits for it (`no-execution`). */
+  executionRunning: boolean
   connected: boolean
+  /** The plan view's `plan-promote` reveal lands on this opener (today-promotion-reminder D3). */
+  revealed: boolean
   onSend: SendClientMessage
 }) {
   const [open, setOpen] = useState(false)
   const slot = `promote:${planId}:${view.branch}`
   const previewKey = `${planId}:${view.branch}`
   const armed = useTeamPlanStore(state => state.views[teamPath]?.commands[slot])
-  const busy = useTeamPlanStore(state => Object.values(state.views[teamPath]?.pending ?? {}).includes('promote'))
+  const busy = useTeamPlanStore(state => promoteRequestWaiting(state.views[teamPath]))
   const preview = useTeamPlanStore(state => state.views[teamPath]?.promotionPreviews[previewKey])
   const error = useTeamPlanStore(state => state.views[teamPath]?.error ?? null)
   const failures = useTeamPlanStore(state => state.views[teamPath]?.failures) ?? EMPTY
 
   // Success retires the slot: the dialog closes.
   useEffect(() => { if (open && armed === undefined) setOpen(false) }, [open, armed])
+
+  // Today's Promote link lands here (D3): the opener scrolls into view within
+  // the pane and takes focus once per reveal, never disabled. The Plans view
+  // consumes the reveal in the same commit, so a later re-render keeps the
+  // focus where it is.
+  const opener = useRef<HTMLButtonElement | null>(null)
+  const enabled = promoteOpenerEnabled(view, { connected, promoteBusy: busy, executionRunning })
+  useEffect(() => {
+    if (!revealed || !enabled) return
+    scrollWithinContainer(opener.current, 'start')
+    opener.current?.focus({ preventScroll: true })
+  }, [revealed, enabled])
 
   const requestPreview = () => {
     const requestId = newClientId()
@@ -82,7 +104,8 @@ export default function PlanPromoteDialog({ teamPath, planId, view, connected, o
   })()
 
   return <>
-    <button type="button" className="btn btn-primary" disabled={!connected || busy} onClick={openDialog} data-testid="plan-promote-open">Promote to {view.targetBranch}…</button>
+    <button type="button" className="btn btn-primary" ref={opener} disabled={!enabled}
+      onClick={openDialog} data-testid="plan-promote-open">Promote to {view.targetBranch}…</button>
     {open && <div className="mt-2 border border-border p-2" data-testid="plan-promote-dialog">
       <p className="font-medium">Promote {view.branch} into {view.targetBranch}</p>
       <p className="text-chat-meta text-secondary">Merges with a merge commit through a pull request, after CI on the floor checks.</p>
