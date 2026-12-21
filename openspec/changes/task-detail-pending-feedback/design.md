@@ -83,8 +83,9 @@ Read at origin/master 8a2bc877.
 
 **Goals:**
 
-- A key move onto an existing task view loses no wait and no replay key whose
-  outcome is unknown.
+- A key move onto an existing task view loses no wait, and no command or
+  kept-flow replay key whose outcome is unknown; the flow of the form not
+  kept is discarded (slice-1 X4).
 - One view's presentation (selection, detail, create form) is kept, chosen by
   what the human sees, and no result of the other view writes it.
 - The task store's waits release on a dropped connection, mounted or not, and
@@ -107,8 +108,8 @@ Read at origin/master 8a2bc877.
 Every rule below derives from one ownership invariant. Request-bound state is
 state that a sent request will settle:
 
-- a flow leg: its request id, leg kind (`create` or `assign`), the flow's key
-  and the payload sent under it;
+- a leg of the current flow: its request id, leg kind (`create` or
+  `assign`), the flow's key and the payload sent under it;
 - a command entry: slot, key, payload and `seq` (D4);
 - a bound confirmation: a Results confirmation whose request was sent, with its
   input and request id (D10);
@@ -118,12 +119,17 @@ Presentation is everything else the human sees and has not sent: the
 selection, the detail, the create form's unsent text and an unsent
 confirmation's input.
 
-1. Request-bound state travels with its request through a merge.
-2. A merge, an arm or a result replaces it only once its outcome is known, or
-   once a drop released it and a new intent does not match it.
+1. Request-bound state travels with its request through a merge, except a
+   flow the merge drops (the form not kept): that flow is discarded and only
+   its unsettled requests' waits travel (D1, D5; r2 scope decision, lead note
+   51455d04).
+2. Apart from rule 1's exception, a merge, an arm or a result replaces it
+   only once its outcome is known, or once a drop released it and a new
+   intent does not match it.
 3. Presentation follows the winner W (D2).
 4. A result writes only what its own request owns, plus the view error on a
-   refusal. A detached request (D3) owns only its wait and its record.
+   refusal. A detached request (D3) owns only its wait and its command entry,
+   if it has one (D4).
 
 ### D1 — Slice 1: the merge keeps every wait
 
@@ -143,8 +149,9 @@ whole). On a collision it builds one view from M (moved, `from`) and K (kept,
 - The create form (`draft` with `flow`) is W's, unless W's form is empty
   (`draft` equals `emptyDraft()` and `flow` is null), when the other view's
   form is kept. A form with typed text is never replaced by an empty one.
-- The form not kept loses its `draft`; its `flow`, when it still holds a sent
-  leg whose result has not arrived, joins `detachedFlows` (D5).
+- The form not kept loses its `draft` and its `flow`: the flow is discarded
+  with its key and payloads (D5). Its sent legs whose results have not
+  arrived stay as background waits (D3).
 - `commands` and `commandRequests` merge per D4.
 - The losing presentation's form requests (the dropped flow's legs, its
   detail assigns and its previews) become background waits (D3). Its other
@@ -182,8 +189,8 @@ Today needs no flag.
 The view gains `detached?: Record<string, true>` (optional, so hand-built test
 views need no field). At the merge it lists:
 
-- every request of a flow that joined `detachedFlows` (its create and
-  `assign:flow` legs still awaiting their result);
+- every request of the discarded flow (D1) still awaiting its result (its
+  create and `assign:flow` legs);
 - every `pending` id of the losing presentation whose action is an assign
   variant (`assign`, `assign:retry`, `assign:reassign`): its detail form is
   gone with that presentation;
@@ -203,9 +210,13 @@ Rules:
 - No control reads a detached request's label: `taskActionPending` skips
   detached ids.
 - A detached result deletes its `pending` (or `previewPending`) and `detached`
-  entries and updates its flow record (D5) or command record (D4). On refusal
-  it sets `error` (the view's alert). It never touches `draft`, `flow`,
-  `selectedTaskId`, `detail`, `preview` or `assignResult`.
+  entries and updates its command entry (D4), if it has one. On refusal it
+  sets `error` (the view's alert). It never touches `draft`, `flow`,
+  `selectedTaskId`, `detail`, `preview` or `assignResult`; a detached create
+  leg's success sets no `taskId` on the kept flow (base `:363-365` would).
+- Nothing of the discarded flow is sent again, by a Create press or the
+  dispatch effect, also after a reconnect: the dispatch effect reads only the
+  current flow, and a Create press weighs only the current flow (D5).
 - The disconnect release (D6) empties `detached` with the waits it lists.
 
 ### D4 — Command records keep their keys
@@ -236,7 +247,7 @@ entry but is still the slot's armed command (its last result was a refusal).
   k, and a later press must not replay it), and the lead is deleted when its
   key is k. On refusal only r's entry goes.
 
-### D5 — Flow ownership and detached flows
+### D5 — Flow ownership and the single-flow key rules
 
 A flow records its legs per request: `flow.legs?: Record<requestId, 'create' |
 'assign'>`. `begin` adds an entry for the actions `create` and `create-assign`
@@ -255,66 +266,55 @@ are idempotent under a stable request identity").
   flow (`:358`). It never writes `draft` or `flow`, and its refusal never sets
   `flow.assignFailed`. This also fixes the base case of a detail Assign while
   an unrelated create form is armed. A detached request writes only its wait
-  and record (D3).
+  and its command entry (D3).
 - **Retirement per leg.** A success for a leg deletes every entry of the same
-  leg kind in that flow record, released aliases included: once the server
+  leg kind in the current flow, released aliases included: once the server
   has recorded the leg under the key, no entry may replay it. A refusal
   deletes only its own entry, so a released alias of the same leg stays and
-  still replays the key (RK44, RK48).
-- **Detached flows.** `detachedFlows?: TaskCreateFlow[]` holds flows the
-  merge did not keep whose `legs` are not empty, each with its `requestKey`,
-  `mode`, `taskId`, `sentCreatePayload`, `sentPayload` and `seq` (the D4
-  counter's value at its latest leg's `begin`). A result updates
-  the record per leg (a create success also sets `taskId`). The record leaves
-  once its `legs` are empty after a result, because every leg's outcome is
-  known. A detached create-and-assign whose create succeeds while no assign
-  leg was sent therefore leaves its task created and unassigned (listed,
-  assignable from its detail): no hidden form sends its assign leg.
-- **Re-arming.** `armFlow(teamKey, mode, payload)` takes the create payload
-  and picks in D4's order, an unknown outcome before a refusal, as base
-  `TeamTasksView.tsx:207-211` except for detached records. A flow *matches*
-  when its `mode` equals `mode` and its `sentCreatePayload` equals `payload`;
-  it is *eligible* when its create has not committed (no `taskId`) or it
-  holds an assign leg whose outcome is unknown.
-  1. **Step 1.** Among the flows holding a leg of unknown outcome (every
-     detached record, and the current flow when its `legs` are not empty)
-     that match and are eligible: the one with the highest `seq`.
-  2. **Step 2.** Else the current flow, when its `mode` equals `mode`, it has
-     no `taskId`, and its `sentCreatePayload` is absent or equals `payload`
-     (base reuse, `TeamTasksView.tsx:207-209`: a refused or unsent flow).
-  3. **Step 3.** Else a new key: a new flow is minted, as base re-arms
-     (`TeamTasksView.tsx:209-210`).
-  The chosen flow becomes the current flow, with its key. A current flow it
-  replaces joins `detachedFlows` when its `legs` are not empty; otherwise it
-  is discarded (it holds no unknown leg). Steps 1 and 2 keep every detached
-  record, so the records not chosen keep their keys until their own outcomes
-  or a superseding step 3 (RK49). Step 3 also drops every detached flow
-  holding no owed leg (released), including a current flow that just joined,
-  as base's re-mint drops the old key; detached flows still owed stay. No
-  other step mints, so a press never mints while a matching eligible unknown
-  flow exists (RK50), and step 1 precedes step 2, so an unknown record wins
-  over a refused current flow with the same payload (RK51). The create form
-  calls `armFlow` with its payload on every Create press (base called
-  `armFlow` only on a mismatch; a matching refused current flow must still
-  yield to step 1), then sends the create leg only when the chosen flow has
-  no `taskId`. So a resend of a dropped create's intent carries the original
-  key and the server replays it. A record whose create succeeded holds only
-  assign legs by then, and its create is never sent again.
+  still replays the key (RK44).
+- **A dropped flow is discarded (r2, lead note 51455d04).** The merge keeps
+  no record of the flow of the form it does not keep (D1): its key, legs and
+  payloads go with it. Its sent requests stay owed as background waits (D3),
+  each result settling only its own wait, plus the view error on a refused
+  task action. Nothing of it is sent again, by a Create press or the
+  dispatch effect, also after a reconnect. A dropped create-and-assign whose
+  create succeeds therefore leaves its task created and unassigned (listed,
+  assignable from its detail): no hidden form sends its assign leg (RK40).
+- **Rule R (re-arming weighs only the current flow).** A Create press
+  consults the current flow alone; no other flow, record or key is an input.
+  As base `TeamTasksView.tsx:207-211`: the press keeps the current flow and
+  its key when its `mode` equals the press's mode, it has no `taskId`, and
+  its `sentCreatePayload` is absent or equals the press's payload (a
+  refused, lost or unsent create); otherwise `armFlow(teamKey, mode)` arms a
+  new key, and the replaced flow goes, as base's re-arm drops the old key.
+  The create leg is then sent under the current flow's key. `armFlow` and
+  the create form's re-arm stay as base. The single-flow rules this design
+  keeps refine R without adding an input:
+  - *Committed create.* A current flow whose create committed (`taskId`) is
+    never sent a create again: while its mode is create-and-assign the form
+    offers only Retry assignment (`TeamTasksView.tsx:339-341`), and the
+    dispatch effect sends its assign leg (K14).
+  - *Retirement per leg* (above): a leg that succeeded under the key is
+    never sent again under it.
+  - *The assign leg replays `sentPayload`* (below).
+  So the kept form's Create carries the kept flow's key or a new one, never
+  a dropped flow's key (RK35).
 - **The assign leg replays its own payload.** Once a flow has `sentPayload`,
   every send of its assign leg under `requestKey` carries `sentPayload`, not
   the form's current target, worker and instruction. The dispatch effect
   reads `flow.sentPayload ?? <the form's fields>`, which matches base's
   `flowSendAssign`: "re-sends under the same key carry the same payload". A
-  record whose create committed and whose assign outcome is unknown thus
-  replays the original assignment, even when the human re-entered the create
-  with a changed worker or instruction. A changed payload under the key would
+  current flow whose create committed and whose assign outcome is unknown
+  thus replays the original assignment, even when the human edited the worker
+  or instruction after the first send (RK41). A changed payload under the key would
   be refused, and a new key could dispatch a second instruction. The edit
   applies only once the outcome is known: after a refusal, Retry assignment
   re-keys a changed payload, as base `retryAssign` does; after a success, the
   human reassigns from the task detail.
 - **Invariant K (key reuse).** Base reuse, plus one rule: a key is never sent
-  again for a leg that succeeded under it. The merge adds no reuse rule;
-  moved flows and command entries keep their keys. Table K lists every
+  again for a leg that succeeded under it. The merge adds no reuse rule: a
+  dropped flow's key is never sent again, a Create weighs only the current
+  flow (rule R), and command entries keep their keys (D4). Table K lists every
   transition (journal notes d325c117, 523b601d and 6159ce84; advisory
   880aa884).
 
@@ -322,49 +322,46 @@ are idempotent under a stable request identity").
 
 TTV is `TeamTasksView.tsx` and TS is `teamTaskStore.ts`, both at 8a2bc877.
 "Lost" means the result never arrived (a drop); it does not mean the server
-committed the send. The Step column names `armFlow`'s step (D5 Re-arming) for
-a row reached by a Create press; a row with no Create press names its
-mechanism instead (the dispatch effect, `retryAssign`, the detail body's key,
-or D4's `command()` choice). No Create press mints except at step 3.
+committed the send. The Inputs column names what decides the key. A Create
+press's only input is the current flow (its `mode`, `taskId` and
+`sentCreatePayload`) and the press's mode and payload, under rule R (D5); no
+row reads another flow. A row with no Create press names its mechanism (the
+dispatch effect, `retryAssign`, the detail body's key, or D4's `command()`
+choice). Ids K6, K9, K10a/b, K12 and K16a/b were removed with detached-flow
+adoption (r2); K5 is the dropped-flow row.
 
-| Id | Leg | Prior outcome | Payload | Form | Step | Key action |
-|---|---|---|---|---|---|---|
-| K1 | create | none | — | mounted | step 3 (no flow matches) | new key (TTV:209-210) |
-| K2 | create | refused | same | mounted | step 1 first, else step 2 | a matching eligible unknown flow's key, highest `seq` (RK51); else reuse: a refusal keeps the flow (TS:344-348) (RK47) |
-| K3 | create | refused | changed | mounted | step 1, else step 3 | a matching eligible unknown flow's key for the new payload (RK50); else new key (TTV:209-210) |
-| K4 | create | lost | same | mounted | step 1 | reuse: the current flow holds the released leg; the outgoing frame carries the key and the sent payload (TTV:170-173; RK44) |
-| K5 | create | lost, create unsettled | same | detached | step 1 | adopt the record; resend the create under its key (RK35); highest `seq` among several (RK49) |
-| K6 | create | lost | changed | either | step 1, else step 3 | a matching eligible unknown flow's key for the new payload (RK50); else new key, released detached records dropped (RK36) |
-| K7 | create (mode create) | success | — | mounted | the next Create: step 1, else step 3 | flow cleared (TS:353-366); the next Create mints unless another flow matches (RK39) |
-| K8 | create-and-assign create | success | — | mounted | the next Create: step 1, else step 3 | never resent; a later Create mints, as base, unless the flow holds an unknown assign leg (K14) |
-| K9 | create | success, no assign sent | — | detached | none (no press) | record retired; nothing to adopt; zero sends, also on reconnect (RK40) |
-| K10a | create | refused, a released alias remains | — | detached | step 1 on a matching Create | record kept; the alias's key replays (RK48) |
-| K10b | create | refused, no alias remains | — | detached | a later Create: step 1 or 2 for another flow, else step 3 | record leaves; nothing of it replays |
-| K11 | assign | first send after the create commits | — | mounted current form | dispatch effect (no arm) | reuse the flow key (TTV:231-241; RK46) |
-| K12 | assign | first send | — | detached | none (no dispatch) | zero sends, also on reconnect (RK40) |
-| K13 | assign | lost | sentPayload | mounted | dispatch effect (no arm) | reuse once connected, carrying sentPayload (D6; RK34) |
-| K14 | assign | lost, create committed | form edited | mounted or adopted | step 1 | adopt with no create; reuse carrying sentPayload, never the edit (note 26afb9f6; RK41, RK42) |
-| K15 | assign | success | — | any | the next Create: as K7 | never resent: the flow is cleared (TS:353-356) or the record is gone |
-| K16a | assign | refused, a released alias remains | — | detached | step 1 on a matching Create | record kept; the alias replays on adoption |
-| K16b | assign | refused, no alias remains | — | detached | none | record leaves; nothing sent |
-| K17 | Retry assignment | refused | same | mounted | `retryAssign` (no arm) | reuse (TS:258-273; RK45) |
-| K18 | Retry assignment | refused | changed | mounted | `retryAssign` (no arm) | new key, as base re-keys a changed assignment after a refusal (TS:258-273; RK43) |
-| K19 | detail Assign, Retry, Reassign | any | — | detail body | the body's key (no arm) | as base: the key lives in the body's form, reused for the same payload (`TeamTaskDetail.tsx:193`), lost on remount (X2) |
-| K20 | command slot | none | — | — | D4 choice 3 | new key (TS:231-244) |
-| K21 | command slot | lost | matches an owed or released entry | — | D4 choice 1 | reuse the highest-`seq` such entry (D4; RK15, RK17, RK28) |
-| K22 | command slot | lost | matches no entry and not the lead | — | D4 choice 3 | new key; released entries dropped (RK19) |
-| K23 | command slot | refused lead | same | — | D4 choice 1, else 2 | an unknown entry with that payload first (RK30), else the lead's key (TS:333-340; RK31) |
-| K24 | command slot | refused lead | changed | — | D4 choice 1, else 3 | an unknown entry with that payload if any, else new key (D4) |
-| K25 | command slot | success of key b | — | — | D4 choice 1 after retirement | b retired from every entry; the remaining entries are judged again, so a matching press reuses key a (D4; RK27, RK29) |
-| K26 | command slot | merge | — | — | none (no press) | entries travel with their keys; no new reuse (D4; RK16-RK21) |
+| Id | Leg | Prior outcome | Payload | Inputs | Key action |
+|---|---|---|---|---|---|
+| K1 | create | none (no current flow) | — | Create press: rule R | new key (TTV:209-210) |
+| K2 | create | refused | same | Create press: rule R (no `taskId`, payload equal) | the current flow's key: a refusal keeps the flow (TS:344-348; RK47) |
+| K3 | create | refused or lost | changed | Create press: rule R (payload differs) | new key (TTV:207-210) |
+| K4 | create | lost | same | Create press: rule R (no `taskId`, payload equal) | the current flow's key; the outgoing frame carries the key and the sent payload (TTV:170-173; RK44) |
+| K5 | any leg of a flow the merge dropped | any | — | none: the flow is discarded (D1, D5) | its unsettled legs stay background waits (D3); nothing of it is sent again, by a Create press or the dispatch effect, also on reconnect; the kept form's Create carries the kept flow's key or a new one, never the dropped key (RK35, RK40) |
+| K7 | create (mode create) | success | — | the next Create press: rule R (no current flow) | flow cleared (TS:353-366); the next Create mints, as base |
+| K8 | create-and-assign create | success | — | committed create (D5) | never resent: the form offers only Retry assignment (TTV:339-341) until the assign leg settles |
+| K11 | assign | first send after the create commits | — | dispatch effect over the current flow | reuse the flow key (TTV:231-241; RK46) |
+| K13 | assign | lost | sentPayload | dispatch effect over the current flow | reuse once connected, carrying sentPayload (D6; RK34) |
+| K14 | assign | lost, create committed | form edited after the first send | committed create (D5); dispatch effect | no create is sent; the resend reuses the key carrying sentPayload, never the edit (note 26afb9f6; RK41) |
+| K15 | assign | success | — | the next Create press: rule R (no current flow) | never resent: the flow is cleared (TS:353-356) |
+| K17 | Retry assignment | refused | same | `retryAssign` over the current flow | reuse (TS:258-273; RK45) |
+| K18 | Retry assignment | refused | changed | `retryAssign` over the current flow | new key, as base re-keys a changed assignment after a refusal (TS:258-273; RK43) |
+| K19 | detail Assign, Retry, Reassign | any | — | the detail body's key | as base: the key lives in the body's form, reused for the same payload (`TeamTaskDetail.tsx:193`), lost on remount (X2) |
+| K20 | command slot | none | — | D4 choice 3 | new key (TS:231-244) |
+| K21 | command slot | lost | matches an owed or released entry | D4 choice 1 | reuse the highest-`seq` such entry (D4; RK15, RK17, RK28) |
+| K22 | command slot | lost | matches no entry and not the lead | D4 choice 3 | new key; released entries dropped (RK19) |
+| K23 | command slot | refused lead | same | D4 choice 1, else 2 | an unknown entry with that payload first (RK30), else the lead's key (TS:333-340; RK31) |
+| K24 | command slot | refused lead | changed | D4 choice 1, else 3 | an unknown entry with that payload if any, else new key (D4) |
+| K25 | command slot | success of key b | — | D4 choice 1 after retirement | b retired from every entry; the remaining entries are judged again, so a matching press reuses key a (D4; RK27, RK29) |
+| K26 | command slot | merge | — | none (no press) | entries travel with their keys; no new reuse (D4; RK16-RK21) |
 
 ### D6 — The disconnect release
 
 The task store gains `dropPending()`, called from `releaseStrandedWaits` on
 every status change away from connected: in every view, mounted or not,
-`pending`, `previewPending` and `detached` are emptied. Flows (current and
-detached) keep their keys and `legs` (now released), and command entries
-stay (released), so resends replay. `reconnected` stays as it is.
+`pending`, `previewPending` and `detached` are emptied. The current flow
+keeps its key and `legs` (now released), and command entries stay
+(released), so resends replay. A flow the merge dropped is already gone
+(D5), so the release sends nothing of it. `reconnected` stays as it is.
 
 The dispatch effect (`TeamTasksView.tsx:229-241`) also requires `connected`
 and lists it in its dependencies: the release makes `busy` fall while
@@ -522,8 +519,10 @@ so C1–C3 read their labels on Today, from the same `pending` entries and
 
 M is the moved view, K the existing one. "Shown" is `movedShown`. Rows RK1–RK23
 are asserted through `rekeyTeamViewsForTests` with the location store set,
-then the store and the mounted controls; rows RK24–RK51 come from the
-spec-verification findings F1–F4 and F9 (their finding is named).
+then the store and the mounted controls; rows RK24–RK47 come from the
+spec-verification findings F1–F4 and F9 (their finding is named). Under r2
+(lead note 51455d04) RK35, RK39, RK40, RK41 and RK43 are rewritten, and
+RK36, RK42 and RK48–RK51 are removed with detached-flow adoption.
 
 | Id | Before the move | Action after the move | Observable result |
 |---|---|---|---|
@@ -537,8 +536,8 @@ spec-verification findings F1–F4 and F9 (their finding is named).
 | RK8 | not shown; as RK7 | — | selection B, K's draft and flow (base) |
 | RK9 | shown; M's form empty; K has a typed draft | — | K's draft kept; selection M's |
 | RK10 | not shown; K's form empty, M owes a create c from a typed form | — | M's draft and flow kept; c not detached; c's success clears the form and opens the task (base create rules) |
-| RK11 | not shown; both forms typed; M owes create c | — | create button reads "Create task", disabled; c detached; M's flow in `detachedFlows` |
-| RK12 | as RK11 | result c ok | `pending` empty; K's draft, flow, selection and detail unchanged; no error; M's flow record gone |
+| RK11 | not shown; both forms typed; M owes create c | — | create button reads "Create task", disabled; c detached; M's flow discarded (no flow holds M's key) |
+| RK12 | as RK11 | result c ok | `pending` empty; K's draft, flow, selection and detail unchanged; no error; no frame is sent |
 | RK13 | as RK11 | result c refused E | E is the view error; K's draft, flow and selection unchanged |
 | RK14 | not shown; M owes preview p | result for p | `previewPending` empty; K's preview and error unchanged |
 | RK15 | M's slot `publish:T` released (reconnect) with key a, payload X; K has no slot | publish X again | outbound request carries key a |
@@ -549,7 +548,7 @@ spec-verification findings F1–F4 and F9 (their finding is named).
 | RK20 | M owed (a, X); K released (b, Y) | publish Z, then result for a refused | Z's key new; a's entry gone; lead Z's |
 | RK21 | lead K (b); non-lead M owed (a) | result for a ok | lead b kept |
 | RK22 | M owes r; frame `team-task-result` names `from` | router delivers it | applied to the `to` view; r settled |
-| RK23 | M owes r, detached c, preview p | connection drops | `pending`, `previewPending` and `detached` empty in every view; flow records and command entries kept |
+| RK23 | M owes r, detached c, preview p | connection drops | `pending`, `previewPending` and `detached` empty in every view; the current flow and command entries kept |
 | RK24 (F1) | not shown; K has a typed, armed create flow; M owes detail Assign a for task A | result a ok | K's draft and flow unchanged; selection unchanged; a settled |
 | RK25 (F1) | as RK24 | result a refused E | K's flow `assignFailed` unchanged (false); E is the view error |
 | RK26 (F1) | one view, no move; typed armed create flow; detail Assign a for another task | result a ok | draft and flow unchanged; `assignResult` names a |
@@ -561,23 +560,17 @@ spec-verification findings F1–F4 and F9 (their finding is named).
 | RK32 (F3) | Today: Accept c1 sent; item collapsed (control unmounted) | connection drops and returns; item expanded | Accept result controls enabled, plain labels |
 | RK33 (F3) | M owes preview p, merged (RK14); connection drops and returns | — | Preview enabled |
 | RK34 (F3) | committed create-and-assign flow, assign leg owed | connection drops | no `team-task-assign` frame while disconnected; one frame with the flow's key after reconnecting |
-| RK35 (F4) | not shown; both forms typed; M's create c (payload X, key a) detached; connection drops | the human types X into the kept form and creates | outbound `team-task-create` carries key a; the server's replay settles it |
-| RK36 (F4) | as RK35 | the human creates a different payload Y | outbound key new; M's released flow dropped |
+| RK35 (F4, r2) | not shown; both forms typed; M's create c (payload X, key a) detached, M's flow discarded; the connection drops (c lost) and returns. Case 1: K's form has no flow. Case 2: K's flow (key k) sent create X and was refused | the human types X into the kept form and presses Create | no frame carries key a, also on the reconnect; one outbound `team-task-create` with X: a new key in case 1, key k in case 2 (rule R, K5) |
 | RK37 (F1) | not shown; K (the winner) owes its own detail Assign a for task A; M owes a note | result a ok | `assignResult` names a; `preview` cleared; K's draft and flow unchanged; a not detached |
 | RK38 (F1) | shown; M (the winner) owes detail Assign a; K owes detail Assign b (detached) | result b ok, then result a ok | after b: `assignResult` and `preview` unchanged; after a: `assignResult` names a |
-| RK39 (F9) | not shown; M's form sent create r1 (payload X, key a); drop; resend X under a as r2; then the move while r2 is owed | result r2 ok; the human types X into the kept form and creates | after r2: no flow record holds key a; outbound `team-task-create` carries a new key |
-| RK40 (F9) | as RK39 in create-and-assign mode | result r2 ok | no `team-task-assign` frame is sent; the task is listed, unassigned; no flow record holds key a |
-| RK41 (F9) | not shown; M's committed create-and-assign flow (key a, task T) sent assign s1 (group G, worker w1, instruction I); drop; then the move | the human types X with G, w1, I into the kept form and presses Create and assign | no `team-task-create` frame; one `team-task-assign` frame: key a, task T, G, w1, I |
-| RK42 (F9) | as RK41 | the human types X with worker w2 or instruction I2 and presses Create and assign | no `team-task-create` frame; one `team-task-assign` frame: key a, task T, G, w1, I (never w2 or I2) |
-| RK43 (F9) | as RK42 | the replayed assign is refused E, then the human presses Retry assignment | E is the view error; the retry's `team-task-assign` carries a new key with w2 or I2 (base re-key after a refusal) |
+| RK39 (F9, r2) | one view, no move; create-and-assign flow, key a: create r1 lost to a drop (released); after the reconnect the human resends the unchanged create as r2 under a | result r2 ok (task T) | `flow.legs` holds no create entry (r1's alias retired with r2); `flow.taskId` is T; the dispatch effect sends one `team-task-assign` under a; no later `team-task-create` frame carries a (retirement per leg, K8) |
+| RK40 (F9, r2) | not shown; both forms typed; M's create-and-assign create c (key a) detached, M's flow discarded; K's flow typed and armed | result c ok (task T); then the connection drops and returns | no `team-task-assign` frame, also after the reconnect; T is listed, unassigned; K's flow has no `taskId` and its draft is unchanged (D3, K5) |
+| RK41 (F9, r2) | one view, no move; committed create-and-assign flow (key a, task T) sent assign s1 (group G, worker w1, instruction I); the human then edits the worker to w2 and the instruction to I2; the connection drops (s1 lost) and returns | the dispatch effect runs | no `team-task-create` frame; the Create buttons are absent and Retry assignment is shown (TTV:339-341); one `team-task-assign` frame: key a, task T, G, w1, I (never w2 or I2) (K14) |
+| RK43 (F9, r2) | as RK41 | the replayed assign is refused E, then the human presses Retry assignment with w2 and I2 | E is the view error; the retry's `team-task-assign` carries a new key with w2 and I2 (base re-key after a refusal, K18) |
 | RK44 (F9) | one flow, key a: create r1 released, create r2 owed | result r2 refused E, then the human creates X again | r1's entry kept after the refusal; the outbound create carries key a |
 | RK45 (F9) | one view, no move; committed create-and-assign flow (key a, task T); assign s1 (G, w1, I) refused E | the human presses Retry assignment with unchanged fields | the retry's `team-task-assign` carries key a with G, w1, I (K(c)) |
 | RK46 (F9) | one view, no move; create-and-assign flow, key a; create c ok (task T) | the dispatch effect runs | exactly one `team-task-assign` frame: key a, task T, the form's target, worker and instruction (K(b)) |
 | RK47 (F9) | one view, no move; create c (payload X, key a) refused E | the human presses Create again with X unchanged | outbound `team-task-create` carries key a and X (K2) |
-| RK48 (F9) | not shown; M's form sent create r1 (X, key a); drop; resend r2 under a; the move while r2 is owed | result r2 refused E; then the human creates X from the kept form | after r2: the record holds r1 (released); the outbound create carries key a (K10a) |
-| RK49 (F9) | two detached records with mode create and payload X: keys a (seq 1) and b (seq 2), both released | the human creates X from the kept form | the outbound create carries key b; the record with key a stays until its own outcome or an unmatched arm (K5) |
-| RK50 (F1) | not shown; K's typed form sent create r1 (payload X, key a), refused E; M's form sent create r2 (payload Y, key b); the connection drops (r2 lost) and returns; then the move (M's flow joins `detachedFlows`, released) | the human edits the kept form to Y and presses Create | one outbound `team-task-create`: key b and Y's fields; no frame with a new key; the refused flow a is discarded (K3, K6 step 1) |
-| RK51 (F1) | not shown; K's typed form sent create r1 (payload Y, key a), refused E; M's form sent create r2 (payload Y, key b); the connection drops (r2 lost) and returns; then the move (M's flow detached, released) | the human presses Create with Y unchanged | one outbound `team-task-create`: key b and Y's fields, not key a (K2: step 1 before step 2) |
 
 Unreachable: a view under `from` with `open: false` (no production caller of
 `close`; `open` always sets `open: true`); a request id in both views (client
@@ -646,19 +639,18 @@ to a disabled field. Each of PS19–PS24 cites, in brackets, the base line
   and arms on one slot: once a success for key k is applied, no later
   `command()` returns k. The same generator also drives one create-and-assign
   flow through create and assign legs (aliases by resend, drops, merges that
-  detach it, arms with matching and changed create and assign payloads). Once
-  a leg's success is applied, no later outbound frame repeats that leg under
-  its key. Every outbound assign under a key carries the payload first sent
-  under it. Every Create press sends the key D5's steps name, computed by an
-  independent reference over the generated flows (refused current flows and
-  released or owed detached records with matching and changed payloads): it
-  never mints while a matching eligible flow holds an unknown leg.
+  keep or drop its form, Create presses with matching and changed create and
+  assign payloads). Once a leg's success is applied, no later outbound frame
+  repeats that leg under its key. Every outbound assign under a key carries
+  the payload first sent under it. Once a merge drops the flow, no later
+  outbound frame carries its key.
 
 ### Production wiring
 
-- W1: RK7, RK11–RK13, RK15, RK24–RK25, RK35, RK37 and RK39–RK51 run through the real
-  `rekeyTeamViewsForTests` with `useTeamLocationStore` set, with
-  `TeamTasksView` mounted under the new key, asserting rendered buttons and
+- W1: RK7, RK11–RK13, RK15, RK24–RK25, RK35, RK37, RK40, RK41 and RK43–RK47
+  run with `TeamTasksView` mounted (under the new key, through the real
+  `rekeyTeamViewsForTests` with `useTeamLocationStore` set, for the rows that
+  move the key), asserting rendered buttons and
   the outbound `team-task-create`, `team-task-assign`, `team-task-publish` and
   `team-task-notify` frames' keys and payloads, not only the store.
 - W2: RK22 runs through `handleTeamMessage`, not a store call.
@@ -678,13 +670,16 @@ to a disabled field. Each of PS19–PS24 cites, in brackets, the base line
 
 ## Risks / Trade-offs
 
-- [The not-kept form's text is dropped] → Only the form the human was not
-  looking at loses its draft; its sent legs keep their keys (D5), so the same
-  intent resent replays, and its requests still settle (D3).
-- [A detached create-and-assign completes only its create] → The task is
+- [The not-kept form's text and flow are dropped] → Only the form the human
+  was not looking at loses its draft and flow; its requests still settle
+  (D3). Its keys are not kept (r2, lead note 51455d04): when a drop lost a
+  dropped create's result and the human recreates the same fields, a second
+  task can result, listed and cancellable (slice-1 X4). Base drops the moved
+  view with every key today, so no case is worse than base.
+- [A dropped create-and-assign completes only its create] → The task is
   created and listed unassigned; the human assigns it from its detail. No
   hidden form dispatches on its own.
-- [A re-entered create-and-assign replays the original assignment] → When its
+- [An edited create-and-assign replays the original assignment] → When its
   create committed and its assign outcome is unknown, an edited worker or
   instruction is not sent under the old key (D5). The original is replayed
   first; the edit applies after a refusal (Retry assignment) or by
@@ -765,13 +760,13 @@ task. It parses with `parseContract` as written.
 - A3: Requests the kept presentation did not send (the dropped flow's legs, the losing presentation's detail assigns and previews) wait in the background: no label, and their result changes only their own wait and record, plus the view error on a refused task action; the winner's own requests are never detached (RK11–RK14, RK24, RK25, RK37).
 - A4: Each result writes only what its own request owns (design O1): a leg of the current flow writes draft, flow, preview and the selection a create opens; a non-detached detail assign sets assignResult and clears preview on success and sets the error on refusal, never writing draft or flow or setting assignFailed, in a merged view or a single one; a detached request writes only its wait and record, plus the view error on refusal (RK24–RK26, RK37, RK38).
 - A5: commandRequests records each request's slot, requestKey, payload and seq; command() picks the highest-seq owed or released key with the slot and payload, else a matching lead, else mints (dropping the slot's released entries); a success deletes every entry with its key and the lead when the keys match (RK15–RK21, RK27–RK31).
-- A6: A flow records each leg by request id and kind with a seq; a leg's success retires every entry of that kind in its record and a refusal only its own, so a released alias still replays; a flow the merge drops keeps its key, legs and payloads in detachedFlows until every leg's outcome is known; armFlow runs on every Create press and picks by design D5's steps: the highest-seq matching eligible flow holding an unknown leg, else a matching current flow without taskId, else a new key, dropping released detached flows; the create leg is sent only when uncommitted; every assign send under a key carries the payload first sent under it; each transition follows design Table K (RK35, RK36, RK39–RK51).
+- A6: The current flow records each leg by request id and kind; a leg's success retires every entry of that kind and a refusal only its own, so a released alias still replays; a flow the merge drops is discarded: its unsettled legs stay background waits and nothing of it is sent again, by a Create press or the dispatch effect, also on reconnect; a Create press weighs only the current flow under design rule R (base TTV:207-211), so the kept form's Create carries the kept flow's key or a new one, never a dropped key; a committed create is never sent again; every assign send under a key carries the payload first sent under it; each transition follows design Table K (RK35, RK40, RK41, RK43–RK47).
 - A7: releaseStrandedWaits calls the task store's dropPending, which empties pending, previewPending and detached in every view, mounted or not, keeping flows and command entries; the dispatch effect sends no assign leg while disconnected and sends it under the flow key once connected (RK23, RK32–RK34).
 - A8: A team-task-result naming the old key after the move settles the request on the new key's view through the router (RK22), and teamViewMigration reads the Team location before rewriting it and passes whether the Tasks area showed the old key.
 ### Invariants
-- I1: No merge, result or release removes a wait whose result has not arrived and no connection drop has released, or a replay key whose outcome is unknown, except an unmatched arm superseding released keys.
+- I1: No merge, result or release removes a wait whose result has not arrived and no connection drop has released, or a command entry's or the kept flow's replay key whose outcome is unknown, except an unmatched arm superseding released keys; the flow of the form the merge does not keep is discarded (X4).
 - I2: A result writes only state its own request owns, plus the view error on refusal: no result outside the current flow's legs writes draft or flow, and a detached result writes none of draft, flow, selectedTaskId, detail, preview or assignResult.
-- I3: Key reuse is base plus one rule (design invariant K, Table K): a key is never sent again for a command or flow leg that succeeded under it. Unknown legs (D5 step 1, highest seq), then an unchanged refused create (step 2), unchanged refused retries and the mounted form's first assign reuse their key; a Create mints only at step 3; the merge adds no reuse rule.
+- I3: Key reuse is base plus one rule (design invariant K, Table K): a key is never sent again for a command or flow leg that succeeded under it. Within the current flow, unchanged refused or lost creates, unchanged refused retries and the mounted form's first assign reuse its key (rule R); a dropped flow's key is never sent again; the merge adds no reuse rule.
 - I4: A move onto no existing view, or with from equal to to, behaves exactly as at base.
 ### Scope
 - `src/client/stores/teamTaskStore.ts`
@@ -792,3 +787,4 @@ task. It parses with `parseContract` as written.
 - X1: The task store's close keeps its definition; it has no production caller.
 - X2: The detail body's local state (assign form, Reassign choice, note draft) still remounts on a selection or key move.
 - X3: Slice 2's per-control pending values, labels and confirmation state.
+- X4: No Create adopts the key of a flow the merge drops (lead note 51455d04): when a drop lost a dropped create's result, a Create of the same fields uses the kept flow's key or a new one, so a second task can result, as when base drops the moved view today. Command entries keep their cross-view replay (D4), because a slot belongs to a task and action.

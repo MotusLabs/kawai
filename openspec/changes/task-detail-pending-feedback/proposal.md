@@ -32,11 +32,11 @@ task-f8f47477).
   - pending requests and previews;
   - the requests sent under armed command keys;
   - the key of a command whose outcome is unknown, which a resend of the same
-    payload replays, and the key of a create whose form the merge drops.
+    payload replays.
 
-  Request-bound state (a flow leg with its key and sent payload, a command
-  entry, a sent confirmation with its input) belongs to its request, not to
-  whichever view is shown. A key whose replay succeeded is retired, so a later
+  Request-bound state (a command entry, a sent confirmation with its input,
+  the kept flow's legs with its key and sent payload) belongs to its request,
+  not to whichever view is shown. A key whose replay succeeded is retired, so a later
   press never replays it. A create-and-assign whose create committed replays
   only its unknown assign leg, with the payload it sent. The Tasks area shown under the moved key at the move decides whose
   selection, detail and create form are kept. A request that the kept
@@ -44,9 +44,18 @@ task-f8f47477).
   assign or preview) waits in the background: it disables the view's controls
   without a label, and its result settles only its wait. Only the form's own
   requests write the form; a detail Assign writes only its own result and
-  preview, never the form, which also fixes it for a single view. The task store's waits release on a dropped connection
-  whether or not a view is mounted, and the create-and-assign leg waits for
-  the connection before it is sent.
+  preview, never the form, which also fixes it for a single view. The flow
+  of the form the merge drops is discarded: its sent requests wait in the
+  background until their results, and nothing of it is sent again, by a
+  Create press or the dispatch effect, also after a reconnect. A Create
+  press weighs only the kept form's flow, under the single-flow key rules.
+  Excluded: when a drop lost a dropped create's result, a Create of the same
+  fields uses the kept flow's key or a new one, so a second task can result,
+  as when base drops the moved view today. Command keys keep their replay
+  across the merge, because a slot belongs to a task and action. The task
+  store's waits release on a dropped connection whether or not a view is
+  mounted, and the create-and-assign leg waits for the connection before it
+  is sent.
 - **Slice 2, the child section labels.** Each control in the Results,
   Findings, Release, Publications, publication handoff and direction editor
   sections sends its request under its own pending value (its action and the
@@ -78,10 +87,10 @@ None.
 ## Impact
 
 - Client: `src/client/stores/teamTaskStore.ts` (the merge, background waits,
-  per-request command and flow records, the disconnect release, Results
+  per-request command records and flow legs, the disconnect release, Results
   confirmations), `src/client/stores/teamViewMigration.ts` (the shown-area
   flag), `src/client/protocol/connectionWaits.ts`, `TeamTasksView.tsx` (the
-  dispatch leg's connection guard and the create form's re-arm), the six child
+  dispatch leg's connection guard and its sent payload), the six child
   section components and their host `TeamTaskDetail.tsx`, and Today's
   `TodayDetailControls.tsx`.
 - Tests: store and migration unit tests, the child sections' UI tests, and a

@@ -43,9 +43,9 @@ When a task view moves to a key that has one, every request either view sent SHA
 - **WHEN** a detail Assign sent under the old key succeeds or is refused after the move, while the kept view holds a typed create form
 - **THEN** the create form, its request key and its retry state are unchanged
 
-#### Scenario: A resend of a dropped create replays its key
+#### Scenario: A dropped form's create key is never sent again
 - **WHEN** a create from a form the merge did not keep lost its result to a dropped connection, and the human creates the same task from the kept form
-- **THEN** the create request carries the dropped create's request key
+- **THEN** the create request carries the kept form's request key or a new one, never the dropped create's key, and nothing of the dropped form is resent after reconnecting
 
 #### Scenario: A key with an unknown outcome replays with its sent payload
 - **WHEN** a publish lost its result to a dropped connection and the human sends the same publish again
@@ -60,12 +60,8 @@ When a task view moves to a key that has one, every request either view sent SHA
 - **THEN** no assign request is sent, also after a reconnect, and the task is listed unassigned
 
 #### Scenario: An unchanged Create after a refusal reuses its key
-- **WHEN** a create is refused, no create of the same fields from a form the merge did not keep lost its result, and the human presses Create again without changing the form
+- **WHEN** a create is refused and the human presses Create again without changing the form
 - **THEN** the create request carries the same request key and the same fields
-
-#### Scenario: A lost create's key wins over a refused one
-- **WHEN** the kept form's create was refused, a create from a form the merge did not keep lost its result to a dropped connection, and the human presses Create on the kept form with the lost create's fields, changed or not
-- **THEN** the create request carries the lost create's request key and no new key is minted
 
 #### Scenario: An unchanged retry after a refused assignment reuses the key
 - **WHEN** a create-and-assign's assign leg is refused and the human presses Retry assignment without changing the target, worker or instruction
@@ -75,13 +71,9 @@ When a task view moves to a key that has one, every request either view sent SHA
 - **WHEN** a create-and-assign's assign leg is refused and the human changes the worker or instruction, then presses Retry assignment
 - **THEN** the retry carries a new request key with the changed assignment
 
-#### Scenario: A succeeded create is not replayed
-- **WHEN** a create from a form the merge did not keep was resent under its key after a dropped connection, that resend succeeded, and the human creates the same task again from the kept form
-- **THEN** the create request carries a new request key
-
 #### Scenario: A lost assignment replays its own payload
-- **WHEN** a create-and-assign's create committed, its assign result was lost to a dropped connection, the merge did not keep its form, and the human creates the same task from the kept form with a changed worker or instruction
-- **THEN** no create request is sent, and one assign request carries the original request key, target, worker and instruction
+- **WHEN** a create-and-assign's create committed, its assign request was sent, the human then changed the worker or instruction, and the assign result was lost to a dropped connection
+- **THEN** after reconnecting no create request is sent, and one assign request carries the original request key, target, worker and instruction
 
 #### Scenario: The kept view's own detail assign shows its result
 - **WHEN** after a move the kept view's own detail Assign succeeds
