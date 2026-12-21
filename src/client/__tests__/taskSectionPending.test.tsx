@@ -4,8 +4,8 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ClientMessage, ServerMessage } from '@shared/types'
 import type { HumanTaskDetail } from '@shared/teamTasks'
-import type { TaskAction } from '../stores/teamTaskStore'
-import { K, REFUSED, resetTaskViews, resultFrame, store, view } from './support/teamTaskRekeyFixtures'
+import { useTeamTaskStore, type TaskAction } from '../stores/teamTaskStore'
+import { K, REFUSED, resetTaskViews, resultFrame, store, task, view } from './support/teamTaskRekeyFixtures'
 import { mountTasks, resetTaskHarness, startTaskHarness, textOf } from './support/teamTaskRekeyHarness'
 import { sectionDetail, sectionDraft } from './support/taskSectionFixtures'
 
@@ -30,6 +30,14 @@ const reject = findingButton('F1', 'task-reject-dispute')
 const notify = noticeButton(3, 'task-notify')
 const retry = noticeButton(3, 'task-retry-notification')
 const save = button('task-save-draft')
+const toggle = (panel: Panel, name: string) => choose(panel.button(`task-section-toggle-${name}`))
+
+function visible(node: ReactTestInstance): boolean {
+  for (let parent: ReactTestInstance | null = node; parent; parent = parent.parent) {
+    if (typeof parent.type === 'string' && parent.props.hidden) return false
+  }
+  return true
+}
 
 const choose = (node: ReactTestInstance) => {
   expect(node.props.disabled, textOf(node)).not.toBe(true)
@@ -215,4 +223,54 @@ test('the replace question closes after its loaded draft and result arrive', asy
   expectButton(panel.button('handoff-replace-yes'), 'Working…', true, true)
   panel.result(resultFrame(sent!.requestId))
   expect(panel.buttons('handoff-replace-yes')).toHaveLength(0)
+})
+
+test('PS7: Notify reads Working again after Publications is collapsed and expanded', async () => {
+  const panel = await mount()
+  choose(notify(panel))
+  const [sent] = panel.frames('team-task-notify')
+  expect(sent).toMatchObject({ taskId: 'A', revision: 3, requestKey: expect.any(String) })
+  expectButton(notify(panel), 'Working…', true, true)
+  toggle(panel, 'Publications')
+  expect(panel.buttons('task-notify').filter(visible)).toHaveLength(0)
+  toggle(panel, 'Publications')
+  expectButton(notify(panel), 'Working…', true, true)
+  panel.result(resultFrame(sent!.requestId))
+  expectButton(notify(panel), 'Notify', false)
+})
+
+test('PS8: Save draft shows its pending label only on the sending task after a selection round trip', async () => {
+  const a = { ...sectionDetail(), subtasks: [task('B')] }
+  const b = sectionDetail('B')
+  const panel = await mount(a)
+  editDirection(panel)
+  choose(save(panel))
+  const [sent] = panel.frames('team-task-draft')
+  expect(sent).toMatchObject({ taskId: 'A', action: 'save', direction: 'Edited direction' })
+  choose(panel.byLabel('Task B'))
+  panel.result(detailFrame({ ...b, task: { ...b.task, parentId: 'A' } }))
+  expectButton(save(panel), 'Save draft', true)
+  choose(panel.byLabel('A'))
+  panel.result(detailFrame(a))
+  expectButton(save(panel), 'Working…', true, true)
+  panel.result(resultFrame(sent!.requestId))
+  expectButton(save(panel), 'Save draft', false)
+})
+
+test('PS10: a detached wait disables the task controls without lighting the matching control', async () => {
+  const panel = await mount()
+  choose(notify(panel))
+  const [sent] = panel.frames('team-task-notify')
+  expectButton(notify(panel), 'Working…', true, true)
+  // Inject a detached id on the same value to exercise the label guard.
+  // PS17 covers a confirmation detached by a real team-key move.
+  act(() => {
+    const current = view()
+    useTeamTaskStore.setState({ views: { [K]: { ...current, detached: { [sent!.requestId]: true } } } })
+  })
+  expectButton(notify(panel), 'Notify', true)
+  expectButton(recheck(panel), 'Recheck', true)
+  expect(panel.renderer.root.findAll(node => node.type === 'button' && node.props['aria-busy'] === 'true')).toHaveLength(0)
+  panel.result(resultFrame(sent!.requestId))
+  expectButton(notify(panel), 'Notify', false)
 })
