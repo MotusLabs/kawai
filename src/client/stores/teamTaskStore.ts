@@ -29,14 +29,29 @@ import { newClientId } from '../utils/clientId'
 export type TaskAction = 'create' | 'create-assign' | 'assign' | `assign:${'retry' | 'reassign' | 'flow'}` | 'draft' | 'publish' | 'notify' | 'note' | 'status' | `status:${TaskStatus}`
   | 'handoff' | 'accept' | 'release' | 'recheck' | 'decide-dispute'
 
-/** Whether an action is the assign action, whichever control sent it. */
-const isAssign = (action: TaskAction | undefined): boolean => action === 'assign' || action?.startsWith('assign:') === true
+const isDetailAssign = (action: TaskAction | undefined): boolean =>
+  action === 'assign' || action === 'assign:retry' || action === 'assign:reassign'
+
+type FlowLeg = 'create' | 'assign'
+
+const flowLegFor = (action: TaskAction): FlowLeg | undefined => {
+  if (action === 'create' || action === 'create-assign') return 'create'
+  if (action === 'assign:flow') return 'assign'
+}
 
 /** An armed publish or notify command: its key and the payload it names. */
 export interface ArmedCommand {
   requestKey: string
   payload: string
 }
+
+interface CommandRequest extends ArmedCommand {
+  slot: string
+  seq: number
+}
+
+// Sends are ordered across team keys so their records can be compared after a move.
+let commandSequence = 0
 
 /** The create/assign form, kept across failures and reconnects (5.3). */
 export interface TaskFormDraft {
@@ -82,6 +97,8 @@ export interface TaskCreateFlow {
   sentPayload?: { targetKind: 'group' | 'session'; targetId: string; worker?: string; instruction: string }
   /** The create payload the key was armed for, once its leg was sent. */
   sentCreatePayload?: TaskCreatePayload
+  /** Sends under this flow's key whose result is still unknown. */
+  legs?: Record<string, FlowLeg>
 }
 
 /** The normalized create fields a request key names (S1: re-key on change). */
@@ -109,6 +126,8 @@ export interface TaskView {
   directory: SessionDirectoryEntry[]
   /** Actions awaiting their `team-task-result`, by request id. */
   pending: Record<string, TaskAction>
+  /** Background waits still owed by a presentation the merge did not keep. */
+  detached?: Record<string, true>
   /** The last refused action's message, until the next action or selection. */
   error: string | null
   /**
@@ -131,14 +150,14 @@ export interface TaskView {
   capacity: TeamCapacityAnswer | null
   /** Armed publish/notify commands by slot (`publish:<task>`, `notify:<task>:<revision>`); kept across reconnects. */
   commands: Record<string, ArmedCommand>
-  /** Which slot each pending publish/notify request was sent under, by request id. */
-  commandRequests: Record<string, string>
+  /** Command sends whose outcome is still unknown, by request id. */
+  commandRequests: Record<string, CommandRequest>
 }
 
 /** Whether a request sent with this action awaits its result: the control that sent it reads the pending label (team-pending-feedback D8). */
-export function taskActionPending(view: Pick<TaskView, 'pending'> | undefined, action: TaskAction): boolean {
+export function taskActionPending(view: Pick<TaskView, 'pending' | 'detached'> | undefined, action: TaskAction): boolean {
   if (!view) return false
-  for (const value of Object.values(view.pending)) if (value === action) return true
+  for (const [id, value] of Object.entries(view.pending)) if (value === action && !view.detached?.[id]) return true
   return false
 }
 
@@ -155,14 +174,15 @@ interface TaskState {
   /**
    * Move a view to the chat's new team key (team-workspace-pages D2): a key
    * changes when workspace discovery first places the chat in a repository.
-   * A view already open under the new key wins; the old one is dropped.
+   * On collision, both views' waits survive. The shown Tasks view supplies
+   * the presentation when it moves.
    */
-  rekey: (from: string, to: string) => void
+  rekey: (from: string, to: string, movedShown?: boolean) => void
   select: (teamKey: string, taskId: string | null) => void
   begin: (teamKey: string, requestId: string, action: TaskAction) => void
   /**
-   * The command key for a slot: the armed one while the payload is the same
-   * (a resend replays), else a fresh one. Records the request it goes out with.
+   * The latest unknown key for this slot and payload, then its matching armed
+   * key, then a fresh one. Records the request it goes out with.
    */
   command: (teamKey: string, slot: string, payload: string, requestId: string) => string
   setDraft: (teamKey: string, patch: Partial<TaskFormDraft>) => void
@@ -182,6 +202,8 @@ interface TaskState {
    * reuses the armed key the same way.
    */
   reconnected: (teamKey: string) => void
+  /** Release waits anywhere the socket could have stranded them; keep their replay records. */
+  dropPending: () => void
   beginPreview: (teamKey: string, requestId: string) => void
   applyPreviewResult: (message: Extract<ServerMessage, { type: 'team-task-preview-result' }>) => void
   beginTargets: (teamKey: string) => void
@@ -198,6 +220,54 @@ const update = (state: TaskState, teamKey: string, patch: Partial<TaskView>) => 
   return { views: { ...state.views, [teamKey]: { ...view, ...patch } } }
 }
 
+/** Only a success retires the key, including every released alias of it. */
+function settleCommand(view: TaskView, request: CommandRequest, requestId: string, succeeded: boolean): Partial<TaskView> {
+  const commandRequests = { ...view.commandRequests }
+  delete commandRequests[requestId]
+  if (!succeeded) return { commandRequests }
+  for (const [id, entry] of Object.entries(commandRequests)) {
+    if (entry.requestKey === request.requestKey) delete commandRequests[id]
+  }
+  const commands = { ...view.commands }
+  if (commands[request.slot]?.requestKey === request.requestKey) delete commands[request.slot]
+  return { commands, commandRequests }
+}
+
+const owedKeys = (view: TaskView): Set<string> => new Set(
+  Object.entries(view.commandRequests).flatMap(([id, entry]) => view.pending[id] === undefined ? [] : [entry.requestKey]),
+)
+
+function mergeTaskViews(moved: TaskView, kept: TaskView, movedShown: boolean): TaskView {
+  const winner = movedShown ? moved : kept
+  const other = movedShown ? kept : moved
+  const form = winner.flow === null && Object.values(winner.draft).every(value => value === '') ? other : winner
+  const droppedForm = form === winner ? other : winner
+  const detached = { ...moved.detached, ...kept.detached }
+  for (const id of Object.keys(droppedForm.flow?.legs ?? {})) {
+    if (droppedForm.pending[id] !== undefined) detached[id] = true
+  }
+  for (const [id, action] of Object.entries(other.pending)) {
+    if (isDetailAssign(action)) detached[id] = true
+  }
+  for (const id of Object.keys(other.previewPending)) detached[id] = true
+
+  const movedOwed = owedKeys(moved)
+  const keptOwed = owedKeys(kept)
+  const commands = { ...kept.commands }
+  for (const [slot, command] of Object.entries(moved.commands)) {
+    const lead = kept.commands[slot]
+    if (!lead || (movedOwed.has(command.requestKey) && !keptOwed.has(lead.requestKey))) commands[slot] = command
+  }
+
+  return {
+    ...kept, selectedTaskId: winner.selectedTaskId, detail: winner.detail, directory: winner.directory,
+    preview: winner.preview, error: winner.error, assignResult: winner.assignResult,
+    draft: form.draft, flow: form.flow,
+    pending: { ...moved.pending, ...kept.pending }, previewPending: { ...moved.previewPending, ...kept.previewPending },
+    detached, commands, commandRequests: { ...moved.commandRequests, ...kept.commandRequests },
+  }
+}
+
 export const useTeamTaskStore = create<TaskState>(set => ({
   views: {},
   open: (teamKey, taskId) => set(state => {
@@ -208,12 +278,13 @@ export const useTeamTaskStore = create<TaskState>(set => ({
       detail: view.detail?.task.id === selectedTaskId ? view.detail : null,
     } } }
   }),
-  rekey: (from, to) => set(state => {
+  rekey: (from, to, movedShown = false) => set(state => {
     const view = state.views[from]
     if (!view || from === to) return state
     const views = { ...state.views }
     delete views[from]
-    if (!views[to]) views[to] = view
+    const kept = views[to]
+    views[to] = kept ? mergeTaskViews(view, kept, movedShown) : view
     return { views }
   }),
   close: teamKey => set(state => {
@@ -225,22 +296,40 @@ export const useTeamTaskStore = create<TaskState>(set => ({
     selectedTaskId: taskId, error: null, preview: null,
     detail: state.views[teamKey]?.detail?.task.id === taskId ? state.views[teamKey]!.detail : null,
   })),
-  begin: (teamKey, requestId, action) => set(state => update(state, teamKey, {
-    pending: { ...state.views[teamKey]?.pending, [requestId]: action }, error: null,
-  })),
+  begin: (teamKey, requestId, action) => set(state => {
+    const view = state.views[teamKey]
+    if (!view?.open) return state
+    const leg = flowLegFor(action)
+    const flow = leg && view.flow ? { ...view.flow, legs: { ...view.flow.legs, [requestId]: leg } } : view.flow
+    return update(state, teamKey, { pending: { ...view.pending, [requestId]: action }, error: null, flow })
+  }),
   command: (teamKey, slot, payload, requestId) => {
-    let requestKey: string = newClientId()
+    let requestKey: string | undefined
     set(state => {
       const view = state.views[teamKey]
       if (!view?.open) return state
-      const armed = view.commands[slot]
-      if (armed && armed.payload === payload) requestKey = armed.requestKey
-      return { views: { ...state.views, [teamKey]: { ...view,
+      const commandRequests = { ...view.commandRequests }
+      let latest: CommandRequest | undefined
+      for (const entry of Object.values(commandRequests)) {
+        if (entry.slot === slot && entry.payload === payload && (!latest || latest.seq < entry.seq)) latest = entry
+      }
+      const lead = view.commands[slot]
+      requestKey = latest?.requestKey ?? (lead?.payload === payload ? lead.requestKey : undefined)
+      if (requestKey === undefined) {
+        requestKey = newClientId()
+        // An unmatched arm supersedes released requests in this slot, but
+        // every request still awaiting its result keeps its own record.
+        for (const [id, entry] of Object.entries(commandRequests)) {
+          if (entry.slot === slot && view.pending[id] === undefined) delete commandRequests[id]
+        }
+      }
+      commandRequests[requestId] = { slot, requestKey, payload, seq: ++commandSequence }
+      return update(state, teamKey, {
         commands: { ...view.commands, [slot]: { requestKey, payload } },
-        commandRequests: { ...view.commandRequests, [requestId]: slot },
-      } } }
+        commandRequests,
+      })
     })
-    return requestKey
+    return requestKey ?? newClientId()
   },
   setDraft: (teamKey, patch) => set(state => {
     const view = state.views[teamKey]
@@ -263,12 +352,13 @@ export const useTeamTaskStore = create<TaskState>(set => ({
     // task — the prior dispatch wrote nothing, so a fresh key is safe and
     // the old one would be refused for a different payload.
     const draft = view.draft
-    const payload = { targetKind: draft.targetKind as 'group' | 'session', targetId: draft.targetId, worker: draft.worker, instruction: draft.instruction }
+    const payload = { targetKind: draft.targetKind as 'group' | 'session', targetId: draft.targetId,
+      worker: draft.targetKind === 'group' ? draft.worker : '', instruction: draft.instruction }
     const changed = view.flow.sentPayload &&
       (view.flow.sentPayload.targetKind !== payload.targetKind || view.flow.sentPayload.targetId !== payload.targetId ||
         (view.flow.sentPayload.worker ?? '') !== payload.worker || view.flow.sentPayload.instruction !== payload.instruction)
     const flow = { ...view.flow, assignFailed: false, sentPayload: payload,
-      ...(changed ? { requestKey: newClientId() } : {}) }
+      ...(changed ? { requestKey: newClientId(), legs: {} } : {}) }
     return { views: { ...state.views, [teamKey]: { ...view, flow, error: null } } }
   }),
   beginPreview: (teamKey, requestId) => set(state => {
@@ -278,9 +368,14 @@ export const useTeamTaskStore = create<TaskState>(set => ({
   }),
   applyPreviewResult: message => set(state => {
     const view = state.views[message.teamPath]
-    if (!view?.open) return state
+    if (!view?.open || !view.previewPending[message.requestId]) return state
     const previewPending = { ...view.previewPending }
     delete previewPending[message.requestId]
+    if (view.detached?.[message.requestId]) {
+      const detached = { ...view.detached }
+      delete detached[message.requestId]
+      return update(state, message.teamPath, { previewPending, detached })
+    }
     return { views: { ...state.views, [message.teamPath]: { ...view, previewPending,
       preview: message.error || message.preview === undefined ? null : message.preview,
       error: message.error ?? view.error,
@@ -306,6 +401,14 @@ export const useTeamTaskStore = create<TaskState>(set => ({
     if (!view?.open || Object.keys(view.pending).length === 0) return state
     return { views: { ...state.views, [teamKey]: { ...view, pending: {} } } }
   }),
+  dropPending: () => set(state => {
+    const waiting = Object.entries(state.views).filter(([, view]) =>
+      Object.keys(view.pending).length || Object.keys(view.previewPending).length || Object.keys(view.detached ?? {}).length)
+    if (waiting.length === 0) return state
+    const views = { ...state.views }
+    for (const [teamKey, view] of waiting) views[teamKey] = { ...view, pending: {}, previewPending: {}, detached: {} }
+    return { views }
+  }),
   beginTargets: teamKey => set(state => update(state, teamKey, { targetsLoading: true })),
   applyTargetsResult: message => set(state => {
     const view = state.views[message.teamPath]
@@ -327,44 +430,46 @@ export const useTeamTaskStore = create<TaskState>(set => ({
   applyResult: message => set(state => {
     const view = state.views[message.teamPath]
     if (!view?.open) return state
+    const { requestId, error, teamPath } = message
+    const action = view.pending[requestId]
+    const command = view.commandRequests[requestId]
+    const flow = view.flow
+    const leg = flow?.legs?.[requestId]
+    if (action === undefined && !command && !leg) return state
     const pending = { ...view.pending }
-    const action = pending[message.requestId]
-    delete pending[message.requestId]
-    // A command that landed is done: the next press is a new intent.
-    const slot = view.commandRequests[message.requestId]
-    if (slot !== undefined) {
-      const commandRequests = { ...view.commandRequests }
-      delete commandRequests[message.requestId]
-      const commands = { ...view.commands }
-      if (!message.error) delete commands[slot]
-      state = { ...state, views: { ...state.views, [message.teamPath]: { ...view, commands, commandRequests } } }
+    delete pending[requestId]
+    const settled = { pending, ...(command && settleCommand(view, command, requestId, error === undefined)) }
+    if (view.detached?.[requestId]) {
+      const detached = { ...view.detached }
+      delete detached[requestId]
+      return update(state, teamPath, { ...settled, detached, error: error ?? view.error })
     }
-    // An assign result stays on the view by its request id (team-pending-feedback A2).
-    const assignResult = isAssign(action) ? { assignResult: { requestId: message.requestId, error: message.error ?? null } } : {}
-    if (message.error) {
-      // A refused assign keeps the flow armed for Retry assignment; any
-      // refusal keeps the draft exactly as entered.
-      const flow = isAssign(action) && view.flow ? { ...view.flow, assignFailed: true } : view.flow
-      return update(state, message.teamPath, { pending, error: message.error, flow, ...assignResult })
-    }
-    if (isAssign(action)) {
-      // The dispatch leg completed the whole intent (or a detail-side assign
-      // succeeded): clear the form and open the task.
-      if (view.flow) return update(state, message.teamPath, {
-        pending, error: null, draft: emptyDraft(), flow: null, preview: null,
-        selectedTaskId: view.flow.taskId ?? view.selectedTaskId,
-        detail: view.flow.taskId ? null : view.detail, ...assignResult,
-      })
-      return update(state, message.teamPath, { pending, error: null, preview: null, ...assignResult })
-    }
-    if ((action === 'create' || action === 'create-assign') && message.task) {
-      // A create-and-assign flow keeps the form until its assign leg lands;
-      // its create leg only records the committed task for the retry.
-      if (view.flow && action === 'create-assign') {
-        return update(state, message.teamPath, { pending, error: null, flow: { ...view.flow, taskId: message.task.id } })
+    if (flow && leg) {
+      if (error !== undefined) {
+        const legs = { ...flow.legs }
+        delete legs[requestId]
+        return update(state, teamPath, { ...settled, error, flow: {
+          ...flow, legs, assignFailed: leg === 'assign' || flow.assignFailed,
+        } })
       }
-      return update(state, message.teamPath, { pending, error: null, draft: emptyDraft(), flow: null, preview: null, selectedTaskId: message.task.id, detail: null })
+      if (leg === 'create' && flow.mode === 'create-and-assign' && message.task) {
+        // The assign leg still needs the flow. Retire all aliases of the
+        // committed create, including sends released by a dropped socket.
+        const legs = Object.fromEntries(Object.entries(flow.legs ?? {}).filter(([, kind]) => kind !== leg))
+        return update(state, teamPath, { ...settled, error: null, flow: { ...flow, legs, taskId: message.task.id } })
+      }
+      const taskId = leg === 'create' ? message.task?.id : flow.taskId
+      return update(state, teamPath, {
+        ...settled, error: null, flow: null,
+        ...(taskId ? { draft: emptyDraft(), preview: null, selectedTaskId: taskId, detail: null } : {}),
+      })
     }
-    return update(state, message.teamPath, { pending, error: null })
+    if (isDetailAssign(action)) {
+      return update(state, teamPath, {
+        ...settled, error: error ?? null, assignResult: { requestId, error: error ?? null },
+        ...(error === undefined ? { preview: null } : {}),
+      })
+    }
+    return update(state, teamPath, { ...settled, error: error ?? null })
   }),
 }))

@@ -104,7 +104,7 @@ test('store: Retry assignment reuses the key while the worker is unchanged and r
   store.setDraft('dev', { title: 'Export', direction: 'CSV', targetKind: 'group', targetId: 'devs', worker: 'zai', instruction: 'Go' })
   store.flowSendAssign('dev', { targetKind: 'group', targetId: 'devs', worker: 'zai', instruction: 'Go' })
   const refuse = (requestId: string) => {
-    store.begin('dev', requestId, 'assign')
+    store.begin('dev', requestId, 'assign:flow')
     store.applyResult({ type: 'team-task-result', teamPath: 'dev', requestId, error: 'refused' })
   }
   refuse('a1')

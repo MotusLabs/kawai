@@ -78,7 +78,7 @@ test('store: create-and-assign commits the task, then the dispatch leg under the
   expect(useTeamTaskStore.getState().views.dev!.flow).toMatchObject({ requestKey: key, taskId: 't1' })
   // The draft is retained until the assign leg lands.
   expect(useTeamTaskStore.getState().views.dev!.draft).toEqual(emptyDraft())
-  store.begin('dev', 'a1', 'assign')
+  store.begin('dev', 'a1', 'assign:flow')
   store.applyResult({ type: 'team-task-result', teamPath: 'dev', requestId: 'a1', assignment: assignment('as1'), task: summary('t1') })
   expect(useTeamTaskStore.getState().views.dev!.flow).toBeNull()
   expect(useTeamTaskStore.getState().views.dev!.selectedTaskId).toBe('t1')
@@ -92,14 +92,14 @@ test('store: a refused assign keeps the draft and the flow; retry reuses the key
   const flow = useTeamTaskStore.getState().views.dev!.flow!
   store.setDraft('dev', { title: 'Export', direction: 'CSV', targetKind: 'group', targetId: 'devs', instruction: 'Go' })
   store.flowSendAssign('dev', { targetKind: 'group', targetId: 'devs', instruction: 'Go' })
-  store.begin('dev', 'a1', 'assign')
+  store.begin('dev', 'a1', 'assign:flow')
   store.applyResult({ type: 'team-task-result', teamPath: 'dev', requestId: 'a1', error: 'Unknown group: ghosts' })
   expect(useTeamTaskStore.getState().views.dev!.flow).toMatchObject({ requestKey: flow.requestKey, assignFailed: true })
   expect(useTeamTaskStore.getState().views.dev!.draft.instruction).toBe('Go')
   // An unchanged retry reuses the key; an edited instruction re-keys.
   store.retryAssign('dev')
   expect(useTeamTaskStore.getState().views.dev!.flow).toMatchObject({ requestKey: flow.requestKey, assignFailed: false })
-  store.begin('dev', 'a2', 'assign')
+  store.begin('dev', 'a2', 'assign:flow')
   store.applyResult({ type: 'team-task-result', teamPath: 'dev', requestId: 'a2', error: 'nope' })
   store.setDraft('dev', { instruction: 'Different wording' })
   store.retryAssign('dev')
@@ -344,7 +344,7 @@ test('flowSendAssign records the payload once; later sends do not overwrite it',
   expect(useTeamTaskStore.getState().views.dev!.flow!.sentPayload).toMatchObject({ instruction: 'First' })
   // retryAssign re-keys and re-records on a changed intent, as designed.
   store.setDraft('dev', { targetKind: 'group', targetId: 'devs', instruction: 'Second' })
-  store.begin('dev', 'a1', 'assign')
+  store.begin('dev', 'a1', 'assign:flow')
   store.applyResult({ type: 'team-task-result', teamPath: 'dev', requestId: 'a1', error: 'nope' })
   store.retryAssign('dev')
   store.flowSendAssign('dev', { targetKind: 'group', targetId: 'devs', instruction: 'Second' })

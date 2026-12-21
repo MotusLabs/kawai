@@ -45,6 +45,7 @@ function rekeyTeamViews(from: string, to: string) {
   if (from === to) return
   // Replies still in flight for the old key follow the views (teamKeyAliases).
   aliasTeamKey(from, to)
+  const location = useTeamLocationStore.getState().location
   // The views each mailbox rendering reads before the move: its store keeps either this one or the one under `to`.
   const before = {
     mailbox: useTeamMailboxStore.getState().views[from],
@@ -52,7 +53,7 @@ function rekeyTeamViews(from: string, to: string) {
     today: useTeamWorkspaceDataStore.getState().views[from],
   }
   useTeamMailboxStore.getState().rekey(from, to)
-  useTeamTaskStore.getState().rekey(from, to)
+  useTeamTaskStore.getState().rekey(from, to, location?.teamKey === from && location.tab === 'tasks')
   useTeamMessageStore.getState().rekey(from, to)
   useStrategyStore.getState().rekey(from, to)
   useTeamWorkspaceStore.getState().rekey(from, to)
@@ -69,7 +70,6 @@ function rekeyTeamViews(from: string, to: string) {
   })
   // An open Team page on the old key follows (D3): same tab, selection, and
   // sub-view, replaced in place so no history entry appears for the move.
-  const location = useTeamLocationStore.getState().location
   if (location?.teamKey === from) {
     useTeamLocationStore.getState().navigate({ ...location, teamKey: to }, { replace: true })
   }
