@@ -31,6 +31,8 @@ The Team page shell and its areas, Today, Conversations (Threads and Delivery), 
   - stuck rework: see below;
   - anything else: an **Open** link.
   Today also shows the flow strip, plans in flight, agents now, and the last 24 hours as counts.
+
+  The **Awaiting promotion** section (today-promotion-reminder D1–D4, `today/PromotionReminder.tsx`) uses the shown team's existing plan list. It shows plans in list order while their displayed state is Awaiting promotion and disappears when no plans qualify. The phone layout shows the same rows after the attention lists. Each **Promote** button opens the plan in Plans and requests a one-shot `plan-promote` reveal. It focuses the first enabled **Promote to <target>…** button, or the plan title. While detail loads, the selected plan's summary supplies the title on the same heading. The pending reveal applies when the detail arrives. The reminder adds no attention item, toast, rail count or server message.
 - Task flow strip (D4, `src/shared/flowStrip.ts`, `flow/`): a pure projection of task rows.
   - Stages: Planning (unstarted), Writing (implementing, fixes requested), Review, QA, and Accept, each with its count and oldest wait. Closed rows count nowhere.
   - The bottleneck is the Planning–QA stage with at least two tasks: the greatest count wins, then the oldest wait, then the earlier stage. Accept is never the bottleneck; it shows how many results wait on the human.

@@ -408,10 +408,12 @@ function run(id: string, scenario: (h: Mount) => Outcome = SCENARIOS[id]!) {
   }
 }
 
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote opens the plan's Promote control
 test('R1, R2: the reveal lands on a Promote to <target>… opener — the first enabled one, in panel order', () => {
   for (const id of ['R1', 'R2']) run(id)
 })
 
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote during a running promotion focuses the plan title
 test('R3, R4: with no enabled opener to land on, the reveal lands on the plan title', () => {
   for (const id of ['R3', 'R4']) run(id)
 })
@@ -420,27 +422,33 @@ test('R5: the reveal is one-shot — a re-rendered detail leaves the focus where
   run('R5')
 })
 
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote while disconnected focuses the plan title
 test('R6, R7: a disabled opener is never focused; the title takes the focus instead', () => {
   for (const id of ['R6', 'R7']) run(id)
 })
 
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote opens the plan's Promote control
 test('R8, R9: the first branch with something to promote takes the focus, whichever branch it is', () => {
   for (const id of ['R8', 'R9']) run(id)
 })
 
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote for a plan never opened focuses its title while loading
 test('R10: a plan never opened shows its title from the list while loading, and the reveal waits', () => {
   run('R10 (F11)')
 })
 
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote for a plan never opened focuses its title while loading
 test('R11: once the connection returns and the detail loads, the waiting reveal applies — once', () => {
   run('R11 (F11)')
 })
 
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote for a plan never opened focuses its title while loading
 test('R12: a detail that loads with no opener to land on leaves the same title focused, on a dropped socket and once it returned', () => {
   run('R12 (F11)')
   run('R12 (F11)', r12(true))
 })
 
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote opens the plan's Promote control
 test('R13: connected and never opened, the title takes the focus while loading, then the opener', () => {
   run('R13 (F11)')
 })

@@ -178,6 +178,9 @@ function submitRound(root: string, mode: 'result' | 'findings', implementer: str
 }
 
 // @covers: integration-landing › Landing on the integration branch is acceptance, not delivery › The plan awaits promotion
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A plan awaiting promotion is listed
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Promote opens the plan's Promote control
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A promoted plan leaves the list
 test('a change lands on the integration branch and Promote merges it into master', async ({ page }, info) => {
   test.setTimeout(150_000)
   const root = mkdtempSync(join(tmpdir(), 'kawai-integration-run-'))

@@ -275,6 +275,7 @@ test('N1: an expanded phone item mounts its control inside the 44 px target cont
 })
 
 // A5 (today-promotion-reminder): phone Today shows the same Awaiting promotion rows as the desktop, after its attention lists, with the same Promote action.
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A plan awaiting promotion is listed
 test('phone Today lists the plans awaiting promotion after the attention lists, each titled with a Promote link that opens its plan', () => {
   const owed = (id: string) => planSummary(id, { title: `Ship ${id}`, state: 'awaiting-promotion', currentApprovedRevision: 1 })
   const plans = [planSummary('run', { title: 'Billing', state: 'in-progress' }), owed('v2'), planSummary('draft', { title: 'Legacy' }), owed('v3')]

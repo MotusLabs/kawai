@@ -260,16 +260,23 @@ afterEach(() => {
   toastSpy.mockRestore()
 })
 
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A plan awaiting promotion is listed
 test('L1, L12: a plan awaiting promotion is listed by title with its Promote link, in list order', () => { run('L1'); run('L12') })
 test('L2, L4: a promotion that runs or fails keeps the reminder, and nothing else is raised', () => { run('L2'); run('L4') })
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A cancelled promotion keeps the reminder
 test('L3: a cancelled promotion keeps the reminder', () => run('L3'))
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A promoted plan leaves the list
 test('L5a: a promotion that merges the last owed work completes the plan, and it leaves', () => run('L5a'))
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A partial promotion keeps the reminder
 test('L5b: a merged promotion of one branch keeps the reminder while another branch still owes', () => run('L5b'))
 test('L6, L8: a merge that leaves the plan delivered, or a newer approved revision, ends the reminder; the plan stays under Plans in flight', () => { run('L6'); run('L8') })
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › A closed plan leaves the list
 test('L7: a plan the owner completes or cancels leaves', () => run('L7'))
 test('L9: a direct plan is never listed', () => run('L9'))
 test('L10, L11: no plan awaiting, or no list yet, shows no section', () => { run('L10'); run('L11') })
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › Another team's plans are not listed
 test('L13: another team\'s plans are not listed', () => run('L13'))
+// @covers: team-workspace › Today reminds the owner of plans awaiting promotion › The reminder raises no attention item
 test('L14: the reminder adds no attention item, toast, rail count, server message or plan-state change', () => run('L14'))
 
 test('Promote asks for the plan\'s plan-promote reveal and opens the plan in the Plans area, commanding nothing; disconnected, the last list stays and Promote still opens it', () => {
