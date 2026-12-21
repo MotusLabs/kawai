@@ -23,6 +23,7 @@ import { useTeamSetupStore } from '../stores/teamSetupStore'
 import { useTeamReworkStore } from '../stores/teamReworkStore'
 import { useMetricsStore } from '../stores/metricsStore'
 import { createRouterHarness, message, resetCommandStores, textOf, workspaceSnapshot } from './support/teamCommandHarness'
+import { snapshotFrame } from './support/pendingMetricsSnapshot'
 
 // Table K (design.md "K — the D7 controls (F7)"), the reconnect and ToolDrill rows, verbatim.
 const K = [
@@ -157,6 +158,8 @@ test('K6: a ToolDrill page whose cursor differs from the in-flight one is droppe
   exercise('K6')
   const metrics = useMetricsStore.getState()
   act(() => { metrics.request('dev', { window: '3d', slice: null }) })
+  // The drill follows the snapshot on display: the open is answered first, as the server answers it.
+  h.push(snapshotFrame('dev', '2026-10-13T10:00:00.000Z', { window: '3d' }))
   const request = useMetricsStore.getState().requestToolPage('dev', null)
   expect(request).toMatchObject({ type: 'process-tool-drill-page', cursor: null })
   const page = (cursor: string | null): ServerMessage => ({
