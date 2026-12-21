@@ -8,6 +8,7 @@ import { useTeamTaskStore, type TaskAction } from '../stores/teamTaskStore'
 import { K, REFUSED, resetTaskViews, resultFrame, store, task, view } from './support/teamTaskRekeyFixtures'
 import { mountTasks, resetTaskHarness, startTaskHarness, textOf } from './support/teamTaskRekeyHarness'
 import { sectionDetail, sectionDraft } from './support/taskSectionFixtures'
+import { fireEvent } from './support/taskFieldEvents'
 
 beforeEach(startTaskHarness)
 afterEach(resetTaskHarness)
@@ -273,4 +274,45 @@ test('PS10: a detached wait disables the task controls without lighting the matc
   expect(panel.renderer.root.findAll(node => node.type === 'button' && node.props['aria-busy'] === 'true')).toHaveLength(0)
   panel.result(resultFrame(sent!.requestId))
   expectButton(notify(panel), 'Notify', false)
+})
+
+test('PS13: a pending acceptance retains its reason when Results remounts', async () => {
+  const panel = await mount()
+  openAccept(panel)
+  choose(accept(panel))
+  expect(panel.frames('team-task-accept-result')).toMatchObject([{ taskId: 'A', resultId: 'R1', reason: 'Reason X' }])
+  toggle(panel, 'Results')
+  expect(panel.buttons('task-accept-confirm-button')).toHaveLength(0)
+  toggle(panel, 'Results')
+  expect(panel.field('Acceptance reason').props.value).toBe('Reason X')
+  expectButton(accept(panel), 'Working…', true, true)
+})
+
+test('PS15: collapsed Release and Findings keep their inputs and the pending release', async () => {
+  const panel = await mount()
+  panel.change('Rationale for F1', 'Typed disposition')
+  openRoleRequest(panel, 'task-release', 'Review', 'Instructions I')
+  panel.click('task-release-confirm-button')
+  expect(panel.frames('team-task-release')).toMatchObject([{ taskId: 'A', instructions: 'Instructions I', target: 'G' }])
+  toggle(panel, 'Release')
+  toggle(panel, 'Findings')
+  expect(visible(panel.field('Review instructions'))).toBe(false)
+  expect(visible(panel.field('Rationale for F1'))).toBe(false)
+  toggle(panel, 'Release')
+  toggle(panel, 'Findings')
+  expect(panel.field('Review instructions').props.value).toBe('Instructions I')
+  expect(panel.field('Rationale for F1').props.value).toBe('Typed disposition')
+  expectButton(panel.button('task-release-confirm-button'), 'Working…', true, true)
+})
+
+test('PS19: a change event cannot edit the sent acceptance reason', async () => {
+  const panel = await mount()
+  openAccept(panel)
+  choose(accept(panel))
+  expect(panel.frames('team-task-accept-result')).toMatchObject([{ taskId: 'A', resultId: 'R1', reason: 'Reason X' }])
+  expect(panel.field('Acceptance reason').props.disabled).toBe(true)
+  fireEvent.change(panel.field('Acceptance reason'), { target: { value: 'Reason Z' } })
+  expect(panel.field('Acceptance reason').props.value).toBe('Reason X')
+  expect(view().resultForms?.A?.accepting).toEqual({ resultId: 'R1', reason: 'Reason X' })
+  expectButton(accept(panel), 'Working…', true, true)
 })

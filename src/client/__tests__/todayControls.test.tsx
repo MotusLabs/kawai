@@ -15,6 +15,7 @@ import type { DecisionCard, PlanDecisionCardView } from '@shared/planDecisions'
 import type { PlanExecutionView } from '@shared/planExecution'
 import type { HumanTaskDetail, TaskResult, TeamTaskSummary } from '@shared/teamTasks'
 import TodayView from '../components/team/today/TodayView'
+import TeamTaskDetail from '../components/team/TeamTaskDetail'
 import { todayControlOf } from '../components/team/today/todayControlKind'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
 import { useTeamTaskStore } from '../stores/teamTaskStore'
@@ -22,6 +23,9 @@ import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
 import { createRouterHarness, resetCommandStores } from './support/teamCommandHarness'
 import type { TeamLocation } from '../utils/teamLocation'
 import { planSummary } from './planViewFixtures'
+import { sectionResult } from './support/taskSectionFixtures'
+import { detail as taskViewDetail } from './support/teamTaskRekeyFixtures'
+import { fireEvent } from './support/taskFieldEvents'
 
 const TEAM = '/repo'
 const summary = (): MorningSummary => ({
@@ -88,6 +92,50 @@ const expand = (itemId: string) => act(() => {
     .findAll(node => node.props['data-testid'] === 'attention-expand')[0]!.props.onClick()
 })
 const commands = () => sent.filter(message => !message.type.endsWith('-open') && !message.type.endsWith('-close'))
+
+const acceptance = item('pending-acceptance:T', { link: { kind: 'task', id: 'T' } })
+const acceptanceDetail = { ...taskViewDetail('T'), results: [sectionResult('R', 'T')] }
+const reasonField = () => renderer!.root.find(node => node.type === 'input' && node.props['aria-label'] === 'Acceptance reason')
+const acceptButton = () => one('task-accept-confirm-button')
+const click = (id: string) => {
+  expect(one(id).props.disabled).toBe(false)
+  act(() => one(id).props.onClick())
+}
+
+function startAcceptance(router = createRouterHarness(), teamPath = TEAM) {
+  expand(acceptance.id)
+  router.push({ type: 'team-task-detail', teamPath, teamId: 'team', detail: acceptanceDetail, directory: [] })
+}
+
+function openAcceptance(reason: string) {
+  click('task-accept')
+  fireEvent.change(reasonField(), { target: { value: reason } })
+}
+
+function expectAcceptance(reason: string, pending: boolean) {
+  expect(reasonField().props.value).toBe(reason)
+  expect(textOf(acceptButton())).toBe(pending ? 'Working…' : 'Accept result')
+  expect(acceptButton().props['aria-busy']).toBe(pending ? 'true' : undefined)
+  expect(acceptButton().props.disabled).toBe(pending)
+}
+
+test('PS14: Today’s acceptance retains its reason across an item collapse and shares it with Tasks', () => {
+  const ui = mount([acceptance])
+  startAcceptance()
+  openAcceptance('Reason X')
+  click('task-accept-confirm-button')
+  expect(commands()).toEqual([expect.objectContaining({ type: 'team-task-accept-result', teamPath: TEAM, resultId: 'R', reason: 'Reason X' })])
+  expand(acceptance.id)
+  expect(all('today-acceptance')).toHaveLength(0)
+  expand(acceptance.id)
+  expectAcceptance('Reason X', true)
+  act(() => renderer!.update(<TeamTaskDetail teamPath={TEAM} projectPath={TEAM} view={useTeamTaskStore.getState().views[TEAM]!}
+    sendMessage={message => { sent.push(message) }} connected sessions={[]} />))
+  expectAcceptance('Reason X', true)
+  ui.update([acceptance])
+  expand(acceptance.id)
+  expectAcceptance('Reason X', true)
+})
 
 describe('TD — Today inline controls', () => {
   // @covers: team-workspace › Today lists what needs the human and acts in place › Approve from Today

@@ -11,7 +11,7 @@ import { useEffect } from 'react'
 import type { SendClientMessage, Session } from '@shared/types'
 import type { TaskActFn } from '../TaskDirectionEditor'
 import { useTeamPlanStore } from '../../../stores/teamPlanStore'
-import { useTeamTaskStore, type TaskAction } from '../../../stores/teamTaskStore'
+import { taskActionPending, useTeamTaskStore } from '../../../stores/teamTaskStore'
 import { useTeamGroups } from '../../chat/useTeamGroups'
 import PlanDecisionCard from '../PlanDecisionCard'
 import PlanExecutionSection from '../PlanExecutionSection'
@@ -81,12 +81,13 @@ export function AcceptanceControl({ teamPath, taskId, sessions, connected, conne
     const requestId = newClientId()
     const store = useTeamTaskStore.getState()
     const requestKey = command ? store.command(teamPath, command.slot, command.payload, requestId) : undefined
-    store.begin(teamPath, requestId, action as TaskAction)
+    store.begin(teamPath, requestId, action)
     sendMessage({ teamPath, requestId, taskId, ...message, ...(requestKey ? { requestKey } : {}) } as Parameters<SendClientMessage>[0])
   }
   return <div data-testid="today-acceptance">
     <TaskResultsSection detail={detail} groups={groups} sessions={sessions} connected={connected}
-      disabled={!connected || Object.keys(view?.pending ?? {}).length > 0} act={act} host={{ teamPath, sendMessage }} />
+      disabled={!connected || Object.keys(view?.pending ?? {}).length > 0} working={action => taskActionPending(view, action)}
+      act={act} host={{ teamPath, sendMessage }} />
     {view?.error && <p role="alert" data-testid="today-refusal" className="mt-1 text-sm text-team-stopped">Refused: {view.error}</p>}
   </div>
 }
