@@ -12,7 +12,11 @@
 // holder of a group whose base goes away after the prune's listing; the
 // server-side guard is checked directly on the same socket, for group names
 // holding format and glob characters too, as exact literal patterns that no
-// near-miss group or base matches (T7, T8, I3, review F5).
+// near-miss group or base matches (T7, T8, I3, review F5). beforeAll starts
+// the private server with `exit-empty` off and keeps it alive for the whole
+// file, so an emptying kill (each reset loop before a new setup) never
+// leaves the next command to reach the socket while the server is shutting
+// down (A3).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -69,6 +73,15 @@ if (!tmuxAvailable) {
       // process.env, so every tmux call below lands on the private socket.
       process.env.TMUX_TMPDIR = tmuxTmpDir
       config.tmuxSessionOverridden = false
+      // Keep the private server alive for the whole file: tmux's exit-empty
+      // default would end it whenever a reset (an emptying kill loop) removes
+      // the last session, and the next command could then reach the socket
+      // while that server is still shutting down ("server exited
+      // unexpectedly", the flake the A3 test reproduces). One client call
+      // starts the server and turns the option off before any session
+      // exists; afterAll's kill-server still ends it.
+      tmux('start-server', ';', 'set-option', '-s', 'exit-empty', 'off')
+      expect(tmux('show-options', '-s', 'exit-empty')).toBe('exit-empty off')
     })
 
     afterAll(() => {
