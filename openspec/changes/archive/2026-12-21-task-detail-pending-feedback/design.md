@@ -707,8 +707,10 @@ is reverting the commits. Slice 1 lands before slice 2; both touch
 ## Slice 2 implementation contract
 
 The `## Implementation contract` section below is slice 1's, the first task's.
-Slice 2's contract is the fenced block here; the Lead publishes it on slice 2's
-task. It parses with `parseContract` as written.
+Slice 2's contract is the fenced block here, as published on slice 2's task at
+r3: the Lead narrowed I3's team-key clause to the Results confirmations and
+added X4 at r2, and widened V4 at r3. It parses with `parseContract` as
+written.
 
 ```markdown
 ## Implementation contract
@@ -725,7 +727,7 @@ task. It parses with `parseContract` as written.
 ### Invariants
 - I1: Only the control whose pending value equals a waiting request's value, and is not detached, reads "Working…".
 - I2: No control in the six sections is enabled while any task request of its view waits.
-- I3: An open confirmation's input is never discarded by a collapse or a move between Today and Tasks; only Cancel, Close or its closing data rule clears it. While a control's own request waits in the view's non-detached pending, the input it sent cannot change, shown or stored, through any edit, collapse or team-key merge; once it leaves pending, the input is editable again (invariant S, Table B).
+- I3: An open confirmation's input is never discarded by a collapse or a move between Today and Tasks; only Cancel, Close or its closing data rule clears it. While a control's own request waits in the view's non-detached pending, the input it sent cannot change, shown or stored, through any edit or collapse, nor, for the Results confirmations C1 and C3, through a team-key merge; once it leaves pending, the input is editable again (invariant S, Table B).
 ### Scope
 - `src/client/stores/teamTaskStore.ts`
 - `src/client/stores/taskViewMerge.ts`
@@ -747,12 +749,13 @@ task. It parses with `parseContract` as written.
 - V1: `src/client/__tests__/taskSectionPending.test.tsx` runs table C against PS1–PS6 as a table through the mounted TeamTaskDetail, and PS7, PS8, PS10–PS13 and PS15 on their named rows, covering A1–A6, A9, I1–I3, plus PS19, PS21–PS23 through fireEvent.change; PS16–PS18 and PS20 run in `src/client/__tests__/todayControls.test.tsx` through rekeyTeamViewsForTests.
 - V2: `src/client/__tests__/todayControls.test.tsx` covers A7, PS9 (with the edit after reconnect), PS14, PS16–PS18, PS20 and PS24 (C1–C3 on Today, the confirmation across an item collapse and a team-key merge, the frozen reason after the merge, and the release on a dropped connection).
 - V3: `tests/e2e/task-detail-pending.spec.ts` covers W4 in a real browser after `bun run build`, in a disposable checkout on a spare port.
-- V4: the existing `taskResultsUi`, `taskFindingsUi`, `taskPublicationHandoff`, `teamTasks` and `teamTasksWorkflow` tests pass, changed only to read visible nodes in collapsed sections.
+- V4: the existing `taskResultsUi`, `taskFindingsUi`, `taskPublicationHandoff`, `teamTasks` and `teamTasksWorkflow` tests pass, changed only to read visible nodes in collapsed sections. Any existing test, in this list or not (for example slice 1's `teamTaskRekeyMounted`), may also change an assertion that names a bare pending value this change stops sending (A8) to the table C value its row names, such as `decide-dispute` to `decide-dispute:t1:F1:reject`; nothing else in those assertions changes.
 - V5: `bun run check` passes on the clean committed tree, and `openspec validate task-detail-pending-feedback --strict` passes.
 ### Excluded
 - X1: No server change; the existing requestId echo settles every row.
 - X2: The detail's Assign, Reassign, Retry assignment, status and note controls and the create buttons keep team-pending-feedback row P2 as it is.
 - X3: Revision history, Messages and the other sections without command inputs keep unmounting while collapsed.
+- X4: Component-state inputs (the dispute rationale beside C4/C5, C6's release fields, the decline reason beside C12, the direction editor's fields beside C13–C17) stay frozen while mounted and bound and survive a collapse (D9, D10). A remount of the task detail, by a selection move or a team-key move, re-reads them from data, as slice 1's X2 keeps for the detail body's local state; the pending label still returns (PS8). Only the Results confirmations C1 and C3 live in the task store and survive a team-key merge (D1, D10).
 ```
 
 ## Implementation contract
