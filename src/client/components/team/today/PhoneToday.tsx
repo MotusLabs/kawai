@@ -4,13 +4,17 @@
 // (approvals, acceptances, uncertain deliveries), then the rest of Needs
 // you. A decision opens the full-screen answer view; every other item
 // expands in place to the same control Today mounts (`renderControl`).
+// After the attention lists, **Awaiting promotion** (`PromotionReminder`)
+// lists the plans that owe a promotion, each with its Promote link.
 // Every target is at least 44 by 44 px (N1).
 import { useState, type ReactNode } from 'react'
 import type { AttentionItem } from '@shared/teamWorkspace'
 import type { PlanSummary } from '@shared/plans'
 import type { SendClientMessage } from '@shared/types'
+import type { TeamLocation } from '../../../utils/teamLocation'
 import { attentionKindLabel } from '../TeamAttentionQueue'
 import PhoneDecisionView from './PhoneDecisionView'
+import PromotionReminder from './PromotionReminder'
 import { planIdOf, todayControlOf, type TodayControl } from './todayControlKind'
 
 const UNBLOCKS: ReadonlySet<TodayControl> = new Set(['decision', 'rework', 'plan-execution'])
@@ -31,11 +35,12 @@ export function pausedPlans(items: readonly AttentionItem[]): string[] {
   return [...new Set(items.filter(item => item.requiresHuman).map(planIdOf).filter((id): id is string => id !== null))]
 }
 
-export default function PhoneToday({ teamKey, items, loaded, plans, renderControl, connected, connectionEpoch, sendMessage }: {
+export default function PhoneToday({ teamKey, items, loaded, plans, navigate, renderControl, connected, connectionEpoch, sendMessage }: {
   teamKey: string
   items: readonly AttentionItem[]
   loaded: boolean
   plans: readonly PlanSummary[] | null
+  navigate: (location: TeamLocation) => void
   renderControl: (item: AttentionItem) => ReactNode
   connected: boolean
   connectionEpoch: number
@@ -71,6 +76,7 @@ export default function PhoneToday({ teamKey, items, loaded, plans, renderContro
     {list('Unblocks a plan', 'phone-unblocks', unblocks)}
     {list('Quick yes or no', 'phone-quick', quick)}
     {list('Also needs you', 'phone-other', other)}
+    <PromotionReminder phone teamKey={teamKey} plans={plans} navigate={navigate} />
     {decision && <PhoneDecisionView teamPath={teamKey} planId={planIdOf(decision)!} cardId={decision.link.id}
       connected={connected} connectionEpoch={connectionEpoch} sendMessage={sendMessage} onClose={() => setAnswering(null)}
       next={(() => {

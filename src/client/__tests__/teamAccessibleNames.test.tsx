@@ -130,8 +130,9 @@ test('AX2: the phone views — bottom bar, areas menu, inbox, answer view, undo 
   act(() => { header.root.findByProps({ 'data-testid': 'team-compact-menu' }).props.onClick() })
   expect(unnamed(header)).toEqual([])
   useTeamPlanStore.getState().open('/repo', 'plan-1')
-  const today = mount(<PhoneToday teamKey="/repo" items={items} loaded plans={null} renderControl={() => null}
-    connected connectionEpoch={0} sendMessage={() => {}} />)
+  // The plan list holds a plan awaiting promotion, so the sweep covers its Promote link.
+  const today = mount(<PhoneToday teamKey="/repo" items={items} loaded plans={[planSummary('plan-1', { state: 'awaiting-promotion' })]} navigate={() => {}}
+    renderControl={() => null} connected connectionEpoch={0} sendMessage={() => {}} />)
   act(() => {
     useTeamPlanStore.getState().applyDetail({ type: 'team-plan-detail', teamPath: '/repo', teamId: 't',
       detail: planDetail(planSummary('plan-1'), { decisions: [{ card, state: 'open', decisions: [], current: null, fixes: [], commits: [] }] }) })
