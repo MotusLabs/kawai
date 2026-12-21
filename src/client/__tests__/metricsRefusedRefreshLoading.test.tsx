@@ -15,9 +15,15 @@
 // snapshot's "Computed …"), ToolDrill's button (held while loading), and the
 // Refresh entry, which reads no shared flag (D10): its label and its inline
 // refusal. Request ids and windows are read from the frames on the wire.
+// The drill rows (a review finding on the first result) add what ToolDrill
+// shows once such a refusal follows a window or slice switch: the display
+// still holds the earlier snapshot, so the drill asks for its window and
+// slice, a page naming the newer request is dropped, and the newer request's
+// snapshot clears the drill's entries.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { ClientMessage, SendClientMessage, ServerMessage } from '@shared/types'
+import type { ToolDrillPage } from '@shared/metricsMessages'
 import { unknownTeamError } from '@shared/team'
 import type { MetricWindow, ToolStreakEntry } from '@shared/processMetrics'
 import MetricsView from '../components/team/metrics/MetricsView'
@@ -32,12 +38,21 @@ import { TEAM, buttonState, createRouterHarness, textOf } from './support/teamCo
 type Result = { ok: true } | { ok: false; error: string; superseded?: true }
 /** Whose refresh a result answers: this view's first or second click, the wait a team-key move brought, or an id nobody waits for. */
 type Refresh = 'first' | 'second' | 'moved' | 'foreign'
+/** What ToolDrill's section shows: the streak rows it lists, and whether its button is back, a page is owed, or a page is open. */
+type Drill =
+  | { state: 'button'; factIds: number[]; total: string }
+  | { state: 'asking'; factIds: number[] }
+  | { state: 'page'; factIds: number[]; total: string }
 /** What the store holds and the human sees at a checkpoint. */
 interface Check {
   loading: boolean
   refresh: 'pending' | 'idle' | 'refused'
   /** The refusal shown beside Refresh, if any. */
   alert: string | null
+  /** The window the period line names: the snapshot on display, which can be an earlier request's. */
+  period?: MetricWindow
+  /** ToolDrill's own state; absent while the row left it alone. */
+  drill?: Drill
 }
 type Step =
   /** The human clicks Refresh. */
@@ -54,6 +69,8 @@ type Step =
   | { step: 'merge' }
   /** The human asks ToolDrill for all abandoned streaks. */
   | { step: 'use drill' }
+  /** The server answers a drill request with a page: one for the snapshot on display, or one naming the newest request. */
+  | { step: 'page'; of: 'shown' | 'newest' }
 type Item = Step | { check: Check }
 
 const click: Item = { step: 'refresh' }
@@ -66,7 +83,9 @@ const earlier: Item = { step: 'snapshot', of: 'earlier' }
 const result = (refresh: Refresh, outcome: Result): Item => ({ step: 'result', refresh, outcome })
 const merge: Item = { step: 'merge' }
 const useDrill: Item = { step: 'use drill' }
-const sees = (loading: boolean, refresh: Check['refresh'], alert: string | null = null): Item => ({ check: { loading, refresh, alert } })
+const page = (of: 'shown' | 'newest'): Item => ({ step: 'page', of })
+const sees = (loading: boolean, refresh: Check['refresh'], alert: string | null = null, display: Pick<Check, 'period' | 'drill'> = {}): Item =>
+  ({ check: { loading, refresh, alert, ...display } })
 
 const OK: Result = { ok: true }
 const refused = (error: string): Result => ({ ok: false, error })
@@ -134,6 +153,37 @@ const ROWS: Record<string, Item[]> = {
   ],
 }
 
+/** The fact id of the streak each snapshot carries inline: `INLINE` for the first, one more for each later one. */
+const INLINE = 2501
+/** The fact id of the streak a drill page carries, unlike any snapshot's own. */
+const PAGED = 9601
+/**
+ * The drill rows (a review finding on the first result), each behind one
+ * switch. The switch opens a newer request; a Refresh clicks before its
+ * snapshot, and that Refresh's refusal ends `loading` while the display
+ * still shows the 7d snapshot. `asked` ends where ToolDrill, usable again
+ * over it, asked for the shown window and slice, ignored a page naming the
+ * newer request and shows the shown one's page. `replaced` goes on to the
+ * newer request's snapshot, which clears the drill's entries, and to the
+ * drill's next request, which names that snapshot (of window `next`).
+ */
+const drillRows = (change: Item, next: MetricWindow): Record<'asked' | 'replaced', Item[]> => {
+  const over = (period: MetricWindow, drill: Drill, then?: Item): Item[] => [sees(false, 'refused', LOCKED, { period, drill }), ...(then ? [then] : [])]
+  const asking: Drill = { state: 'asking', factIds: [] }
+  const asked: Item[] = [
+    change, sees(true, 'idle'), click, sees(true, 'pending'), result('first', refused(LOCKED)),
+    ...over('7d', { state: 'button', factIds: [INLINE], total: 'Abandoned streaks: 1' }, useDrill),
+    ...over('7d', asking, page('newest')), ...over('7d', asking, page('shown')),
+    ...over('7d', { state: 'page', factIds: [PAGED], total: 'Abandoned streaks: 3' }),
+  ]
+  return {
+    asked,
+    replaced: [...asked, snapshot, ...over(next, { state: 'button', factIds: [INLINE + 1], total: 'Abandoned streaks: 1' }, useDrill)],
+  }
+}
+const WINDOW = drillRows(switchWindow('1d'), '1d')
+const SLICE = drillRows(switchSlice('group'), '7d')
+
 /** The other team key: its view moves onto `TEAM` when the repository is discovered. */
 const MOVED = 'dev-other'
 const sent: ClientMessage[] = []
@@ -178,21 +228,34 @@ const IDLE = { label: 'Refresh', disabled: false, busy: false }
 /** The alerts inside the Metrics controls (a refusal of Refresh shows here). */
 const alerts = () => byTestId('metrics-controls').findAll(node => node.props.role === 'alert').map(textOf)
 const header = () => textOf(byTestId('metrics-computed-at'))
-/** ToolDrill's own button, present once the shown snapshot carries abandoned streaks. */
-const drillButton = () => renderer!.root.findAll(node => node.type === 'button' && textOf(node) === 'Show all abandoned streaks')[0]!
+/** Whether ToolDrill's own button is there: once the shown snapshot carries abandoned streaks and no page is open. */
+const hasDrillButton = (): boolean => renderer!.root.findAll(node => node.type === 'button' && textOf(node) === 'Show all abandoned streaks').length > 0
+/** ToolDrill's own button, "Show all abandoned streaks". */
+const drillButton = () => renderer!.root.find(node => node.type === 'button' && textOf(node) === 'Show all abandoned streaks')!
+/** What ToolDrill's section shows: the streak rows it lists, and whether its button is back, a page is owed, or a page is open. */
+const drillShown = (): Drill => {
+  const section = renderer!.root.find(node => node.type === 'section' && node.props['aria-label'] === 'Tool streak drill')
+  const label = (node: ReactTestInstance): string => { const value = node.props['aria-label']; return typeof value === 'string' ? value : '' }
+  const factIds = section.findAll(node => node.type === 'button' && label(node).startsWith('Open abandoned streak '))
+    .map(node => Number(label(node).slice('Open abandoned streak '.length)))
+  if (hasDrillButton()) return { state: 'button', factIds, total: textOf(at(renderer!, 'tool-drill-total')) }
+  if (section.findAll(node => node.props.role === 'status').length > 0) return { state: 'asking', factIds }
+  return { state: 'page', factIds, total: textOf(at(renderer!, 'tool-drill-total')) }
+}
 const view = () => useMetricsStore.getState().views[TEAM]!
 /** A pending wait, as the Refresh entry holds it. */
 const waiting = (requestId: string) => ({ requestId, state: 'pending' as const, error: null })
 
-const streak: ToolStreakEntry = { factId: 2501, tool: 'Bash', length: 2, sessionId: '', turnId: 'turn-1', firstCallId: 'call-1',
-  firstAt: '2026-12-18T09:00:00.000Z', closedAt: '2026-12-18T09:00:01.000Z' }
+/** One abandoned streak, by its fact id: a snapshot's own entry and a page's are told apart by it. */
+const streakAt = (factId: number): ToolStreakEntry => ({ factId, tool: 'Bash', length: 2, sessionId: '', turnId: 'turn-1', firstCallId: 'call-1',
+  firstAt: '2026-12-18T09:00:00.000Z', closedAt: '2026-12-18T09:00:01.000Z' })
 /** The `computedAt` of the snapshot the server computes at `minute`; each frame a test sends has its own. */
 const stamp = (minute: number): string => `2026-12-19T10:${String(minute).padStart(2, '0')}:00.000Z`
 /** The server's snapshot answering `request`: every metric empty but one abandoned streak, so the view renders ToolDrill. */
 const frame = (request: MetricsRequest, minute: number): ServerMessage => {
   const message = snapshotFrame(TEAM, stamp(minute), { window: request.window })
   const metrics = { ...message.metrics, slice: request.slice, metrics: message.metrics.metrics.map(metric => metric.id === 'tool_abandoned_streaks'
-    ? { ...metric, drill: { ...metric.drill, toolStreaks: { entries: [streak], total: 1, longestRecovered: [] } } }
+    ? { ...metric, drill: { ...metric.drill, toolStreaks: { entries: [streakAt(INLINE + minute)], total: 1, longestRecovered: [] } } }
     : metric) }
   return { ...message, slice: request.slice, metrics }
 }
@@ -223,6 +286,8 @@ afterEach(() => {
  */
 function play(row: Item[]): void {
   const requests: MetricsRequest[] = opens().map(askedFor)
+  /** The snapshot on display, which ToolDrill follows: the newest request's once its snapshot arrived. */
+  let displayed = requests.at(-1)!
   const own: string[] = []
   let moved: string | null = null
   /** The snapshot the view shows was computed at this minute; each frame sent takes the next. */
@@ -230,18 +295,25 @@ function play(row: Item[]): void {
   let minute = 0
   for (const item of row) {
     if ('check' in item) {
-      const { loading, refresh, alert } = item.check
+      const { loading, refresh, alert, period, drill } = item.check
       // The store's flag, the header and ToolDrill agree; Refresh reads its own entry alone.
       expect(view().loading).toBe(loading)
       expect(header()).toBe(loading ? 'Loading…' : computed(shown))
-      expect(buttonState(drillButton()).disabled).toBe(loading)
+      // ToolDrill's button, present while no page is open, is held while loading.
+      if (drill === undefined || drill.state === 'button') {
+        expect(hasDrillButton()).toBe(true)
+        expect(buttonState(drillButton()).disabled).toBe(loading)
+      }
       expect(buttonState(refreshButton())).toEqual(refresh === 'pending' ? PENDING : IDLE)
       expect(alerts()).toEqual(alert === null ? [] : [alert])
+      // The period names the window of the snapshot on display; ToolDrill shows the rows its state names.
+      if (period !== undefined) expect(textOf(byTestId('metrics-period'))).toMatch(new RegExp(`^${period} window `))
+      if (drill !== undefined) expect(drillShown()).toEqual(drill)
       expect(h.transientErrors).toEqual([])
     } else if (item.step === 'refresh') {
       const before = refreshes().length
       act(() => { refreshButton().props.onClick() })
-      // One click is one keyed frame, asking for the shown window and slice again.
+      // One click is one keyed frame, asking for the view's newest window and slice again.
       expect(refreshes()).toHaveLength(before + 1)
       own.push(refreshes().at(-1)!.requestId)
       requests.push(askedFor(refreshes().at(-1)!))
@@ -257,7 +329,7 @@ function play(row: Item[]): void {
     } else if (item.step === 'snapshot') {
       // The newest request's snapshot is shown; a late one for the request before it is dropped.
       h.push(frame(item.of === 'newest' ? requests.at(-1)! : requests.at(-2)!, ++minute))
-      if (item.of === 'newest') shown = minute
+      if (item.of === 'newest') { shown = minute; displayed = requests.at(-1)! }
     } else if (item.step === 'result') {
       const requestId = item.refresh === 'moved' ? moved! : item.refresh === 'foreign' ? 'r-nobody' : own[item.refresh === 'first' ? 0 : 1]
       // A brought wait's result names the key its frame went under; the router takes it to the view's new key.
@@ -276,12 +348,17 @@ function play(row: Item[]): void {
       act(() => { rekeyTeamViewsForTests(MOVED, TEAM) })
       expect(useMetricsStore.getState().views[MOVED]).toBeUndefined()
       expect(view().refresh).toEqual(mine === null ? waiting(moved) : { ...mine, also: [waiting(moved)] })
+    } else if (item.step === 'page') {
+      // The server answers a drill request, echoing its window and slice: the display's, or the newer request's.
+      const { window, slice } = item.of === 'shown' ? displayed : requests.at(-1)!
+      const answered: ToolDrillPage = { teamId: 'team', window, slice, pageSize: 50, total: 3, entries: [streakAt(PAGED)], nextCursor: null }
+      h.push({ type: 'process-tool-drill-page', teamPath: TEAM, cursor: null, ...answered })
     } else {
-      // ToolDrill is usable again: its button asks for the first page of the request shown.
+      // ToolDrill is usable again: its button asks for the first page of the snapshot on display, whichever request made it.
       const before = sent.length
       expect(buttonState(drillButton()).disabled).toBe(false)
       act(() => { drillButton().props.onClick() })
-      expect(sent.slice(before)).toEqual([{ type: 'process-tool-drill-page', teamPath: TEAM, ...requests.at(-1)!, pageSize: 50, cursor: null }])
+      expect(sent.slice(before)).toEqual([{ type: 'process-tool-drill-page', teamPath: TEAM, ...displayed, pageSize: 50, cursor: null }])
     }
   }
 }
@@ -325,6 +402,18 @@ test('A2: Refresh is refused after a window change → loading stays until the n
 })
 test('A2: Refresh is refused after a slice change → loading stays until the newer request snapshot, and the refusal shows inline', () => {
   play(ROWS['refused after a slice change'])
+})
+test('A1: Refresh is refused after a window change, before the newer snapshot → ToolDrill asks for the shown 7d, a 1d page is ignored, and the 7d page shows', () => {
+  play(WINDOW.asked)
+})
+test('A1: Refresh is refused after a slice change, before the newer snapshot → ToolDrill asks for the shown slice, a page for the requested slice is ignored', () => {
+  play(SLICE.asked)
+})
+test('A1: the newer window snapshot arrives over an open drill page → the entries clear, and the next request is 1d', () => {
+  play(WINDOW.replaced)
+})
+test('A1: the newer slice snapshot arrives over an open drill page → the entries clear, and the next request names the slice', () => {
+  play(SLICE.replaced)
 })
 test('A2: a refusal for an earlier Refresh arrives while a later one waits → loading stays until the later request snapshot', () => {
   play(ROWS['an earlier refresh refused'])

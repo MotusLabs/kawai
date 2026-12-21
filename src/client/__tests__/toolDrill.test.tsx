@@ -7,6 +7,7 @@ import type { MessageRouterDeps } from '../protocol/types'
 import { useMetricsStore } from '../stores/metricsStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { useChatStore } from '../stores/chatStore'
+import { snapshotFrame } from './support/pendingMetricsSnapshot'
 import type { ClientMessage,Session } from '@shared/types'
 import type { ToolStreakEntry } from '@shared/processMetrics'
 const initialSessions=useSessionStore.getState(),initialChat=useChatStore.getState()
@@ -22,6 +23,8 @@ function setup() {
     pendingWorktreeLaunch:{current:null},pendingChangeLaunch:{current:null}}
   const route=createMessageRouter(deps)
   useMetricsStore.getState().request('/repo',{window:'3d',slice:null})
+  // The drill follows the snapshot on display: the open is answered first, as the server answers it.
+  act(()=>{route(snapshotFrame('/repo','2026-10-15T00:00:00.000Z',{window:'3d'}))})
   const entry=(i:number):ToolStreakEntry=>({factId:2501-i,tool:'Bash',length:2,sessionId:'s1',turnId:'t'+i,
     firstCallId:i===0?'first-'+'x'.repeat(129):'first-'+i,firstAt:'2026-10-15T00:00:00.000Z',closedAt:'2026-10-15T00:00:01.000Z'})
   const inline={entries:[entry(0)],total:2501,longestRecovered:[]}

@@ -10,7 +10,9 @@
 // inline, and a dropped connection releases it without one. The header's
 // "Loading…" and ToolDrill's guard read the shared `loading`, which lasts
 // until the view's newest request is answered: its snapshot, or the refusal
-// of the Refresh that made it. Every control disables while disconnected.
+// of the Refresh that made it. ToolDrill follows the snapshot on display,
+// which may still be an earlier window or slice: its pages name that one's.
+// Every control disables while disconnected.
 // The report
 // sections (D6) sit above the families; a location naming a report
 // (`metrics/<window>/<report id>`) shows that report in their place. Incident

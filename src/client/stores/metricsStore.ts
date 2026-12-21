@@ -34,7 +34,9 @@
 // made the request, that Refresh's refusal (the server sends no snapshot with
 // one). The view keeps which Refresh made its newest request (`requestedBy`);
 // an older request's refusal, and a wait a team-key move brought beside the
-// view's own, never end `loading`.
+// view's own, never end `loading`. The tool drill follows the snapshot on
+// display (`shown`), never the newest request: while a request owes its
+// answer, or was refused, the display still holds an earlier window or slice.
 // A team-key move (`rekey`) onto a view that already exists under the new
 // key keeps that view's data and adds the moved view's still-owed waits —
 // the Refresh and the busy slot records — beside its own (`also`): each
@@ -94,6 +96,8 @@ export interface MetricsView {
   requested: MetricsRequest | null
   /** The keyed Refresh that made `requested`, when one did; null when the view's open made it. */
   requestedBy: string | null
+  /** The window and slice of the snapshot on display (`metrics`), which the tool drill follows; null before one is shown. */
+  shown: MetricsRequest | null
   /** The newest snapshot for `requested`; an earlier request's stays shown while loading. */
   metrics: ProcessMetrics | null
   /** The newest reports plus older ones with work left, with their proposals' derived state. */
@@ -214,7 +218,7 @@ const mergeCommands = (kept: Record<string, ProposalCommand>, moved: Record<stri
 }
 
 export const closedMetricsView = (): MetricsView => ({
-  open: false, loading: false, requested: null, requestedBy: null, metrics: null, reports: [], freshness: [], unproposed: [], recommendations: [], workflow: null, commands: {}, opened: {},
+  open: false, loading: false, requested: null, requestedBy: null, shown: null, metrics: null, reports: [], freshness: [], unproposed: [], recommendations: [], workflow: null, commands: {}, opened: {},
   refresh: idleRefresh(),
 })
 
@@ -241,6 +245,7 @@ interface MetricsState {
    * keeps its data and the moved view's still-owed waits join its own, released commands too.
    */
   rekey: (from: string, to: string) => void
+  /** The frame asking for a page of the shown snapshot's abandoned streaks (the first, or the one after `cursor`); null when the view shows none or a page is owed. */
   requestToolPage:(teamKey:string,cursor:string|null)=>Extract<import('@shared/metricsMessages').MetricsClientMessage,{type:'process-tool-drill-page'}>|null
   applyToolPage:(message:Extract<ServerMessage,{type:'process-tool-drill-page'}>)=>void
   applySnapshot: (message: Extract<ServerMessage, { type: 'process-metrics-snapshot' }>) => void
@@ -305,17 +310,19 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
       ...kept, refresh: mergeWaits(kept.refresh, moved.refresh), commands: mergeCommands(kept.commands, moved.commands),
     } } }
   }),
+  // The drill follows the snapshot on display, never the newest request: while a request owes its answer, or was
+  // refused, the display still holds an earlier window or slice, and the newer request's page would not be its data.
   requestToolPage:(teamKey,cursor)=>{
     const view=get().views[teamKey]
-    if(!view?.open||!view.requested||view.toolDrill?.loading)return null
+    if(!view?.open||!view.shown||view.toolDrill?.loading)return null
     if(cursor!==null&&view.toolDrill?.nextCursor!==cursor)return null
     const prior=cursor===null?{entries:[],total:null,nextCursor:null}:view.toolDrill!
     set(state=>({views:{...state.views,[teamKey]:{...view,toolDrill:{...prior,cursor,loading:true,error:null}}}}))
-    return {type:'process-tool-drill-page',teamPath:teamKey,...view.requested,pageSize:50,cursor}
+    return {type:'process-tool-drill-page',teamPath:teamKey,...view.shown,pageSize:50,cursor}
   },
   applyToolPage:message=>set(state=>{
     const view=state.views[message.teamPath],page=view?.toolDrill
-    if(!view?.open||!page?.loading||!sameRequest(view.requested,message.window,message.slice)||
+    if(!view?.open||!page?.loading||!sameRequest(view.shown,message.window,message.slice)||
       message.pageSize!==50||page.cursor!==message.cursor)return state
     const next='error'in message?{...page,loading:false,error:message.error}:
       {...page,loading:false,error:null,total:message.total,nextCursor:message.nextCursor,
@@ -325,8 +332,11 @@ export const useMetricsStore = create<MetricsState>((set, get) => ({
   applySnapshot: message => set(state => {
     const view = state.views[message.teamPath]
     if (!view?.open || !sameRequest(view.requested, message.window, message.slice)) return state
+    // The drill follows the snapshot on display: one for another window or slice replaces it, and the drill's page goes with it.
+    const shown: MetricsRequest = { window: message.window, slice: message.slice }
     return { views: { ...state.views, [message.teamPath]: {
-      ...view, loading: false, metrics: message.metrics, reports: message.reports, freshness: message.freshness, unproposed: message.unproposed,
+      ...view, loading: false, shown, ...(sameRequest(view.shown, message.window, message.slice) ? {} : { toolDrill: undefined }),
+      metrics: message.metrics, reports: message.reports, freshness: message.freshness, unproposed: message.unproposed,
       recommendations: message.recommendations ?? [], workflow: message.workflow ?? null,
     } } }
   }),
