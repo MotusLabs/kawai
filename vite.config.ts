@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'node:path'
 import { shouldSuppressProxyLog } from './src/shared/devProxyErrors'
-import { SERVICE_WORKER_NAVIGATION_DENYLIST } from './src/shared/serviceWorkerNavigation'
+import { isWorkerPageLoad } from './src/shared/serviceWorkerNavigation'
 import { devHttpsOptions } from './scripts/lib/devTls'
 
 // Backend restarts and browser reloads tear down proxied sockets mid-write.
@@ -63,8 +63,21 @@ export default defineConfig(({ mode }) => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           // The main client chunk passed the default 2 MiB cap; allow 3 MiB so it still precaches.
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [...SERVICE_WORKER_NAVIGATION_DENYLIST],
+          // Page loads go to the network first, so an expired auth session
+          // redirects to login and the login callback reaches the proxy; the
+          // precached shell answers only when the network fails. Requests
+          // isWorkerPageLoad declines bypass the worker entirely. Without
+          // directoryIndex: null the precache route would answer `/` with the
+          // cached index.html before this route ran.
+          navigateFallback: null,
+          directoryIndex: null,
+          runtimeCaching: [
+            {
+              urlPattern: isWorkerPageLoad,
+              handler: 'NetworkOnly',
+              options: { precacheFallback: { fallbackURL: 'index.html' } },
+            },
+          ],
         },
       }),
     ],
