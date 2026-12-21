@@ -1,7 +1,10 @@
 // Store oracles for task-detail-pending-feedback, design table RK.
-import { beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { resetTeamLocationForTests, useTeamLocationStore } from '../hooks/useTeamLocation'
 import { releaseStrandedWaits } from '../protocol/connectionWaits'
+import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
 import { emptyDraft, taskActionPending, type TaskAction, type TaskCreateFlow } from '../stores/teamTaskStore'
+import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
 import {
   K, M, REFUSED, createFields, createPayload, detail, editedAssignment, formState, originalAssignment, preview,
   reply, resetTaskViews, resultFrame, store, task, view,
@@ -11,6 +14,15 @@ const PUBLISH = 'publish:T'
 const NOTIFY = 'notify:T:3'
 
 beforeEach(resetTaskViews)
+afterEach(() => {
+  clearTeamKeyAliases()
+  resetTeamLocationForTests()
+})
+
+function move(shown = false, to = K): void {
+  useTeamLocationStore.getState().navigate({ teamKey: M, tab: shown ? 'tasks' : 'today' })
+  rekeyTeamViewsForTests(M, to)
+}
 
 type CommandState = 'owed' | 'released' | 'refused'
 type CommandSend = readonly [teamPath: string, id: string, payload: string, state: CommandState]
@@ -70,7 +82,7 @@ function arrangeCommands(row: CommandRow, slot: string): Record<string, string> 
     if (state === 'released') store().reconnected(teamPath)
     if (state === 'refused') reply(id, REFUSED, teamPath)
   }
-  store().rekey(M, K)
+  move()
   expect(view().commands[slot]?.requestKey, row.id).toBe(keys[row.lead])
   return keys
 }
@@ -160,7 +172,7 @@ test('RK24–RK26, RK37–RK38 and RK40: only the owning request updates the for
     present(K, 'B')
     if (row.kept) store().begin(K, 'k', row.kept)
     if (row.dropped) {
-      store().rekey(M, K, row.shown)
+      move(row.shown)
       expect(Object.keys(view().detached ?? {}), row.id).toEqual(row.dropped)
     }
     for (const [id, outcome, writesAssignResult] of row.results) {
@@ -187,7 +199,7 @@ test('RK35: a lost create cannot supply the kept form’s key', () => {
     store().setDraft(K, { title: 'Typed kept form', direction: 'Kept direction' })
     const keptKey = keptRefused ? armCreate(K, 'create', 'k') : undefined
     if (keptKey) reply('k', REFUSED)
-    store().rekey(M, K)
+    move()
     expect(view().pending).toEqual({ m: 'create' })
     expect(view().flow?.requestKey).toBe(keptKey)
     store().reconnected(K)
@@ -212,7 +224,7 @@ test('RK1–RK2: a move without a second view keeps base behavior', () => {
       store().beginPreview(M, 'p')
     } else present(K, 'B')
     const before = store().views
-    store().rekey(M, to, true)
+    move(true, to)
     if (moves) {
       expect(view(to), id).toBe(before[M]!)
       expect(store().views[M], id).toBeUndefined()
@@ -234,7 +246,7 @@ test('RK3–RK6: each task wait keeps the controls disabled until its own result
     store().open(K)
     store().begin(M, 'r', 'note')
     if (keptOwes) store().begin(K, 'k', 'status:active')
-    store().rekey(M, K)
+    move()
     const pending: Record<string, TaskAction> = keptOwes ? { r: 'note', k: 'status:active' } : { r: 'note' }
     expect(view().pending, id).toEqual(pending)
     expect(taskActionPending(view(), 'note'), id).toBe(true)
@@ -267,7 +279,7 @@ test('RK7–RK10: the presentation follows the screen and a typed form survives 
     const shownView = view(presentation)
     const { draft, flow } = view(form)
     const { tasks, loading, targets, targetsLoading, capacity } = view()
-    store().rekey(M, K, shown)
+    move(shown)
     expect(view(), id).toMatchObject({
       ...formState(shownView), draft, flow, directory: shownView.directory, error: shownView.error,
       tasks, loading, targets, targetsLoading, capacity,
@@ -290,7 +302,7 @@ test('RK52: a dropped flow’s sent assignment stays a background wait without a
   store().setDraft(M, editedAssignment)
   present(K, 'B')
   const kept = formState(view())
-  store().rekey(M, K)
+  move()
   expect(view()).toMatchObject({ pending: { s1: 'assign:flow' }, detached: { s1: true } })
   store().reconnected(K)
   expect(formState(view())).toEqual(kept)
@@ -315,7 +327,7 @@ test('RK11–RK14: background requests keep their waits without taking the kept 
     } else armCreate(M, 'create', 'c')
     const kept = view()
     const droppedKey = view(M).flow!.requestKey
-    store().rekey(M, K)
+    move()
     expect(view().flow?.requestKey, id).not.toBe(droppedKey)
     if (result === 'preview') {
       expect(view().detached, id).toEqual({ p: true })
@@ -436,7 +448,7 @@ test('RK23 and RK32–RK34: release clears all waits and keeps the current repla
         store().command(K, PUBLISH, 'X', 'r')
         store().armFlow(K, 'create')
       }
-      store().rekey(M, K)
+      move()
     }
     if (kind === 'assignment') {
       armCreate(K, 'create-and-assign', 'c')

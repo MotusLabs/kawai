@@ -1,146 +1,233 @@
 // Task-detail-pending-feedback W1–W3: the merged Tasks view, client frames,
 // and the app's reconnect release with Tasks or Today on screen.
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
-import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
-import type { ClientMessage, SendClientMessage } from '@shared/types'
-import type { AttentionItem } from '@shared/teamWorkspace'
-import TeamTasksView from '../components/team/TeamTasksView'
-import TodayView from '../components/team/today/TodayView'
-import { resetTeamLocationForTests, useTeamLocationStore } from '../hooks/useTeamLocation'
-import { releaseStrandedWaits } from '../protocol/connectionWaits'
-import { handleTeamMessage } from '../protocol/teamMessages'
-import type { MessageRouterDeps } from '../protocol/types'
-import { useSessionStore, type ConnectionStatus } from '../stores/sessionStore'
-import { useTeamPlanStore } from '../stores/teamPlanStore'
-import { useTeamTaskStore } from '../stores/teamTaskStore'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { act } from 'react-test-renderer'
+import type { HumanTaskDetail, RevisionRecipient } from '@shared/teamTasks'
+import { useTeamLocationStore } from '../hooks/useTeamLocation'
 import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
-import { useTeamWorkspaceStore } from '../stores/teamWorkspaceStore'
 import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
 import {
-  K, M, REFUSED, createFields, detail, editedAssignment, originalAssignment, resetTaskViews, resultFrame, store, task, view, type TaskResultFrame,
+  K, M, REFUSED, createFields, detail, editedAssignment, formState, originalAssignment, preview, resetTaskViews, resultFrame, store, task, view,
 } from './support/teamTaskRekeyFixtures'
-import { workspaceSnapshot } from './support/teamCommandHarness'
+import {
+  CREATE, CREATE_ASSIGN, PREVIEW, RETRY_ASSIGN, mountTasks, mountTodayAcceptance, offerWorkers, resetTaskHarness, setStatus, startTaskHarness, textOf,
+} from './support/teamTaskRekeyHarness'
 
-const CREATE = 'task-create-button'
-const CREATE_ASSIGN = 'task-create-assign-button'
-const RETRY_ASSIGN = 'task-retry-assign'
-const PREVIEW = 'task-assign-preview-button'
-const routerDeps = {} as MessageRouterDeps // The task message handler reads only its frame.
-const renderers = new Set<TestRenderer.ReactTestRenderer>()
-const textOf = (node: ReactTestInstance | string): string =>
-  typeof node === 'string' ? node : node.children.map(textOf).join('')
-let restoreFetch: () => void
+beforeEach(startTaskHarness)
+afterEach(resetTaskHarness)
 
-beforeEach(() => {
-  const fetchGroups = spyOn(globalThis, 'fetch').mockImplementation(Object.assign((input: Parameters<typeof fetch>[0]) => {
-    expect([K, M].map(path => `/api/chat/groups?projectPath=${encodeURIComponent(path)}`)).toContain(String(input))
-    return Promise.resolve(Response.json({ groups: [{ id: 'G', label: 'Group G', description: 'Assignment group' }] }))
-  }, { preconnect: globalThis.fetch.preconnect }))
-  restoreFetch = () => fetchGroups.mockRestore()
-  useSessionStore.getState().setConnectionState('connected', null, 1)
-})
+const keptFields = { title: 'Kept draft', direction: 'Kept direction' }
+const ASSIGN = 'task-assign-send'
+type MountedTasks = Awaited<ReturnType<typeof mountTasks>>
 
-afterEach(() => {
-  for (const renderer of renderers) act(() => renderer.unmount())
-  renderers.clear()
-  restoreFetch()
-  resetTaskViews()
-  clearTeamKeyAliases()
-  resetTeamLocationForTests()
-  useTeamWorkspaceStore.setState({ views: {} })
-  useTeamPlanStore.setState({ views: {} })
-})
-
-function Tasks({ sendMessage }: { sendMessage: SendClientMessage }) {
-  const teamPath = useTeamLocationStore(state => state.location?.teamKey ?? K)
-  const taskView = useTeamTaskStore(state => state.views[teamPath])
-  const connected = useSessionStore(state => state.connectionStatus === 'connected')
-  const connectionEpoch = useSessionStore(state => state.connectionEpoch)
-  return taskView && <TeamTasksView {...{ teamPath, sendMessage, connected, connectionEpoch }} projectPath={teamPath} view={taskView} />
+function showDetail(teamPath: string, id: string, extra: Partial<HumanTaskDetail> = {}): void {
+  store().open(teamPath, id)
+  store().applyDetail({ type: 'team-task-detail', teamPath, teamId: 'team', detail: { ...detail(id), ...extra }, directory: [] })
 }
 
-async function mountTasks(teamPath: string) {
-  useTeamLocationStore.getState().navigate({ teamKey: teamPath, tab: 'tasks' })
-  const sent: ClientMessage[] = []
-  const sendMessage: SendClientMessage = frame => { sent.push(frame) }
-  let renderer!: TestRenderer.ReactTestRenderer
-  await act(async () => { renderer = TestRenderer.create(<Tasks sendMessage={sendMessage} />) })
-  renderers.add(renderer)
-  const buttons = (id: string) => renderer.root.findAll(node => node.type === 'button' && node.props['data-testid'] === id)
-  const button = (id: string): ReactTestInstance => {
-    const found = buttons(id)
-    expect(found, id).toHaveLength(1)
-    return found[0]!
-  }
-  return {
-    sent, renderer, button, buttons,
-    frames: <T extends ClientMessage['type'],>(type: T) =>
-      sent.filter((frame): frame is Extract<ClientMessage, { type: T }> => frame.type === type),
-    click: (id: string) => {
-      const node = button(id)
-      expect(node.props.disabled, id).toBe(false)
-      act(() => node.props.onClick())
-    },
-    change: (label: string, value: string) => {
-      const field = renderer.root.find(node => typeof node.type === 'string' && node.props['aria-label'] === label)
-      expect(field.props.disabled, label).toBe(false)
-      act(() => field.props.onChange({ target: { value } }))
-    },
-    create: () => {
-      expect(button(CREATE).props.disabled).toBe(false)
-      act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }))
-    },
-    navigate: async (key: string) => {
-      await act(async () => useTeamLocationStore.getState().navigate({ teamKey: key, tab: 'tasks' }))
-    },
-    result: (frame: TaskResultFrame) => act(() => handleTeamMessage(frame, routerDeps)),
-    unmount: () => {
-      act(() => renderer.unmount())
-      renderers.delete(renderer)
-    },
-  }
+function expectPlainCreate(panel: MountedTasks, disabled: boolean): void {
+  expect(textOf(panel.button(CREATE))).toBe('Create task')
+  expect(panel.button(CREATE).props.disabled).toBe(disabled)
+  expect(panel.button(CREATE).props['aria-busy']).toBeUndefined()
 }
 
-async function setStatus(status: ConnectionStatus): Promise<void> {
-  await act(async () => {
-    const sessions = useSessionStore.getState()
-    sessions.setConnectionState(status, null, sessions.connectionEpoch + Number(status === 'connected'))
-    releaseStrandedWaits(status)
-  })
-}
-
-function offerWorkers(teamPath: string): void {
-  store().applyCapacityResult({
-    type: 'team-task-capacity-result', teamPath, requestId: 'capacity', capacity: {
-      computedAt: '', providers: [],
-      groups: [{ id: 'G', max: 2, live: 0, strategy: 'profile-order', workers: ['w1', 'w2'].map(provider =>
-        ({ model: 'model', provider, cap: null, live: 0, cooldownUntil: null })) }],
-    },
-  })
-}
-
-async function beginMountedAssignment() {
-  store().open(K)
-  store().setDraft(K, { ...createFields, ...originalAssignment })
-  offerWorkers(K)
-  const panel = await mountTasks(K)
+async function beginMountedAssignment(teamPath = K) {
+  store().open(teamPath)
+  store().setDraft(teamPath, { ...createFields, ...originalAssignment })
+  offerWorkers(teamPath)
+  const panel = await mountTasks(teamPath)
   panel.click(CREATE_ASSIGN)
   const [created] = panel.frames('team-task-create')
   expect(panel.frames('team-task-create')).toHaveLength(1)
-  expect(created).toMatchObject({ teamPath: K, requestKey: expect.any(String), ...createFields })
-  panel.result(resultFrame(created!.requestId, { task: task('T') }))
+  expect(created).toMatchObject({ teamPath, requestKey: expect.any(String), ...createFields })
+  panel.result(resultFrame(created!.requestId, { task: task('T') }, teamPath))
   const expectedAssign = {
-    teamPath: K, requestKey: created!.requestKey, taskId: 'T',
+    teamPath, requestKey: created!.requestKey, taskId: 'T',
     target: { kind: 'group', id: 'G' }, worker: 'w1', instruction: 'I',
   }
   expect(panel.frames('team-task-assign')).toEqual([expect.objectContaining(expectedAssign)])
   return { panel, expectedAssign }
 }
 
+test('RK7: the Tasks location on screen keeps its selection and typed create form', async () => {
+  showDetail(M, 'A')
+  showDetail(K, 'B')
+  store().setDraft(M, { ...createFields, acceptance: 'Acceptance A' })
+  store().setDraft(K, keptFields)
+  const panel = await mountTasks(M, 'A')
+  act(() => rekeyTeamViewsForTests(M, K))
+  expect(useTeamLocationStore.getState().location).toEqual({ teamKey: K, tab: 'tasks', id: 'A' })
+  expect(panel.renderer.root.findByProps({ 'data-testid': 'task-detail' }).props['data-task-id']).toBe('A')
+  act(() => panel.byLabel('All tasks').props.onClick())
+  for (const [label, value] of [['Task title', createFields.title], ['Task direction', createFields.direction], ['Acceptance criteria', 'Acceptance A']] as const) {
+    expect(panel.field(label).props.value).toBe(value)
+  }
+  expectPlainCreate(panel, false)
+  panel.create()
+  expect(panel.frames('team-task-create')).toEqual([expect.objectContaining({
+    teamPath: K, ...createFields, acceptance: 'Acceptance A', requestKey: expect.any(String),
+  })])
+})
+
+test('RK11–RK13: a dropped create stays a plain disabled button and settles only its own wait', async () => {
+  for (const outcome of ['waiting', 'success', 'refused'] as const) {
+    resetTaskViews()
+    clearTeamKeyAliases()
+    store().open(M)
+    store().setDraft(M, createFields)
+    store().open(K)
+    store().setDraft(K, keptFields)
+    store().armFlow(K, 'create')
+    const kept = formState(view())
+    const panel = await mountTasks(M)
+    panel.create()
+    const [c] = panel.frames('team-task-create')
+    expect(c).toMatchObject({ teamPath: M, ...createFields, requestKey: expect.any(String) })
+    await panel.navigate(K)
+    act(() => rekeyTeamViewsForTests(M, K))
+    panel.sent.length = 0
+    expectPlainCreate(panel, true)
+    expect(view().flow?.requestKey).not.toBe(c!.requestKey)
+    if (outcome !== 'waiting') {
+      panel.result(resultFrame(c!.requestId, outcome === 'refused' ? { error: REFUSED } : { task: task('T') }, M))
+      expectPlainCreate(panel, false)
+      expect(view().pending).toEqual({})
+      const alerts = panel.renderer.root.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf)
+      expect(alerts).toEqual(outcome === 'refused' ? [REFUSED] : [])
+    }
+    expect(formState(view())).toEqual(kept)
+    expect(panel.field('Task title').props.value).toBe(keptFields.title)
+    expect(panel.sent).toEqual([])
+    panel.unmount()
+  }
+})
+
+test('RK15/RK19: Publish carries the released key and payload through the move', async () => {
+  showDetail(M, 'T')
+  showDetail(K, 'T')
+  const panel = await mountTasks(M, 'T')
+  const fields = { taskId: 'T', baseRevision: 3, direction: 'Publish X', acceptance: '', rationale: 'Reason X', notify: false, fromDraft: false }
+  const publish = (direction: string) => {
+    panel.change('Draft direction', direction)
+    panel.change('Rationale', fields.rationale)
+    panel.click('task-publish')
+    return panel.frames('team-task-publish').at(-1)!
+  }
+  const first = publish(fields.direction)
+  expect(first).toMatchObject({ teamPath: M, ...fields, requestKey: expect.any(String) })
+  expect(panel.button('task-publish').props.disabled).toBe(true)
+  await setStatus('disconnected')
+  await setStatus('connected')
+  await act(async () => rekeyTeamViewsForTests(M, K))
+  expect(publish(fields.direction)).toMatchObject({ teamPath: K, ...fields, requestKey: first.requestKey })
+  await setStatus('disconnected')
+  await setStatus('connected')
+  const changed = publish('Publish Z')
+  expect(changed).toMatchObject({ teamPath: K, ...fields, direction: 'Publish Z', requestKey: expect.any(String) })
+  expect(changed.requestKey).not.toBe(first.requestKey)
+  expect(panel.frames('team-task-publish')).toHaveLength(3)
+})
+
+function publication(noticeState: RevisionRecipient['noticeState']): HumanTaskDetail['publications'] {
+  return [{
+    revision: 3, previousRevision: 2, author: { kind: 'human', sessionId: null },
+    rationale: 'Ready', notify: true, publishedAt: '2026-10-14T00:00:00.000Z',
+    recipients: [{ assignmentId: 'A', sessionId: 'dev', noticeState, noticeMessageId: null,
+      reason: null, deliveredRevision: null, acknowledgedRevision: null }],
+  }]
+}
+
+test('RK27: a successful Retry notification retires the key that its resend used', async () => {
+  showDetail(M, 'T', { publications: publication('failed') })
+  showDetail(K, 'T', { publications: publication('failed') })
+  const panel = await mountTasks(M, 'T')
+  const retry = () => {
+    panel.click('task-retry-notification')
+    return panel.frames('team-task-notify').at(-1)!
+  }
+  const first = retry()
+  expect(first).toMatchObject({ teamPath: M, taskId: 'T', revision: 3, requestKey: expect.any(String) })
+  expect(panel.button('task-retry-notification').props.disabled).toBe(true)
+  await setStatus('disconnected')
+  await setStatus('connected')
+  await act(async () => rekeyTeamViewsForTests(M, K))
+  const replay = retry()
+  expect(replay).toMatchObject({ teamPath: K, taskId: 'T', revision: 3, requestKey: first.requestKey })
+  const publishNotice = (state: RevisionRecipient['noticeState']) => panel.result({
+    type: 'team-task-detail', teamPath: K, teamId: 'team', detail: { ...detail('T'), publications: publication(state) }, directory: [],
+  })
+  publishNotice('queued')
+  panel.result(resultFrame(replay.requestId, { revision: 3 }))
+  publishNotice('failed')
+  const next = retry()
+  expect(next).toMatchObject({ teamPath: K, taskId: 'T', revision: 3, requestKey: expect.any(String) })
+  expect(next.requestKey).not.toBe(first.requestKey)
+  expect(panel.frames('team-task-notify')).toHaveLength(3)
+})
+
+function prepareDetailAssign(panel: MountedTasks): void {
+  panel.change('Assignment target kind', 'group')
+  panel.change('Assignment group', 'G')
+  panel.change('Assignment instruction', 'Detail instruction')
+}
+
+const assignmentRows = [
+  { id: 'RK24', sender: M, result: {} },
+  { id: 'RK25', sender: M, result: { error: REFUSED } },
+  { id: 'RK37', sender: K, result: {} },
+]
+
+test('RK24/RK25/RK37: detail Assign results follow the presentation that sent them', async () => {
+  for (const { id, sender, result } of assignmentRows) {
+    resetTaskViews()
+    clearTeamKeyAliases()
+    showDetail(M, 'A')
+    showDetail(K, 'B')
+    store().setDraft(K, keptFields)
+    store().armFlow(K, 'create')
+    const panel = await mountTasks(sender, sender === M ? 'A' : 'B')
+    prepareDetailAssign(panel)
+    if (sender === M) {
+      panel.click(ASSIGN)
+      await panel.navigate(K, 'B')
+      prepareDetailAssign(panel)
+    }
+    panel.click('task-detail-preview-button')
+    const p = panel.frames('team-task-preview').at(-1)!
+    expect(p, id).toMatchObject({ teamPath: K, taskId: 'B', target: { kind: 'group', id: 'G' } })
+    panel.result({ type: 'team-task-preview-result', teamPath: K, requestId: p.requestId, preview: preview('G') })
+    if (sender === K) {
+      act(() => store().begin(M, 'unrelated-note', 'note'))
+      panel.click(ASSIGN)
+    }
+    const [assign] = panel.frames('team-task-assign')
+    expect(panel.frames('team-task-assign'), id).toHaveLength(1)
+    expect(assign, id).toMatchObject({
+      teamPath: sender, taskId: sender === M ? 'A' : 'B', target: { kind: 'group', id: 'G' },
+      instruction: 'Detail instruction', requestKey: expect.any(String),
+    })
+    const kept = formState(view())
+    act(() => rekeyTeamViewsForTests(M, K))
+    expect(textOf(panel.button(ASSIGN)), id).toBe(sender === K ? 'Working…' : 'Assign / send task')
+    expect(panel.button(ASSIGN).props.disabled, id).toBe(true)
+    expect(panel.button(ASSIGN).props['aria-busy'], id).toBe(sender === K ? 'true' : undefined)
+    panel.result(resultFrame(assign!.requestId, result, sender))
+    expect(formState(view()), id).toEqual(sender === M ? kept : { ...kept, preview: null, assignResult: { requestId: assign!.requestId, error: null } })
+    expect(panel.renderer.root.findAllByProps({ 'data-testid': 'task-assign-preview' }), id).toHaveLength(sender === M ? 1 : 0)
+    expect(panel.renderer.root.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf), id)
+      .toEqual(id === 'RK25' ? [REFUSED] : [])
+    expect(panel.button(ASSIGN).props.disabled, id).toBe(sender === K)
+    if (sender === K) panel.result(resultFrame('unrelated-note', {}, M))
+    expect(panel.button(ASSIGN).props.disabled, id).toBe(false)
+    panel.unmount()
+  }
+})
+
 test('RK41: the mounted dispatch effect replays the sent assignment after reconnect', async () => {
   const { panel, expectedAssign } = await beginMountedAssignment()
   panel.change('Assignment worker', editedAssignment.worker)
   panel.change('Assignment instruction', editedAssignment.instruction)
+  expect(view().draft).toMatchObject(editedAssignment)
   panel.sent.length = 0
   await setStatus('disconnected')
   await setStatus('connected')
@@ -150,6 +237,96 @@ test('RK41: the mounted dispatch effect replays the sent assignment after reconn
   expect(textOf(panel.button(RETRY_ASSIGN))).toBe('Retry assignment')
   expect(panel.button(RETRY_ASSIGN).props.disabled).toBe(true)
   expect(panel.frames('team-task-assign')).toEqual([expect.objectContaining(expectedAssign)])
+})
+
+test('RK40/RK52: a discarded create-and-assign flow never dispatches after the move', async () => {
+  for (const { id, committed } of [{ id: 'RK40', committed: false }, { id: 'RK52', committed: true }]) {
+    resetTaskViews()
+    clearTeamKeyAliases()
+    store().open(M)
+    store().setDraft(M, { ...createFields, ...originalAssignment })
+    offerWorkers(M)
+    store().open(K)
+    store().setDraft(K, keptFields)
+    store().armFlow(K, 'create')
+    const kept = formState(view())
+    const panel = await mountTasks(M)
+    panel.click(CREATE_ASSIGN)
+    const [c] = panel.frames('team-task-create')
+    expect(c, id).toMatchObject({ teamPath: M, ...createFields, requestKey: expect.any(String) })
+    if (committed) {
+      panel.result(resultFrame(c!.requestId, { task: task('T') }, M))
+      expect(panel.frames('team-task-assign'), id).toEqual([expect.objectContaining({
+        teamPath: M, taskId: 'T', requestKey: c!.requestKey, target: { kind: 'group', id: 'G' }, worker: 'w1', instruction: 'I',
+      })])
+      panel.change('Assignment worker', editedAssignment.worker)
+    }
+    const owed = committed ? panel.frames('team-task-assign')[0]!.requestId : c!.requestId
+    await panel.navigate(K)
+    act(() => rekeyTeamViewsForTests(M, K))
+    expect(view().detached, id).toEqual({ [owed]: true })
+    expectPlainCreate(panel, true)
+    panel.sent.length = 0
+    if (!committed) panel.result(resultFrame(c!.requestId, { task: task('T') }, M))
+    expect(panel.frames('team-task-assign'), id).toEqual([])
+    await setStatus('disconnected')
+    await setStatus('connected')
+    panel.result({ type: 'team-tasks-snapshot', teamPath: K, teamId: 'team', tasks: [task('T')] })
+    expect(formState(view()), id).toEqual(kept)
+    expectPlainCreate(panel, false)
+    expect(panel.frames('team-task-assign'), id).toEqual([])
+    expect(panel.frames('team-task-create'), id).toEqual([])
+    const row = panel.renderer.root.find(node => node.type === 'article' && node.props['data-task-id'] === 'T')
+    if (!committed) {
+      act(() => row.findAllByType('button')[0]!.props.onClick())
+      panel.result({ type: 'team-task-detail', teamPath: K, teamId: 'team', directory: [], detail: detail('T') })
+      expect(textOf(panel.renderer.root.findByProps({ 'data-testid': 'task-outstanding-assignment' })), id).toBe('Unassigned')
+    }
+    panel.unmount()
+  }
+})
+
+test('RK43/RK45/RK46: first assign and unchanged retry share the create key, edited retry re-keys', async () => {
+  for (const row of ['RK43', 'RK45', 'RK46']) {
+    resetTaskViews()
+    const { panel, expectedAssign } = await beginMountedAssignment()
+    expect(panel.buttons(CREATE_ASSIGN), row).toHaveLength(0)
+    expect(panel.button(RETRY_ASSIGN).props.disabled, row).toBe(true)
+    if (row !== 'RK46') {
+      if (row === 'RK43') {
+        panel.change('Assignment worker', editedAssignment.worker)
+        panel.change('Assignment instruction', editedAssignment.instruction)
+        await setStatus('disconnected')
+        await setStatus('connected')
+        expect(panel.frames('team-task-assign').at(-1), row).toMatchObject(expectedAssign)
+      }
+      panel.result(resultFrame(panel.frames('team-task-assign').at(-1)!.requestId, { error: REFUSED }))
+      expect(textOf(panel.renderer.root.find(node => node.type === 'p' && node.props.role === 'alert')), row).toBe(REFUSED)
+      panel.click(RETRY_ASSIGN)
+      const frame = panel.frames('team-task-assign').at(-1)!
+      expect(frame, row).toMatchObject(row === 'RK45' ? expectedAssign : {
+        ...expectedAssign, worker: editedAssignment.worker, instruction: editedAssignment.instruction, requestKey: expect.any(String),
+      })
+      if (row === 'RK43') expect(frame.requestKey, row).not.toBe(expectedAssign.requestKey)
+    }
+    expect(panel.frames('team-task-create'), row).toHaveLength(1)
+    expect(panel.frames('team-task-assign'), row).toHaveLength(row === 'RK43' ? 3 : row === 'RK45' ? 2 : 1)
+    panel.unmount()
+  }
+})
+
+test('RK47: an unchanged Create after refusal sends the same key and fields', async () => {
+  store().open(K)
+  store().setDraft(K, createFields)
+  const panel = await mountTasks(K)
+  panel.create()
+  const [first] = panel.frames('team-task-create')
+  expect(first).toMatchObject({ teamPath: K, ...createFields, requestKey: expect.any(String) })
+  panel.result(resultFrame(first!.requestId, { error: REFUSED }))
+  expectPlainCreate(panel, false)
+  panel.create()
+  expect(panel.frames('team-task-create')).toHaveLength(2)
+  expect(panel.frames('team-task-create')[1]).toMatchObject({ teamPath: K, ...createFields, requestKey: first!.requestKey })
 })
 
 test('RK35: after a real key move and reconnect, Create never sends the discarded flow’s key', async () => {
@@ -238,38 +415,8 @@ test('RK23/RK33: the socket drop releases merged waits and re-enables Preview', 
   expect(panel.button(CREATE).props.disabled).toBe(false)
 })
 
-const acceptanceItem: AttentionItem = {
-  id: 'pending-acceptance:T', kind: 'pending-acceptance', cause: 'Awaiting acceptance', owner: { kind: 'human', id: null, label: 'Human' },
-  impact: {}, nextAction: 'Accept result', requiresHuman: true, link: { kind: 'task', id: 'T' },
-}
-const acceptanceSnapshot = workspaceSnapshot([acceptanceItem])
-
-function Today({ sendMessage }: { sendMessage: SendClientMessage }) {
-  const connected = useSessionStore(state => state.connectionStatus === 'connected')
-  const connectionEpoch = useSessionStore(state => state.connectionEpoch)
-  return <TodayView teamKey={K} snapshot={acceptanceSnapshot} navigate={() => {}} sessions={[]} groups={[]}
-    {...{ sendMessage, connected, connectionEpoch }} />
-}
-
 test('RK32: Today’s Accept result wait releases even while the item is collapsed', async () => {
-  store().open(K, 'T')
-  store().applyDetail({
-    type: 'team-task-detail', teamPath: K, teamId: 'team', directory: [], detail: {
-      ...detail('T'), results: [{
-        id: 'R', taskId: 'T', commit: 'abc123', summary: 'Task result', diff: null, worktree: null, tests: [], limitations: null,
-        taskRevision: 3, submittedBy: { kind: 'agent', sessionId: 'dev' }, supersedesResultId: null, supersededBy: null,
-        acceptedBy: null, acceptedAt: null, needsReevaluation: false, findings: [], createdAt: '2026-10-14T00:00:00.000Z',
-      }],
-    },
-  })
-  const sent: ClientMessage[] = []
-  let renderer!: TestRenderer.ReactTestRenderer
-  act(() => { renderer = TestRenderer.create(<Today sendMessage={message => { sent.push(message) }} />) })
-  renderers.add(renderer)
-  const button = (id: string) => renderer.root.find(node => node.type === 'button' && node.props['data-testid'] === id)
-  const click = async (id: string) => {
-    await act(async () => button(id).props.onClick())
-  }
+  const { sent, button, click, acceptanceIsMounted } = mountTodayAcceptance()
   await click('attention-expand')
   expect(sent).toContainEqual({ type: 'team-task-open', teamPath: K, taskId: 'T' })
   await click('task-accept')
@@ -278,7 +425,7 @@ test('RK32: Today’s Accept result wait releases even while the item is collaps
   expect(accepts).toEqual([expect.objectContaining({ teamPath: K, taskId: 'T', resultId: 'R', requestId: expect.any(String) })])
   expect(button('task-accept-confirm-button').props.disabled).toBe(true)
   await click('attention-expand')
-  expect(renderer.root.findAllByProps({ 'data-testid': 'today-acceptance' })).toHaveLength(0)
+  expect(acceptanceIsMounted()).toBe(false)
   expect(view().pending).toEqual({ [accepts[0]!.requestId]: 'accept' })
   await setStatus('disconnected')
   await setStatus('connected')
