@@ -79,7 +79,9 @@ const DEFAULTS_APPLIED = '#defaults'
  * A detail section that collapses on its own, keyed by name in the team's
  * kept view state so a collapsed section stays collapsed across tasks (5.5).
  */
-function Section({ teamPath, name, children }: { teamPath: string; name: string; children: React.ReactNode }) {
+function Section({ teamPath, name, children, keepMounted = false }: {
+  teamPath: string; name: string; children: React.ReactNode; keepMounted?: boolean
+}) {
 
   const collapsed = useTeamWorkspaceStore(state => state.views[teamPath]?.tabs.tasks.collapsedSections.includes(name)) ?? false
   return <section aria-label={name} className="mt-3" data-testid="task-detail-section" data-section={name}>
@@ -87,7 +89,7 @@ function Section({ teamPath, name, children }: { teamPath: string; name: string;
       aria-expanded={!collapsed} onClick={() => useTeamWorkspaceStore.getState().toggleSectionCollapsed(teamPath, 'tasks', name)}>
       {collapsed ? `▸ ${name}` : `▾ ${name}`}
     </button>
-    {!collapsed && children}
+    {keepMounted ? <div hidden={collapsed}>{children}</div> : !collapsed && children}
   </section>
 }
 
@@ -271,10 +273,10 @@ function TaskDetailBody({ teamPath, projectPath, view, sendMessage, connected, s
       </div>
     </Section>
 
-    <Section teamPath={teamPath} name="Direction">
-      <TaskPublicationHandoffPanel task={task} handoffs={detail.handoffs} revisions={detail.revisions} draft={detail.draft} sessions={sessions} disabled={disabled} act={act} />
+    <Section teamPath={teamPath} name="Direction" keepMounted>
+      <TaskPublicationHandoffPanel task={task} handoffs={detail.handoffs} revisions={detail.revisions} draft={detail.draft} sessions={sessions} disabled={disabled} working={working} act={act} />
       <p className="mt-1 whitespace-pre-wrap text-chat-body" data-testid="task-direction">{task.direction}</p>
-      <TaskDirectionEditor task={task} draft={detail.draft} connected={connected} disabled={disabled} act={act} error={view.error} />
+      <TaskDirectionEditor task={task} draft={detail.draft} connected={connected} disabled={disabled} working={working} act={act} error={view.error} />
     </Section>
 
     {task.acceptance && <Section teamPath={teamPath} name="Acceptance">
@@ -298,19 +300,19 @@ function TaskDetailBody({ teamPath, projectPath, view, sendMessage, connected, s
     </Section>
 
     <Section teamPath={teamPath} name="Results">
-      <TaskResultsSection detail={detail} groups={groups} sessions={sessions} connected={connected} disabled={disabled} act={act} host={{ teamPath, sendMessage }} />
+      <TaskResultsSection detail={detail} groups={groups} sessions={sessions} connected={connected} disabled={disabled} working={working} act={act} host={{ teamPath, sendMessage }} />
     </Section>
-    <Section teamPath={teamPath} name="Findings">
-      <TaskFindingsSection detail={detail} disabled={disabled} act={act} />
+    <Section teamPath={teamPath} name="Findings" keepMounted>
+      <TaskFindingsSection detail={detail} disabled={disabled} working={working} act={act} />
     </Section>
-    <Section teamPath={teamPath} name="Release">
-      <TaskReleaseDialog detail={detail} groups={groups} sessions={sessions} connected={connected} disabled={disabled} act={act} host={{ teamPath, sendMessage }} />
+    <Section teamPath={teamPath} name="Release" keepMounted>
+      <TaskReleaseDialog detail={detail} groups={groups} sessions={sessions} connected={connected} disabled={disabled} working={working} act={act} host={{ teamPath, sendMessage }} />
     </Section>
 
-    <Section teamPath={teamPath} name="Publications">
+    <Section teamPath={teamPath} name="Publications" keepMounted>
       <TaskPublications task={task} publications={detail.publications ?? []} acknowledgements={detail.acknowledgements ?? []}
         identities={Object.fromEntries(detail.revisions.map(revision => [revision.revision, revision.identity ?? '']))}
-        sessions={sessions} disabled={disabled} act={act} onOpenMailbox={onOpenMailbox} />
+        sessions={sessions} disabled={disabled} working={working} act={act} onOpenMailbox={onOpenMailbox} />
     </Section>
 
     <Section teamPath={teamPath} name="Status">

@@ -16,9 +16,13 @@
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { SessionDirectoryEntry } from '@shared/team'
-import type { HumanTaskDetail, TaskDispatchPreview, TaskStatus, TaskTargetOptions, TeamTaskSummary } from '@shared/teamTasks'
+import type { HumanTaskDetail, TaskDispatchPreview, TaskHandoffKind, TaskStatus, TaskTargetOptions, TeamTaskSummary } from '@shared/teamTasks'
 import type { TeamCapacityAnswer } from '@shared/teamCapacity'
+import type { RoleRequest } from '../components/team/TaskHandoffForm'
 import { newClientId } from '../utils/clientId'
+import { isDetailAssign, landedResultForms, mergeTaskViews, resultHandoffAction, taskActionPending, withResultForms } from './taskViewMerge'
+
+export { taskActionPending } from './taskViewMerge'
 
 /**
  * A status change names its status (`status:<status>`), so only the pressed status button reads the pending label (team-pending-feedback D8).
@@ -26,11 +30,12 @@ import { newClientId } from '../utils/clientId'
  * `assign:retry` and `assign:reassign` are its Retry assignment and Reassign confirm, and `assign:flow` is the
  * create-and-assign form's dispatch leg, which no control reads.
  */
-export type TaskAction = 'create' | 'create-assign' | 'assign' | `assign:${'retry' | 'reassign' | 'flow'}` | 'draft' | 'publish' | 'notify' | 'note' | 'status' | `status:${TaskStatus}`
-  | 'handoff' | 'accept' | 'release' | 'recheck' | 'decide-dispute'
-
-const isDetailAssign = (action: TaskAction | undefined): boolean =>
-  action === 'assign' || action === 'assign:retry' || action === 'assign:reassign'
+export type TaskAction = 'create' | 'create-assign' | 'assign' | `assign:${'retry' | 'reassign' | 'flow'}` | 'note' | 'status' | `status:${TaskStatus}`
+  | `accept:${string}` | `recheck:${string}` | `handoff:${TaskHandoffKind}:${string}`
+  | `decide-dispute:${string}:${string}:${'uphold' | 'reject'}` | `release:${string}`
+  | `notify:${string}:${number}:${'notify' | 'retry'}`
+  | `handoff-${'publish' | 'load' | 'replace' | 'decline'}:${string}`
+  | `draft:${'save' | 'rebase' | 'discard'}:${string}` | `publish:${string}:${'plain' | 'notify'}`
 
 type FlowLeg = 'create' | 'assign'
 
@@ -114,6 +119,24 @@ export interface TaskCreatePayload {
   planChange: string | null
 }
 
+export interface AcceptResultForm {
+  resultId: string
+  reason: string
+}
+
+export interface ResultHandoffForm {
+  resultId: string
+  kind: TaskHandoffKind
+  request: RoleRequest
+  /** The assignment already present when this form was opened. */
+  openedOver: string | null
+}
+
+export interface ResultForms {
+  accepting: AcceptResultForm | null
+  handoff: ResultHandoffForm | null
+}
+
 export interface TaskView {
   open: boolean
   loading: boolean
@@ -138,6 +161,8 @@ export interface TaskView {
   assignResult?: { requestId: string; error: string | null } | null
   /** The create/assign form draft; survives refusals and reconnects. */
   draft: TaskFormDraft
+  /** Open Results confirmations shared by Tasks and Today, by task id. */
+  resultForms?: Record<string, ResultForms>
   /** The armed create intent with its request key; null when idle/complete. */
   flow: TaskCreateFlow | null
   /** The last dispatch preview, shown until the target changes. */
@@ -152,13 +177,6 @@ export interface TaskView {
   commands: Record<string, ArmedCommand>
   /** Command sends whose outcome is still unknown, by request id. */
   commandRequests: Record<string, CommandRequest>
-}
-
-/** Whether a request sent with this action awaits its result: the control that sent it reads the pending label (team-pending-feedback D8). */
-export function taskActionPending(view: Pick<TaskView, 'pending' | 'detached'> | undefined, action: TaskAction): boolean {
-  if (!view) return false
-  for (const [id, value] of Object.entries(view.pending)) if (value === action && !view.detached?.[id]) return true
-  return false
 }
 
 export const closedTaskView = (): TaskView => ({
@@ -186,6 +204,8 @@ interface TaskState {
    */
   command: (teamKey: string, slot: string, payload: string, requestId: string) => string
   setDraft: (teamKey: string, patch: Partial<TaskFormDraft>) => void
+  setAccepting: (teamKey: string, taskId: string, accepting: AcceptResultForm | null) => void
+  setResultHandoff: (teamKey: string, taskId: string, handoff: ResultHandoffForm | null) => void
   /** Arm a create intent with a freshly minted request key. */
   armFlow: (teamKey: string, mode: TaskCreateFlow['mode']) => void
   /** Clear the last assign refusal so the retry effect re-sends it. */
@@ -231,41 +251,6 @@ function settleCommand(view: TaskView, request: CommandRequest, requestId: strin
   const commands = { ...view.commands }
   if (commands[request.slot]?.requestKey === request.requestKey) delete commands[request.slot]
   return { commands, commandRequests }
-}
-
-const owedKeys = (view: TaskView): Set<string> => new Set(
-  Object.entries(view.commandRequests).flatMap(([id, entry]) => view.pending[id] === undefined ? [] : [entry.requestKey]),
-)
-
-function mergeTaskViews(moved: TaskView, kept: TaskView, movedShown: boolean): TaskView {
-  const winner = movedShown ? moved : kept
-  const other = movedShown ? kept : moved
-  const form = winner.flow === null && Object.values(winner.draft).every(value => value === '') ? other : winner
-  const droppedForm = form === winner ? other : winner
-  const detached = { ...moved.detached, ...kept.detached }
-  for (const id of Object.keys(droppedForm.flow?.legs ?? {})) {
-    if (droppedForm.pending[id] !== undefined) detached[id] = true
-  }
-  for (const [id, action] of Object.entries(other.pending)) {
-    if (isDetailAssign(action)) detached[id] = true
-  }
-  for (const id of Object.keys(other.previewPending)) detached[id] = true
-
-  const movedOwed = owedKeys(moved)
-  const keptOwed = owedKeys(kept)
-  const commands = { ...kept.commands }
-  for (const [slot, command] of Object.entries(moved.commands)) {
-    const lead = kept.commands[slot]
-    if (!lead || (movedOwed.has(command.requestKey) && !keptOwed.has(lead.requestKey))) commands[slot] = command
-  }
-
-  return {
-    ...kept, selectedTaskId: winner.selectedTaskId, detail: winner.detail, directory: winner.directory,
-    preview: winner.preview, error: winner.error, assignResult: winner.assignResult,
-    draft: form.draft, flow: form.flow,
-    pending: { ...moved.pending, ...kept.pending }, previewPending: { ...moved.previewPending, ...kept.previewPending },
-    detached, commands, commandRequests: { ...moved.commandRequests, ...kept.commandRequests },
-  }
 }
 
 export const useTeamTaskStore = create<TaskState>(set => ({
@@ -336,6 +321,20 @@ export const useTeamTaskStore = create<TaskState>(set => ({
     if (!view?.open) return state
     return { views: { ...state.views, [teamKey]: { ...view, draft: { ...view.draft, ...patch } } } }
   }),
+  setAccepting: (teamKey, taskId, accepting) => set(state => {
+    const view = state.views[teamKey]
+    if (!view?.open) return state
+    const current = view.resultForms?.[taskId]?.accepting
+    if (current && taskActionPending(view, `accept:${current.resultId}`)) return state
+    return update(state, teamKey, withResultForms(view, taskId, { accepting }))
+  }),
+  setResultHandoff: (teamKey, taskId, handoff) => set(state => {
+    const view = state.views[teamKey]
+    if (!view?.open) return state
+    const current = view.resultForms?.[taskId]?.handoff
+    if (current && taskActionPending(view, resultHandoffAction(current))) return state
+    return update(state, teamKey, withResultForms(view, taskId, { handoff }))
+  }),
   armFlow: (teamKey, mode) => set(state => {
     const view = state.views[teamKey]
     if (!view?.open) return state
@@ -399,14 +398,16 @@ export const useTeamTaskStore = create<TaskState>(set => ({
   reconnected: teamKey => set(state => {
     const view = state.views[teamKey]
     if (!view?.open || Object.keys(view.pending).length === 0) return state
-    return { views: { ...state.views, [teamKey]: { ...view, pending: {} } } }
+    return update(state, teamKey, { pending: {}, ...landedResultForms(view, view.detail, {}) })
   }),
   dropPending: () => set(state => {
     const waiting = Object.entries(state.views).filter(([, view]) =>
       Object.keys(view.pending).length || Object.keys(view.previewPending).length || Object.keys(view.detached ?? {}).length)
     if (waiting.length === 0) return state
     const views = { ...state.views }
-    for (const [teamKey, view] of waiting) views[teamKey] = { ...view, pending: {}, previewPending: {}, detached: {} }
+    for (const [teamKey, view] of waiting) {
+      views[teamKey] = { ...view, pending: {}, previewPending: {}, detached: {}, ...landedResultForms(view, view.detail, {}) }
+    }
     return { views }
   }),
   beginTargets: teamKey => set(state => update(state, teamKey, { targetsLoading: true })),
@@ -423,10 +424,11 @@ export const useTeamTaskStore = create<TaskState>(set => ({
   applyCapacityResult: message => set(state =>
     message.capacity ? update(state, message.teamPath, { capacity: message.capacity }) : state),
   applySnapshot: message => set(state => update(state, message.teamPath, { loading: false, tasks: message.tasks })),
-  applyDetail: message => set(state =>
-    state.views[message.teamPath]?.selectedTaskId === message.detail.task.id
-      ? update(state, message.teamPath, { detail: message.detail, directory: message.directory })
-      : state),
+  applyDetail: ({ teamPath, detail, directory }) => set(state => {
+    const view = state.views[teamPath]
+    if (view?.selectedTaskId !== detail.task.id) return state
+    return update(state, teamPath, { detail, directory, ...landedResultForms(view, detail) })
+  }),
   applyResult: message => set(state => {
     const view = state.views[message.teamPath]
     if (!view?.open) return state
@@ -470,6 +472,6 @@ export const useTeamTaskStore = create<TaskState>(set => ({
         ...(error === undefined ? { preview: null } : {}),
       })
     }
-    return update(state, teamPath, { ...settled, error: error ?? null })
+    return update(state, teamPath, { ...settled, error: error ?? null, ...landedResultForms(view, view.detail, pending) })
   }),
 }))

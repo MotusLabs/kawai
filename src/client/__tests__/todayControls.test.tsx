@@ -8,37 +8,27 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { ClientMessage } from '@shared/types'
-import type { AttentionItem, MorningSummary, TeamWorkspaceSnapshot } from '@shared/teamWorkspace'
+import type { AttentionItem } from '@shared/teamWorkspace'
 import type { PlanDetail } from '@shared/plans'
-import { normalizePlanContent } from '@shared/plans'
-import type { DecisionCard, PlanDecisionCardView } from '@shared/planDecisions'
-import type { PlanExecutionView } from '@shared/planExecution'
-import type { HumanTaskDetail, TaskResult, TeamTaskSummary } from '@shared/teamTasks'
 import TodayView from '../components/team/today/TodayView'
+import TeamTaskDetail from '../components/team/TeamTaskDetail'
 import { todayControlOf } from '../components/team/today/todayControlKind'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
 import { useTeamTaskStore } from '../stores/teamTaskStore'
 import { useTeamWorkspaceDataStore } from '../stores/teamWorkspaceDataStore'
-import { createRouterHarness, resetCommandStores } from './support/teamCommandHarness'
+import { useTeamLocationStore, resetTeamLocationForTests } from '../hooks/useTeamLocation'
+import { rekeyTeamViewsForTests } from '../stores/teamViewMigration'
+import { clearTeamKeyAliases } from '../utils/teamKeyAliases'
+import { releaseStrandedWaits } from '../protocol/connectionWaits'
+import { buttonState, createRouterHarness, resetCommandStores, textOf, workspaceSnapshot as snapshotOf } from './support/teamCommandHarness'
 import type { TeamLocation } from '../utils/teamLocation'
 import { planSummary } from './planViewFixtures'
+import { approval, card, changeRow, flowGroup, flowTask, item, planDetail, question } from './support/todayControlFixtures'
+import { sectionResult } from './support/taskSectionFixtures'
+import { detail as taskViewDetail, M, resultFrame, view } from './support/teamTaskRekeyFixtures'
+import { fireEvent } from './support/taskFieldEvents'
 
 const TEAM = '/repo'
-const summary = (): MorningSummary => ({
-  since: '2026-10-14T00:00:00.000Z',
-  completedResults: { items: [] }, capacityWaits: { items: [], runtimeOnly: true }, approvals: { items: [] },
-  uncertainDeliveries: { items: [] }, finishedTurnsWithoutResult: { items: [] }, outbound: { items: [] },
-  landings: { items: [] }, stops: { items: [] }, stallAlerts: { items: [] }, decisions: { items: [] }, overrides: { items: [] }, leadRevisions: { items: [] }, leadPlanActions: { items: [] },
-})
-const snapshotOf = (attention: AttentionItem[]): TeamWorkspaceSnapshot =>
-  ({ tasks: [], attention, members: [], approvalDefault: null, autoRequestedBy: [], directory: [], summary: summary() })
-const item = (id: string, extra: Partial<AttentionItem> = {}): AttentionItem => ({
-  id, kind: id.split(':')[0]!, cause: `cause of ${id}`, owner: { kind: 'session', id: 'dev-1', label: 'Dev one' },
-  impact: {}, nextAction: 'Act', link: { kind: 'chat', id: 'dev-1' }, requiresHuman: true, ...extra,
-})
-const approval = item('approval:dev-1:req-1', { detail: { kind: 'approval', sessionId: 'dev-1', requestId: 'req-1', tool: 'Bash', command: 'bun run check', truncated: false } })
-const question = item('question:dev-1:req-2', { detail: { kind: 'question', sessionId: 'dev-1', requestId: 'req-2',
-  questions: [{ question: 'Which library?', header: 'Library', multiSelect: false, options: [{ label: 'A' }, { label: 'B' }] }] } })
 
 let sent: ClientMessage[] = []
 let navigated: TeamLocation[] = []
@@ -57,16 +47,18 @@ afterEach(() => {
   useTeamPlanStore.setState({ views: {}, reveal: null })
   useTeamTaskStore.setState({ views: {} })
   useTeamWorkspaceDataStore.setState({ views: {}, seen: new Set() })
+  clearTeamKeyAliases()
+  resetTeamLocationForTests()
   resetCommandStores()
 })
 
-const element = (attention: AttentionItem[], connected = true) => <TodayView teamKey={TEAM} snapshot={snapshotOf(attention)}
+const element = (attention: AttentionItem[], connected = true, teamKey = TEAM) => <TodayView teamKey={teamKey} snapshot={snapshotOf(attention)}
   navigate={location => { navigated.push(location) }} sendMessage={message => { sent.push(message) }}
   connected={connected} connectionEpoch={0} sessions={[]} groups={['devs']} />
 // TodayView renders the team's accepted workspace snapshot; the store holds the same one, which Today's
 // chat request controls read at send time (teamCommandStore's guard).
-const seedToday = (attention: AttentionItem[]) =>
-  useTeamWorkspaceDataStore.setState(state => ({ views: { ...state.views, [TEAM]: { ...state.views[TEAM], teamId: 't', snapshot: snapshotOf(attention) } } }))
+const seedToday = (attention: AttentionItem[], teamKey = TEAM) =>
+  useTeamWorkspaceDataStore.setState(state => ({ views: { ...state.views, [teamKey]: { ...state.views[teamKey], teamId: 't', snapshot: snapshotOf(attention) } } }))
 const mount = (attention: AttentionItem[], connected = true) => {
   act(() => {
     seedToday(attention)
@@ -78,16 +70,188 @@ const mount = (attention: AttentionItem[], connected = true) => {
       }),
     })
   })
-  return { update: (next: AttentionItem[], isConnected = connected) => act(() => { seedToday(next); renderer!.update(element(next, isConnected)) }) }
+  return { update: (next: AttentionItem[], isConnected = connected, teamKey = TEAM) => act(() => {
+    seedToday(next, teamKey)
+    renderer!.update(element(next, isConnected, teamKey))
+  }) }
 }
 const all = (testId: string) => renderer!.root.findAll(node => node.props['data-testid'] === testId && typeof node.type === 'string')
 const one = (testId: string) => all(testId)[0]!
-const textOf = (node: TestRenderer.ReactTestInstance | string): string => typeof node === 'string' ? node : node.children.map(textOf).join('')
 const expand = (itemId: string) => act(() => {
   renderer!.root.find(node => node.props['data-item-id'] === itemId && typeof node.type === 'string')
     .findAll(node => node.props['data-testid'] === 'attention-expand')[0]!.props.onClick()
 })
 const commands = () => sent.filter(message => !message.type.endsWith('-open') && !message.type.endsWith('-close'))
+
+const acceptance = item('pending-acceptance:T', { link: { kind: 'task', id: 'T' } })
+const acceptanceDetail = { ...taskViewDetail('T'), results: [sectionResult('R', 'T')] }
+const reasonField = () => renderer!.root.find(node => node.type === 'input' && node.props['aria-label'] === 'Acceptance reason')
+const acceptButton = () => one('task-accept-confirm-button')
+const acceptCancel = () => one('task-accept-confirm').find(node => node.type === 'button' && textOf(node) === 'Cancel')
+const click = (id: string) => {
+  expect(one(id).props.disabled).toBe(false)
+  act(() => one(id).props.onClick())
+}
+
+function startAcceptance(router = createRouterHarness(), teamPath = TEAM) {
+  expand(acceptance.id)
+  router.push({ type: 'team-task-detail', teamPath, teamId: 'team', detail: acceptanceDetail, directory: [] })
+}
+
+function openAcceptance(reason: string) {
+  click('task-accept')
+  fireEvent.change(reasonField(), { target: { value: reason } })
+}
+
+function sendAcceptance(teamPath: string, reason: string): string {
+  click('task-accept-confirm-button')
+  const frame = sent.findLast(message => message.type === 'team-task-accept-result')
+  expect(frame).toMatchObject({ teamPath, taskId: 'T', resultId: 'R', reason })
+  return frame!.requestId
+}
+
+function expectAcceptance(reason: string, pending: boolean) {
+  expect(reasonField().props.value).toBe(reason)
+  expect(textOf(acceptButton())).toBe(pending ? 'Working…' : 'Accept result')
+  expect(acceptButton().props['aria-busy']).toBe(pending ? 'true' : undefined)
+  expect(acceptButton().props.disabled).toBe(pending)
+}
+
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A confirmation keeps its reason across a collapse
+test('PS14: Today’s acceptance retains its reason across an item collapse and shares it with Tasks', () => {
+  const ui = mount([acceptance])
+  startAcceptance()
+  openAcceptance('Reason X')
+  click('task-accept-confirm-button')
+  expect(commands()).toEqual([expect.objectContaining({ type: 'team-task-accept-result', teamPath: TEAM, resultId: 'R', reason: 'Reason X' })])
+  expand(acceptance.id)
+  expect(all('today-acceptance')).toHaveLength(0)
+  expand(acceptance.id)
+  expectAcceptance('Reason X', true)
+  act(() => renderer!.update(<TeamTaskDetail teamPath={TEAM} projectPath={TEAM} view={useTeamTaskStore.getState().views[TEAM]!}
+    sendMessage={message => { sent.push(message) }} connected sessions={[]} />))
+  expectAcceptance('Reason X', true)
+  ui.update([acceptance])
+  expand(acceptance.id)
+  expectAcceptance('Reason X', true)
+})
+
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A sent confirmation keeps its input through a team-key move
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A sent reason cannot be edited while its request waits
+test('PS16–PS18 and PS20: Today keeps the bound confirmation through team-key collisions', () => {
+  for (const row of ['moved bound', 'both bound', 'neither bound'] as const) {
+    const router = createRouterHarness()
+    const ui = mount([acceptance])
+    startAcceptance(router)
+    openAcceptance('Y')
+    const winner = row === 'both bound' ? sendAcceptance(TEAM, 'Y') : null
+    expand(acceptance.id)
+    ui.update([acceptance], true, M)
+    startAcceptance(router, M)
+    openAcceptance('X')
+    const moved = row !== 'neither bound' ? sendAcceptance(M, 'X') : null
+    expand(acceptance.id)
+    expect(all('today-acceptance')).toHaveLength(0)
+    act(() => {
+      useTeamLocationStore.getState().navigate({ teamKey: M, tab: 'today' })
+      rekeyTeamViewsForTests(M, TEAM)
+    })
+    expect(useTeamLocationStore.getState().location).toEqual({ teamKey: TEAM, tab: 'today' })
+    ui.update([acceptance])
+    expand(acceptance.id)
+
+    const reason = row === 'moved bound' ? 'X' : 'Y'
+    expectAcceptance(reason, moved !== null)
+    expect(reasonField().props.disabled).toBe(moved !== null)
+    expect(acceptCancel().props.disabled).toBe(moved !== null)
+    if (row === 'moved bound') fireEvent.change(reasonField(), { target: { value: 'Z' } })
+    expectAcceptance(reason, moved !== null)
+    expect(view().resultForms?.T?.accepting).toEqual({ resultId: 'R', reason })
+    if (winner && moved) {
+      expect(view().detached).toEqual({ [moved]: true })
+      router.push(resultFrame(winner, { error: 'Try again' }))
+      expect(textOf(one('today-refusal'))).toContain('Try again')
+      expect(view().pending).toEqual({ [moved]: 'accept:R' })
+      expect(reasonField().props.disabled).toBe(false)
+      expect(acceptCancel().props.disabled).toBe(false)
+      fireEvent.change(reasonField(), { target: { value: 'Z' } })
+      expect(reasonField().props.value).toBe('Z')
+      expect(textOf(acceptButton())).toBe('Accept result')
+      expect(acceptButton().props.disabled).toBe(true)
+      expect(acceptButton().props['aria-busy']).toBeUndefined()
+      expect(view().resultForms?.T?.accepting).toEqual({ resultId: 'R', reason: 'Z' })
+      router.push(resultFrame(moved, {}, M))
+      expectAcceptance('Z', false)
+      expect(view().resultForms?.T?.accepting).toEqual({ resultId: 'R', reason: 'Z' })
+    }
+    act(() => renderer!.unmount())
+    renderer = null
+    useTeamTaskStore.setState({ views: {} })
+    clearTeamKeyAliases()
+  }
+})
+
+test('PS24: an accepted reconnect snapshot closes Today’s released confirmation', () => {
+  const router = createRouterHarness()
+  const ui = mount([acceptance])
+  startAcceptance(router)
+  openAcceptance('X')
+  sendAcceptance(TEAM, 'X')
+  ui.update([acceptance], false)
+  act(() => releaseStrandedWaits('disconnected'))
+  ui.update([acceptance], true)
+  router.push({ type: 'team-task-detail', teamPath: TEAM, teamId: 'team', directory: [],
+    detail: { ...acceptanceDetail, results: [sectionResult('R', 'T', { acceptedAt: 'now' })] } })
+  expect(all('task-accept-confirm')).toHaveLength(0)
+  expect(view().resultForms?.T?.accepting).toBeUndefined()
+  expect(view().pending).toEqual({})
+  expect(textOf(one('task-accept'))).toBe('Accept result')
+  expect(one('task-accept').props.disabled).toBe(true)
+})
+
+// @covers: team-command-feedback › Task detail sections show their own request in flight › A reconnect re-enables editing the sent input
+test('PS9: Today re-enables editing its sent reason after reconnect', () => {
+  const router = createRouterHarness()
+  const ui = mount([acceptance])
+  startAcceptance(router)
+  openAcceptance('X')
+  sendAcceptance(TEAM, 'X')
+  expand(acceptance.id)
+  ui.update([acceptance], false)
+  act(() => releaseStrandedWaits('disconnected'))
+  ui.update([acceptance], true)
+  startAcceptance(router)
+  expectAcceptance('X', false)
+  expect(reasonField().props.disabled).toBe(false)
+  fireEvent.change(reasonField(), { target: { value: 'Z' } })
+  expectAcceptance('Z', false)
+  expect(view().resultForms?.T?.accepting).toEqual({ resultId: 'R', reason: 'Z' })
+})
+
+test('Today C2 and C3 show their own pending labels and settle on the echoed request', async () => {
+  const router = createRouterHarness()
+  mount([acceptance])
+  startAcceptance(router)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  click('task-recheck')
+  const recheck = sent.findLast(message => message.type === 'team-task-recheck')!
+  expect(recheck).toMatchObject({ teamPath: TEAM, taskId: 'T', resultId: 'R' })
+  expect(buttonState(one('task-recheck'))).toEqual({ label: 'Working…', disabled: true, busy: true })
+  router.push(resultFrame(recheck.requestId))
+  expect(buttonState(one('task-recheck'))).toEqual({ label: 'Recheck', disabled: false, busy: false })
+  click('task-handoff-review')
+  const field = (label: string) => renderer!.root.find(node => typeof node.type === 'string' && node.props['aria-label'] === label)
+  fireEvent.change(field('Request review role'), { target: { value: 'devs' } })
+  fireEvent.change(field('Request review instructions'), { target: { value: 'Check the header' } })
+  click('task-handoff-send')
+  const handoff = sent.findLast(message => message.type === 'team-task-handoff')!
+  expect(handoff).toMatchObject({ teamPath: TEAM, taskId: 'T', kind: 'review', resultId: 'R', instructions: 'Check the header', target: { kind: 'group', id: 'devs' } })
+  expect(buttonState(one('task-handoff-send'))).toEqual({ label: 'Working…', disabled: true, busy: true })
+  expect(buttonState(one('task-recheck'))).toEqual({ label: 'Recheck', disabled: true, busy: false })
+  router.push(resultFrame(handoff.requestId, { error: 'Reviewer unavailable' }))
+  expect(textOf(one('today-refusal'))).toContain('Reviewer unavailable')
+  expect(buttonState(one('task-handoff-send'))).toEqual({ label: 'Send request review', disabled: false, busy: false })
+})
 
 describe('TD — Today inline controls', () => {
   // @covers: team-workspace › Today lists what needs the human and acts in place › Approve from Today
@@ -123,26 +287,6 @@ describe('TD — Today inline controls', () => {
     expect(textOf(one('today-refusal'))).toContain('req-2')
   })
 
-  const card = (over: Partial<DecisionCard> = {}): DecisionCard => ({
-    id: 'card-1', kind: 'question', teamId: 't', planId: 'plan-1', revision: 1, change: 'api', taskId: 'task-1',
-    question: 'Keep the v1 endpoint?', options: ['keep v1', 'drop v1'], context: 'Callers may still use it.',
-    askedBy: { session: 'dev-1', group: 'middle-devs', profile: 'glm' },
-    addressedTo: 'owner', addressedGroup: null, messageId: null, createdAt: '2026-10-14T00:00:00.000Z', ...over,
-  })
-  const changeRow = (state: string): PlanExecutionView['changes'][number] => ({
-    change: 'api', position: 0, state, step: null, waiting: null, stopReason: state === 'stopped' ? 'task-closed' : null, stopDetail: null,
-    taskId: 'task-1', worktree: '/w', branch: 'api', baselineCommit: 'b', prNumber: null, prUrl: null,
-    fixRounds: 0, generation: 1, passedAt: null, attempts: 1, attempt: null, instruction: null, latestRound: null, landing: null, effects: [],
-  } as PlanExecutionView['changes'][number])
-  const planDetail = (decisions: PlanDecisionCardView[], changes: PlanExecutionView['changes'] = []): PlanDetail => ({
-    plan: planSummary('plan-1', { state: 'in-progress', currentApprovedRevision: 1 }),
-    revisions: [{ revision: 1, status: 'approved', content: normalizePlanContent({ goal: 'Ship', changes: [{ change: 'api' }] }),
-      contentHash: 'hash-1', pin: null, author: { kind: 'agent', sessionId: 'lead' }, createdAt: '2026-10-14T00:00:00.000Z' }],
-    drafts: [], events: [], linkedTasks: [], progress: null, decisions,
-    executions: [{ id: 'exec-1', planId: 'plan-1', revision: 1, contentHash: 'h', reportId: 'r', inputHash: 'i', landingMode: 'direct',
-      baseBranch: 'master', baseCommit: 'abc', floor: { version: 1, map: {} }, maxParallel: 2, mergeMethod: 'merge',
-      state: 'running', outcome: null, stopReason: null, startedAt: '', finishedAt: null, changes } as unknown as PlanExecutionView],
-  })
   const applyPlan = (detail: PlanDetail) => act(() => {
     useTeamPlanStore.getState().applyDetail({ type: 'team-plan-detail', teamPath: TEAM, teamId: 't', detail } as never)
   })
@@ -163,25 +307,20 @@ describe('TD — Today inline controls', () => {
     expect(sent.at(-1)).toEqual({ type: 'team-plan-close', teamPath: TEAM, planId: 'plan-1' })
   })
 
-  const task = (): TeamTaskSummary => ({ id: 't1', teamId: 'team', title: 'Export', status: 'active', creator: { kind: 'human', sessionId: null },
-    parentId: null, worktree: '/repo-feat', openspecChange: null, revision: 2, direction: 'CSV export', acceptance: 'A CSV downloads',
-    createdAt: '', updatedAt: '', participants: [], assignment: null })
-  const result: TaskResult = { id: 'r1', taskId: 't1', summary: 'Result r1', commit: 'abc123', diff: null, worktree: '/repo-feat',
-    tests: [], limitations: null, taskRevision: 2, submittedBy: { kind: 'agent', sessionId: 'dev' }, supersedesResultId: null, supersededBy: null,
-    acceptedBy: null, acceptedAt: null, needsReevaluation: false, findings: [], createdAt: '2026-10-14T00:00:00.000Z' }
-  const taskDetail: HumanTaskDetail = { task: task(), revisions: [], journal: [], subtasks: [], assignments: [], messages: [], results: [result] }
-
   test('TD4: expanding opens the task detail; Accept result sends team-task-accept-result; a refusal renders inline', async () => {
     const acceptance = item('pending-acceptance:t1', { link: { kind: 'task', id: 't1' } })
     mount([acceptance])
     expand(acceptance.id)
     expect(sent).toContainEqual({ type: 'team-task-open', teamPath: TEAM, taskId: 't1' })
     await act(async () => {
-      useTeamTaskStore.getState().applyDetail({ type: 'team-task-detail', teamPath: TEAM, teamId: 'team', detail: taskDetail, directory: [] })
+      const detail = { ...taskViewDetail('t1'), results: [sectionResult('r1', 't1', { needsReevaluation: false })] }
+      useTeamTaskStore.getState().applyDetail({ type: 'team-task-detail', teamPath: TEAM, teamId: 'team', detail, directory: [] })
       await new Promise(resolve => setTimeout(resolve, 0))
     })
     act(() => { one('task-accept').props.onClick() })
     act(() => { one('task-accept-confirm-button').props.onClick() })
+    expect(textOf(acceptButton())).toBe('Working…')
+    expect(acceptButton().props).toMatchObject({ disabled: true, 'aria-busy': 'true' })
     const accept = commands()[0] as Extract<ClientMessage, { type: 'team-task-accept-result' }>
     expect(accept).toEqual({ type: 'team-task-accept-result', teamPath: TEAM, requestId: accept.requestId, taskId: 't1', resultId: 'r1' })
     act(() => { useTeamTaskStore.getState().applyResult({ type: 'team-task-result', teamPath: TEAM, requestId: accept.requestId, ok: false, error: 'Result is not outstanding' } as never) })
@@ -331,13 +470,8 @@ describe('AD3 and TY — Today composition', () => {
       useTeamPlanStore.getState().applySnapshot({ type: 'team-plans-snapshot', teamPath: TEAM, teamId: 't', plans: [
         planSummary('p-live', { title: 'Ship v2', state: 'in-progress' }), planSummary('p-draft', { title: 'Later', state: 'draft' })] })
     })
-    const task = { id: 't-1', title: 'Export', status: 'open', stage: 'implementing', accountable: null, groupId: null, worktree: null,
-      waitingReason: null, needsReevaluation: false, acknowledgement: null, nextAction: null, requiresHuman: false,
-      stageSince: '2026-10-14T00:00:00.000Z', reworkRounds: 0, planId: null, reworkStuck: false } as never
-    const group = { id: 'devs', label: 'Developers', members: [{ sessionId: 'dev-1', name: 'Dev one', spawned: true, profile: 'opus',
-      status: 'working', taskId: 't-1' }] } as never
     act(() => {
-      renderer = TestRenderer.create(<TodayView teamKey={TEAM} snapshot={{ ...snapshotOf([approval]), tasks: [task], members: [group] }}
+      renderer = TestRenderer.create(<TodayView teamKey={TEAM} snapshot={{ ...snapshotOf([approval]), tasks: [flowTask], members: [flowGroup] }}
         navigate={() => {}} sendMessage={message => { sent.push(message) }} connected connectionEpoch={0}
         sessions={[]} groups={['devs']} />)
     })

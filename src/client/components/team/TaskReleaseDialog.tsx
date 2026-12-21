@@ -12,11 +12,12 @@ import { useEffect, useState } from 'react'
 import type { Session } from '@shared/types'
 import type { HumanTaskDetail } from '@shared/teamTasks'
 import { sessionLabel } from './teamTaskLabels'
-import type { TaskActFn } from './TaskDirectionEditor'
+import type { TaskActFn, TaskWorkingFn } from './TaskDirectionEditor'
+import PendingButton from './PendingButton'
 import { RoleRequestFields, emptyRoleRequest, requestPayload, requestReady, workerField, type RoleRequest, type WorkerPickerHost } from './TaskHandoffForm'
 import type { TeamGroupOption } from '../chat/useTeamGroups'
 
-export default function TaskReleaseDialog({ detail, groups, sessions, connected, disabled, act, host }: {
+export default function TaskReleaseDialog({ detail, groups, sessions, connected, disabled, working, act, host }: {
   detail: HumanTaskDetail
   sessions: Session[]
   /** Where the review request's worker picker reads capacity. */
@@ -24,16 +25,21 @@ export default function TaskReleaseDialog({ detail, groups, sessions, connected,
   groups: TeamGroupOption[]
   connected: boolean
   disabled: boolean
+  working: TaskWorkingFn
   act: TaskActFn
 }) {
   const release = detail.release
+  const action = `release:${detail.task.id}` as const
+  const pending = working(action)
   /** Open, with the members it listed when opened; null while closed. */
   const [openedWith, setOpenedWith] = useState<string[] | null>(null)
   const [request, setRequest] = useState<RoleRequest>(() => emptyRoleRequest())
   // The groups load after mount: default the role to reviewers once they do, unless one was chosen.
   useEffect(() => {
-    if (groups.some(group => group.id === 'reviewers')) setRequest(current => (current.target ? current : { ...current, target: 'reviewers' }))
-  }, [groups])
+    if (!pending && groups.some(group => group.id === 'reviewers')) {
+      setRequest(current => (current.target ? current : { ...current, target: 'reviewers' }))
+    }
+  }, [groups, pending])
   // Released: none of the listed members remains (a reviewer spawned into the freed worktree is not one of them).
   const current = release?.members.map(member => member.sessionId) ?? []
   const released = openedWith !== null && openedWith.length > 0 && !openedWith.some(id => current.includes(id))
@@ -66,16 +72,17 @@ export default function TaskReleaseDialog({ detail, groups, sessions, connected,
       A review of this result is already {liveReview.state}{liveReview.claimedBy ? ` by ${sessionLabel(liveReview.claimedBy, sessions)}` : ''}
       {liveReview.workerChoice ? ` (worker ${liveReview.workerChoice})` : ''}. It stays live: a review naming another worker is
       dispatched beside it, so two reviews can run.</p>}
-    <RoleRequestFields value={request} onChange={setRequest} groups={groups} disabled={!connected} label="Review" host={host} connected={connected} />
+    <RoleRequestFields value={request} onChange={next => { if (!pending) setRequest(next) }} groups={groups}
+      disabled={!connected || pending} label="Review" host={host} connected={connected} />
     <div className="mt-2 flex gap-2">
-      <button type="button" className="btn btn-primary" data-testid="task-release-confirm-button" disabled={disabled || !requestReady(request)}
-        onClick={() => act('release', {
+      <PendingButton className="btn btn-primary" testId="task-release-confirm-button" disabled={disabled || !requestReady(request)}
+        state={pending ? 'pending' : 'idle'} label="Release and hand off" pendingLabel="Working…"
+        onClick={() => act(action, {
           type: 'team-task-release', target: request.target, instructions: request.instructions.trim(),
           ...(request.expectedResponse.trim() ? { expectedResponse: request.expectedResponse.trim() } : {}),
           ...workerField(request),
-        }, { slot: `release:${detail.task.id}`, payload: requestPayload('release', release.outstandingResultId ?? '', request) })}>
-        Release and hand off</button>
-      <button type="button" className="btn" onClick={() => setOpenedWith(null)}>Cancel</button>
+        }, { slot: action, payload: requestPayload('release', release.outstandingResultId ?? '', request) })} />
+      <button type="button" className="btn" disabled={pending} onClick={() => { if (!pending) setOpenedWith(null) }}>Cancel</button>
     </div>
   </div>
 }

@@ -13,6 +13,7 @@ import PlanExecutionStartDialog from '../components/team/PlanExecutionStartDialo
 import PlanExecutionStopDialog from '../components/team/PlanExecutionStopDialog'
 import TaskResultsSection from '../components/team/TaskResultsSection'
 import { useTeamPlanStore } from '../stores/teamPlanStore'
+import { useTeamTaskStore } from '../stores/teamTaskStore'
 import type { PlanDetail, PlanSummary } from '@shared/plans'
 import type { PlanExecutionView } from '@shared/planExecution'
 import type { HumanTaskDetail } from '@shared/teamTasks'
@@ -29,6 +30,7 @@ afterEach(() => {
   renderer = null
   useTeamPlanStore.getState().close('/repo')
   useTeamPlanStore.getState().close('/other-repo')
+  useTeamTaskStore.getState().close('/repo')
 })
 
 const FLOOR = { version: 1 as const, map: { lint: ['ci'], typecheck: ['ci'], 'unit-tests': ['ci'], 'ci-e2e': ['e2e'] } }
@@ -277,7 +279,7 @@ describe('the task Accept control', () => {
 
   const resultsSection = (planId: string | null, planChange: string | null, executionOwned = false) => createElement(TaskResultsSection, {
     detail: { ...taskDetail(planId, planChange), ...(executionOwned ? { executionOwned } : {}) },
-    groups: [], sessions: [], connected: true, disabled: false, host: { teamPath: '/repo', sendMessage: () => {} },
+    groups: [], sessions: [], connected: true, disabled: false, working: () => false, host: { teamPath: '/repo', sendMessage: () => {} },
     act: (kind: string) => {
       // The control's presence is what is under test, so the act is a no-op here.
       void kind
@@ -287,6 +289,7 @@ describe('the task Accept control', () => {
   beforeEach(() => {
     useTeamPlanStore.getState().open('/repo')
     useTeamPlanStore.getState().select('/repo', 'plan-1')
+    useTeamTaskStore.getState().open('/repo', 'task-1')
   })
 
   // @covers: plan-execution › Closing an execution task by hand stops its change › The task view does not offer closing as done
@@ -298,7 +301,7 @@ describe('the task Accept control', () => {
   })
 
   test('stays for a task no execution owns, with no execution note', () => {
-    render(resultsSection('plan-1', 'api'))
+    act(() => render(resultsSection('plan-1', 'api')))
     act(() => renderer!.root.findByProps({ 'data-testid': 'task-accept' }).props.onClick())
     const tree = text()
     expect(tree).toContain('task-accept-confirm')

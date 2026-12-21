@@ -71,7 +71,7 @@ const commandRows: CommandRow[] = [
 
 function sendCommand(teamPath: string, slot: string, payload: string, id: string): string {
   const key = store().command(teamPath, slot, payload, id)
-  store().begin(teamPath, id, slot === NOTIFY ? 'notify' : 'publish')
+  store().begin(teamPath, id, slot === NOTIFY ? 'notify:T:3:retry' : 'publish:T:plain')
   return key
 }
 
@@ -449,8 +449,8 @@ test('RK41 and RK43/RK45: the assign leg replays its payload and re-keys an edit
 })
 
 const releaseRows = [
-  { id: 'RK23', action: 'publish', kind: 'collision' },
-  { id: 'RK32', action: 'accept', kind: 'unmounted' },
+  { id: 'RK23', action: 'publish:T:plain', kind: 'collision' },
+  { id: 'RK32', action: 'accept:R', kind: 'unmounted' },
   { id: 'RK33', action: null, kind: 'preview' },
   { id: 'RK34', action: 'assign:flow', kind: 'assignment' },
 ] as const

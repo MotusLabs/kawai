@@ -262,6 +262,8 @@ test('handoff form: the role\'s worker rides the handoff and its armed key; a ch
   act(() => one('task-handoff-send').props.onClick())
   const changed = ofType('team-task-handoff')[2]!
   expect([changed.worker, keyOf(changed) === keyOf(first)]).toEqual(['claude/sonnet', false])
+  act(() => useTeamTaskStore.getState().applyResult({ type: 'team-task-result', teamPath: 'dev', requestId: changed.requestId, error: 'refused' }))
+  rerender()
   change('Request review role', 'devs')
   expect(field('Request review worker').props.value).toBe('')
 })
