@@ -22,6 +22,7 @@ import { useEffect, useState } from 'react'
 import type { TaskDraft, TeamTaskSummary } from '@shared/teamTasks'
 import { contractHashInput, parseContract, renderContract, type ContractProblem, type ImplementationContract } from '@shared/implementationContract'
 import type { TaskAction } from '../../stores/teamTaskStore'
+import PendingButton from './PendingButton'
 
 /** The form an action sent, kept until the server's push shows it landed. */
 interface SentForm {
@@ -53,16 +54,18 @@ function landed(form: SentForm, task: TeamTaskSummary, draft: TaskDraft | null |
 
 /** Send a task action; `command` arms (or reuses) the slot's request key for it. */
 export type TaskActFn = (action: TaskAction, message: Record<string, unknown>, command?: { slot: string; payload: string }) => void
+export type TaskWorkingFn = (action: TaskAction) => boolean
 
 /** The server's H43 refusal (`REPLACED_DRAFT_REFUSAL`): the stored draft is not the one this form loaded. */
 export const REPLACED_DRAFT_MARK = 'The draft was replaced since this form loaded it'
 
-export default function TaskDirectionEditor({ task, draft, connected, disabled, act, error }: {
+export default function TaskDirectionEditor({ task, draft, connected, disabled, working, act, error }: {
   task: TeamTaskSummary
   draft: TaskDraft | null | undefined
   connected: boolean
   /** Disconnected, or an action is awaiting its result. */
   disabled: boolean
+  working: TaskWorkingFn
   act: TaskActFn
   /** The task view's last action error, if any. */
   error?: string | null
@@ -73,6 +76,8 @@ export default function TaskDirectionEditor({ task, draft, connected, disabled, 
   const [contract, setContract] = useState('')
   /** The published revision the form edits; it never moves under unsaved text. */
   const [base, setBase] = useState(task.revision)
+  /** A saved draft moves once the server shows its new base, keeping any local text. */
+  const [rebaseTo, setRebaseTo] = useState<number | null>(null)
   /** Unsent edits: a push (a new revision, a saved draft) must not overwrite them. */
   const [touched, setTouched] = useState(false)
   /**
@@ -84,8 +89,25 @@ export default function TaskDirectionEditor({ task, draft, connected, disabled, 
   const [sentForm, setSentForm] = useState<SentForm | null>(null)
   /** What the form was editing when its text was taken up: fixed until it re-syncs (H43, H44). */
   const [origin, setOrigin] = useState<{ fromDraft: boolean; observedDraft: string | null }>({ fromDraft: false, observedDraft: null })
+  const saveAction = `draft:save:${task.id}` as const
+  const rebaseAction = `draft:rebase:${task.id}` as const
+  const discardAction = `draft:discard:${task.id}` as const
+  const publishAction = `publish:${task.id}:plain` as const
+  const notifyAction = `publish:${task.id}:notify` as const
+  const rebasing = working(rebaseAction)
   // Another task: start over.
-  useEffect(() => { setTouched(false); setSentForm(null) }, [task.id])
+  useEffect(() => { setTouched(false); setSentForm(null); setRebaseTo(null) }, [task.id])
+  useEffect(() => {
+    if (rebaseTo === null || rebasing) return
+    if (draft?.baseRevision === rebaseTo && (!draft.lineageId || draft.lineageId === origin.observedDraft)) {
+      // Moving the base may unlink a prepared revision (H42).
+      setBase(rebaseTo)
+      if (!draft.lineageId && origin.observedDraft) setOrigin(current => ({ ...current, observedDraft: null }))
+      setRebaseTo(null)
+    } else if (!draft || error) {
+      setRebaseTo(null)
+    }
+  }, [draft, error, origin.observedDraft, rebaseTo, rebasing])
   useEffect(() => {
     if (sentForm && landed(sentForm, task, draft)) {
       setSentForm(null)
@@ -124,7 +146,7 @@ export default function TaskDirectionEditor({ task, draft, connected, disabled, 
   const publish = (notify: boolean) => {
     const fields = { baseRevision: base, direction: direction.trim(), acceptance: acceptance.trim(), ...(sendsContract ? { contract } : {}), rationale: rationale.trim(), notify }
     sent({ kind: 'publish', direction: fields.direction, acceptance: fields.acceptance, rationale: fields.rationale, contract })
-    act('publish', { type: 'team-task-publish', ...fields, fromDraft: origin.fromDraft, ...observed },
+    act(notify ? notifyAction : publishAction, { type: 'team-task-publish', ...fields, fromDraft: origin.fromDraft, ...observed },
       { slot: `publish:${task.id}`, payload: JSON.stringify({ ...fields, ...origin }) })
   }
 
@@ -136,13 +158,16 @@ export default function TaskDirectionEditor({ task, draft, connected, disabled, 
       <button type="button" className="btn ml-2 text-chat-meta" data-testid="task-draft-refresh" onClick={() => { setSentForm(null); setTouched(false) }}>
         Refresh to the stored draft</button>
     </div>}
-    {stale && <div role="alert" className="text-chat-meta" data-testid="task-draft-stale">
+    {(stale || rebasing) && <div role="alert" className="text-chat-meta" data-testid="task-draft-stale">
       {draft ? 'Draft' : 'Your edit'} based on revision {base}; current is {task.revision}. Read revision {task.revision}, then rebase to publish.
-      <button type="button" className="btn ml-2 text-chat-meta" disabled={disabled} data-testid="task-rebase-draft" onClick={() => {
-        // The text stays; only its base moves. A saved draft moves on the server too.
-        setBase(task.revision)
-        if (draft) act('draft', { type: 'team-task-draft', action: 'rebase', ...observed })
-      }}>Rebase onto revision {task.revision}</button>
+      {draft || rebasing
+        ? <PendingButton className="btn ml-2 text-chat-meta" disabled={disabled} testId="task-rebase-draft"
+          state={rebasing ? 'pending' : 'idle'} label={`Rebase onto revision ${task.revision}`} pendingLabel="Working…" onClick={() => {
+            setRebaseTo(task.revision)
+            act(rebaseAction, { type: 'team-task-draft', action: 'rebase', ...observed })
+          }} />
+        : <button type="button" className="btn ml-2 text-chat-meta" disabled={disabled} data-testid="task-rebase-draft"
+          onClick={() => setBase(task.revision)}>Rebase onto revision {task.revision}</button>}
     </div>}
     <textarea className="input min-h-16 text-chat-body" aria-label="Draft direction" value={direction} disabled={!connected}
       onChange={event => edit(setDirection)(event.target.value)} />
@@ -161,21 +186,23 @@ export default function TaskDirectionEditor({ task, draft, connected, disabled, 
     <p className="text-chat-meta text-secondary">A draft publishes nothing — agents never see it. Publishing records revision {task.revision + 1};
       Publish and notify also sends the assignment's claimed agent a revision notice.</p>
     <div className="flex flex-wrap gap-2">
-      <button type="button" className="btn" data-testid="task-save-draft" disabled={disabled || !direction.trim() || !unsaved}
+      <PendingButton testId="task-save-draft" disabled={disabled || !direction.trim() || !unsaved}
+        state={working(saveAction) ? 'pending' : 'idle'} label="Save draft" pendingLabel="Working…"
         onClick={() => {
           const fields = { direction: direction.trim(), acceptance: acceptance.trim(), rationale: rationale.trim(), ...(sendsContract ? { contract } : {}) }
           sent({ kind: 'draft', ...fields, contract })
-          act('draft', { type: 'team-task-draft', action: 'save', baseRevision: base, ...fields, ...observed })
-        }}>Save draft</button>
-      <button type="button" className="btn" data-testid="task-publish" disabled={!canPublish}
-        onClick={() => publish(false)}>Publish revision {task.revision + 1}</button>
-      <button type="button" className="btn btn-primary" data-testid="task-publish-notify" disabled={!canPublish}
-        onClick={() => publish(true)}>Publish and notify</button>
-      {draft && <button type="button" className="btn text-chat-meta" data-testid="task-discard-draft" disabled={disabled}
+          act(saveAction, { type: 'team-task-draft', action: 'save', baseRevision: base, ...fields, ...observed })
+        }} />
+      <PendingButton testId="task-publish" disabled={!canPublish}
+        state={working(publishAction) ? 'pending' : 'idle'} label={`Publish revision ${task.revision + 1}`} pendingLabel="Working…" onClick={() => publish(false)} />
+      <PendingButton className="btn btn-primary" testId="task-publish-notify" disabled={!canPublish}
+        state={working(notifyAction) ? 'pending' : 'idle'} label="Publish and notify" pendingLabel="Working…" onClick={() => publish(true)} />
+      {draft && <PendingButton className="btn text-chat-meta" testId="task-discard-draft" disabled={disabled}
+        state={working(discardAction) ? 'pending' : 'idle'} label="Discard draft" pendingLabel="Working…"
         onClick={() => {
           sent({ kind: 'discard', direction: '', acceptance: '', rationale: '', contract: '' })
-          act('draft', { type: 'team-task-draft', action: 'discard' })
-        }}>Discard draft</button>}
+          act(discardAction, { type: 'team-task-draft', action: 'discard' })
+        }} />}
     </div>
   </div>
 }

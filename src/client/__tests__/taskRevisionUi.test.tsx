@@ -77,7 +77,7 @@ test('a double click publishes once: the second send is disabled and both would 
   typeDraft('CSV and JSON', 'Customer asked')
   act(() => button('Publish and notify').props.onClick())
   rerender()
-  expect(button('Publish and notify').props.disabled).toBe(true)
+  expect(renderer.root.find(node => node.type === 'button' && node.props['data-testid'] === 'task-publish-notify').props.disabled).toBe(true)
   // A reconnect drops the pending waiter but keeps the armed key: the resend replays.
   act(() => useTeamTaskStore.getState().reconnected('dev'))
   rerender()

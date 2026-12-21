@@ -84,7 +84,7 @@ test('a disputed finding on a non-plan task gets Uphold and Reject, both needing
   expect(sent.filter(message => message.type === 'team-task-decide-dispute')).toMatchObject([
     { taskId: 't1', findingId: 'F1', decision: 'reject', rationale: 'a.ts:1 is intended' },
   ])
-  expect(useTeamTaskStore.getState().views.dev!.pending).toMatchObject({ [(sent.at(-1) as { requestId: string }).requestId]: 'decide-dispute' })
+  expect(useTeamTaskStore.getState().views.dev!.pending).toMatchObject({ [(sent.at(-1) as { requestId: string }).requestId]: 'decide-dispute:t1:F1:reject' })
 })
 
 test('a disputed finding on a plan task names its decision card and offers no buttons; disconnected disables the decision', async () => {

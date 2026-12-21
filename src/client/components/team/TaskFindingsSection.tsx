@@ -9,7 +9,9 @@
 // have no ledger rows; they stay readable on their result cards.
 import { useState } from 'react'
 import type { HumanTaskDetail, LedgerRow } from '@shared/teamTasks'
-import type { TaskActFn } from './TaskDirectionEditor'
+import type { TaskActFn, TaskWorkingFn } from './TaskDirectionEditor'
+import type { TaskAction } from '../../stores/teamTaskStore'
+import PendingButton from './PendingButton'
 
 const STATE_LABEL: Record<LedgerRow['state'], string> = {
   accepted: 'accepted', unsupported: 'unsupported', advisory: 'advisory', 'out-of-contract': 'out of contract',
@@ -22,20 +24,23 @@ function transitionSource(entry: LedgerRow['transitions'][number]): string {
   return `event ${entry.sourceId}`
 }
 
-function DisputeDecision({ row, disabled, act }: { row: LedgerRow; disabled: boolean; act: TaskActFn }) {
+type FindingActions = { taskId: string; disabled: boolean; working: TaskWorkingFn; act: TaskActFn }
+
+function DisputeDecision({ taskId, row, disabled, working, act }: FindingActions & { row: LedgerRow }) {
   const [rationale, setRationale] = useState('')
-  const decide = (decision: 'uphold' | 'reject') => act('decide-dispute', {
-    type: 'team-task-decide-dispute', findingId: row.id, decision, rationale: rationale.trim(),
-  })
   return <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="finding-decision">
     <input className="input text-chat-body" aria-label={`Rationale for ${row.id}`} placeholder="Rationale (required)"
       value={rationale} disabled={disabled} onChange={event => setRationale(event.target.value)} />
-    <button type="button" className="btn" disabled={disabled || !rationale.trim()} onClick={() => decide('uphold')}>Uphold {row.id}</button>
-    <button type="button" className="btn" disabled={disabled || !rationale.trim()} onClick={() => decide('reject')}>Reject {row.id}</button>
+    {(['uphold', 'reject'] as const).map(decision => {
+      const action: TaskAction = `decide-dispute:${taskId}:${row.id}:${decision}`
+      return <PendingButton key={decision} testId={`task-${decision}-dispute`} disabled={disabled || !rationale.trim()}
+        state={working(action) ? 'pending' : 'idle'} label={`${decision === 'uphold' ? 'Uphold' : 'Reject'} ${row.id}`} pendingLabel="Working…"
+        onClick={() => act(action, { type: 'team-task-decide-dispute', findingId: row.id, decision, rationale: rationale.trim() })} />
+    })}
   </div>
 }
 
-function FindingRow({ row, planTask, disabled, act }: { row: LedgerRow; planTask: boolean; disabled: boolean; act: TaskActFn }) {
+function FindingRow({ row, planTask, ...actions }: FindingActions & { row: LedgerRow; planTask: boolean }) {
   const [open, setOpen] = useState(false)
   const disputed = row.state === 'disputed'
   return <li className="mt-2 border-l-2 border-border pl-2" data-testid="finding-row" data-finding-id={row.id} data-state={row.state}>
@@ -59,14 +64,15 @@ function FindingRow({ row, planTask, disabled, act }: { row: LedgerRow; planTask
     </ol>}
     {disputed && (planTask
       ? <p className="text-secondary" data-testid="finding-card-hint">Decided on its decision card in the Plans view</p>
-      : <DisputeDecision row={row} disabled={disabled} act={act} />)}
+      : <DisputeDecision row={row} {...actions} />)}
   </li>
 }
 
-export default function TaskFindingsSection({ detail, disabled, act }: {
+export default function TaskFindingsSection({ detail, disabled, working, act }: {
   detail: HumanTaskDetail
   /** Disconnected, or an action awaits its result. */
   disabled: boolean
+  working: TaskWorkingFn
   act: TaskActFn
 }) {
   const rows = detail.findingsLedger ?? []
@@ -75,6 +81,6 @@ export default function TaskFindingsSection({ detail, disabled, act }: {
     return <p className="mt-1 text-chat-meta text-secondary" data-testid="task-findings-empty">No structured findings yet</p>
   }
   return <ul className="mt-1 text-chat-meta" data-testid="task-findings">
-    {rows.map(row => <FindingRow key={row.id} row={row} planTask={planTask} disabled={disabled} act={act} />)}
+    {rows.map(row => <FindingRow key={row.id} taskId={detail.task.id} row={row} planTask={planTask} disabled={disabled} working={working} act={act} />)}
   </ul>
 }

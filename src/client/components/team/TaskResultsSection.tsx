@@ -12,12 +12,13 @@ import { useEffect, useState } from 'react'
 import type { Session } from '@shared/types'
 import type { HumanTaskDetail, TaskHandoffKind, TaskResult } from '@shared/teamTasks'
 import { TASK_HANDOFF_KINDS } from '@shared/teamTasks'
-import type { TaskActFn } from './TaskDirectionEditor'
+import type { TaskActFn, TaskWorkingFn } from './TaskDirectionEditor'
+import PendingButton from './PendingButton'
 import TaskResultCard from './TaskResultCard'
 import { HANDOFF_ACTIONS, HANDOFF_ROLE_HINT, RoleRequestFields, emptyRoleRequest, requestPayload, requestReady, workerField, type RoleRequest, type WorkerPickerHost } from './TaskHandoffForm'
 import type { TeamGroupOption } from '../chat/useTeamGroups'
 
-export default function TaskResultsSection({ detail, groups, sessions, connected, disabled, act, host }: {
+export default function TaskResultsSection({ detail, groups, sessions, connected, disabled, working = () => false, act, host }: {
   detail: HumanTaskDetail
   /** Where the handoff form's worker picker reads capacity. */
   host: WorkerPickerHost
@@ -26,6 +27,7 @@ export default function TaskResultsSection({ detail, groups, sessions, connected
   connected: boolean
   /** Disconnected, or an action awaits its result. */
   disabled: boolean
+  working?: TaskWorkingFn
   act: TaskActFn
 }) {
   const task = detail.task
@@ -56,9 +58,9 @@ export default function TaskResultsSection({ detail, groups, sessions, connected
       {needsReason && <input className="input mt-1 text-chat-body" aria-label="Acceptance reason" placeholder="Reason (required)"
         value={reason} disabled={!connected} onChange={event => setReason(event.target.value)} />}
       <div className="mt-2 flex gap-2">
-        <button type="button" className="btn btn-primary" data-testid="task-accept-confirm-button" disabled={disabled || (needsReason && !reason.trim())}
-          onClick={() => act('accept', { type: 'team-task-accept-result', resultId: result.id, ...(reason.trim() ? { reason: reason.trim() } : {}) })}>
-          Accept result</button>
+        <PendingButton className="btn btn-primary" testId="task-accept-confirm-button" disabled={disabled || (needsReason && !reason.trim())}
+          state={working(`accept:${result.id}`) ? 'pending' : 'idle'} label="Accept result" pendingLabel="Working…"
+          onClick={() => act(`accept:${result.id}`, { type: 'team-task-accept-result', resultId: result.id, ...(reason.trim() ? { reason: reason.trim() } : {}) })} />
         <button type="button" className="btn" onClick={() => { setAccepting(null); setReason('') }}>Cancel</button>
       </div>
     </div>
@@ -68,12 +70,13 @@ export default function TaskResultsSection({ detail, groups, sessions, connected
     <p className="font-medium">{HANDOFF_ACTIONS[kind]} — result {result.id}</p>
     <RoleRequestFields value={request} onChange={next => setHandoff(current => (current ? { ...current, request: next } : current))} groups={groups} disabled={!connected} label={HANDOFF_ACTIONS[kind]} host={host} connected={connected} />
     <div className="mt-2 flex gap-2">
-      <button type="button" className="btn btn-primary" data-testid="task-handoff-send" disabled={disabled || !requestReady(request)}
-        onClick={() => act('handoff', {
+      <PendingButton className="btn btn-primary" testId="task-handoff-send" disabled={disabled || !requestReady(request)}
+        state={working(`handoff:${kind}:${result.id}`) ? 'pending' : 'idle'} label={`Send ${HANDOFF_ACTIONS[kind].toLowerCase()}`} pendingLabel="Working…"
+        onClick={() => act(`handoff:${kind}:${result.id}`, {
           type: 'team-task-handoff', kind, resultId: result.id, target: { kind: 'group', id: request.target },
           instructions: request.instructions.trim(), ...(request.expectedResponse.trim() ? { expectedResponse: request.expectedResponse.trim() } : {}),
           ...workerField(request),
-        }, { slot: `handoff:${task.id}:${kind}`, payload: requestPayload(kind, result.id, request) })}>Send {HANDOFF_ACTIONS[kind].toLowerCase()}</button>
+        }, { slot: `handoff:${task.id}:${kind}`, payload: requestPayload(kind, result.id, request) })} />
       <button type="button" className="btn" onClick={() => setHandoff(null)}>Close</button>
     </div>
   </div>
@@ -92,9 +95,11 @@ export default function TaskResultsSection({ detail, groups, sessions, connected
           onClick={() => { setAccepting(result.id); setReason('') }}>Accept result</button>}
         {/* Recheck (independent-verification D4): asks Kawai to check again; idempotent
             while a check is pending, so no request key is armed. */}
-        <button type="button" className="btn text-chat-meta" data-testid="task-recheck" disabled={disabled}
-          title={!connected ? 'Reconnect to recheck' : undefined}
-          onClick={() => act('recheck', { type: 'team-task-recheck', resultId: result.id })}>Recheck</button>
+        <span title={!connected ? 'Reconnect to recheck' : undefined}>
+          <PendingButton className="btn text-chat-meta" testId="task-recheck" disabled={disabled}
+            state={working(`recheck:${result.id}`) ? 'pending' : 'idle'} label="Recheck" pendingLabel="Working…"
+            onClick={() => act(`recheck:${result.id}`, { type: 'team-task-recheck', resultId: result.id })} />
+        </span>
         {result.supersededBy === null && TASK_HANDOFF_KINDS.map(kind => <button key={kind} type="button" className="btn text-chat-meta"
           data-testid={`task-handoff-${kind}`} disabled={disabled}
           onClick={() => setHandoff(current => current?.kind === kind ? current

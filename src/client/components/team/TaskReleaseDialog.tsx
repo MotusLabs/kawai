@@ -12,11 +12,12 @@ import { useEffect, useState } from 'react'
 import type { Session } from '@shared/types'
 import type { HumanTaskDetail } from '@shared/teamTasks'
 import { sessionLabel } from './teamTaskLabels'
-import type { TaskActFn } from './TaskDirectionEditor'
+import type { TaskActFn, TaskWorkingFn } from './TaskDirectionEditor'
+import PendingButton from './PendingButton'
 import { RoleRequestFields, emptyRoleRequest, requestPayload, requestReady, workerField, type RoleRequest, type WorkerPickerHost } from './TaskHandoffForm'
 import type { TeamGroupOption } from '../chat/useTeamGroups'
 
-export default function TaskReleaseDialog({ detail, groups, sessions, connected, disabled, act, host }: {
+export default function TaskReleaseDialog({ detail, groups, sessions, connected, disabled, working, act, host }: {
   detail: HumanTaskDetail
   sessions: Session[]
   /** Where the review request's worker picker reads capacity. */
@@ -24,9 +25,11 @@ export default function TaskReleaseDialog({ detail, groups, sessions, connected,
   groups: TeamGroupOption[]
   connected: boolean
   disabled: boolean
+  working: TaskWorkingFn
   act: TaskActFn
 }) {
   const release = detail.release
+  const action = `release:${detail.task.id}` as const
   /** Open, with the members it listed when opened; null while closed. */
   const [openedWith, setOpenedWith] = useState<string[] | null>(null)
   const [request, setRequest] = useState<RoleRequest>(() => emptyRoleRequest())
@@ -68,13 +71,13 @@ export default function TaskReleaseDialog({ detail, groups, sessions, connected,
       dispatched beside it, so two reviews can run.</p>}
     <RoleRequestFields value={request} onChange={setRequest} groups={groups} disabled={!connected} label="Review" host={host} connected={connected} />
     <div className="mt-2 flex gap-2">
-      <button type="button" className="btn btn-primary" data-testid="task-release-confirm-button" disabled={disabled || !requestReady(request)}
-        onClick={() => act('release', {
+      <PendingButton className="btn btn-primary" testId="task-release-confirm-button" disabled={disabled || !requestReady(request)}
+        state={working(action) ? 'pending' : 'idle'} label="Release and hand off" pendingLabel="Working…"
+        onClick={() => act(action, {
           type: 'team-task-release', target: request.target, instructions: request.instructions.trim(),
           ...(request.expectedResponse.trim() ? { expectedResponse: request.expectedResponse.trim() } : {}),
           ...workerField(request),
-        }, { slot: `release:${detail.task.id}`, payload: requestPayload('release', release.outstandingResultId ?? '', request) })}>
-        Release and hand off</button>
+        }, { slot: action, payload: requestPayload('release', release.outstandingResultId ?? '', request) })} />
       <button type="button" className="btn" onClick={() => setOpenedWith(null)}>Cancel</button>
     </div>
   </div>

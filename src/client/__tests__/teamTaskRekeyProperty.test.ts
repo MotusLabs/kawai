@@ -18,8 +18,8 @@ const CASES = 200
 const teams = [M, K] as const
 type TeamKey = (typeof teams)[number]
 const payloads = ['X', 'Y', 'Z'] as const
-const slots = [['publish:T', 'publish'], ['notify:T:3', 'notify'], ['release:T', 'release']] as const
-const ordinaryActions = ['note', 'status:active', 'assign', 'assign:retry', 'assign:reassign', 'accept', 'create', 'create-assign'] as const
+const slots = [['publish:T', 'publish:T:plain'], ['notify:T:3', 'notify:T:3:notify'], ['release:T', 'release:T']] as const
+const ordinaryActions = ['note', 'status:active', 'assign', 'assign:retry', 'assign:reassign', 'accept:R', 'create', 'create-assign'] as const
 
 /** Mulberry32. A reduced run uses the first cases of the full stream. */
 function random(seed: number) {
@@ -224,7 +224,7 @@ function checkCommandSequence(rng: Random, index: number): void {
     const key = store().command(team, 'publish:T', payload, id)
     expect(succeeded.has(key), `P3 command case ${index}, send ${sequence}`).toBe(false)
     waiting.set(id, { team, key })
-    store().begin(team, id, 'publish')
+    store().begin(team, id, 'publish:T:plain')
     return { id, key }
   }
   const drop = () => {

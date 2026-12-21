@@ -272,9 +272,9 @@ function TaskDetailBody({ teamPath, projectPath, view, sendMessage, connected, s
     </Section>
 
     <Section teamPath={teamPath} name="Direction">
-      <TaskPublicationHandoffPanel task={task} handoffs={detail.handoffs} revisions={detail.revisions} draft={detail.draft} sessions={sessions} disabled={disabled} act={act} />
+      <TaskPublicationHandoffPanel task={task} handoffs={detail.handoffs} revisions={detail.revisions} draft={detail.draft} sessions={sessions} disabled={disabled} working={working} act={act} />
       <p className="mt-1 whitespace-pre-wrap text-chat-body" data-testid="task-direction">{task.direction}</p>
-      <TaskDirectionEditor task={task} draft={detail.draft} connected={connected} disabled={disabled} act={act} error={view.error} />
+      <TaskDirectionEditor task={task} draft={detail.draft} connected={connected} disabled={disabled} working={working} act={act} error={view.error} />
     </Section>
 
     {task.acceptance && <Section teamPath={teamPath} name="Acceptance">
@@ -298,19 +298,19 @@ function TaskDetailBody({ teamPath, projectPath, view, sendMessage, connected, s
     </Section>
 
     <Section teamPath={teamPath} name="Results">
-      <TaskResultsSection detail={detail} groups={groups} sessions={sessions} connected={connected} disabled={disabled} act={act} host={{ teamPath, sendMessage }} />
+      <TaskResultsSection detail={detail} groups={groups} sessions={sessions} connected={connected} disabled={disabled} working={working} act={act} host={{ teamPath, sendMessage }} />
     </Section>
     <Section teamPath={teamPath} name="Findings">
-      <TaskFindingsSection detail={detail} disabled={disabled} act={act} />
+      <TaskFindingsSection detail={detail} disabled={disabled} working={working} act={act} />
     </Section>
     <Section teamPath={teamPath} name="Release">
-      <TaskReleaseDialog detail={detail} groups={groups} sessions={sessions} connected={connected} disabled={disabled} act={act} host={{ teamPath, sendMessage }} />
+      <TaskReleaseDialog detail={detail} groups={groups} sessions={sessions} connected={connected} disabled={disabled} working={working} act={act} host={{ teamPath, sendMessage }} />
     </Section>
 
     <Section teamPath={teamPath} name="Publications">
       <TaskPublications task={task} publications={detail.publications ?? []} acknowledgements={detail.acknowledgements ?? []}
         identities={Object.fromEntries(detail.revisions.map(revision => [revision.revision, revision.identity ?? '']))}
-        sessions={sessions} disabled={disabled} act={act} onOpenMailbox={onOpenMailbox} />
+        sessions={sessions} disabled={disabled} working={working} act={act} onOpenMailbox={onOpenMailbox} />
     </Section>
 
     <Section teamPath={teamPath} name="Status">

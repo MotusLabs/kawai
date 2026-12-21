@@ -16,7 +16,7 @@
 import { create } from 'zustand'
 import type { ServerMessage } from '@shared/types'
 import type { SessionDirectoryEntry } from '@shared/team'
-import type { HumanTaskDetail, TaskDispatchPreview, TaskStatus, TaskTargetOptions, TeamTaskSummary } from '@shared/teamTasks'
+import type { HumanTaskDetail, TaskDispatchPreview, TaskHandoffKind, TaskStatus, TaskTargetOptions, TeamTaskSummary } from '@shared/teamTasks'
 import type { TeamCapacityAnswer } from '@shared/teamCapacity'
 import { newClientId } from '../utils/clientId'
 
@@ -26,8 +26,12 @@ import { newClientId } from '../utils/clientId'
  * `assign:retry` and `assign:reassign` are its Retry assignment and Reassign confirm, and `assign:flow` is the
  * create-and-assign form's dispatch leg, which no control reads.
  */
-export type TaskAction = 'create' | 'create-assign' | 'assign' | `assign:${'retry' | 'reassign' | 'flow'}` | 'draft' | 'publish' | 'notify' | 'note' | 'status' | `status:${TaskStatus}`
-  | 'handoff' | 'accept' | 'release' | 'recheck' | 'decide-dispute'
+export type TaskAction = 'create' | 'create-assign' | 'assign' | `assign:${'retry' | 'reassign' | 'flow'}` | 'note' | 'status' | `status:${TaskStatus}`
+  | `accept:${string}` | `recheck:${string}` | `handoff:${TaskHandoffKind}:${string}`
+  | `decide-dispute:${string}:${string}:${'uphold' | 'reject'}` | `release:${string}`
+  | `notify:${string}:${number}:${'notify' | 'retry'}`
+  | `handoff-${'publish' | 'load' | 'replace' | 'decline'}:${string}`
+  | `draft:${'save' | 'rebase' | 'discard'}:${string}` | `publish:${string}:${'plain' | 'notify'}`
 
 const isDetailAssign = (action: TaskAction | undefined): boolean =>
   action === 'assign' || action === 'assign:retry' || action === 'assign:reassign'

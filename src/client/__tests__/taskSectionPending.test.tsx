@@ -1,0 +1,218 @@
+// Task-detail-pending-feedback, table C × PS1–PS6: sends through the
+// mounted TeamTaskDetail and settles through the real team's frame handler.
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { act, type ReactTestInstance } from 'react-test-renderer'
+import type { ClientMessage, ServerMessage } from '@shared/types'
+import type { HumanTaskDetail } from '@shared/teamTasks'
+import type { TaskAction } from '../stores/teamTaskStore'
+import { K, REFUSED, resetTaskViews, resultFrame, store, view } from './support/teamTaskRekeyFixtures'
+import { mountTasks, resetTaskHarness, startTaskHarness, textOf } from './support/teamTaskRekeyHarness'
+import { sectionDetail, sectionDraft } from './support/taskSectionFixtures'
+
+beforeEach(startTaskHarness)
+afterEach(resetTaskHarness)
+
+type Panel = Awaited<ReturnType<typeof mountTasks>>
+type Locator = (panel: Panel) => ReactTestInstance
+
+const button = (id: string): Locator => panel => panel.button(id)
+const onRecord = (attr: string, id: string | number, testId: string): Locator => panel =>
+  panel.renderer.root.find(node => typeof node.type === 'string' && node.props[attr] === id)
+    .find(node => node.type === 'button' && node.props['data-testid'] === testId)
+const resultButton = (id: string, testId: string) => onRecord('data-result-id', id, testId)
+const findingButton = (id: string, testId: string) => onRecord('data-finding-id', id, testId)
+const noticeButton = (revision: number, testId: string) => onRecord('data-revision', revision, testId)
+
+const accept = button('task-accept-confirm-button')
+const recheck = resultButton('R1', 'task-recheck')
+const uphold = findingButton('F1', 'task-uphold-dispute')
+const reject = findingButton('F1', 'task-reject-dispute')
+const notify = noticeButton(3, 'task-notify')
+const retry = noticeButton(3, 'task-retry-notification')
+const save = button('task-save-draft')
+
+const choose = (node: ReactTestInstance) => {
+  expect(node.props.disabled, textOf(node)).not.toBe(true)
+  act(() => node.props.onClick())
+}
+
+function expectButton(node: ReactTestInstance, label: string, disabled: boolean, busy = false) {
+  expect(textOf(node)).toBe(label)
+  expect(node.props.disabled).toBe(disabled)
+  expect(node.props['aria-busy']).toBe(busy ? 'true' : undefined)
+}
+
+const detailFrame = (detail: HumanTaskDetail): Extract<ServerMessage, { type: 'team-task-detail' }> =>
+  ({ type: 'team-task-detail', teamPath: K, teamId: 'team', directory: [], detail })
+
+async function mount(detail = sectionDetail()) {
+  store().open(K, detail.task.id)
+  store().applyDetail(detailFrame(detail))
+  return mountTasks(K, detail.task.id)
+}
+
+function openAccept(panel: Panel, reason = 'Reason X') {
+  choose(resultButton('R1', 'task-accept')(panel))
+  panel.change('Acceptance reason', reason)
+}
+
+function openRoleRequest(panel: Panel, opener: string, label: string, instructions: string) {
+  panel.click(opener)
+  panel.change(`${label} role`, 'G')
+  panel.change(`${label} instructions`, instructions)
+}
+
+function editDirection(panel: Panel) {
+  panel.change('Draft direction', 'Edited direction')
+  panel.change('Rationale', 'Draft rationale')
+}
+
+type Command = Extract<ClientMessage, { taskId: string; requestId: string }>
+
+interface Row {
+  id: string
+  control: Locator
+  label: string
+  action: TaskAction
+  message: { type: Command['type'] } & Record<string, unknown>
+  peer: Locator
+  otherRecord?: Locator
+  prepare?: (panel: Panel) => void
+  draftBase?: number
+  notifyOnPublish?: boolean
+}
+
+const handoffRows: Row[] = ([
+  ['review', 'Request review'], ['qa', 'Request QA'], ['fix', 'Return for fixes'],
+] as const).map(([kind, label]): Row => ({
+  id: `C3 ${kind}`, control: button('task-handoff-send'), label: `Send ${label.toLowerCase()}`, action: `handoff:${kind}:R1`,
+  message: { type: 'team-task-handoff', kind, resultId: 'R1', target: { kind: 'group', id: 'G' }, instructions: 'Check the result' },
+  peer: recheck, prepare: panel => openRoleRequest(panel, `task-handoff-${kind}`, label, 'Check the result'),
+}))
+
+const tableC: Row[] = [
+  { id: 'C1', control: accept, label: 'Accept result', action: 'accept:R1', peer: recheck, prepare: openAccept,
+    message: { type: 'team-task-accept-result', resultId: 'R1', reason: 'Reason X' } },
+  { id: 'C2', control: recheck, label: 'Recheck', action: 'recheck:R1', peer: resultButton('R1', 'task-accept'),
+    otherRecord: resultButton('R0', 'task-recheck'), message: { type: 'team-task-recheck', resultId: 'R1' } },
+  ...handoffRows,
+  { id: 'C4', control: uphold, label: 'Uphold F1', action: 'decide-dispute:A:F1:uphold', peer: reject,
+    otherRecord: findingButton('F2', 'task-uphold-dispute'), message: { type: 'team-task-decide-dispute', findingId: 'F1', decision: 'uphold', rationale: 'Disposition F1' } },
+  { id: 'C5', control: reject, label: 'Reject F1', action: 'decide-dispute:A:F1:reject', peer: uphold,
+    otherRecord: findingButton('F2', 'task-reject-dispute'), message: { type: 'team-task-decide-dispute', findingId: 'F1', decision: 'reject', rationale: 'Disposition F1' } },
+  { id: 'C6', control: button('task-release-confirm-button'), label: 'Release and hand off', action: 'release:A', peer: save,
+    prepare: panel => openRoleRequest(panel, 'task-release', 'Review', 'Review after release'),
+    message: { type: 'team-task-release', target: 'G', instructions: 'Review after release' } },
+  { id: 'C7', control: notify, label: 'Notify', action: 'notify:A:3:notify', peer: retry,
+    otherRecord: noticeButton(2, 'task-notify'), message: { type: 'team-task-notify', revision: 3 } },
+  { id: 'C8', control: retry, label: 'Retry notification', action: 'notify:A:3:retry', peer: notify,
+    otherRecord: noticeButton(2, 'task-retry-notification'), message: { type: 'team-task-notify', revision: 3 } },
+  { id: 'C9', control: button('handoff-publish'), label: 'Publish prepared revision', action: 'handoff-publish:H-A',
+    peer: button('handoff-edit'), message: { type: 'team-task-handoff-publish', handoffId: 'H-A' } },
+  { id: 'C9 notify', control: button('handoff-publish'), label: 'Publish and notify', action: 'handoff-publish:H-A', notifyOnPublish: true,
+    peer: button('handoff-edit'), message: { type: 'team-task-handoff-publish', handoffId: 'H-A' } },
+  { id: 'C10', control: button('handoff-edit'), label: 'Edit before publishing', action: 'handoff-load:H-A',
+    peer: button('handoff-publish'), message: { type: 'team-task-handoff-load-draft', handoffId: 'H-A', replace: false } },
+  { id: 'C11', control: button('handoff-replace-yes'), label: 'Replace draft', action: 'handoff-replace:H-A', draftBase: 3,
+    peer: button('handoff-edit'), prepare: panel => panel.click('handoff-edit'),
+    message: { type: 'team-task-handoff-load-draft', handoffId: 'H-A', replace: true } },
+  { id: 'C12', control: button('handoff-decline'), label: 'Decline', action: 'handoff-decline:H-A',
+    peer: button('handoff-publish'), prepare: panel => panel.change('Decline reason', 'Keep the original'),
+    message: { type: 'team-task-handoff-decline', handoffId: 'H-A', reason: 'Keep the original' } },
+  { id: 'C13', control: save, label: 'Save draft', action: 'draft:save:A', peer: button('task-publish'),
+    message: { type: 'team-task-draft', action: 'save', baseRevision: 3, direction: 'Edited direction', rationale: 'Draft rationale' } },
+  { id: 'C14', control: button('task-publish'), label: 'Publish revision 4', action: 'publish:A:plain', peer: button('task-publish-notify'),
+    message: { type: 'team-task-publish', baseRevision: 3, direction: 'Edited direction', rationale: 'Draft rationale', notify: false } },
+  { id: 'C15', control: button('task-publish-notify'), label: 'Publish and notify', action: 'publish:A:notify', peer: button('task-publish'),
+    message: { type: 'team-task-publish', baseRevision: 3, direction: 'Edited direction', rationale: 'Draft rationale', notify: true } },
+  { id: 'C16', control: button('task-rebase-draft'), label: 'Rebase onto revision 3', action: 'draft:rebase:A', draftBase: 2, peer: save,
+    message: { type: 'team-task-draft', action: 'rebase' } },
+  { id: 'C17', control: button('task-discard-draft'), label: 'Discard draft', action: 'draft:discard:A', draftBase: 3, peer: save,
+    message: { type: 'team-task-draft', action: 'discard' } },
+]
+
+test('Table C × PS1–PS6: the sending control alone shows its pending label and settles on its own result', async () => {
+  for (const row of tableC) {
+    resetTaskViews()
+    const panel = await mount(sectionDetail('A', row.draftBase ? sectionDraft(row.draftBase) : null, row.notifyOnPublish))
+    panel.change('Rationale for F1', 'Disposition F1')
+    panel.change('Rationale for F2', 'Disposition F2')
+    editDirection(panel)
+    row.prepare?.(panel)
+    const crossSection: Locator = panel => panel.byLabel('Mark active')
+    const peers = [row.peer, crossSection, ...(row.otherRecord ? [row.otherRecord] : [])].map(locate => {
+      const node = locate(panel)
+      expect(node.props.disabled, row.id).toBe(false)
+      return { locate, label: textOf(node) }
+    })
+
+    for (const error of [undefined, REFUSED]) {
+      expectButton(row.control(panel), row.label, false)
+      const count = panel.frames(row.message.type).length
+      choose(row.control(panel))
+      const frames = panel.frames(row.message.type)
+      expect(frames, row.id).toHaveLength(count + 1)
+      const sent = frames[count]!
+      expect(sent, row.id).toMatchObject({ ...row.message, teamPath: K, taskId: 'A' })
+      expect(typeof sent.requestId, row.id).toBe('string')
+      expect(view().pending, row.id).toEqual({ [sent.requestId]: row.action })
+      expectButton(row.control(panel), 'Working…', true, true)
+      for (const { locate, label } of peers) expectButton(locate(panel), label, true)
+      const working = panel.renderer.root.findAll(node => node.type === 'button' && node.props['aria-busy'] === 'true')
+      expect(working, row.id).toHaveLength(1)
+
+      panel.result(resultFrame(`unrelated-${sent.requestId}`, { error: 'Unrelated refusal' }))
+      expectButton(row.control(panel), 'Working…', true, true)
+      panel.result(resultFrame(sent.requestId, error === undefined ? {} : { error }))
+      expectButton(row.control(panel), row.label, false)
+      for (const { locate, label } of peers) expectButton(locate(panel), label, false)
+      const alerts = panel.renderer.root.findAll(node => node.type === 'p' && node.props.role === 'alert').map(textOf)
+      expect(alerts, row.id).toEqual(error === undefined ? [] : [error])
+      expect(view().pending, row.id).toEqual({})
+    }
+    panel.unmount()
+  }
+})
+
+test('PS12: task B’s F1 has plain decisions while task A’s Uphold F1 waits', async () => {
+  const next = sectionDetail('B')
+  const panel = await mount({ ...sectionDetail(), subtasks: [next.task] })
+  panel.change('Rationale for F1', 'Only for task A')
+  choose(uphold(panel))
+  const [sent] = panel.frames('team-task-decide-dispute')
+  expect(sent).toMatchObject({ taskId: 'A', findingId: 'F1', decision: 'uphold', rationale: 'Only for task A' })
+  expectButton(uphold(panel), 'Working…', true, true)
+  choose(panel.byLabel('Task B'))
+  panel.result(detailFrame(next))
+  expectButton(uphold(panel), 'Uphold F1', true)
+  expectButton(reject(panel), 'Reject F1', true)
+})
+
+test('a saved rebase keeps unsaved text and follows the confirmed base and lineage', async () => {
+  const stale = { ...sectionDraft(2), handoffId: 'H-A', lineageId: 'linked' }
+  const panel = await mount(sectionDetail('A', stale))
+  editDirection(panel)
+  panel.click('task-rebase-draft')
+  const [sent] = panel.frames('team-task-draft')
+  expect(sent).toMatchObject({ action: 'rebase', taskId: 'A', observedDraft: 'linked' })
+  panel.result(detailFrame(sectionDetail('A', { ...sectionDraft(), updatedAt: 'rebased' })))
+  expectButton(panel.button('task-rebase-draft'), 'Working…', true, true)
+  panel.result(resultFrame(sent!.requestId))
+  expect(panel.buttons('task-rebase-draft')).toHaveLength(0)
+  expect(panel.field('Draft direction').props.value).toBe('Edited direction')
+  panel.click('task-publish')
+  expect(panel.frames('team-task-publish')).toMatchObject([{ baseRevision: 3, direction: 'Edited direction', fromDraft: true }])
+  expect(panel.frames('team-task-publish')[0]).not.toHaveProperty('observedDraft')
+})
+
+test('the replace question closes after its loaded draft and result arrive', async () => {
+  const panel = await mount(sectionDetail('A', sectionDraft()))
+  panel.click('handoff-edit')
+  panel.click('handoff-replace-yes')
+  const [sent] = panel.frames('team-task-handoff-load-draft')
+  expect(sent).toMatchObject({ handoffId: 'H-A', replace: true })
+  panel.result(detailFrame(sectionDetail('A', { ...sectionDraft(), handoffId: 'H-A', lineageId: 'loaded' })))
+  expectButton(panel.button('handoff-replace-yes'), 'Working…', true, true)
+  panel.result(resultFrame(sent!.requestId))
+  expect(panel.buttons('handoff-replace-yes')).toHaveLength(0)
+})

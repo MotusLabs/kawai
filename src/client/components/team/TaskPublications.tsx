@@ -9,8 +9,9 @@
 // Each publication names its revision's identity (implementation-contract D7).
 import type { Session } from '@shared/types'
 import type { RevisionRecipient, TaskAcknowledgement, TaskPublication, TeamTaskSummary } from '@shared/teamTasks'
-import type { TaskActFn } from './TaskDirectionEditor'
+import type { TaskActFn, TaskWorkingFn } from './TaskDirectionEditor'
 import { actorLabel, sessionLabel } from './teamTaskLabels'
+import PendingButton from './PendingButton'
 
 const NOTICE_LABELS: Record<RevisionRecipient['noticeState'], string> = {
   'not-notified': 'Not notified', queued: 'Queued', delivered: 'Delivered', failed: 'Failed', uncertain: 'Uncertain',
@@ -21,7 +22,7 @@ export function noticeLabel(recipient: RevisionRecipient): string {
   return recipient.noticeState === 'failed' && recipient.reason ? `${label} (${recipient.reason})` : label
 }
 
-export default function TaskPublications({ task, publications, acknowledgements, sessions, disabled, act, onOpenMailbox, identities = {} }: {
+export default function TaskPublications({ task, publications, acknowledgements, sessions, disabled, working, act, onOpenMailbox, identities = {} }: {
   task: TeamTaskSummary
   /** Each revision's identity (`r<revision>#<hash>`), by revision number. */
   identities?: Record<number, string>
@@ -29,6 +30,7 @@ export default function TaskPublications({ task, publications, acknowledgements,
   acknowledgements: TaskAcknowledgement[]
   sessions: Session[]
   disabled: boolean
+  working: TaskWorkingFn
   act: TaskActFn
   /** Open the team mailbox, where an uncertain notice is retried or discarded. */
   onOpenMailbox?: () => void
@@ -37,8 +39,14 @@ export default function TaskPublications({ task, publications, acknowledgements,
   // Notify and Retry notification are separate intents with their own keys: a
   // Retry after a lost Notify result must not replay that Notify (which sent
   // the notice that failed). A double click of either still reuses its key.
-  const notify = (revision: number, intent: 'notify' | 'retry') => act('notify', { type: 'team-task-notify', revision },
-    { slot: `notify:${task.id}:${revision}`, payload: intent })
+  const notifyButton = (revision: number, intent: 'notify' | 'retry') => {
+    const slot = `notify:${task.id}:${revision}`
+    const action = `notify:${task.id}:${revision}:${intent}` as const
+    return <PendingButton className="btn text-chat-meta" testId={intent === 'notify' ? 'task-notify' : 'task-retry-notification'}
+      disabled={disabled} state={working(action) ? 'pending' : 'idle'}
+      label={intent === 'notify' ? 'Notify' : 'Retry notification'} pendingLabel="Working…"
+      onClick={() => act(action, { type: 'team-task-notify', revision }, { slot, payload: intent })} />
+  }
   return <div data-testid="task-publications">
     <h5 className="font-medium">Publications</h5>
     {[...publications].reverse().map(publication => {
@@ -61,10 +69,8 @@ export default function TaskPublications({ task, publications, acknowledgements,
               : 'resolve it in the Mailbox (Retry or Discard)'}</>}
           </p>)}
         <div className="mt-1 flex gap-2">
-          {missing && <button type="button" className="btn text-chat-meta" data-testid="task-notify" disabled={disabled}
-            onClick={() => notify(publication.revision, 'notify')}>Notify</button>}
-          {failed && <button type="button" className="btn text-chat-meta" data-testid="task-retry-notification" disabled={disabled}
-            onClick={() => notify(publication.revision, 'retry')}>Retry notification</button>}
+          {missing && notifyButton(publication.revision, 'notify')}
+          {failed && notifyButton(publication.revision, 'retry')}
         </div>
       </article>
     })}
